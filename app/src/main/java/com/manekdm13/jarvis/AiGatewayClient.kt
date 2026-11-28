@@ -128,10 +128,38 @@ internal object AiGatewayClient {
                 throw IllegalStateException(if (details != null) "$message $details" else message)
             }
             val result = response?.opt("result")
+            if (result is JSONObject) {
+                val title = result.optString("title").takeIf { it.isNotBlank() }
+                val sourceUrl = result.optString("url").takeIf { it.isNotBlank() }
+                val answer = result.optString("answer").takeIf { it.isNotBlank() }
+                val pageText = result.optString("pageText").takeIf { it.isNotBlank() }
+                val links = result.optJSONArray("links")
+                val relatedLinks = links?.let { array ->
+                    (0 until minOf(array.length(), 5)).mapNotNull { index ->
+                        array.optJSONObject(index)?.let { link ->
+                            val label = link.optString("text").ifBlank { link.optString("href") }
+                            val href = link.optString("href")
+                            if (href.startsWith("https://") || href.startsWith("http://")) "$label — $href" else null
+                        }
+                    }
+                }.orEmpty()
+                if (title != null || sourceUrl != null || answer != null || pageText != null) {
+                    return buildString {
+                        if (title != null) append(title).append('\\n')
+                        if (sourceUrl != null) append("Source: ").append(sourceUrl).append('\\n')
+                        if (answer != null) append("\\nSummary:\\n").append(answer)
+                        else if (pageText != null) append("\\nExtracted page text:\\n").append(pageText.take(5000))
+                        if (relatedLinks.isNotEmpty()) {
+                            append("\\n\\nRelated links:\\n")
+                            relatedLinks.forEach { append("• ").append(it).append('\\n') }
+                        }
+                    }.trim()
+                }
+                return result.toString(2)
+            }
             return when (result) {
-                is org.json.JSONObject -> result.toString(2)
                 is org.json.JSONArray -> result.toString(2)
-                null -> response?.toString(2) ?: "TinyFish completed the task but returned no details."
+                null -> response?.toString(2) ?: "Browser research completed but returned no details."
                 else -> result.toString()
             }
         } finally {
