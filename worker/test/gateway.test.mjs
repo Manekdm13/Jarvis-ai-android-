@@ -70,6 +70,26 @@ test("authenticated chat returns a Gemini response and allows Authorization in C
   } finally { globalThis.fetch = original; }
 });
 
+test("specialist identity is validated and enforced in the trusted provider system prompt", async () => {
+  const original = globalThis.fetch;
+  let capturedBody = null;
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Food safety answer" }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Assess a HACCP hazard", specialistId: "food" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.specialistId, "food");
+    assert.match(capturedBody.system_instruction, /ACTIVE SPECIALIST MODE \(food\)/);
+    assert.match(capturedBody.system_instruction, /food science and technology/i);
+    const rejected = await worker.fetch(request({ message: "hello", specialistId: "made-up" }), env());
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, /Unknown JARVIS specialist/);
+  } finally { globalThis.fetch = original; }
+});
+
 test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async () => {
   const original = globalThis.fetch;
   let calledKey = "";
