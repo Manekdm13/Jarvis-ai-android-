@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -414,13 +415,12 @@ private fun JarvisApp(
                             append(activeUserProfile.trim())
                             append("\n\n")
                         }
-                        activeSectionId?.let { sectionId -> JarvisSections.find(sectionId)?.let { section -> append("ACTIVE SPECIALIST SECTION: " + section.name + ". " + section.description + "\nSPECIALIST OPERATING INSTRUCTIONS: " + JarvisSections.systemInstruction(sectionId) + "\n\n") } }
                         append("RECENT CONVERSATION:\n")
                         append(messages.takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
                         val answer = withContext(Dispatchers.IO) {
-                            runCatching { AiGatewayClient.reply(gatewayUrl, gatewayToken, question, history) }
+                            runCatching { AiGatewayClient.reply(gatewayUrl, gatewayToken, question, history, activeSectionId) }
                         }
                         isThinking = false
                         record(question, answer.getOrElse { error ->
@@ -456,7 +456,7 @@ private fun JarvisApp(
                 )
         ) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp).then(if (selectedTab == "home" || selectedTab == "settings" || selectedTab == "library" || selectedTab == "modules" || selectedTab == "section" || selectedTab == "agent") Modifier.verticalScroll(sectionHubScrollState) else Modifier),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp).then(if (selectedTab == "home" || selectedTab == "settings" || selectedTab == "library" || selectedTab == "modules" || selectedTab == "section" || selectedTab == "agent" || selectedTab == "chat") Modifier.verticalScroll(sectionHubScrollState) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -925,7 +925,7 @@ private fun JarvisApp(
                 Card(
                     shape = RoundedCornerShape(24.dp),
                     colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xCC101B2B)),
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 360.dp)
                 ) {
                     LazyColumn(
                         state = listState,
