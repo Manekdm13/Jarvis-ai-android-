@@ -90,6 +90,25 @@ test("specialist identity is validated and enforced in the trusted provider syst
   } finally { globalThis.fetch = original; }
 });
 
+test("all 21 specialist IDs are accepted as distinct server-owned modes", async () => {
+  const original = globalThis.fetch;
+  const expected = ["command", "brain", "voice", "memory", "agent", "phone", "communication", "research", "knowledge", "finance", "health", "fitness", "food", "education", "scholarships", "library", "productivity", "security", "developer", "tools", "improvement"];
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Specialist response" }] }] });
+  };
+  try {
+    for (const specialistId of expected) {
+      const res = await worker.fetch(request({ message: "Run a specialist task", specialistId }), env());
+      const data = await res.json();
+      assert.equal(res.status, 200, "specialist rejected: " + specialistId);
+      assert.equal(data.specialistId, specialistId);
+      assert.match(capturedSystem, new RegExp("ACTIVE SPECIALIST MODE \\(" + specialistId + "\\)"));
+    }
+  } finally { globalThis.fetch = original; }
+});
+
 test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async () => {
   const original = globalThis.fetch;
   let calledKey = "";
