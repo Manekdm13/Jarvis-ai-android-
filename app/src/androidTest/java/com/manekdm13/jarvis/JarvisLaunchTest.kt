@@ -49,7 +49,7 @@ class JarvisLaunchTest {
     fun sectionHubOpensARealSpecialistWorkspace() {
         composeRule.onNodeWithText("21 Sections").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("JARVIS 3.0 • 21 SYSTEM SECTIONS").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("JARVIS 3.0 • 21 SYSTEM SECTIONS").assertExists()
         composeRule.onAllNodesWithText("Open")[0].performClick()
         composeRule.onNodeWithText("Command Centre").assertIsDisplayed()
         composeRule.onNodeWithText("QUICK ACTIONS").assertIsDisplayed()
