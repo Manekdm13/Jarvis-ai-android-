@@ -44,6 +44,34 @@ test("bearer token pasted with surrounding whitespace is normalized consistently
     assert.equal((await res.json()).reply, "Whitespace works");
   } finally { globalThis.fetch = original; }
 });
+test("authenticated health endpoint verifies a valid app token and reports provider flags", async () => {
+  const res = await worker.fetch(
+    new Request("https://jarvis.example/v1/health", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    env({ GROK_API_KEY: "configured-grok-secret" }),
+  );
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.authenticated, true);
+  assert.equal(data.providers.gemini, true);
+  assert.equal(data.providers.grok, true);
+  assert.equal(JSON.stringify(data).includes("configured-grok-secret"), false);
+});
+
+test("authenticated health endpoint rejects missing and incorrect app tokens", async () => {
+  for (const authorization of [undefined, "Bearer wrong-token"]) {
+    const headers = authorization ? { Authorization: authorization } : {};
+    const res = await worker.fetch(
+      new Request("https://jarvis.example/v1/health", { method: "GET", headers }),
+      env(),
+    );
+    assert.equal(res.status, 401);
+  }
+});
+
 test("missing and incorrect bearer tokens are rejected before provider calls", async () => {
   const original = globalThis.fetch;
   let calls = 0;
