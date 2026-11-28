@@ -365,7 +365,8 @@ export default {
           ? await tokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
       });
     }
-    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
+    const isAuthenticatedHealth = request.method === "GET" && url.pathname === "/v1/health";
+    if (!isAuthenticatedHealth && (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname))) {
       return json({ error: "Not found" }, 404);
     }
 
@@ -374,6 +375,26 @@ export default {
     const providedToken = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
     if (!tokenMatches(providedToken, expectedToken)) {
       return json({ error: "Unauthorized. Check the JARVIS gateway access token." }, 401);
+    }
+
+    // Authenticated diagnostics prove the app token actually works without
+    // consuming a chat quota or exposing token fingerprints publicly.
+    if (isAuthenticatedHealth) {
+      return json({
+        ok: true,
+        authenticated: true,
+        service: "JARVIS AI Gateway",
+        strategy: "task-aware free-first fallback",
+        providers: {
+          gemini: Boolean(geminiApiKey(env)),
+          openrouter: Boolean(cleanSecret(env.OPENROUTER_API_KEY)),
+          groq: Boolean(cleanSecret(env.GROQ_API_KEY)),
+          grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+          workers_ai: Boolean(env.AI),
+          cloudflare_browser: Boolean(env.BROWSER),
+          tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)),
+        },
+      });
     }
 
     const rate = await env.CHAT_LIMITER.limit({ key: providedToken });
