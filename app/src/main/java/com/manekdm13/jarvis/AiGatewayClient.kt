@@ -145,13 +145,13 @@ internal object AiGatewayClient {
                 }.orEmpty()
                 if (title != null || sourceUrl != null || answer != null || pageText != null) {
                     return buildString {
-                        if (title != null) append(title).append('\\n')
-                        if (sourceUrl != null) append("Source: ").append(sourceUrl).append('\\n')
-                        if (answer != null) append("\\nSummary:\\n").append(answer)
-                        else if (pageText != null) append("\\nExtracted page text:\\n").append(pageText.take(5000))
+                        if (title != null) append(title).append('\n')
+                        if (sourceUrl != null) append("Source: ").append(sourceUrl).append('\n')
+                        if (answer != null) append("\nSummary:\\n").append(answer)
+                        else if (pageText != null) append("\nExtracted page text:\\n").append(pageText.take(5000))
                         if (relatedLinks.isNotEmpty()) {
-                            append("\\n\\nRelated links:\\n")
-                            relatedLinks.forEach { append("• ").append(it).append('\\n') }
+                            append("\n\\nRelated links:\\n")
+                            relatedLinks.forEach { append("• ").append(it).append('\n') }
                         }
                     }.trim()
                 }
