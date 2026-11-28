@@ -68,3 +68,18 @@ A JARVIS 3.0 release candidate is ready only when:
 - No automatic sending, calling, payments, trading, or other consequential actions without explicit user approval.
 - No claim of full offline LLM capability until a local model is implemented and benchmarked on the target device.
 - No claims that all 21 specialists are complete based on section names, UI cards, or prompts alone.
+
+
+## Newly confirmed CI evidence
+
+A prior pull-request run for PR #34 (run `46142347857`, tested commit `71361b9b909f9905404f82351b57d288adbfbc13`) did execute all three jobs:
+- Worker tests, TypeScript type-check and Worker dry-run deployment: **passed**.
+- Android debug APK assembly and artifact upload: **passed**. The APK artifact was produced from this older commit and is not the latest recovery build.
+- Emulator instrumentation: **failed 2 of 13 tests**. The failures were:
+  - `sectionHubOpensARealSpecialistWorkspace`: the expected 21-section hub heading was not displayed after navigation.
+  - `launchShowsAssistantAndApprovalPolicy`: the chat text-entry field was not displayed after selecting Chat.
+  The other 11 instrumentation tests passed, including encrypted memory, encrypted profile, task ledger/migration, approval policy, communication handoffs, and the catalogue-level 21-section check.
+
+A second CI issue was found in the default-branch workflow: its push branch filter allowed only `main` and `fix/jarvis-chat-gateway-ci`, omitting the active JARVIS 3.0 development branch. PR #40 proposes adding the active development and recovery branches to that allowlist. Its pull-request run `46168952503` has started; Worker validation has passed, while Android build and emulator jobs were still running at the time of this update.
+
+The older APK artifact is available in GitHub Actions run `46142347857`, but it must not be called the finished JARVIS 3.0 build because it predates the latest branch head and its emulator suite failed.
