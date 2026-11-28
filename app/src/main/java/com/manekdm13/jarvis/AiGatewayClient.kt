@@ -3,7 +3,6 @@ package com.manekdm13.jarvis
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 
 internal object AiGatewayClient {
     /** Verifies the saved bearer token against the protected gateway diagnostics endpoint. */
@@ -34,7 +33,7 @@ internal object AiGatewayClient {
                 val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
                 return detail ?: "Authenticated gateway check returned HTTP $status."
             }
-            if (json?.optBoolean("ok", false) != true || json.optBoolean("authenticated", false) != true) {
+            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("authenticated", false)) {
                 return "Gateway responded, but did not confirm authenticated access."
             }
             val providers = json.optJSONObject("providers")
