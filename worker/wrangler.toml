@@ -6,6 +6,7 @@ compatibility_date = "2026-11-20"
 GEMINI_MODEL = "gemini-3.1-flash-lite"
 OPENROUTER_MODEL = "openrouter/free"
 GROQ_MODEL = "openai/gpt-oss-20b"
+GROK_MODEL = "grok-4.7"
 WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
 
 [ai]
