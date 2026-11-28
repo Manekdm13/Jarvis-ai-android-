@@ -69,7 +69,19 @@ internal class JarvisTaskWorker(
                     """.trimIndent()
                 )
             }
-            val result = AiGatewayClient.reply(gatewayUrl, token, prompt, "")
+            // If the task includes a concrete public URL, use the authenticated
+            // read-only browser research route instead of merely asking the LLM
+            // to reason from a link it has not opened.
+            val researchGoal = buildString {
+                append(task.title)
+                if (task.notes.isNotBlank()) append("\\nContext: ").append(task.notes)
+            }
+            val targetUrl = extractResearchUrl(researchGoal)
+            val result = if (targetUrl != null) {
+                AiGatewayClient.runWebAgent(gatewayUrl, token, targetUrl, researchGoal)
+            } else {
+                AiGatewayClient.reply(gatewayUrl, token, prompt, "")
+            }
             engine.updateStatus(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS))
             Result.success()
         } catch (cancelled: CancellationException) {
@@ -89,6 +101,18 @@ internal class JarvisTaskWorker(
     }
 
     companion object {
+        internal fun extractResearchUrl(text: String): String? {
+            val candidate = Regex("""https?://[^\\s<>"']+""", RegexOption.IGNORE_CASE)
+                .find(text)?.value
+                ?.trimEnd('.', ',', ';', ')', ']', '}')
+                ?: return null
+            return runCatching { java.net.URI(candidate) }.getOrNull()
+                ?.takeIf {
+                    (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
+                        !it.host.isNullOrBlank() && it.userInfo == null
+                }?.toASCIIString()
+        }
+
         const val KEY_TASK_ID = "jarvis_task_id"
         const val KEY_STATUS = "jarvis_task_status"
         private const val MAX_RETRIES = 2
