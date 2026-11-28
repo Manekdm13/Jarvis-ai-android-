@@ -44,6 +44,34 @@ test("bearer token pasted with surrounding whitespace is normalized consistently
     assert.equal((await res.json()).reply, "Whitespace works");
   } finally { globalThis.fetch = original; }
 });
+test("authenticated health endpoint verifies a valid app token and reports provider flags", async () => {
+  const res = await worker.fetch(
+    new Request("https://jarvis.example/v1/health", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    env({ GROK_API_KEY: "configured-grok-secret" }),
+  );
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.authenticated, true);
+  assert.equal(data.providers.gemini, true);
+  assert.equal(data.providers.grok, true);
+  assert.equal(JSON.stringify(data).includes("configured-grok-secret"), false);
+});
+
+test("authenticated health endpoint rejects missing and incorrect app tokens", async () => {
+  for (const authorization of [undefined, "Bearer wrong-token"]) {
+    const headers = authorization ? { Authorization: authorization } : {};
+    const res = await worker.fetch(
+      new Request("https://jarvis.example/v1/health", { method: "GET", headers }),
+      env(),
+    );
+    assert.equal(res.status, 401);
+  }
+});
+
 test("missing and incorrect bearer tokens are rejected before provider calls", async () => {
   const original = globalThis.fetch;
   let calls = 0;
@@ -190,6 +218,47 @@ test("Groq provider is called through its OpenAI-compatible chat endpoint", asyn
     assert.equal(data.reply, "Groq reply");
     assert.equal(calledUrl, "https://api.groq.com/openai/v1/chat/completions");
   } finally { globalThis.fetch = original; }
+});
+
+
+test("Grok Responses API is used as a final provider fallback when configured", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body || "{}")) });
+    if (String(url).includes("generativelanguage.googleapis.com")) return response({ error: "Gemini unavailable" }, 503);
+    if (String(url).includes("api.groq.com")) return response({ error: "Groq unavailable" }, 503);
+    if (String(url).includes("openrouter.ai")) return response({ error: "OpenRouter unavailable" }, 503);
+    return response({ id: "resp_test", model: "grok-4.7", status: "completed", output: [
+      { type: "message", role: "assistant", content: [{ type: "output_text", text: "Grok fallback reply" }] }
+    ] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "hello" }), env({
+      GROK_API_KEY: "test-grok-secret",
+      GROQ_API_KEY: undefined,
+      OPENROUTER_API_KEY: "test-openrouter-key",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "grok");
+    assert.equal(data.reply, "Grok fallback reply");
+    const grokCall = calls.at(-1);
+    assert.equal(grokCall.url, "https://api.x.ai/v1/responses");
+    assert.equal(grokCall.headers.get("Authorization"), "Bearer test-grok-secret");
+    assert.equal(grokCall.body.model, "grok-4.7");
+    assert.equal(grokCall.body.input[0].role, "system");
+    assert.equal(JSON.stringify(data).includes("test-grok-secret"), false);
+  } finally { globalThis.fetch = original; }
+});
+
+test("health reports Grok configuration without exposing its key", async () => {
+  const secret = "private-grok-secret";
+  const res = await worker.fetch(new Request("https://jarvis.example/health"), env({ GROK_API_KEY: secret }));
+  const data = await res.json();
+  assert.equal(data.providers.grok, true);
+  assert.equal(JSON.stringify(data).includes(secret), false);
 });
 
 test("Cloudflare Workers AI is available as a provider fallback", async () => {

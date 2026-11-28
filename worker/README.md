@@ -6,8 +6,9 @@ This Cloudflare Worker keeps provider API keys and the app's shared gateway toke
 
 The provider order is task-aware. Unconfigured providers are skipped, and the Worker tries the remaining configured providers in order:
 
-- General chat: Gemini → Groq → Cloudflare Workers AI → OpenRouter.
-- Technical/coding prompts: Groq → OpenRouter → Gemini → Cloudflare Workers AI.
+- General chat: Gemini → Groq → Cloudflare Workers AI → OpenRouter → Grok.
+- Technical/coding prompts: Groq → OpenRouter → Gemini → Cloudflare Workers AI → Grok.
+- Grok is a final fallback only; it is attempted only when earlier configured providers fail and `GROK_API_KEY` is present.
 
 Current default model identifiers are configured in `wrangler.toml`:
 
@@ -15,12 +16,12 @@ Current default model identifiers are configured in `wrangler.toml`:
 - Groq: `openai/gpt-oss-20b` (optional Worker secret: `GROQ_API_KEY`).
 - OpenRouter: `openrouter/free` (optional Worker secret: `OPENROUTER_API_KEY`).
 - Cloudflare Workers AI: `@cf/meta/llama-3.1-8b-instruct` using the `AI` binding.
+- xAI Grok: `grok-4.7` through the xAI Responses API (Worker secret: `GROK_API_KEY`; optional model override: `GROK_MODEL`). This provider may incur xAI API charges and is not a free-tier guarantee.
 
 Provider availability, rate limits, quotas, and pricing depend on the provider account and can change. Check each provider's current dashboard before relying on a free quota or enabling a provider that may incur charges.
 
 **Important:** Cloudflare Workers AI is still an online service. It is not an offline/on-device fallback. JARVIS does not yet include a local language model.
 
-**xAI/Grok is not currently implemented in this Worker.** Creating an `XAI_API_KEY` secret alone will not make Grok available; provider code, routing, health reporting, and tests must be added first.
 
 ## First connection: Gemini
 
@@ -58,6 +59,7 @@ Only configure providers you intend to use:
 ```sh
 npx wrangler secret put GROQ_API_KEY
 npx wrangler secret put OPENROUTER_API_KEY
+npx wrangler secret put GROK_API_KEY
 ```
 
 The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL`, and `WORKERS_AI_MODEL`. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app.

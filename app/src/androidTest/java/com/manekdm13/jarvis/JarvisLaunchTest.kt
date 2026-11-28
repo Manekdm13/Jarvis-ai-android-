@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,18 +61,17 @@ class JarvisLaunchTest {
     }
 
     @Test
-    fun androidNetworkStackCanReachLiveJarvisGateway() {
-        val result = AiGatewayClient.checkHealth(
-            "https://jarvis-ai-gateway.juttfaizan794.workers.dev",
-            ""
-        )
-        assertTrue("Unexpected gateway health response: $result", result.startsWith("Android reached the gateway."))
+    fun gatewayDiagnosticsRequireThePrivateAppToken() {
+        val failure = runCatching {
+            AiGatewayClient.checkHealth(
+                "https://jarvis-ai-gateway.juttfaizan794.workers.dev",
+                ""
+            )
+        }.exceptionOrNull()
+        assertNotNull("Gateway diagnostics must refuse to run without an app token", failure)
         assertTrue(
-            "Gateway must report authentication configured: $result",
-            result.contains("Enter the saved app token") ||
-                result.contains("fingerprint unavailable") ||
-                result.contains("token DOES NOT MATCH") ||
-                result.contains("token MATCHES")
+            "Missing-token error should explain the required setting",
+            failure?.message?.contains("private gateway access token") == true
         )
     }
 
@@ -269,6 +269,23 @@ class JarvisLaunchTest {
             )
             assertEquals(section, JarvisSections.find(section.id))
         }
+    }
+
+    @Test
+    fun backgroundTasksDetectConcreteResearchUrlsSafely() {
+        assertEquals(
+            "https://example.com/reports/food-safety?q=2026",
+            JarvisTaskWorker.extractResearchUrl(
+                "Research this source: https://example.com/reports/food-safety?q=2026, then summarize it."
+            )
+        )
+        assertEquals(
+            "http://example.org/page",
+            JarvisTaskWorker.extractResearchUrl("Open http://example.org/page.")
+        )
+        assertNull(JarvisTaskWorker.extractResearchUrl("Research food safety regulations without a link."))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Read ftp://example.com/private.txt"))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://user:password@example.com/private"))
     }
 
     private fun assertNotNullAndGet(value: String?): String {

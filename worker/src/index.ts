@@ -8,6 +8,8 @@ export interface Env {
   GEMINI_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
   GROQ_API_KEY?: string;
+  GROK_API_KEY?: string;
+  GROK_MODEL?: string;
   TINYFISH_API_KEY?: string;
   GEMINI_MODEL?: string;
   OPENROUTER_MODEL?: string;
@@ -19,7 +21,7 @@ export interface Env {
 }
 
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
-type Provider = "gemini" | "openrouter" | "groq" | "workers_ai";
+type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
 
 type D1StatementLike = {
   bind(...values: unknown[]): D1StatementLike;
@@ -196,7 +198,7 @@ function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, time
 
 function providerOrder(message: string): Provider[] {
   const technical = /\b(code|coding|program|debug|compile|typescript|kotlin|java|python|sql|api|algorithm|github|script|error|stack trace|architecture)\b/i.test(message);
-  return technical ? ["groq", "openrouter", "gemini", "workers_ai"] : ["gemini", "groq", "workers_ai", "openrouter"];
+  return technical ? ["groq", "openrouter", "gemini", "workers_ai", "grok"] : ["gemini", "groq", "workers_ai", "openrouter", "grok"];
 }
 
 async function askGemini(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
@@ -263,6 +265,48 @@ async function askGroq(env: Env, system: string, prompt: string): Promise<{ repl
   return { reply: reply.trim(), model: data?.model || model };
 }
 
+async function askGrok(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
+  const apiKey = cleanSecret(env.GROK_API_KEY);
+  if (!apiKey) throw new Error("Grok API key is not configured");
+  const model = env.GROK_MODEL || "grok-4.7";
+  const response = await fetchWithTimeout("https://api.x.ai/v1/responses", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      input: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.7,
+      max_output_tokens: 2200,
+    }),
+  });
+  const raw = await response.text();
+  let data: any = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
+  if (!response.ok) {
+    const detail = data?.error?.message || raw.slice(0, 300);
+    throw new Error(`Grok HTTP ${response.status}${detail ? `: ${String(detail).slice(0, 400)}` : ""}`);
+  }
+  if (data?.status === "failed" || data?.status === "incomplete") {
+    const detail = data?.error?.message || data?.incomplete_details?.reason || data?.status;
+    throw new Error(`Grok response ${data.status}: ${String(detail).slice(0, 300)}`);
+  }
+  const output = Array.isArray(data?.output) ? data.output : [];
+  const reply = (typeof data?.output_text === "string" ? data.output_text : output
+    .filter((item: any) => item?.type === "message")
+    .flatMap((item: any) => Array.isArray(item.content) ? item.content : [])
+    .filter((part: any) => part?.type === "output_text" || part?.type === "text")
+    .map((part: any) => typeof part.text === "string" ? part.text : "")
+    .join("")).trim();
+  if (!reply) throw new Error("Grok returned no text output");
+  return { reply, model: data?.model || model };
+}
+
 async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   if (!env.AI) throw new Error("Cloudflare Workers AI binding is unavailable");
   const model = env.WORKERS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
@@ -315,13 +359,14 @@ export default {
         ok: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(env.OPENROUTER_API_KEY), groq: Boolean(env.GROQ_API_KEY), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) },
+        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(env.OPENROUTER_API_KEY), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
         authenticationConfigured: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32,
         appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
           ? await tokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
       });
     }
-    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
+    const isAuthenticatedHealth = request.method === "GET" && url.pathname === "/v1/health";
+    if (!isAuthenticatedHealth && (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname))) {
       return json({ error: "Not found" }, 404);
     }
 
@@ -330,6 +375,26 @@ export default {
     const providedToken = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
     if (!tokenMatches(providedToken, expectedToken)) {
       return json({ error: "Unauthorized. Check the JARVIS gateway access token." }, 401);
+    }
+
+    // Authenticated diagnostics prove the app token actually works without
+    // consuming a chat quota or exposing token fingerprints publicly.
+    if (isAuthenticatedHealth) {
+      return json({
+        ok: true,
+        authenticated: true,
+        service: "JARVIS AI Gateway",
+        strategy: "task-aware free-first fallback",
+        providers: {
+          gemini: Boolean(geminiApiKey(env)),
+          openrouter: Boolean(cleanSecret(env.OPENROUTER_API_KEY)),
+          groq: Boolean(cleanSecret(env.GROQ_API_KEY)),
+          grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+          workers_ai: Boolean(env.AI),
+          cloudflare_browser: Boolean(env.BROWSER),
+          tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)),
+        },
+      });
     }
 
     const rate = await env.CHAT_LIMITER.limit({ key: providedToken });
@@ -420,6 +485,7 @@ export default {
             gemini: Boolean(geminiApiKey(env)),
             openrouter: Boolean(env.OPENROUTER_API_KEY),
             groq: Boolean(env.GROQ_API_KEY),
+            grok: Boolean(cleanSecret(env.GROK_API_KEY)),
             workers_ai: Boolean(env.AI),
           };
           let answer = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
@@ -429,6 +495,7 @@ export default {
               const result = provider === "gemini" ? await askGemini(env, system, prompt)
                 : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
                 : provider === "groq" ? await askGroq(env, system, prompt)
+                : provider === "grok" ? await askGrok(env, system, prompt)
                 : await askWorkersAI(env, system, prompt);
               answer = result.reply;
               model = result.model;
@@ -517,10 +584,11 @@ export default {
       openrouter: Boolean(env.OPENROUTER_API_KEY),
       groq: Boolean(env.GROQ_API_KEY),
       workers_ai: Boolean(env.AI),
+      grok: Boolean(cleanSecret(env.GROK_API_KEY)),
     };
     const order = providerOrder(message).filter((provider) => available[provider]);
     if (order.length === 0) {
-      return json({ error: "No AI provider is configured. Add a Gemini, Groq, or OpenRouter Worker secret, or enable the Cloudflare Workers AI binding." }, 503);
+      return json({ error: "No AI provider is configured. Add a Gemini, Groq, Grok, or OpenRouter Worker secret, or enable the Cloudflare Workers AI binding." }, 503);
     }
 
     const failures: string[] = [];
@@ -529,6 +597,7 @@ export default {
         const result = provider === "gemini" ? await askGemini(env, system, prompt)
           : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
           : provider === "groq" ? await askGroq(env, system, prompt)
+          : provider === "grok" ? await askGrok(env, system, prompt)
           : await askWorkersAI(env, system, prompt);
         return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", specialistId: specialistId || null });
       } catch (error) {
