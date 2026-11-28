@@ -70,6 +70,45 @@ test("authenticated chat returns a Gemini response and allows Authorization in C
   } finally { globalThis.fetch = original; }
 });
 
+test("specialist identity is validated and enforced in the trusted provider system prompt", async () => {
+  const original = globalThis.fetch;
+  let capturedBody = null;
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Food safety answer" }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Assess a HACCP hazard", specialistId: "food" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.specialistId, "food");
+    assert.match(capturedBody.system_instruction, /ACTIVE SPECIALIST MODE \(food\)/);
+    assert.match(capturedBody.system_instruction, /food science and technology/i);
+    const rejected = await worker.fetch(request({ message: "hello", specialistId: "made-up" }), env());
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, /Unknown JARVIS specialist/);
+  } finally { globalThis.fetch = original; }
+});
+
+test("all 21 specialist IDs are accepted as distinct server-owned modes", async () => {
+  const original = globalThis.fetch;
+  const expected = ["command", "brain", "voice", "memory", "agent", "phone", "communication", "research", "knowledge", "finance", "health", "fitness", "food", "education", "scholarships", "library", "productivity", "security", "developer", "tools", "improvement"];
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Specialist response" }] }] });
+  };
+  try {
+    for (const specialistId of expected) {
+      const res = await worker.fetch(request({ message: "Run a specialist task", specialistId }), env());
+      const data = await res.json();
+      assert.equal(res.status, 200, "specialist rejected: " + specialistId);
+      assert.equal(data.specialistId, specialistId);
+      assert.match(capturedSystem, new RegExp("ACTIVE SPECIALIST MODE \\(" + specialistId + "\\)"));
+    }
+  } finally { globalThis.fetch = original; }
+});
+
 test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async () => {
   const original = globalThis.fetch;
   let calledKey = "";
@@ -257,6 +296,39 @@ test("TinyFish web-agent route authenticates, forwards the task, and keeps the A
       goal: "Summarize the public plans. Do not purchase anything.",
     });
     assert.equal(JSON.stringify(data).includes(secret), false);
+  } finally { globalThis.fetch = original; }
+});
+
+test("TinyFish fallback blocks consequential website actions but allows explicit negative warnings", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return response({ status: "completed", result: { summary: "Read-only result" } });
+  };
+  try {
+    const blocked = await worker.fetch(
+      new Request("https://jarvis.example/v1/web-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ url: "https://example.com", goal: "Submit this application form." }),
+      }),
+      env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
+    );
+    assert.equal(blocked.status, 403);
+    assert.match((await blocked.json()).error, /read-only research/);
+    assert.equal(calls, 0);
+
+    const safe = await worker.fetch(
+      new Request("https://jarvis.example/v1/web-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ url: "https://example.com", goal: "Summarize the public plans. Do not purchase anything." }),
+      }),
+      env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
+    );
+    assert.equal(safe.status, 200);
+    assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
 });
 

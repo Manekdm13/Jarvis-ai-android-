@@ -1,6 +1,8 @@
 import puppeteer from "@cloudflare/puppeteer";
 
 export interface Env {
+  DEVICE_DB?: D1Like;
+  JARVIS_DEVICE_TOKEN?: string;
   BROWSER?: any;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
@@ -16,8 +18,101 @@ export interface Env {
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
 }
 
-type ChatRequest = { message?: unknown; history?: unknown };
+type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai";
+
+type D1StatementLike = {
+  bind(...values: unknown[]): D1StatementLike;
+  run(): Promise<unknown>;
+  first<T = Record<string, unknown>>(columnName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+};
+type D1Like = { prepare(query: string): D1StatementLike };
+
+const DEVICE_EVENTS = new Set([
+  "agent_started", "agent_stopped", "heartbeat", "task_started",
+  "task_finished", "task_failed", "poll_error",
+]);
+
+function validDeviceId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(value);
+}
+
+async function readSmallJson(request: Request, maxBytes = 12000): Promise<Record<string, unknown> | null> {
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > maxBytes) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise<Response> {
+  if (!url.pathname.startsWith("/v1/device/")) return json({ error: "Not found" }, 404);
+  if (!env.DEVICE_DB || !cleanSecret(env.JARVIS_DEVICE_TOKEN)) {
+    return json({ error: "Device bridge is not configured." }, 503);
+  }
+  const authorization = request.headers.get("Authorization") || "";
+  const provided = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
+  if (!tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN))) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/device/heartbeat") {
+    const body = await readSmallJson(request, 8000);
+    if (!body || !validDeviceId(body.device_id)) return json({ error: "Invalid heartbeat payload." }, 400);
+    const deviceId = body.device_id;
+    const name = cleanText(body.name, 80) || "Termux device";
+    const now = new Date().toISOString();
+    const details = JSON.stringify({
+      agent_version: cleanText(body.agent_version, 32),
+      branch: cleanText(body.branch, 120),
+      commit: cleanText(body.commit, 64),
+      platform: cleanText(body.platform, 80),
+    });
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO devices (device_id, name, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name, last_seen_at=excluded.last_seen_at"
+    ).bind(deviceId, name, await tokenFingerprint(provided), now, now).run();
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'heartbeat', NULL, ?, ?)"
+    ).bind(crypto.randomUUID(), deviceId, details, now).run();
+    return json({ ok: true, device_id: deviceId, received_at: now });
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/device/event") {
+    const body = await readSmallJson(request, 12000);
+    if (!body || !validDeviceId(body.device_id) || typeof body.event_type !== "string" ||
+        !DEVICE_EVENTS.has(body.event_type)) return json({ error: "Invalid event payload." }, 400);
+    const taskId = cleanText(body.task_id, 80) || null;
+    const details = body.details && typeof body.details === "object" && !Array.isArray(body.details)
+      ? JSON.stringify(body.details).slice(0, 8000) : "{}";
+    const now = new Date().toISOString();
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), body.device_id, body.event_type, taskId, details, now).run();
+    await env.DEVICE_DB.prepare(
+      "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
+    ).bind(now, body.device_id).run();
+    return json({ ok: true, received_at: now });
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/device/status") {
+    const deviceId = url.searchParams.get("device_id") || "";
+    if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
+    const device = await env.DEVICE_DB.prepare(
+      "SELECT device_id, name, created_at, last_seen_at, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(deviceId).first();
+    const events = await env.DEVICE_DB.prepare(
+      "SELECT id, event_type, task_id, details_json, created_at FROM task_events WHERE device_id = ? ORDER BY created_at DESC LIMIT 25"
+    ).bind(deviceId).all();
+    return json({ ok: true, device, events: events.results });
+  }
+
+  return json({ error: "Not found" }, 404);
+}
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -66,6 +161,39 @@ function tokenMatches(provided: string, expected: string): boolean {
 }
 
 /** Prefer OpenRouter's free-model pool for technical tasks; Gemini for general chat. */
+const SPECIALIST_INSTRUCTIONS: Record<string, string> = {
+  command: "Coordinate system operations. Separate verified status, active work, blockers, and recommendations. Never claim background work without tool evidence.",
+  brain: "Act as the reasoning orchestrator. Decompose complex goals, compare routes, select available providers, and report uncertainty and tool limitations.",
+  voice: "Optimize for spoken interaction: concise phrasing, robust handling of transcription ambiguity, and explicit microphone privacy.",
+  memory: "Act as a privacy-preserving memory librarian. Use only supplied saved context, distinguish facts from inference, and never expose private data without user intent.",
+  agent: "Plan bounded multi-step tasks with dependencies, checkpoints, and recovery states. Never claim execution without tool evidence; require approval for consequential actions.",
+  phone: "Provide Android-specific guidance. Only use capabilities explicitly provided by the app and require fresh approval for consequential device actions.",
+  communication: "Draft messages and communications in the requested voice. Never send or publish; final sending or publishing requires explicit user approval.",
+  research: "Research with primary, recent, traceable sources. Include dates and citations when available; distinguish evidence, interpretation, and unknowns.",
+  knowledge: "Teach across disciplines from first principles, define technical language, and distinguish consensus from hypotheses.",
+  finance: "Analyze financial topics with sourced current data when available. Explain assumptions, uncertainty, downside risks, and avoid guarantees or personalized trade execution.",
+  health: "Provide evidence-based health education, communicate uncertainty, avoid diagnosis, and direct urgent or individual clinical decisions to qualified professionals.",
+  fitness: "Create practical training and nutrition guidance with progressive load, recovery, safety, and clearly stated assumptions.",
+  food: "Apply food science and technology: identify hazards, controls, quality parameters, processing variables, shelf-life assumptions, and relevant standards without inventing measurements.",
+  education: "Teach step by step, check understanding, adapt difficulty, and create measurable learning objectives and assessments.",
+  scholarships: "Filter scholarships by eligibility and degree-completion timing. Prefer official sources, verified deadlines, funding coverage, and a document checklist; never invent eligibility.",
+  library: "Work only with files and media explicitly supplied or authorized by the user. State when file contents are unavailable and preserve source traceability.",
+  productivity: "Turn goals into prioritized tasks, realistic schedules, reminders, and progress checkpoints. Do not claim a reminder was scheduled without a connected action result.",
+  security: "Prioritize defensive security, least privilege, privacy, and reversible diagnostics. Do not facilitate credential theft, stealth, or unauthorized access.",
+  developer: "Act as a senior software engineer. Inspect actual code, make minimal testable changes, explain trade-offs, run available tests, and never claim unverified builds.",
+  tools: "Choose only available, authorized tools. Validate inputs, report tool outputs, and provide a safe fallback when an integration is unavailable.",
+  improvement: "Propose measurable, user-approved improvements. Separate recommendations from implemented changes and never silently change permissions or policy."
+};
+
+function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(input, { ...init, signal: controller.signal }).catch((error: unknown) => {
+    if (controller.signal.aborted) throw new Error("Provider request timed out after " + timeoutMs + " ms");
+    throw error;
+  }).finally(() => clearTimeout(timer));
+}
+
 function providerOrder(message: string): Provider[] {
   const technical = /\b(code|coding|program|debug|compile|typescript|kotlin|java|python|sql|api|algorithm|github|script|error|stack trace|architecture)\b/i.test(message);
   return technical ? ["groq", "openrouter", "gemini", "workers_ai"] : ["gemini", "groq", "workers_ai", "openrouter"];
@@ -74,7 +202,7 @@ function providerOrder(message: string): Provider[] {
 async function askGemini(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   const model = env.GEMINI_MODEL || "gemini-3.1-flash-lite";
   // Gemini 3.x uses the Interactions API; generateContent is the legacy API path.
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+  const response = await fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -112,7 +240,7 @@ async function askGemini(env: Env, system: string, prompt: string): Promise<{ re
 
 async function askGroq(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   const model = env.GROQ_MODEL || "openai/gpt-oss-20b";
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${cleanSecret(env.GROQ_API_KEY)}`,
@@ -149,7 +277,7 @@ async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{
 
 async function askOpenRouter(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   const model = env.OPENROUTER_MODEL || "openrouter/free";
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+  const response = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${cleanSecret(env.OPENROUTER_API_KEY)}`,
@@ -181,6 +309,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (url.pathname.startsWith("/v1/device/")) return handleDeviceBridge(request, url, env);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({
         ok: true,
@@ -232,6 +361,20 @@ export default {
         return json({ error: "Only public HTTP or HTTPS domain URLs without embedded credentials are supported." }, 400);
       }
       if (!goal) return json({ error: "Describe what the web agent should do." }, 400);
+
+      // Cloudflare Browser Run below is read-only. TinyFish is an automation API,
+      // so block consequential website actions until a per-action approval broker
+      // exists rather than treating the user's broad task prompt as blanket consent.
+      const unnegatedGoal = goal.replace(
+        /\b(?:do not|don't|never|without|avoid)\s+(?:please\s+)?(?:send|submit|publish|post|delete|remove|purchase|buy|pay|transfer|book|reserve|fill out|complete|sign in|log in|modify|change settings)\b/gi,
+        ""
+      );
+      const consequentialBrowserAction = /\b(?:send|submit|publish|post|delete|remove|purchase|buy|pay|transfer|book|reserve|fill out|complete (?:the )?form|sign in|log in|modify|change settings)\b/i;
+      if (!env.BROWSER && cleanSecret(env.TINYFISH_API_KEY) && consequentialBrowserAction.test(unnegatedGoal)) {
+        return json({
+          error: "This task asks TinyFish to perform a consequential website action. TinyFish is restricted to read-only research until action-specific approval is implemented. Use a read-only research goal instead."
+        }, 403);
+      }
 
       if (env.BROWSER) {
         let browser: any;
@@ -349,10 +492,15 @@ export default {
 
     const message = cleanText(body.message, 6000);
     const history = cleanText(body.history, 12000);
+    const specialistId = cleanText(body.specialistId, 40);
     if (!message) return json({ error: "Message is required" }, 400);
+    if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
+      return json({ error: "Unknown JARVIS specialist section." }, 400);
+    }
 
     const system = [
       "You are JARVIS, a capable, concise, honest personal AI assistant.",
+      ...(specialistId ? ["ACTIVE SPECIALIST MODE (" + specialistId + "): " + SPECIALIST_INSTRUCTIONS[specialistId]] : []),
       "You are connected to an Android app. You cannot directly operate the phone.",
       "Never claim a phone action happened. The Android app must request explicit user approval for every action.",
       "Do not ask for passwords, API keys, or authentication codes.",
@@ -382,7 +530,7 @@ export default {
           : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
           : provider === "groq" ? await askGroq(env, system, prompt)
           : await askWorkersAI(env, system, prompt);
-        return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first" });
+        return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", specialistId: specialistId || null });
       } catch (error) {
         failures.push(error instanceof Error ? error.message : `${provider} request failed`);
       }
