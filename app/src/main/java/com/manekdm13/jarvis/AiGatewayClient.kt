@@ -6,40 +6,47 @@ import java.net.URL
 import java.security.MessageDigest
 
 internal object AiGatewayClient {
-    /** Uses the same Android HTTP stack as chat, but performs a safe unauthenticated GET. */
+    /** Verifies the saved bearer token against the protected gateway diagnostics endpoint. */
     fun checkHealth(baseUrl: String, token: String): String {
+        val cleanToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\\\"").removeSurrounding("'")
+        require(cleanToken.isNotBlank()) { "Enter your private gateway access token in JARVIS settings." }
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
-        val endpoint = if (cleanBase.endsWith("/health")) cleanBase else "$cleanBase/health"
+        val endpoint = when {
+            cleanBase.endsWith("/v1/health") -> cleanBase
+            cleanBase.endsWith("/v1/chat") -> cleanBase.removeSuffix("/v1/chat") + "/v1/health"
+            else -> "$cleanBase/v1/health"
+        }
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 20_000
+            connectTimeout = 15_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer $cleanToken")
         }
         try {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) return "Worker health check returned HTTP $status."
-            val json = JSONObject(body)
-            if (!json.optBoolean("ok", false)) return "Worker responded, but health status is not OK."
-            val configured = json.optBoolean("authenticationConfigured", false)
-            val serverFingerprint = json.optString("appTokenFingerprint").takeIf { it.matches(Regex("[a-f0-9]{16}")) }
-            val normalizedToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\"").removeSurrounding("'")
-            val localFingerprint = if (normalizedToken.isNotEmpty()) {
-                MessageDigest.getInstance("SHA-256")
-                    .digest(normalizedToken.toByteArray(Charsets.UTF_8))
-                    .take(8).joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-            } else null
-            val authStatus = when {
-                !configured -> "Worker app-token secret is missing or too short."
-                localFingerprint == null -> "Enter the saved app token to verify authentication."
-                serverFingerprint == null -> "Worker is older than the token-diagnostic update; fingerprint unavailable."
-                localFingerprint == serverFingerprint -> "Saved app token MATCHES the Worker."
-                else -> "Saved app token DOES NOT MATCH the Worker. The 64-character token values must be identical."
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            if (status == 401) return "Gateway reached, but the saved app token was rejected. Check that it matches JARVIS_APP_TOKEN."
+            if (status !in 200..299) {
+                val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
+                return detail ?: "Authenticated gateway check returned HTTP $status."
             }
-            return "Android reached the gateway. $authStatus"
+            if (json?.optBoolean("ok", false) != true || json.optBoolean("authenticated", false) != true) {
+                return "Gateway responded, but did not confirm authenticated access."
+            }
+            val providers = json.optJSONObject("providers")
+            val configured = listOf("gemini", "groq", "openrouter", "workers_ai", "grok")
+                .filter { providers?.optBoolean(it, false) == true }
+            val providerStatus = if (configured.isEmpty()) "No AI providers are configured." else "Configured AI providers: " + configured.joinToString(", ") + "."
+            val browserStatus = when {
+                providers?.optBoolean("cloudflare_browser", false) == true -> "Cloudflare Browser is configured."
+                providers?.optBoolean("tinyfish", false) == true -> "TinyFish is configured."
+                else -> "No browser provider is configured."
+            }
+            return "Authenticated gateway check succeeded. $providerStatus $browserStatus"
         } finally {
             connection.disconnect()
         }
