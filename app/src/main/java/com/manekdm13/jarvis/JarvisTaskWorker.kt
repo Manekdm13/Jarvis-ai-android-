@@ -74,7 +74,7 @@ internal class JarvisTaskWorker(
             // to reason from a link it has not opened.
             val researchGoal = buildString {
                 append(task.title)
-                if (task.notes.isNotBlank()) append("\\nContext: ").append(task.notes)
+                if (task.notes.isNotBlank()) append("\nContext: ").append(task.notes)
             }
             val targetUrl = extractResearchUrl(researchGoal)
             val result = if (targetUrl != null) {
@@ -102,7 +102,7 @@ internal class JarvisTaskWorker(
 
     companion object {
         internal fun extractResearchUrl(text: String): String? {
-            val candidate = Regex("""https?://[^\\s<>"']+""", RegexOption.IGNORE_CASE)
+            val candidate = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
                 .find(text)?.value
                 ?.trimEnd('.', ',', ';', ')', ']', '}')
                 ?: return null
