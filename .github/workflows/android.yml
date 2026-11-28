@@ -2,9 +2,9 @@ name: Android debug APK, emulator tests, and signed release
 
 on:
   push:
-    branches: [ "main", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections" ]
+    branches: [ "main", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "feature/jarvis-3-0-21-sections" ]
   workflow_dispatch:
 
 permissions:

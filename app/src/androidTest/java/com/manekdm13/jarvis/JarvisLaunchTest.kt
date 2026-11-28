@@ -26,7 +26,7 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("J.A.R.V.I.S").assertIsDisplayed()
         composeRule.onNodeWithText("One assistant for conversation, files, research and phone actions.").assertIsDisplayed()
         composeRule.onNodeWithText("Chat").performScrollTo().performClick()
-        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        composeRule.onNodeWithText("Message your assistant…").assertIsDisplayed()
         composeRule.onNodeWithText("Send  ➤").assertIsDisplayed()
     }
 
