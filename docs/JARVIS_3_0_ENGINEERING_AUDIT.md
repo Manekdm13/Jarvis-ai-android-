@@ -83,3 +83,10 @@ A prior pull-request run for PR #34 (run `46142347857`, tested commit `71361b9b9
 A second CI issue was found in the default-branch workflow: its push branch filter allowed only `main` and `fix/jarvis-chat-gateway-ci`, omitting the active JARVIS 3.0 development branch. PR #40 proposes adding the active development and recovery branches to that allowlist. Its pull-request run `46168952503` has started; Worker validation has passed, while Android build and emulator jobs were still running at the time of this update.
 
 The older APK artifact is available in GitHub Actions run `46142347857`, but it must not be called the finished JARVIS 3.0 build because it predates the latest branch head and its emulator suite failed.
+
+
+## CI trigger repair follow-up (2026-11-28)
+
+- CI trigger repair PR #40 was merged to `main` (merge commit `d557c868870273d27cc4a6c7366bb19de17ff255`).
+- The navigation regression test now scrolls the actual `Chat` and `21 Sections` navigation controls into view and asserts the visible chat composer placeholder and section-hub heading with strict `assertIsDisplayed()` checks.
+- Emulator suite run `46170211194` passed on the CI-recovery branch. The Android application sources (`MainActivity.kt`, `JarvisSections.kt`, and `AiGatewayClient.kt`) match the 21-section feature branch byte-for-byte at this audit point. The feature branch's new push run `46171361394` still reported zero jobs, so its own complete CI validation remains outstanding.
