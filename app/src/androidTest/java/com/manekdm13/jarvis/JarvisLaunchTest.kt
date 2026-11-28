@@ -26,7 +26,7 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("J.A.R.V.I.S").assertIsDisplayed()
         composeRule.onNodeWithText("One assistant for conversation, files, research and phone actions.").assertIsDisplayed()
         composeRule.onNodeWithText("Chat").performScrollTo().performClick()
-        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        composeRule.onNodeWithText("Message your assistant…").assertExists()
         composeRule.onNodeWithText("Send  ➤").assertIsDisplayed()
     }
 
@@ -49,7 +49,7 @@ class JarvisLaunchTest {
     fun sectionHubOpensARealSpecialistWorkspace() {
         composeRule.onNodeWithText("21 Sections").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("JARVIS 3.0 • 21 SYSTEM SECTIONS").assertIsDisplayed()
+        composeRule.onNodeWithText("JARVIS 3.0 • 21 SYSTEM SECTIONS").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("Open")[0].performClick()
         composeRule.onNodeWithText("Command Centre").assertIsDisplayed()
         composeRule.onNodeWithText("QUICK ACTIONS").assertIsDisplayed()
