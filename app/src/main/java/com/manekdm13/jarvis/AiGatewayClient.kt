@@ -45,7 +45,7 @@ internal object AiGatewayClient {
         }
     }
 
-    fun reply(baseUrl: String, token: String, message: String, history: String): String {
+    fun reply(baseUrl: String, token: String, message: String, history: String, specialistId: String? = null): String {
         require(token.isNotBlank()) { "Enter your private gateway access token in JARVIS settings." }
         val cleanToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\"").removeSurrounding("'")
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -54,6 +54,7 @@ internal object AiGatewayClient {
         val payload = JSONObject()
             .put("message", message)
             .put("history", history.takeLast(12_000))
+            .put("specialistId", specialistId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
 
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
