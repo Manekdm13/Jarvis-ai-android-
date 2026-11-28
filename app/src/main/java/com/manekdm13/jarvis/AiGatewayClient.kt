@@ -7,7 +7,7 @@ import java.net.URL
 internal object AiGatewayClient {
     /** Verifies the saved bearer token against the protected gateway diagnostics endpoint. */
     fun checkHealth(baseUrl: String, token: String): String {
-        val cleanToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\\\"").removeSurrounding("'")
+        val cleanToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\"").removeSurrounding("'")
         require(cleanToken.isNotBlank()) { "Enter your private gateway access token in JARVIS settings." }
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
