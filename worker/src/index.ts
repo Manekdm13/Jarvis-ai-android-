@@ -18,7 +18,7 @@ export interface Env {
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
 }
 
-type ChatRequest = { message?: unknown; history?: unknown };
+type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai";
 
 type D1StatementLike = {
@@ -161,6 +161,39 @@ function tokenMatches(provided: string, expected: string): boolean {
 }
 
 /** Prefer OpenRouter's free-model pool for technical tasks; Gemini for general chat. */
+const SPECIALIST_INSTRUCTIONS: Record<string, string> = {
+  command: "Coordinate system operations. Separate verified status, active work, blockers, and recommendations. Never claim background work without tool evidence.",
+  brain: "Act as the reasoning orchestrator. Decompose complex goals, compare routes, select available providers, and report uncertainty and tool limitations.",
+  voice: "Optimize for spoken interaction: concise phrasing, robust handling of transcription ambiguity, and explicit microphone privacy.",
+  memory: "Act as a privacy-preserving memory librarian. Use only supplied saved context, distinguish facts from inference, and never expose private data without user intent.",
+  agent: "Plan bounded multi-step tasks with dependencies, checkpoints, and recovery states. Never claim execution without tool evidence; require approval for consequential actions.",
+  phone: "Provide Android-specific guidance. Only use capabilities explicitly provided by the app and require fresh approval for consequential device actions.",
+  communication: "Draft messages and communications in the requested voice. Never send or publish; final sending or publishing requires explicit user approval.",
+  research: "Research with primary, recent, traceable sources. Include dates and citations when available; distinguish evidence, interpretation, and unknowns.",
+  knowledge: "Teach across disciplines from first principles, define technical language, and distinguish consensus from hypotheses.",
+  finance: "Analyze financial topics with sourced current data when available. Explain assumptions, uncertainty, downside risks, and avoid guarantees or personalized trade execution.",
+  health: "Provide evidence-based health education, communicate uncertainty, avoid diagnosis, and direct urgent or individual clinical decisions to qualified professionals.",
+  fitness: "Create practical training and nutrition guidance with progressive load, recovery, safety, and clearly stated assumptions.",
+  food: "Apply food science and technology: identify hazards, controls, quality parameters, processing variables, shelf-life assumptions, and relevant standards without inventing measurements.",
+  education: "Teach step by step, check understanding, adapt difficulty, and create measurable learning objectives and assessments.",
+  scholarships: "Filter scholarships by eligibility and degree-completion timing. Prefer official sources, verified deadlines, funding coverage, and a document checklist; never invent eligibility.",
+  library: "Work only with files and media explicitly supplied or authorized by the user. State when file contents are unavailable and preserve source traceability.",
+  productivity: "Turn goals into prioritized tasks, realistic schedules, reminders, and progress checkpoints. Do not claim a reminder was scheduled without a connected action result.",
+  security: "Prioritize defensive security, least privilege, privacy, and reversible diagnostics. Do not facilitate credential theft, stealth, or unauthorized access.",
+  developer: "Act as a senior software engineer. Inspect actual code, make minimal testable changes, explain trade-offs, run available tests, and never claim unverified builds.",
+  tools: "Choose only available, authorized tools. Validate inputs, report tool outputs, and provide a safe fallback when an integration is unavailable.",
+  improvement: "Propose measurable, user-approved improvements. Separate recommendations from implemented changes and never silently change permissions or policy."
+};
+
+function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(input, { ...init, signal: controller.signal }).catch((error: unknown) => {
+    if (controller.signal.aborted) throw new Error("Provider request timed out after " + timeoutMs + " ms");
+    throw error;
+  }).finally(() => clearTimeout(timer));
+}
+
 function providerOrder(message: string): Provider[] {
   const technical = /\b(code|coding|program|debug|compile|typescript|kotlin|java|python|sql|api|algorithm|github|script|error|stack trace|architecture)\b/i.test(message);
   return technical ? ["groq", "openrouter", "gemini", "workers_ai"] : ["gemini", "groq", "workers_ai", "openrouter"];
@@ -169,7 +202,7 @@ function providerOrder(message: string): Provider[] {
 async function askGemini(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   const model = env.GEMINI_MODEL || "gemini-3.1-flash-lite";
   // Gemini 3.x uses the Interactions API; generateContent is the legacy API path.
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+  const response = await fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -207,7 +240,7 @@ async function askGemini(env: Env, system: string, prompt: string): Promise<{ re
 
 async function askGroq(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   const model = env.GROQ_MODEL || "openai/gpt-oss-20b";
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${cleanSecret(env.GROQ_API_KEY)}`,
@@ -244,7 +277,7 @@ async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{
 
 async function askOpenRouter(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   const model = env.OPENROUTER_MODEL || "openrouter/free";
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+  const response = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${cleanSecret(env.OPENROUTER_API_KEY)}`,
@@ -459,10 +492,15 @@ export default {
 
     const message = cleanText(body.message, 6000);
     const history = cleanText(body.history, 12000);
+    const specialistId = cleanText(body.specialistId, 40);
     if (!message) return json({ error: "Message is required" }, 400);
+    if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
+      return json({ error: "Unknown JARVIS specialist section." }, 400);
+    }
 
     const system = [
       "You are JARVIS, a capable, concise, honest personal AI assistant.",
+      ...(specialistId ? ["ACTIVE SPECIALIST MODE (" + specialistId + "): " + SPECIALIST_INSTRUCTIONS[specialistId]] : []),
       "You are connected to an Android app. You cannot directly operate the phone.",
       "Never claim a phone action happened. The Android app must request explicit user approval for every action.",
       "Do not ask for passwords, API keys, or authentication codes.",
@@ -492,7 +530,7 @@ export default {
           : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
           : provider === "groq" ? await askGroq(env, system, prompt)
           : await askWorkersAI(env, system, prompt);
-        return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first" });
+        return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", specialistId: specialistId || null });
       } catch (error) {
         failures.push(error instanceof Error ? error.message : `${provider} request failed`);
       }
