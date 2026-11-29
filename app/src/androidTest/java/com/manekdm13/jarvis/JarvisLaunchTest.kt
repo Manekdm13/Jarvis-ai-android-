@@ -224,15 +224,49 @@ class JarvisLaunchTest {
         // Even if a worker is directly enqueued after the UI state is set,
         // the engine requires a persisted approval checkpoint.
         engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
-        assertFalse(engine.claimForExecution(task.id))
+        assertFalse(engine.claimForExecution(task.id, "worker-a"))
         assertEquals(JarvisTaskStatus.WAITING_FOR_APPROVAL, engine.load().single().status)
 
         val approved = engine.approveForExecution(task.id)
         assertTrue(approved?.approvalGranted == true)
-        assertTrue(engine.claimForExecution(task.id))
+        assertTrue(engine.claimForExecution(task.id, "worker-a"))
         assertTrue(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Draft prepared"))
-        assertFalse(engine.claimForExecution(task.id))
+        assertFalse(engine.claimForExecution(task.id, "worker-a"))
         assertFalse(engine.load().single().approvalGranted)
+    }
+
+    @Test
+    fun taskExecutionLeaseRejectsDifferentWorkersAndResumesSameRequestAfterProcessRecreation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE).edit().clear().commit()
+        val task = JarvisTaskEngine(context).create("Research food safety regulations")
+        val firstEngine = JarvisTaskEngine(context)
+        firstEngine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+
+        assertTrue(firstEngine.claimForExecution(task.id, "work-request-A", now = 1_000L))
+        // A distinct WorkManager request cannot execute while A owns the durable lease.
+        assertFalse(JarvisTaskEngine(context).claimForExecution(task.id, "work-request-B", now = 2_000L))
+        // WorkManager retry of the same request can resume after process recreation.
+        assertTrue(JarvisTaskEngine(context).claimForExecution(task.id, "work-request-A", now = 3_000L))
+        assertEquals("work-request-A", JarvisTaskEngine(context).load().single().executionOwnerId)
+    }
+
+    @Test
+    fun expiredExecutionLeaseCanBeReclaimedAfterAbandonedWorker() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE).edit().clear().commit()
+        val task = JarvisTaskEngine(context).create("Research food safety regulations")
+        val engine = JarvisTaskEngine(context)
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+
+        assertTrue(engine.claimForExecution(task.id, "abandoned-request", now = 10_000L))
+        assertFalse(engine.claimForExecution(task.id, "recovery-request", now = 20_000L))
+        assertTrue(engine.claimForExecution(
+            task.id,
+            "recovery-request",
+            now = 10_000L + JarvisTaskEngine.EXECUTION_LEASE_MILLIS + 1L
+        ))
+        assertEquals("recovery-request", engine.load().single().executionOwnerId)
     }
 
     @Test
@@ -243,7 +277,7 @@ class JarvisLaunchTest {
         val engine = JarvisTaskEngine(testContext)
         val task = engine.create("Research food safety regulations")
         engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
-        assertTrue(engine.claimForExecution(task.id))
+        assertTrue(engine.claimForExecution(task.id, "worker-a"))
 
         engine.updateStatus(task.id, JarvisTaskStatus.CANCELLED, "Cancelled by the user.")
         assertFalse(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Late result"))
