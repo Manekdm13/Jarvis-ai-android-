@@ -102,7 +102,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            set -euo pipefail
+            set -eu
             timeout 120s adb wait-for-device
             for attempt in $(seq 1 60); do
               booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\\r" || true)"
