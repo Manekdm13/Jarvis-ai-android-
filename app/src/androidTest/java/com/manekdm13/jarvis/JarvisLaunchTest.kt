@@ -279,7 +279,7 @@ class JarvisLaunchTest {
         // constraints, unique-work database, scheduler, and Worker invocation.
         WorkManagerTestInitHelper.initializeTestWorkManager(context)
         val workManager = WorkManager.getInstance(context)
-        val testDriver = assertNotNullAndGet(WorkManagerTestInitHelper.getTestDriver(context))
+        val testDriver = requireNotNull(WorkManagerTestInitHelper.getTestDriver(context))
 
         context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
             .edit().clear().commit()
