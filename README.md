@@ -1,11 +1,11 @@
 # JARVIS Android — phone-first assistant prototype
 
-Native Kotlin + Jetpack Compose Android application. The current main-branch app version is **0.2.0**. JARVIS is an evolving prototype, not yet a complete offline, hands-free, or full-device-control assistant.
+Native Kotlin + Jetpack Compose Android application. The current main-branch app version is **0.3.3**. JARVIS is an evolving prototype, not yet a complete offline, hands-free, or full-device-control assistant.
 
 ## Verified capabilities on main
 
 - Premium dark dashboard with an animated JARVIS core.
-- Chat-style Android interface.
+- Chat-first monochrome Android interface with selectable voice styles, natural Gemini-powered cloud speech, voice preview, and voice interruption/barge-in.
 - Android speech-recognition intent and Text-to-Speech replies (press-to-talk; no wake-word service yet).
 - HTTPS chat client for the Cloudflare Worker AI gateway.
 - Task-aware online provider routing in the Worker: Gemini, Groq, OpenRouter, and Cloudflare Workers AI. Only configured providers are attempted.
@@ -19,6 +19,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Scoped gallery index for images/videos (names, sizes and dates only), plus user-selected folder access through Android's Storage Access Framework. JARVIS can list top-level shared-folder files and read plain-text/JSON files; other document types are opened with their associated Android app.
 - In-app **Check for updates** control. It checks the latest GitHub release, downloads the APK, and opens Android's package installer. Android still requires the owner to approve installation; JARVIS does not silently install updates.
 - Signed release workflow and published [JARVIS v0.2.0 APK](https://github.com/Manekdm13/Jarvis-ai-android-/releases/tag/v0.2.0).
+- Latest main-branch **v0.3.3 signed installable APK** was built and passed package/version/signature plus prior-release signer checks in [GitHub Actions run #438](https://github.com/Manekdm13/Jarvis-ai-android-/actions/runs/46247005417). Download its `jarvis-signed-installable-apk` artifact from the run page; the artifact expires on 2026-12-29. Physical Redmi 13 validation is still pending.
 
 ## Current limitations / not implemented on main
 
