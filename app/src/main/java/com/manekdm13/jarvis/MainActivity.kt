@@ -94,7 +94,10 @@ class MainActivity : ComponentActivity() {
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale.US
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onStart(utteranceId: String?) {
+                        // Keep the microphone session active during speech so the user can interrupt.
+                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                    }
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
                     }
@@ -141,7 +144,10 @@ class MainActivity : ComponentActivity() {
             else SpeechRecognizer.createSpeechRecognizer(this)
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
+                override fun onBeginningOfSpeech() {
+                    // Barge-in: stop spoken output as soon as the user starts talking.
+                    if (voiceSessionActive) tts?.stop()
+                }
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
@@ -222,7 +228,7 @@ private fun JarvisApp(
     var webAgentStatus by remember { mutableStateOf("") }
     var isRunningWebAgent by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableStateOf("home") }
+    var selectedTab by remember { mutableStateOf("chat") }
     val sectionHubScrollState = rememberScrollState()
     LaunchedEffect(selectedTab) {
         if (selectedTab == "modules" || selectedTab == "section") {
@@ -433,14 +439,14 @@ private fun JarvisApp(
     voiceTranscriptHandler = { spoken -> selectedTab = "chat"; input = spoken; sendMessage() }
 
     val jarvisColors = darkColorScheme(
-        primary = Color(0xFF65E6F2),
-        onPrimary = Color(0xFF04151B),
-        secondary = Color(0xFF9AABFF),
-        background = Color(0xFF070B16),
-        surface = Color(0xFF101827),
-        surfaceVariant = Color(0xFF18263A),
-        onSurface = Color(0xFFEAF4FF),
-        onSurfaceVariant = Color(0xFF9DB0C7)
+        primary = Color(0xFFF2F2F2),
+        onPrimary = Color(0xFF090909),
+        secondary = Color(0xFFBDBDBD),
+        background = Color(0xFF050505),
+        surface = Color(0xFF111111),
+        surfaceVariant = Color(0xFF202020),
+        onSurface = Color(0xFFF5F5F5),
+        onSurfaceVariant = Color(0xFFB8B8B8)
     )
 
     MaterialTheme(colorScheme = jarvisColors) {
@@ -449,7 +455,7 @@ private fun JarvisApp(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF0B1728), Color(0xFF070B16), Color(0xFF090F1D))
+                        listOf(Color(0xFF050505), Color(0xFF0B0B0B), Color(0xFF050505))
                     )
                 )
         ) {
@@ -470,15 +476,15 @@ private fun JarvisApp(
                         Text(
                             "PERSONAL INTELLIGENCE SYSTEM",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF80A5C4)
+                            color = Color(0xFF9F9F9F)
                         )
                     }
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         val gatewayReached = gatewayTestStatus.startsWith("Gateway reached successfully.")
                         Surface(
                             shape = CircleShape,
-                            color = if (gatewayReached) Color(0xFF123A3B) else Color(0xFF493719),
-                            contentColor = if (gatewayReached) Color(0xFF78F0D0) else Color(0xFFFFD28B)
+                            color = if (gatewayReached) Color(0xFF323232) else Color(0xFF393939),
+                            contentColor = if (gatewayReached) Color(0xFFD4D4D4) else Color(0xFFD6D6D6)
                         ) {
                             Text(
                                 if (gatewayReached) "  ● GATEWAY REACHED  " else "  ● NOT VERIFIED  ",
@@ -492,12 +498,12 @@ private fun JarvisApp(
                                 showSettings = true
                             }
                         ) {
-                            Text("⚙ Settings", color = Color(0xFF77E5EE), style = MaterialTheme.typography.labelMedium)
+                            Text("⚙ Settings", color = Color(0xFFCECECE), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
 
-                Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF101D2F), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF1C1C1C), modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 3.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.Start,
@@ -514,7 +520,7 @@ private fun JarvisApp(
                                 if (tab == "tasks") memoryEntries = memory.load()
                                 if (tab == "agent") agentTasks = taskEngine.load()
                             }) {
-                                Text(label, color = if (selectedTab == tab) Color(0xFF77E5EE) else Color(0xFF8FA5BF), style = MaterialTheme.typography.labelMedium)
+                                Text(label, color = if (selectedTab == tab) Color(0xFFCECECE) else Color(0xFFA2A2A2), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -523,21 +529,21 @@ private fun JarvisApp(
                 if (selectedTab == "home") {
                     Card(
                         shape = RoundedCornerShape(30.dp),
-                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF101D30)),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1C1C1C)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("YOUR PERSONAL AI", color = Color(0xFF8EA9C4), style = MaterialTheme.typography.labelSmall)
-                                    Text("What can I do for you?", color = Color(0xFFF2F7FF), style = MaterialTheme.typography.headlineSmall)
+                                    Text("YOUR PERSONAL AI", color = Color(0xFFA5A5A5), style = MaterialTheme.typography.labelSmall)
+                                    Text("What can I do for you?", color = Color(0xFFF7F7F7), style = MaterialTheme.typography.headlineSmall)
                                 }
-                                Surface(shape = CircleShape, color = if (isThinking) Color(0xFF493719) else Color(0xFF123D39)) {
-                                    Text(if (isThinking) "WORKING" else "READY", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = if (isThinking) Color(0xFFFFD28B) else Color(0xFF7DE6C1), style = MaterialTheme.typography.labelSmall)
+                                Surface(shape = CircleShape, color = if (isThinking) Color(0xFF393939) else Color(0xFF343434)) {
+                                    Text(if (isThinking) "WORKING" else "READY", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = if (isThinking) Color(0xFFD6D6D6) else Color(0xFFCDCDCD), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             JarvisCore(isThinking = isThinking)
-                            Text("One assistant for conversation, files, research and phone actions.", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodyMedium)
+                            Text("One assistant for conversation, files, research and phone actions.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodyMedium)
                             Button(onClick = { selectedTab = "chat" }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp)) {
                                 Text("Open conversation  →", style = MaterialTheme.typography.titleMedium)
                             }
@@ -553,26 +559,26 @@ private fun JarvisApp(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Card(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF15263B))) {
+                        Card(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF242424))) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("PERSONAL LIBRARY", color = Color(0xFF78DDE8), style = MaterialTheme.typography.labelSmall)
-                                Text("Files & gallery", color = Color(0xFFF0F5FC), style = MaterialTheme.typography.titleMedium)
-                                Text("Find your content", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodySmall)
+                                Text("PERSONAL LIBRARY", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelSmall)
+                                Text("Files & gallery", color = Color(0xFFF4F4F4), style = MaterialTheme.typography.titleMedium)
+                                Text("Find your content", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
                                 TextButton(onClick = { selectedTab = "library" }) { Text("Open →") }
                             }
                         }
-                        Card(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF15263B))) {
+                        Card(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF242424))) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("WORKSPACE", color = Color(0xFFB4A8FF), style = MaterialTheme.typography.labelSmall)
-                                Text("Activity & memory", color = Color(0xFFF0F5FC), style = MaterialTheme.typography.titleMedium)
-                                Text("Your recent conversations", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodySmall)
+                                Text("WORKSPACE", color = Color(0xFFB1B1B1), style = MaterialTheme.typography.labelSmall)
+                                Text("Activity & memory", color = Color(0xFFF4F4F4), style = MaterialTheme.typography.titleMedium)
+                                Text("Your recent conversations", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
                                 TextButton(onClick = { selectedTab = "tasks"; showRemember = true; memoryEntries = memory.load() }) { Text("View →") }
                             }
                         }
                     }
-                    Card(shape = RoundedCornerShape(22.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF111F32)), modifier = Modifier.fillMaxWidth()) {
+                    Card(shape = RoundedCornerShape(22.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D)), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("QUICK ACTIONS", color = Color(0xFF78DDE8), style = MaterialTheme.typography.labelMedium)
+                            Text("QUICK ACTIONS", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelMedium)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { selectedTab = "chat"; input = "Scan gallery" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Scan gallery") }
                                 OutlinedButton(onClick = { selectedTab = "chat"; input = "Check notifications" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Notifications") }
@@ -586,11 +592,11 @@ private fun JarvisApp(
                 }
                 if (selectedTab == "agent") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("AUTONOMOUS WORKSPACE", color = Color(0xFF78DDE8), style = MaterialTheme.typography.titleMedium)
+                        Text("AUTONOMOUS WORKSPACE", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = { agentTasks = taskEngine.load() }) { Text("Refresh") }
                     }
-                    Text("Background tasks are persisted by WorkManager and the encrypted task ledger. JARVIS can research, reason and draft while the app is closed. Sending, publishing, deleting, purchasing and phone actions are not performed by this worker.", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodySmall)
-                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF111F32))) {
+                    Text("Background tasks are persisted by WorkManager and the encrypted task ledger. JARVIS can research, reason and draft while the app is closed. Sending, publishing, deleting, purchasing and phone actions are not performed by this worker.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D))) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(value = newTaskTitle, onValueChange = { newTaskTitle = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Add a task for JARVIS to track") }, placeholder = { Text("e.g. Prepare my scholarship shortlist") }, minLines = 2, maxLines = 3)
                             Button(enabled = newTaskTitle.isNotBlank(), onClick = {
@@ -647,20 +653,20 @@ private fun JarvisApp(
                                 shape = RoundedCornerShape(14.dp)
                             ) { Text(if (isPlanning) "Planning…" else "Create AI task plan") }
                             if (planStatus.isNotBlank()) {
-                                Text(planStatus, color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodySmall)
+                                Text(planStatus, color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
                     if (agentTasks.isEmpty()) {
-                        Text("No tracked tasks yet. Add one above; JARVIS will keep its status on this device.", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodyMedium)
+                        Text("No tracked tasks yet. Add one above; JARVIS will keep its status on this device.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodyMedium)
                     } else {
                         agentTasks.sortedByDescending { it.updatedAt }.forEach { task ->
-                            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF111F32))) {
+                            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D))) {
                                 Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(task.title, color = Color(0xFFEAF4FF), style = MaterialTheme.typography.titleSmall)
-                                    Text(task.status.name.replace('_', ' '), color = if (task.status == JarvisTaskStatus.COMPLETED) Color(0xFF78E0C2) else Color(0xFFFFD28B), style = MaterialTheme.typography.labelSmall)
+                                    Text(task.title, color = Color(0xFFF3F3F3), style = MaterialTheme.typography.titleSmall)
+                                    Text(task.status.name.replace('_', ' '), color = if (task.status == JarvisTaskStatus.COMPLETED) Color(0xFFC8C8C8) else Color(0xFFD6D6D6), style = MaterialTheme.typography.labelSmall)
                                     if (task.status == JarvisTaskStatus.COMPLETED && task.notes.isNotBlank()) {
-                                        Text(task.notes.take(700), color = Color(0xFFB5C7D9), style = MaterialTheme.typography.bodySmall)
+                                        Text(task.notes.take(700), color = Color(0xFFC4C4C4), style = MaterialTheme.typography.bodySmall)
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (task.status == JarvisTaskStatus.WAITING_FOR_APPROVAL) {
@@ -693,18 +699,18 @@ private fun JarvisApp(
                 }
 
                 if (selectedTab == "modules") {
-                    Text("JARVIS 3.0 • 21 SYSTEM SECTIONS", color = Color(0xFF78DDE8), style = MaterialTheme.typography.titleMedium)
-                    Text("Choose one of 21 AI specialist workspaces. Each routes requests through JARVIS’s shared brain with domain-specific operating rules; external services still require their own connections and permissions.", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodySmall)
+                    Text("JARVIS 3.0 • 21 SYSTEM SECTIONS", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.titleMedium)
+                    Text("Choose one of 21 AI specialist workspaces. Each routes requests through JARVIS’s shared brain with domain-specific operating rules; external services still require their own connections and permissions.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
                     JarvisSections.all.forEachIndexed { index, section ->
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF111F32))) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D))) {
                             Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF18354A)) {
-                                    Text(String.format(Locale.US, "%02d", index + 1), modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), color = Color(0xFF78DDE8), style = MaterialTheme.typography.titleSmall)
+                                Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF303030)) {
+                                    Text(String.format(Locale.US, "%02d", index + 1), modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), color = Color(0xFFC8C8C8), style = MaterialTheme.typography.titleSmall)
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(section.name, color = Color(0xFFEAF4FF), style = MaterialTheme.typography.titleSmall)
-                                    Text(section.description, color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodySmall)
-                                    Text(if (section.status == SectionStatus.FOUNDATION) "CONNECTED FOUNDATION" else "AI SPECIALIST WORKSPACE • SHARED BRAIN", color = if (section.status == SectionStatus.FOUNDATION) Color(0xFF78E0C2) else Color(0xFFFFD28B), style = MaterialTheme.typography.labelSmall)
+                                    Text(section.name, color = Color(0xFFF3F3F3), style = MaterialTheme.typography.titleSmall)
+                                    Text(section.description, color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
+                                    Text(if (section.status == SectionStatus.FOUNDATION) "CONNECTED FOUNDATION" else "AI SPECIALIST WORKSPACE • SHARED BRAIN", color = if (section.status == SectionStatus.FOUNDATION) Color(0xFFC8C8C8) else Color(0xFFD6D6D6), style = MaterialTheme.typography.labelSmall)
                                 }
                                 TextButton(onClick = { activeSectionId = section.id; selectedTab = "section" }) { Text("Open") }
                             }
@@ -715,19 +721,19 @@ private fun JarvisApp(
                 if (selectedTab == "section") {
                     val section = activeSectionId?.let { JarvisSections.find(it) }
                     if (section == null) {
-                        Text("Choose a section from the 21-section hub.", color = Color(0xFF9DB0C7))
+                        Text("Choose a section from the 21-section hub.", color = Color(0xFFAEAEAE))
                         OutlinedButton(onClick = { selectedTab = "modules" }) { Text("Back to sections") }
                     } else {
                         OutlinedButton(onClick = { selectedTab = "modules"; scope.launch { sectionHubScrollState.scrollTo(0) } }, shape = RoundedCornerShape(14.dp)) { Text("← All 21 sections") }
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF11243A))) {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF222222))) {
                             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("SPECIALIST WORKSPACE", color = Color(0xFF78DDE8), style = MaterialTheme.typography.labelSmall)
-                                Text(section.name, color = Color(0xFFEAF4FF), style = MaterialTheme.typography.headlineSmall)
-                                Text(section.description, color = Color(0xFFB5C7D9), style = MaterialTheme.typography.bodyMedium)
-                                Surface(shape = RoundedCornerShape(50.dp), color = if (section.status == SectionStatus.FOUNDATION) Color(0xFF123D39) else Color(0xFF493719)) {
-                                    Text(if (section.status == SectionStatus.FOUNDATION) "FOUNDATION CONNECTED" else "AI SPECIALIST WORKSPACE • SHARED BRAIN", modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = if (section.status == SectionStatus.FOUNDATION) Color(0xFF78E0C2) else Color(0xFFFFD28B), style = MaterialTheme.typography.labelSmall)
+                                Text("SPECIALIST WORKSPACE", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelSmall)
+                                Text(section.name, color = Color(0xFFF3F3F3), style = MaterialTheme.typography.headlineSmall)
+                                Text(section.description, color = Color(0xFFC4C4C4), style = MaterialTheme.typography.bodyMedium)
+                                Surface(shape = RoundedCornerShape(50.dp), color = if (section.status == SectionStatus.FOUNDATION) Color(0xFF343434) else Color(0xFF393939)) {
+                                    Text(if (section.status == SectionStatus.FOUNDATION) "FOUNDATION CONNECTED" else "AI SPECIALIST WORKSPACE • SHARED BRAIN", modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = if (section.status == SectionStatus.FOUNDATION) Color(0xFFC8C8C8) else Color(0xFFD6D6D6), style = MaterialTheme.typography.labelSmall)
                                 }
-                                Text("QUICK ACTIONS", color = Color(0xFF78DDE8), style = MaterialTheme.typography.labelMedium)
+                                Text("QUICK ACTIONS", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelMedium)
                                 JarvisSections.actions(section.id).forEach { action ->
                                     OutlinedButton(onClick = { selectedTab = "chat"; input = action }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                                         Text(action, modifier = Modifier.fillMaxWidth())
@@ -738,7 +744,7 @@ private fun JarvisApp(
                                 }
                             }
                         }
-                        Text("Section actions use JARVIS's shared assistant and existing permissions. A screen does not imply that an external service or background automation is already connected.", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodySmall)
+                        Text("Section actions use JARVIS's shared assistant and existing permissions. A screen does not imply that an external service or background automation is already connected.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
@@ -783,16 +789,16 @@ private fun JarvisApp(
                             if (gatewayTestStatus.isNotBlank()) {
                                 Text(
                                     gatewayTestStatus,
-                                    color = Color(0xFF9FC7D8),
+                                    color = Color(0xFFC0C0C0),
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
 
-                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF29435C))
-                            Text("DEVICE ACCESS", color = Color(0xFF70DCEB), style = MaterialTheme.typography.labelMedium)
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("DEVICE ACCESS", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
                                 "These are real Android services, not simulated toggles. Enable each service in the system screen. Screen text and notification contents are read only when you explicitly ask JARVIS to inspect them.",
-                                color = Color(0xFF9DB5CD),
+                                color = Color(0xFFB2B2B2),
                                 style = MaterialTheme.typography.bodySmall
                             )
                             OutlinedButton(
@@ -807,15 +813,15 @@ private fun JarvisApp(
                             ) { Text("Enable notification access") }
                             Text(
                                 "After enabling, return to JARVIS and try: “read screen”, “check notifications”, “scroll down”, “go back”, or “tap Search”. Taps always require a separate approval.",
-                                color = Color(0xFF8EAAC6),
+                                color = Color(0xFFA6A6A6),
                                 style = MaterialTheme.typography.bodySmall
                             )
 
-                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF29435C))
-                            Text("PERSONAL FILES & GALLERY", color = Color(0xFF70DCEB), style = MaterialTheme.typography.labelMedium)
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("PERSONAL FILES & GALLERY", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
                                 "Gallery indexing reads file names, sizes and dates only. Shared-folder access lets JARVIS list files and read supported plain-text documents. You choose the folder once; Android still protects private app data.",
-                                color = Color(0xFF9DB5CD),
+                                color = Color(0xFFB2B2B2),
                                 style = MaterialTheme.typography.bodySmall
                             )
                             OutlinedButton(
@@ -829,11 +835,11 @@ private fun JarvisApp(
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text(if (JarvisPersonalLibrary.savedFolder(context) != null) "Change shared folder" else "Choose a folder for JARVIS") }
                             if (libraryStatus.isNotBlank()) {
-                                Text(libraryStatus, color = Color(0xFF9FC7D8), style = MaterialTheme.typography.bodySmall)
+                                Text(libraryStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
                             }
                             Text(
                                 "Commands: “scan gallery”, “scan files”, “read file report.txt”. PDF and Office document extraction, photo OCR and continuous voice calling are still under development.",
-                                color = Color(0xFF8EAAC6),
+                                color = Color(0xFFA6A6A6),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -842,7 +848,7 @@ private fun JarvisApp(
                 }
 
                 if (updateStatus.isNotBlank()) {
-                    Text(updateStatus, color = Color(0xFF9FC7D8), style = MaterialTheme.typography.bodySmall)
+                    Text(updateStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
                 }
 
                 if (selectedTab == "tasks" || showRemember) {
@@ -857,8 +863,8 @@ private fun JarvisApp(
                         ) {
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    Text("PERSONAL PROFILE", color = Color(0xFF70DCEB), style = MaterialTheme.typography.labelMedium)
-                                    Text("Review and edit what JARVIS remembers about you. Nothing is sent to online AI until you save. The saved profile is encrypted on this device and included with online chat requests.", color = Color(0xFF9DB5CD), style = MaterialTheme.typography.bodySmall)
+                                    Text("PERSONAL PROFILE", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                                    Text("Review and edit what JARVIS remembers about you. Nothing is sent to online AI until you save. The saved profile is encrypted on this device and included with online chat requests.", color = Color(0xFFB2B2B2), style = MaterialTheme.typography.bodySmall)
                                     OutlinedTextField(
                                         value = userProfile,
                                         onValueChange = { userProfile = it; profileStatus = "" },
@@ -885,29 +891,29 @@ private fun JarvisApp(
                                             profileStatus = "Saved profile cleared from this device and removed from online context."
                                         }, shape = RoundedCornerShape(12.dp)) { Text("Clear") }
                                     }
-                                    if (profileStatus.isNotBlank()) Text(profileStatus, color = Color(0xFF9FC7D8), style = MaterialTheme.typography.bodySmall)
+                                    if (profileStatus.isNotBlank()) Text(profileStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
                                     Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF142A3B), modifier = Modifier.fillMaxWidth()) {
-                                        Text(if (activeUserProfile.isBlank()) "Profile status: not saved" else "Profile status: saved and active for online chat", modifier = Modifier.padding(12.dp), color = Color(0xFF9DB5CD), style = MaterialTheme.typography.bodySmall)
+                                        Text(if (activeUserProfile.isBlank()) "Profile status: not saved" else "Profile status: saved and active for online chat", modifier = Modifier.padding(12.dp), color = Color(0xFFB2B2B2), style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("CONVERSATION MEMORY", color = Color(0xFF70DCEB), style = MaterialTheme.typography.labelMedium)
-                                    Text("${memoryEntries.size} encrypted messages stored on this device", color = Color(0xFF9DB5CD), style = MaterialTheme.typography.bodySmall)
+                                    Text("CONVERSATION MEMORY", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                                    Text("${memoryEntries.size} encrypted messages stored on this device", color = Color(0xFFB2B2B2), style = MaterialTheme.typography.bodySmall)
                                     OutlinedTextField(value = rememberSearch, onValueChange = { rememberSearch = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search remembered conversations…") }, label = { Text("Search memory") })
                                 }
                             }
                             val filteredMemory = memoryEntries.asReversed().filter { it.contains(rememberSearch.trim(), ignoreCase = true) }
                             if (filteredMemory.isEmpty()) {
-                                item { Text(if (rememberSearch.isBlank()) "No saved conversations yet. Your chats will appear here." else "No memories match your search.", color = Color(0xFF9DB5CD), style = MaterialTheme.typography.bodyMedium) }
+                                item { Text(if (rememberSearch.isBlank()) "No saved conversations yet. Your chats will appear here." else "No memories match your search.", color = Color(0xFFB2B2B2), style = MaterialTheme.typography.bodyMedium) }
                             } else {
                                 items(filteredMemory) { entry ->
                                     val isJarvisEntry = entry.startsWith("JARVIS:")
-                                    Surface(shape = RoundedCornerShape(16.dp), color = if (isJarvisEntry) Color(0xFF172B40) else Color(0xFF123344), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(shape = RoundedCornerShape(16.dp), color = if (isJarvisEntry) Color(0xFF172B40) else Color(0xFF2D2D2D), modifier = Modifier.fillMaxWidth()) {
                                         Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Text(if (isJarvisEntry) "JARVIS RESPONSE" else "YOUR MESSAGE", color = if (isJarvisEntry) Color(0xFF70DCEB) else Color(0xFF9DBDFF), style = MaterialTheme.typography.labelSmall)
-                                            Text(entry.substringAfter(":"), color = Color(0xFFEAF4FF), style = MaterialTheme.typography.bodyMedium)
+                                            Text(if (isJarvisEntry) "JARVIS RESPONSE" else "YOUR MESSAGE", color = if (isJarvisEntry) Color(0xFFC6C6C6) else Color(0xFFBBBBBB), style = MaterialTheme.typography.labelSmall)
+                                            Text(entry.substringAfter(":"), color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodyMedium)
                                         }
                                     }
                                 }
@@ -917,19 +923,19 @@ private fun JarvisApp(
                 } else if (selectedTab == "library") {
                     Card(
                         shape = RoundedCornerShape(24.dp),
-                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF111F32)),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D)),
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     ) {
                         Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text("PERSONAL LIBRARY", color = Color(0xFF78DDE8), style = MaterialTheme.typography.labelMedium)
-                            Text("Your files, within your control.", color = Color(0xFFF0F5FC), style = MaterialTheme.typography.headlineSmall)
-                            Text("Connect your gallery or share a folder once. JARVIS can index available gallery metadata, list shared files, read supported text files, and open matching files.", color = Color(0xFF9DB0C7), style = MaterialTheme.typography.bodyMedium)
+                            Text("PERSONAL LIBRARY", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelMedium)
+                            Text("Your files, within your control.", color = Color(0xFFF4F4F4), style = MaterialTheme.typography.headlineSmall)
+                            Text("Connect your gallery or share a folder once. JARVIS can index available gallery metadata, list shared files, read supported text files, and open matching files.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodyMedium)
                             Button(onClick = { requestGalleryAccess(); libraryStatus = "Review Android's media permission prompt." }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Connect gallery") }
                             OutlinedButton(onClick = { folderPicker.launch(null) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (JarvisPersonalLibrary.savedFolder(context) != null) "Change shared folder" else "Choose folder") }
                             OutlinedButton(onClick = { input = "Scan gallery"; selectedTab = "chat" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Index gallery") }
                             OutlinedButton(onClick = { input = "Scan files"; selectedTab = "chat" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Index shared files") }
-                            if (libraryStatus.isNotBlank()) Text(libraryStatus, color = Color(0xFF9FC7D8), style = MaterialTheme.typography.bodySmall)
-                            Text("Private app data remains protected by Android. JARVIS only reads media and folders you authorize.", color = Color(0xFF8EAAC6), style = MaterialTheme.typography.bodySmall)
+                            if (libraryStatus.isNotBlank()) Text(libraryStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            Text("Private app data remains protected by Android. JARVIS only reads media and folders you authorize.", color = Color(0xFFA6A6A6), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 } else if (selectedTab == "chat") {
@@ -956,20 +962,20 @@ private fun JarvisApp(
                                         bottomEnd = if (isJarvis) 18.dp else 5.dp,
                                         bottomStart = if (isJarvis) 5.dp else 18.dp
                                     ),
-                                    color = if (isJarvis) Color(0xFF1A2B40) else Color(0xFF123D50),
+                                    color = if (isJarvis) Color(0xFF292929) else Color(0xFF353535),
                                     modifier = Modifier.fillMaxWidth(0.92f)
                                 ) {
                                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
                                         Text(
                                             if (isJarvis) "JARVIS" else "YOU",
-                                            color = if (isJarvis) Color(0xFF70DCEB) else Color(0xFF9DBDFF),
+                                            color = if (isJarvis) Color(0xFFC6C6C6) else Color(0xFFBBBBBB),
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             if (isJarvis) line.removePrefix("JARVIS:").trim()
                                             else line.removePrefix("YOU:").trim(),
-                                            color = Color(0xFFEAF4FF),
+                                            color = Color(0xFFF3F3F3),
                                             style = MaterialTheme.typography.bodyLarge
                                         )
                                         if (isJarvis) {
@@ -993,7 +999,7 @@ private fun JarvisApp(
                             item {
                                 Text(
                                     "JARVIS is thinking…",
-                                    color = Color(0xFF70DCEB),
+                                    color = Color(0xFFC6C6C6),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -1004,7 +1010,7 @@ private fun JarvisApp(
 
                 if (selectedTab == "chat") Card(
                     shape = RoundedCornerShape(26.dp),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF111E30))
+                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -1013,7 +1019,7 @@ private fun JarvisApp(
                         if (voiceSessionActive) {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = Color(0xFF123C43),
+                                color = Color(0xFF343434),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -1022,8 +1028,8 @@ private fun JarvisApp(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("LIVE VOICE SESSION", color = Color(0xFF8CF3E7), style = MaterialTheme.typography.labelMedium)
-                                        Text("JARVIS is listening for your next instruction", color = Color(0xFFE7F7F5), style = MaterialTheme.typography.bodySmall)
+                                        Text("LIVE VOICE SESSION", color = Color(0xFFDCDCDC), style = MaterialTheme.typography.labelMedium)
+                                        Text("JARVIS is listening for your next instruction", color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodySmall)
                                     }
                                     TextButton(onClick = { onStopVoice(); voiceSessionActive = false }) { Text("End call") }
                                 }
@@ -1051,7 +1057,7 @@ private fun JarvisApp(
                                 },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(14.dp)
-                            ) { Text(if (voiceSessionActive) "End voice call" else "🎙  Start voice call") }
+                            ) { Text(if (voiceSessionActive) "End voice chat" else "🎙  Voice chat") }
                             Button(
                                 onClick = { sendMessage() },
                                 modifier = Modifier.weight(1f),
@@ -1098,7 +1104,7 @@ private fun JarvisApp(
                         maxLines = 5
                     )
                     if (webAgentStatus.isNotBlank()) {
-                        Text(webAgentStatus, color = Color(0xFF9FC7D8), style = MaterialTheme.typography.bodySmall)
+                        Text(webAgentStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
@@ -1273,7 +1279,7 @@ private fun JarvisCore(isThinking: Boolean) {
                         listOf(
                             Color(0xFF8AF8FF),
                             Color(0xFF327AAB),
-                            Color(0xFF9AABFF),
+                            Color(0xFFADADAD),
                             Color(0xFF8AF8FF)
                         )
                     )
@@ -1284,7 +1290,7 @@ private fun JarvisCore(isThinking: Boolean) {
                         modifier = Modifier.size(78.dp),
                         shape = CircleShape,
                         color = Color(0xFF102C42),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF65E6F2))
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBCBCB))
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
@@ -1298,7 +1304,7 @@ private fun JarvisCore(isThinking: Boolean) {
                             )
                             Text(
                                 "CORE",
-                                color = Color(0xFF65E6F2),
+                                color = Color(0xFFCBCBCB),
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
@@ -1308,7 +1314,7 @@ private fun JarvisCore(isThinking: Boolean) {
         }
         Text(
             if (isThinking) "PROCESSING REQUEST" else "NEURAL SYSTEM STANDBY",
-            color = if (isThinking) Color(0xFF9AABFF) else Color(0xFF65C9D8),
+            color = if (isThinking) Color(0xFFADADAD) else Color(0xFF65C9D8),
             style = MaterialTheme.typography.labelSmall
         )
         Text(
