@@ -177,12 +177,12 @@ jobs:
     steps:
       - name: Verify live authenticated Cloudflare Browser Run
         env:
-          WORKER_URL: \${{ vars.JARVIS_WORKER_URL }}
-          APP_TOKEN: \${{ secrets.JARVIS_APP_TOKEN }}
+          WORKER_URL: ${{ vars.JARVIS_WORKER_URL }}
+          APP_TOKEN: ${{ secrets.JARVIS_APP_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "\${WORKER_URL:-}" ] || [ -z "\${APP_TOKEN:-}" ]; then
+          if [ -z "${WORKER_URL:-}" ] || [ -z "${APP_TOKEN:-}" ]; then
             echo "::error::Configure repository variable JARVIS_WORKER_URL and Actions secret JARVIS_APP_TOKEN before the live browser gate can pass."
             exit 1
           fi
@@ -190,7 +190,7 @@ jobs:
           RESPONSE="$(mktemp)"
           trap 'rm -f "$RESPONSE"' EXIT
           STATUS="$(curl --silent --show-error --max-time 60 -o "$RESPONSE" -w '%{http_code}' \
-            -X POST "\${WORKER_URL%/}/v1/web-agent" \
+            -X POST "${WORKER_URL%/}/v1/web-agent" \
             -H "Authorization: Bearer $APP_TOKEN" \
             -H 'Content-Type: application/json' \
             --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
