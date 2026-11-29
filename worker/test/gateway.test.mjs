@@ -118,10 +118,11 @@ test("specialist identity is validated and enforced in the trusted provider syst
   } finally { globalThis.fetch = original; }
 });
 
-test("all 21 specialist IDs are accepted as distinct server-owned modes", async () => {
+test("all 21 specialist IDs have distinct non-empty server-owned instructions", async () => {
   const original = globalThis.fetch;
   const expected = ["command", "brain", "voice", "memory", "agent", "phone", "communication", "research", "knowledge", "finance", "health", "fitness", "food", "education", "scholarships", "library", "productivity", "security", "developer", "tools", "improvement"];
   let capturedSystem = "";
+  const specialistInstructions = new Set();
   globalThis.fetch = async (_url, init) => {
     capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
     return response({ model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Specialist response" }] }] });
@@ -133,7 +134,12 @@ test("all 21 specialist IDs are accepted as distinct server-owned modes", async 
       assert.equal(res.status, 200, "specialist rejected: " + specialistId);
       assert.equal(data.specialistId, specialistId);
       assert.match(capturedSystem, new RegExp("ACTIVE SPECIALIST MODE \\(" + specialistId + "\\)"));
+      const marker = "ACTIVE SPECIALIST MODE (" + specialistId + "): ";
+      const instruction = capturedSystem.split(marker)[1]?.split(" You are connected to an Android app.")[0]?.trim();
+      assert.ok(instruction && instruction.length > 80, "missing specialist instruction: " + specialistId);
+      specialistInstructions.add(instruction);
     }
+    assert.equal(specialistInstructions.size, 21, "each section must have a distinct specialist instruction");
   } finally { globalThis.fetch = original; }
 });
 
@@ -306,6 +312,7 @@ test("health reports Cloudflare Browser Run binding without exposing credentials
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.providers.cloudflare_browser, true);
+  assert.equal(data.providers.tinyfish, false);
 });
 
 test("web-agent rejects literal public IPs before launching a browser", async () => {

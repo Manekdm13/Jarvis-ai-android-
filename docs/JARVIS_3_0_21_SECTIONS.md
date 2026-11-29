@@ -1,54 +1,60 @@
 # JARVIS 3.0 — 21-section system map
 
-This document defines the 21 user-facing sections as one product architecture. The Android app exposes the catalog in a dedicated **21 Sections** tab. Opening a section switches to the shared conversation and adds that section's focus to the request context; it does not create 21 separate agents or imply every integration is complete.
+The Android app exposes all 21 sections in the **21 Sections** hub. Each section can be opened, presents section-specific starter actions, and routes the shared conversation through a server-owned specialist instruction. The app does not create 21 independent agents or imply that every external data provider is connected.
 
 ## Shared system contract
 
 Every section uses the same central conversation, provider gateway, opt-in profile memory, conversation history, and tool boundary. Sections must not create shadow stores of secrets or bypass Android permission prompts. Actions that send, publish, delete, purchase, modify security settings, or disclose personal data require fresh explicit confirmation immediately before execution.
 
-Each capability exposes its real implementation state. FOUNDATION means a related foundation already exists in the current app, not that the complete section is finished. PLANNED means the section is part of the product map but its specialist workflow/integrations are not yet implemented.
+Two implementation states are used:
+
+- **FOUNDATION** — a native app capability or connected app workflow exists (for example voice, encrypted memory, file selection, or phone-action approval). This does not mean every planned enhancement is complete.
+- **AI_WORKSPACE** — the section has its own server-owned specialist instruction, starter actions, and routed conversation context through the shared AI gateway. This is a working AI workspace, not a claim that a dedicated external API, live data feed, or autonomous tool has been integrated.
+
+There are **7 foundation sections and 14 AI specialist workspaces**. The 14 workspaces are not blank placeholders: their specialist prompts and request routing are implemented and covered by the Worker contract tests. Domain-specific live integrations remain separate work.
 
 ## The 21 sections
 
 | # | Section | Responsibility | Current state |
 |---:|---|---|---|
-| 1 | Command Centre | Status, overview, quick actions and activity | Foundation |
-| 2 | AI Brain | Intent classification, reasoning and provider orchestration | Foundation |
-| 3 | Voice Assistant | Speech input, spoken replies and future wake-word controls | Foundation |
-| 4 | Personal Memory | Searchable conversation history and opt-in profile | Foundation |
-| 5 | Autonomous Agent | Multi-step planning, execution tracking and safe recovery | Planned |
-| 6 | Phone Control | Permission-gated Android actions and per-action approval | Foundation |
-| 7 | Communication | Assisted messaging, email and social workflows | Planned |
-| 8 | Research Lab | Web/scientific research, citations and evidence quality | Foundation |
-| 9 | Knowledge Centre | General and specialist knowledge workflows | Planned |
-| 10 | Finance & Markets | Company/market analysis and sourced live financial data | Planned |
-| 11 | Health & Medicine | Evidence-based health information with clinical boundaries | Planned |
-| 12 | Fitness & Nutrition | Training, recovery and nutrition planning | Planned |
-| 13 | Food Science | Food safety, quality, processing and formulation | Planned |
-| 14 | Education | Tutoring, study plans and explanations | Planned |
-| 15 | Scholarship Manager | Eligibility filtering, deadlines and application materials | Planned |
-| 16 | Files & Gallery | User-selected files, gallery indexing and document workflows | Foundation |
-| 17 | Productivity | Tasks, reminders, schedules and personal workflows | Planned |
-| 18 | Security Centre | Privacy, permission visibility and authorized security guidance | Planned |
-| 19 | Developer Studio | Code, repository inspection, debugging and tests | Planned |
-| 20 | Internet & Tools | Approved external tools, calculations and connected services | Planned |
-| 21 | Self-Improvement | User-approved evaluations, feedback and transparent updates | Planned |
+| 1 | Command Centre | Status, overview, quick actions and activity | FOUNDATION |
+| 2 | AI Brain | Reasoning and provider orchestration | FOUNDATION |
+| 3 | Voice Assistant | Speech input and spoken replies; wake-word controls remain future work | FOUNDATION |
+| 4 | Personal Memory | Encrypted conversation history and opt-in profile | FOUNDATION |
+| 5 | Autonomous Agent | Multi-step planning, encrypted task ledger and approval checkpoints | AI_WORKSPACE |
+| 6 | Phone Control | Permission-gated Android actions and per-action approval | FOUNDATION |
+| 7 | Communication | Drafting and assisted communication; sending still needs confirmation | AI_WORKSPACE |
+| 8 | Research Lab | Read-only web research and evidence-focused responses | FOUNDATION |
+| 9 | Knowledge Centre | Interdisciplinary explanations and learning support | AI_WORKSPACE |
+| 10 | Finance & Markets | Financial education and analysis; live market feeds are not yet integrated | AI_WORKSPACE |
+| 11 | Health & Medicine | Evidence-based health information with clinical boundaries | AI_WORKSPACE |
+| 12 | Fitness & Nutrition | Training, recovery and nutrition planning | AI_WORKSPACE |
+| 13 | Food Science | Food safety, quality, processing, formulation and shelf-life support | AI_WORKSPACE |
+| 14 | Education | Tutoring, study plans and explanations | AI_WORKSPACE |
+| 15 | Scholarship Manager | Eligibility-aware scholarship research and application planning | AI_WORKSPACE |
+| 16 | Files & Gallery | User-selected files, gallery access and document workflows | FOUNDATION |
+| 17 | Productivity | Task planning, schedules and reminders; external calendar sync is not yet integrated | AI_WORKSPACE |
+| 18 | Security Centre | Privacy, permission visibility and defensive security guidance | AI_WORKSPACE |
+| 19 | Developer Studio | Code, repository inspection, debugging and test planning | AI_WORKSPACE |
+| 20 | Internet & Tools | Tool selection and connected-service guidance; only configured tools can execute | AI_WORKSPACE |
+| 21 | Self-Improvement | User-approved evaluations, feedback and transparent update planning | AI_WORKSPACE |
 
-## Implementation sequence
+## Browser and provider integration status
 
-1. Section shell: catalog, 21-section navigation, honest state labels, and shared-conversation handoff.
-2. Reliable orchestration: structured task classification, specialist context templates, tool schemas, provider metadata, retries and observable failure states.
-3. Useful autonomous workflows: task plans with checkpoints, resumable state, bounded retries, and a visible action log. Read-only actions can run within granted scopes; consequential actions pause for approval.
-4. Specialist packs: research, food science, scholarships, developer tools, education, finance, health and fitness. Each pack needs domain tests and source/freshness rules.
-5. Android integration: reminders/background work, app-specific integrations and stronger accessibility workflows, always within Android platform permissions and user consent.
-6. Evaluation and release: unit tests, emulator tests, gateway contract tests, security/privacy tests, then physical-device validation on the owner's Redmi Note 13 4G.
+- The Worker source supports Cloudflare Browser Run as the preferred read-only browser route when the `BROWSER` binding is deployed.
+- TinyFish is an optional legacy fallback. It requires the `TINYFISH_API_KEY` Worker secret; it is not required when Browser Run is configured.
+- The Worker health endpoint reports whether each browser route is configured without exposing secret values.
+- Browser tasks are read-only. Sending, submitting, publishing, purchasing, deleting, signing in, or modifying website data remains blocked until an action-specific approval broker exists.
+- Finance, health, fitness, food science, education and scholarship workspaces use specialist AI instructions; they do not claim a live domain-specific database or professional service integration unless one is explicitly configured.
 
 ## Acceptance criteria
 
 - All 21 sections are visible and individually openable.
-- Opening a section preserves the shared conversation and passes a clear specialist focus into its context.
-- The UI distinguishes existing foundations from planned capabilities.
-- No section claims unsupported access, background autonomy, offline intelligence, or completed specialist integrations.
-- Sensitive actions continue to require explicit, action-specific approval.
-- CI must build the Android app and run tests before an APK is considered releasable.
-- A successful CI run does not replace a real-device test or prove live Worker/provider configuration.
+- Every section has a unique ID, at least three starter actions, and a distinct specialist instruction.
+- Opening a section preserves the shared conversation and sends its specialist ID to the authenticated Worker.
+- The Worker accepts only the 21 server-owned specialist IDs and rejects unknown IDs.
+- The UI distinguishes native foundations from AI specialist workspaces.
+- Browser health reports Cloudflare Browser Run separately from TinyFish configuration.
+- Sensitive phone and website actions continue to require explicit, action-specific approval.
+- CI builds the app, runs Worker tests/type-check, and runs the Android emulator suite.
+- A successful CI run does not replace live Worker verification or physical-device validation on the owner's Redmi Note 13 4G.
