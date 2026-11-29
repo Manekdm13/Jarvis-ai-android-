@@ -93,7 +93,8 @@ class JarvisTaskEngine(context: Context) {
             if (task.id != id) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
-                notes = notes?.trim() ?: task.notes
+                notes = notes?.trim() ?: task.notes,
+                approvalGranted = if (status == JarvisTaskStatus.IN_PROGRESS) task.approvalGranted else false
             ).also { updatedTask = it }
         }
         if (updatedTask != null) save(updated)
