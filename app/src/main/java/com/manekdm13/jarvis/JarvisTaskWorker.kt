@@ -41,9 +41,8 @@ internal class JarvisTaskWorker(
         engine.updateStatus(taskId, JarvisTaskStatus.IN_PROGRESS)
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
-        val token = SecureTokenStore.load(applicationContext)
-        if (gatewayUrl.isBlank() || token.isBlank()) {
-            engine.updateStatus(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL and private access token.")
+        if (gatewayUrl.isBlank()) {
+            engine.updateStatus(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.")
             return@withContext Result.failure()
         }
 
@@ -78,9 +77,9 @@ internal class JarvisTaskWorker(
             }
             val targetUrl = extractResearchUrl(researchGoal)
             val result = if (targetUrl != null) {
-                AiGatewayClient.runWebAgent(gatewayUrl, token, targetUrl, researchGoal)
+                AiGatewayClient.runWebAgent(gatewayUrl, targetUrl, researchGoal)
             } else {
-                AiGatewayClient.reply(gatewayUrl, token, prompt, "")
+                AiGatewayClient.reply(gatewayUrl, prompt, "")
             }
             engine.updateStatus(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS))
             Result.success()

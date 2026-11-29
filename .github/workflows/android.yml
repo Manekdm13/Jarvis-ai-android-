@@ -2,7 +2,7 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    branches: [ "main", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates" ]
+    branches: [ "main", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -93,14 +93,14 @@ jobs:
           test -n "$AAPT"
           BADGING="$("$AAPT" dump badging "$APK")"
           printf '%s\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
-          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.1'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.2'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
-          test "$CODE" -ge 301
+          test "$CODE" -ge 302
           grep -Fq 'JARVIS 3.0 • 21 SYSTEM SECTIONS' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq 'Copy reply' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq '21 Sections' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq 'android:label="JARVIS 3.0"' app/src/main/AndroidManifest.xml
-          echo "Verified package, version 0.3.1 (code $CODE), 21-section UI, and copy-reply UI."
+          echo "Verified package, version 0.3.2 (code $CODE), 21-section UI, and copy-reply UI."
 
   emulator-smoke-test:
     runs-on: ubuntu-24.04
@@ -170,44 +170,83 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  live-browser-run:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+  deploy-worker:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [worker-typecheck]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: "062179a4bcf7eb2f04f18a486eae2994"
     steps:
-      - name: Verify live authenticated Cloudflare Browser Run
-        env:
-          WORKER_URL: https://jarvis-ai-gateway.juttfaizan794.workers.dev
-          APP_TOKEN: ${{ secrets.JARVIS_APP_TOKEN }}
+      - name: Check out the tested Worker source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm install --no-package-lock
+      - name: Deploy tested JARVIS Worker
+        working-directory: worker
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "${WORKER_URL:-}" ] || [ -z "${APP_TOKEN:-}" ]; then
-            echo "::error::Configure the Actions secret JARVIS_APP_TOKEN before the live browser gate can pass."
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::GitHub Actions secret CLOUDFLARE_API_TOKEN is required for the production Worker deployment. This is a CI deployment credential, not an app token and never goes into the APK."
             exit 1
           fi
-          case "$WORKER_URL" in https://*) ;; *) echo "::error::JARVIS_WORKER_URL must use HTTPS."; exit 1 ;; esac
-          RESPONSE="$(mktemp)"
-          trap 'rm -f "$RESPONSE"' EXIT
-          STATUS="$(curl --silent --show-error --max-time 60 -o "$RESPONSE" -w '%{http_code}' \
-            -X POST "${WORKER_URL%/}/v1/web-agent" \
-            -H "Authorization: Bearer $APP_TOKEN" \
-            -H 'Content-Type: application/json' \
-            --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
-          test "$STATUS" = "200" || { echo "::error::Authenticated Browser Run returned HTTP $STATUS."; cat "$RESPONSE"; exit 1; }
-          node - "$RESPONSE" <<'NODE'
+          npx wrangler deploy
+
+  live-browser-run:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [deploy-worker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify tokenless Cloudflare gateway health, chat, and browser run
+        env:
+          WORKER_URL: https://jarvis-ai-gateway.juttfaizan794.workers.dev
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$WORKER_URL" in https://*) ;; *) echo "::error::Worker URL must use HTTPS."; exit 1 ;; esac
+          HEALTH="$(mktemp)"
+          CHAT="$(mktemp)"
+          BROWSER="$(mktemp)"
+          trap 'rm -f "$HEALTH" "$CHAT" "$BROWSER"' EXIT
+          HEALTH_STATUS="$(curl --silent --show-error --max-time 20 -o "$HEALTH" -w '%{http_code}' "$WORKER_URL/v1/health")"
+          test "$HEALTH_STATUS" = "200" || { echo "::error::Tokenless gateway health returned HTTP $HEALTH_STATUS."; cat "$HEALTH"; exit 1; }
+          node - "$HEALTH" <<'NODE'
           const fs = require('node:fs');
-          const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (payload.provider !== 'cloudflare_browser' || payload.status !== 'completed' ||
-              payload.mode !== 'read_only' || !payload.result?.title ||
-              !payload.result?.url?.startsWith('https://example.com')) {
-            throw new Error('Live Browser Run response did not meet the expected read-only success contract.');
+          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (data.ok !== true || data.publicAccess !== true) throw new Error('Gateway did not advertise tokenless app access.');
+          NODE
+          CHAT_STATUS="$(curl --silent --show-error --max-time 75 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"Reply with the exact text JARVIS_TOKENLESS_CHAT_OK","history":"","specialistId":null}')"
+          test "$CHAT_STATUS" = "200" || { echo "::error::Tokenless chat returned HTTP $CHAT_STATUS."; cat "$CHAT"; exit 1; }
+          node - "$CHAT" <<'NODE'
+          const fs = require('node:fs');
+          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Tokenless chat returned no AI reply.');
+          console.log('Tokenless chat completed via provider:', data.provider);
+          NODE
+          BROWSER_STATUS="$(curl --silent --show-error --max-time 60 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
+          test "$BROWSER_STATUS" = "200" || { echo "::error::Tokenless Browser Run returned HTTP $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
+          node - "$BROWSER" <<'NODE'
+          const fs = require('node:fs');
+          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (data.provider !== 'cloudflare_browser' || data.status !== 'completed' ||
+              data.mode !== 'read_only' || !data.result?.title ||
+              !data.result?.url?.startsWith('https://example.com')) {
+            throw new Error('Tokenless Browser Run did not meet the read-only success contract.');
           }
-          console.log('Live authenticated Cloudflare Browser Run passed:', payload.result.title);
+          console.log('Tokenless Cloudflare Browser Run passed:', data.result.title);
           NODE
 
   signed-installable-apk:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [worker-typecheck, build, emulator-smoke-test, deploy-worker, live-browser-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -245,7 +284,7 @@ jobs:
           test -s "$JARVIS_STORE_FILE"
           chmod 600 "$JARVIS_STORE_FILE"
       - name: Build stable signed installable APK
-        run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.1
+        run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.2
       - name: Verify APK signature, version, package, and upgrade signer
         env:
           GH_TOKEN: ${{ github.token }}

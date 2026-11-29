@@ -42,7 +42,7 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("⚙ Settings").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
-        composeRule.onNodeWithText("Private gateway token").assertIsDisplayed()
+        composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
         composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
     }
 
@@ -61,18 +61,21 @@ class JarvisLaunchTest {
     }
 
     @Test
-    fun gatewayDiagnosticsRequireThePrivateAppToken() {
-        val failure = runCatching {
-            AiGatewayClient.checkHealth(
-                "https://jarvis-ai-gateway.juttfaizan794.workers.dev",
-                ""
+    fun gatewayClientExposesTokenlessEntryPoints() {
+        val methods = AiGatewayClient::class.java.declaredMethods
+        assertTrue(methods.any {
+            it.name == "checkHealth" && it.parameterTypes.contentEquals(arrayOf(String::class.java))
+        })
+        assertTrue(methods.any {
+            it.name == "reply" && it.parameterTypes.contentEquals(
+                arrayOf(String::class.java, String::class.java, String::class.java, String::class.java)
             )
-        }.exceptionOrNull()
-        assertNotNull("Gateway diagnostics must refuse to run without an app token", failure)
-        assertTrue(
-            "Missing-token error should explain the required setting",
-            failure?.message?.contains("private gateway access token") == true
-        )
+        })
+        assertTrue(methods.any {
+            it.name == "runWebAgent" && it.parameterTypes.contentEquals(
+                arrayOf(String::class.java, String::class.java, String::class.java)
+            )
+        })
     }
 
     @Test

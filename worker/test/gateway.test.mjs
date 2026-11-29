@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import worker from "../src/index.ts";
 
 const token = "a".repeat(64);
-const limiter = { limit: async () => ({ success: true }) };
+const limiterCalls = [];
+const limiter = { limit: async ({ key }) => { limiterCalls.push(key); return { success: true }; } };
 const env = (extra = {}) => ({
   JARVIS_APP_TOKEN: token,
   JARVIS_AI_KEY: "test-gemini-key",
@@ -13,9 +14,9 @@ const env = (extra = {}) => ({
   CHAT_LIMITER: limiter,
   ...extra,
 });
-const request = (body, bearer = token) => new Request("https://jarvis.example/v1/chat", {
+const request = (body, bearer = null) => new Request("https://jarvis.example/v1/chat", {
   method: "POST",
-  headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+  headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), "CF-Connecting-IP": "203.0.113.10" },
   body: JSON.stringify(body),
 });
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
@@ -35,57 +36,45 @@ test("health exposes only a short one-way app-token fingerprint", async () => {
   assert.equal(JSON.stringify(data).includes(token), false);
 });
 
-test("bearer token pasted with surrounding whitespace is normalized consistently", async () => {
-  const original = globalThis.fetch;
-  globalThis.fetch = async () => response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Whitespace works" }] }] });
-  try {
-    const res = await worker.fetch(request({ message: "hello" }, "  " + token + "\n"), env());
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).reply, "Whitespace works");
-  } finally { globalThis.fetch = original; }
-});
-test("authenticated health endpoint verifies a valid app token and reports provider flags", async () => {
-  const res = await worker.fetch(
-    new Request("https://jarvis.example/v1/health", {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-    }),
-    env({ GROK_API_KEY: "configured-grok-secret" }),
-  );
+test("versioned health endpoint is public and reports tokenless access", async () => {
+  const res = await worker.fetch(new Request("https://jarvis.example/v1/health"), env());
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
-  assert.equal(data.authenticated, true);
-  assert.equal(data.providers.gemini, true);
-  assert.equal(data.providers.grok, true);
-  assert.equal(JSON.stringify(data).includes("configured-grok-secret"), false);
+  assert.equal(data.publicAccess, true);
+  assert.equal(JSON.stringify(data).includes(token), false);
 });
 
-test("authenticated health endpoint rejects missing and incorrect app tokens", async () => {
-  for (const authorization of [undefined, "Bearer wrong-token"]) {
-    const headers = authorization ? { Authorization: authorization } : {};
-    const res = await worker.fetch(
-      new Request("https://jarvis.example/v1/health", { method: "GET", headers }),
-      env(),
-    );
-    assert.equal(res.status, 401);
-  }
-});
-
-test("missing and incorrect bearer tokens are rejected before provider calls", async () => {
+test("chat succeeds without Authorization and applies IP-based rate limiting", async () => {
   const original = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async () => { calls++; return response({}); };
+  limiterCalls.length = 0;
+  globalThis.fetch = async () => response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Tokenless chat works" }] }] });
   try {
-    for (const bearer of [null, "wrong-token"]) {
-      const res = await worker.fetch(request({ message: "hello" }, bearer), env());
-      assert.equal(res.status, 401);
-    }
-    assert.equal(calls, 0);
+    const res = await worker.fetch(request({ message: "hello" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.reply, "Tokenless chat works");
+    assert.deepEqual(limiterCalls, ["ip:203.0.113.10"]);
   } finally { globalThis.fetch = original; }
 });
 
-test("authenticated chat returns a Gemini response and allows Authorization in CORS", async () => {
+test("chat is throttled by the edge-observed client IP", async () => {
+  const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "ip:203.0.113.10" ? false : true }) } });
+  const res = await worker.fetch(request({ message: "hello" }), limitedEnv);
+  assert.equal(res.status, 429);
+});
+
+test("browser research endpoint accepts no user-managed gateway token", async () => {
+  const res = await worker.fetch(new Request("https://jarvis.example/v1/web-agent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+    body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this" }),
+  }), env());
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /public HTTP or HTTPS/);
+});
+
+test("tokenless chat returns a provider response without requiring Authorization", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Hello" }] }] });
   try {
@@ -94,7 +83,6 @@ test("authenticated chat returns a Gemini response and allows Authorization in C
     assert.equal(res.status, 200);
     assert.equal(data.reply, "Hello");
     assert.equal(data.provider, "gemini");
-    assert.equal(res.headers.get("Access-Control-Allow-Headers"), "Content-Type, Authorization");
   } finally { globalThis.fetch = original; }
 });
 
@@ -302,7 +290,7 @@ test("Cloudflare rate-limit binding receives the documented key object", async (
     request({ message: "hello" }),
     env({ CHAT_LIMITER: { limit: async (options) => { received = options; return { success: false }; } } }),
   );
-  assert.deepEqual(received, { key: token });
+  assert.deepEqual(received, { key: "ip:203.0.113.10" });
   assert.equal(res.status, 429);
 });
 
@@ -340,7 +328,7 @@ test("web-agent reports missing browser and TinyFish configuration clearly", asy
   assert.match((await res.json()).error, /Cloudflare Browser Run binding/);
 });
 
-test("TinyFish web-agent route authenticates, forwards the task, and keeps the API key server-side", async () => {
+test("TinyFish web-agent route accepts tokenless requests, forwards the task, and keeps its API key server-side", async () => {
   const original = globalThis.fetch;
   let calledUrl = "";
   let calledHeaders;
