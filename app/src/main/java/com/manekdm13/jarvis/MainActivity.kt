@@ -566,7 +566,7 @@ private fun JarvisApp(
                         Text(
                             "J.A.R.V.I.S",
                             style = MaterialTheme.typography.headlineMedium,
-                            color = Color(0xFFEAF7FF)
+                            color = Color(0xFFF5F5F5)
                         )
                         Text(
                             "PERSONAL INTELLIGENCE SYSTEM",
@@ -846,7 +846,7 @@ private fun JarvisApp(
                 if (showSettings) {
                     Card(
                         shape = RoundedCornerShape(18.dp),
-                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF101C2D))
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1B1B1B))
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -949,7 +949,7 @@ private fun JarvisApp(
                 if (selectedTab == "tasks" || showRemember) {
                     Card(
                         shape = RoundedCornerShape(24.dp),
-                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xCC101B2B)),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xCC1A1A1A)),
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     ) {
                         LazyColumn(
@@ -987,7 +987,7 @@ private fun JarvisApp(
                                         }, shape = RoundedCornerShape(12.dp)) { Text("Clear") }
                                     }
                                     if (profileStatus.isNotBlank()) Text(profileStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
-                                    Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF142A3B), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF272727), modifier = Modifier.fillMaxWidth()) {
                                         Text(if (activeUserProfile.isBlank()) "Profile status: not saved" else "Profile status: saved and active for online chat", modifier = Modifier.padding(12.dp), color = Color(0xFFB2B2B2), style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -1005,7 +1005,7 @@ private fun JarvisApp(
                             } else {
                                 items(filteredMemory) { entry ->
                                     val isJarvisEntry = entry.startsWith("JARVIS:")
-                                    Surface(shape = RoundedCornerShape(16.dp), color = if (isJarvisEntry) Color(0xFF172B40) else Color(0xFF2D2D2D), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(shape = RoundedCornerShape(16.dp), color = if (isJarvisEntry) Color(0xFF282828) else Color(0xFF2D2D2D), modifier = Modifier.fillMaxWidth()) {
                                         Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Text(if (isJarvisEntry) "JARVIS RESPONSE" else "YOUR MESSAGE", color = if (isJarvisEntry) Color(0xFFC6C6C6) else Color(0xFFBBBBBB), style = MaterialTheme.typography.labelSmall)
                                             Text(entry.substringAfter(":"), color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodyMedium)
@@ -1036,7 +1036,7 @@ private fun JarvisApp(
                 } else if (selectedTab == "chat") {
                 Card(
                     shape = RoundedCornerShape(24.dp),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xCC101B2B)),
+                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xCC1A1A1A)),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 360.dp)
                 ) {
                     LazyColumn(
@@ -1346,8 +1346,8 @@ private fun JarvisCore(isThinking: Boolean) {
                 .background(
                     Brush.radialGradient(
                         listOf(
-                            Color(0x553FEAF4),
-                            Color(0x223B9FCB),
+                            Color(0x55C6C6C6),
+                            Color(0x228D8D8D),
                             Color.Transparent
                         )
                     ),
@@ -1356,7 +1356,7 @@ private fun JarvisCore(isThinking: Boolean) {
                 .padding(8.dp)
                 .background(
                     Brush.radialGradient(
-                        listOf(Color(0xFF1C536A), Color(0xFF0B1A2D), Color(0xFF07101E))
+                        listOf(Color(0xFF494949), Color(0xFF181818), Color(0xFF0F0F0F))
                     ),
                     CircleShape
                 ),
@@ -1372,10 +1372,10 @@ private fun JarvisCore(isThinking: Boolean) {
                     1.dp,
                     Brush.sweepGradient(
                         listOf(
-                            Color(0xFF8AF8FF),
-                            Color(0xFF327AAB),
+                            Color(0xFFE1E1E1),
+                            Color(0xFF6E6E6E),
                             Color(0xFFADADAD),
-                            Color(0xFF8AF8FF)
+                            Color(0xFFE1E1E1)
                         )
                     )
                 )
@@ -1384,7 +1384,7 @@ private fun JarvisCore(isThinking: Boolean) {
                     Surface(
                         modifier = Modifier.size(78.dp),
                         shape = CircleShape,
-                        color = Color(0xFF102C42),
+                        color = Color(0xFF282828),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBCBCB))
                     ) {
                         Column(
@@ -1394,7 +1394,7 @@ private fun JarvisCore(isThinking: Boolean) {
                         ) {
                             Text(
                                 "J",
-                                color = Color(0xFFB8FAFF),
+                                color = Color(0xFFECECEC),
                                 style = MaterialTheme.typography.headlineLarge
                             )
                             Text(
@@ -1409,12 +1409,12 @@ private fun JarvisCore(isThinking: Boolean) {
         }
         Text(
             if (isThinking) "PROCESSING REQUEST" else "NEURAL SYSTEM STANDBY",
-            color = if (isThinking) Color(0xFFADADAD) else Color(0xFF65C9D8),
+            color = if (isThinking) Color(0xFFADADAD) else Color(0xFFB5B5B5),
             style = MaterialTheme.typography.labelSmall
         )
         Text(
             "SECURE  •  PERSONAL  •  INTELLIGENT",
-            color = Color(0xFF66839F),
+            color = Color(0xFF7F7F7F),
             style = MaterialTheme.typography.labelSmall
         )
     }
