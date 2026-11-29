@@ -2,6 +2,9 @@ package com.manekdm13.jarvis
 
 import android.content.Context
 import android.content.Intent
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +19,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 class JarvisLaunchTest {
     @get:Rule
@@ -233,6 +237,43 @@ class JarvisLaunchTest {
         assertTrue(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Draft prepared"))
         assertFalse(engine.claimForExecution(task.id, "worker-a"))
         assertFalse(engine.load().single().approvalGranted)
+    }
+
+    @Test
+    fun workManagerRunsTheProductionTaskWorkerAndPersistsItsOutcome() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // WorkManager's test implementation still exercises its real enqueue,
+        // constraints, unique-work database, scheduler, and Worker invocation.
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        val workManager = WorkManager.getInstance(context)
+        val testDriver = assertNotNullAndGet(WorkManagerTestInitHelper.getTestDriver(context))
+
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+            .edit().remove("ai_gateway_url").commit()
+
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("WorkManager integration test task")
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+
+        JarvisTaskScheduler.enqueue(context, task.id)
+        val uniqueName = "jarvis-task-${task.id}"
+        var infos = workManager.getWorkInfosForUniqueWork(uniqueName).get(10, TimeUnit.SECONDS)
+        assertEquals("One unique WorkManager request should be persisted", 1, infos.size)
+        testDriver.setAllConstraintsMet(infos.single().id)
+
+        val deadline = android.os.SystemClock.elapsedRealtime() + 20_000L
+        do {
+            infos = workManager.getWorkInfosForUniqueWork(uniqueName).get(5, TimeUnit.SECONDS)
+            if (infos.single().state.isFinished) break
+            Thread.sleep(100)
+        } while (android.os.SystemClock.elapsedRealtime() < deadline)
+
+        assertEquals("The real worker should finish when the missing gateway is detected",
+            WorkInfo.State.FAILED, infos.single().state)
+        assertEquals("The worker must persist its failure in the encrypted task ledger",
+            JarvisTaskStatus.FAILED, JarvisTaskEngine(context).load().single().status)
     }
 
     @Test
