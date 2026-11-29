@@ -246,7 +246,9 @@ jobs:
           chmod 600 "$JARVIS_STORE_FILE"
       - name: Build stable signed installable APK
         run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.1
-      - name: Verify APK signature and package
+      - name: Verify APK signature, version, package, and upgrade signer
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
