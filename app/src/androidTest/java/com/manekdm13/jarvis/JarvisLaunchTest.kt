@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToLog
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +27,7 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("One assistant for conversation, files, research and phone actions.").assertIsDisplayed()
         composeRule.onNodeWithText("Chat").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onRoot().printToLog("JARVIS_CHAT_SEMANTICS")
         composeRule.onNodeWithText("Message your assistant…").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Send  ➤").performScrollTo().assertIsDisplayed()
     }
@@ -49,6 +51,7 @@ class JarvisLaunchTest {
     fun sectionHubOpensARealSpecialistWorkspace() {
         composeRule.onNodeWithText("21 Sections").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onRoot().printToLog("JARVIS_SECTIONS_SEMANTICS")
         composeRule.onNodeWithText("JARVIS 3.0 • 21 SYSTEM SECTIONS").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("Open")[0].performClick()
         composeRule.onNodeWithText("Command Centre").assertIsDisplayed()
