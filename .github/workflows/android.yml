@@ -2,7 +2,7 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    branches: [ "main", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches" ]
+    branches: [ "main", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -161,7 +161,7 @@ jobs:
       JARVIS_STORE_PASSWORD: ${{ secrets.JARVIS_STORE_PASSWORD }}
       JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
       JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
-      JARVIS_STORE_FILE: ${{ runner.temp }}/jarvis-release-signing.jks
+      JARVIS_STORE_FILE: ${{ github.workspace }}/app/jarvis-release-signing.jks
     steps:
       - name: Check out main
         uses: actions/checkout@v4
@@ -201,7 +201,9 @@ jobs:
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$APK" | grep -Fx "com.manekdm13.jarvis"
+          APKANALYZER="$(find "$ANDROID_HOME" -type f -name apkanalyzer | sort -V | tail -n 1)"
+          test -n "$APKANALYZER"
+          "$APKANALYZER" manifest application-id "$APK" | grep -Fx "com.manekdm13.jarvis"
       - name: Upload signed installable APK
         uses: actions/upload-artifact@v4
         with:
