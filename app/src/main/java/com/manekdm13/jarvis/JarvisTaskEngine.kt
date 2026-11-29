@@ -165,6 +165,25 @@ class JarvisTaskEngine(context: Context) {
         return true
     }
 
+    /** Extend the active lease; only its current owner may renew it. */
+    @Synchronized
+    fun renewExecutionLease(
+        id: String,
+        workerId: String,
+        now: Long = System.currentTimeMillis()
+    ): Boolean {
+        val tasks = load()
+        val task = tasks.firstOrNull { it.id == id } ?: return false
+        if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionOwnerId != workerId) return false
+        save(tasks.map { current ->
+            if (current.id == id) current.copy(
+                executionLeaseUntil = now + EXECUTION_LEASE_MILLIS,
+                updatedAt = now
+            ) else current
+        })
+        return true
+    }
+
     /** Completion/failure may not overwrite a user cancellation or another state change. */
     @Synchronized
     fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null, workerId: String? = null): Boolean {
