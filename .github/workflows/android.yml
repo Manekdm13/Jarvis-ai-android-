@@ -93,14 +93,14 @@ jobs:
           test -n "$AAPT"
           BADGING="$("$AAPT" dump badging "$APK")"
           printf '%s\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
-          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.2'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.3'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$CODE" -ge 302
           grep -Fq 'JARVIS 3.0 • 21 SYSTEM SECTIONS' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq 'Copy reply' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq '21 Sections' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq 'android:label="JARVIS 3.0"' app/src/main/AndroidManifest.xml
-          echo "Verified package, version 0.3.2 (code $CODE), 21-section UI, and copy-reply UI."
+          echo "Verified package, version 0.3.3 (code $CODE), 21-section UI, and copy-reply UI."
 
   emulator-smoke-test:
     runs-on: ubuntu-24.04
@@ -255,7 +255,7 @@ jobs:
           test -s "$JARVIS_STORE_FILE"
           chmod 600 "$JARVIS_STORE_FILE"
       - name: Build stable signed installable APK
-        run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.2
+        run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.3
       - name: Verify APK signature, version, package, and upgrade signer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -270,7 +270,7 @@ jobs:
           BUILD_TOOLS_DIR="$(dirname "$APKSIGNER")"
           "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" | grep -F "package: name='com.manekdm13.jarvis'"
           BADGING="$("$BUILD_TOOLS_DIR/aapt" dump badging "$APK")"
-          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.2'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.3'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$CODE" -ge 302
           mkdir -p prior-release

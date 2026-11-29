@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 36
         val versionParts = providers.gradleProperty("jarvisVersionName")
-            .orElse("0.3.2").get().split(".")
+            .orElse("0.3.3").get().split(".")
         versionCode = (versionParts.getOrElse(0) { "0" }.toIntOrNull() ?: 0) * 10000 +
             (versionParts.getOrElse(1) { "0" }.toIntOrNull() ?: 0) * 100 +
             (versionParts.getOrElse(2) { "0" }.toIntOrNull() ?: 0)

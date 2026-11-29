@@ -24,11 +24,13 @@ class JarvisLaunchTest {
     @Test
     fun launchShowsAssistantAndApprovalPolicy() {
         composeRule.onNodeWithText("J.A.R.V.I.S").assertIsDisplayed()
-        composeRule.onNodeWithText("One assistant for conversation, files, research and phone actions.").assertIsDisplayed()
-        composeRule.onNodeWithText("Chat").performScrollTo().performClick()
+        // Chat is now the landing screen; the old dashboard tagline is intentionally removed.
+        composeRule.onNodeWithText("Message your assistant…").assertIsDisplayed()
+        composeRule.onNodeWithText("Chat").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Message your assistant…").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Send  ➤").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Message your assistant…").assertIsDisplayed()
+        composeRule.onNodeWithText("Send  ➤").assertIsDisplayed()
+        composeRule.onNodeWithText("Voice chat", substring = true).assertIsDisplayed()
     }
 
 
