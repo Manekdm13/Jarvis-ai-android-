@@ -474,7 +474,7 @@ private fun JarvisApp(
                         )
                     }
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        val gatewayReached = gatewayTestStatus.startsWith("Android reached the gateway.")
+                        val gatewayReached = gatewayTestStatus.startsWith("Gateway reached successfully.")
                         Surface(
                             shape = CircleShape,
                             color = if (gatewayReached) Color(0xFF123A3B) else Color(0xFF493719),
