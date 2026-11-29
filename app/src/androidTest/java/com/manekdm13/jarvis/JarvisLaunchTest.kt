@@ -270,6 +270,24 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun activeWorkerCanRenewLeaseButOtherWorkersCannot() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE).edit().clear().commit()
+        val task = JarvisTaskEngine(context).create("Research food safety regulations")
+        val engine = JarvisTaskEngine(context)
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+        assertTrue(engine.claimForExecution(task.id, "owner-A", now = 1_000L))
+
+        assertFalse(engine.renewExecutionLease(task.id, "owner-B", now = 2_000L))
+        assertTrue(engine.renewExecutionLease(task.id, "owner-A", now = 2_000L))
+        assertFalse(engine.claimForExecution(
+            task.id, "owner-B",
+            now = 1_000L + JarvisTaskEngine.EXECUTION_LEASE_MILLIS + 1L
+        ))
+        assertEquals("owner-A", engine.load().single().executionOwnerId)
+    }
+
+    @Test
     fun expiredWorkerCannotCommitAfterAnotherRequestReclaimsLease() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE).edit().clear().commit()
