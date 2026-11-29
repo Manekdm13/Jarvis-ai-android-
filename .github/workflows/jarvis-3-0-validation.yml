@@ -82,12 +82,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - name: Enable and verify KVM
+      - name: Verify runner KVM device
         run: |
-          sudo mkdir -p /etc/udev/rules.d
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          set -euo pipefail
+          ls -l /dev/kvm
           test -c /dev/kvm
           test -r /dev/kvm
           test -w /dev/kvm
