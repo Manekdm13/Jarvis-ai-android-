@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
                 .getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, "Kore") }.getOrNull()
+            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
                 val sampleRate = cloudAudio.second.coerceIn(16000, 48000)
@@ -314,6 +314,8 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
+    var voiceChoice by remember { mutableStateOf(settings.getString("jarvis_voice", "Aoede") ?: "Aoede") }
+    var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf("") }
@@ -852,6 +854,55 @@ private fun JarvisApp(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Text("VOICE", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Natural conversational voice when online; the best installed Android voice is used offline.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { voiceMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) { Text("Voice style: " + when (voiceChoice) {
+                                    "Aoede" -> "Warm & conversational"
+                                    "Kore" -> "Calm & clear"
+                                    "Leda" -> "Gentle"
+                                    "Zephyr" -> "Bright"
+                                    "Charon" -> "Informative"
+                                    "Puck" -> "Upbeat"
+                                    else -> voiceChoice
+                                }) }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = voiceMenuExpanded,
+                                    onDismissRequest = { voiceMenuExpanded = false }
+                                ) {
+                                    listOf("Aoede", "Kore", "Leda", "Zephyr", "Charon", "Puck").forEach { voice ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(when (voice) {
+                                                "Aoede" -> "Aoede — warm & conversational"
+                                                "Kore" -> "Kore — calm & clear"
+                                                "Leda" -> "Leda — gentle"
+                                                "Zephyr" -> "Zephyr — bright"
+                                                "Charon" -> "Charon — informative"
+                                                else -> "Puck — upbeat"
+                                            }) },
+                                            onClick = {
+                                                voiceChoice = voice
+                                                settings.edit().putString("jarvis_voice", voice).apply()
+                                                voiceMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onSpeak("Hello. I'm JARVIS. You can speak naturally, and you can interrupt me when you need to.") },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text("Preview voice") }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             OutlinedTextField(
                                 value = gatewayUrl,
                                 onValueChange = {
