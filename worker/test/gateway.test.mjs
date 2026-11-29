@@ -21,6 +21,51 @@ const request = (body, bearer = null) => new Request("https://jarvis.example/v1/
 });
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
 
+
+test("natural TTS endpoint keeps Gemini credentials server-side and returns audio", async () => {
+  const original = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedHeaders;
+  let capturedBody;
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedHeaders = new Headers(init?.headers);
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: "AQIDBA==" } }] } }] });
+  };
+  limiterCalls.length = 0;
+  try {
+    const res = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+      body: JSON.stringify({ text: "Hello, I'm JARVIS.", voice: "Aoede" }),
+    }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.audioBase64, "AQIDBA==");
+    assert.equal(data.mimeType, "audio/pcm;rate=24000");
+    assert.equal(data.voice, "Aoede");
+    assert.equal(capturedUrl, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent");
+    assert.equal(capturedHeaders.get("x-goog-api-key"), "test-gemini-key");
+    assert.deepEqual(capturedBody.generationConfig.responseModalities, ["AUDIO"]);
+    assert.equal(capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Aoede");
+    assert.deepEqual(limiterCalls, ["tts:203.0.113.10"]);
+  } finally { globalThis.fetch = original; }
+});
+
+test("natural TTS rejects unsupported voice names and missing text", async () => {
+  const invalidVoice = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "hello", voice: "untrusted-voice" }),
+  }), env());
+  assert.equal(invalidVoice.status, 400);
+  const missingText = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ voice: "Aoede" }),
+  }), env());
+  assert.equal(missingText.status, 400);
+});
+
 test("health exposes configuration flags but no secrets", async () => {
   const res = await worker.fetch(new Request("https://jarvis.example/health"), env());
   const data = await res.json();
