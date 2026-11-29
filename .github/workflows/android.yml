@@ -270,9 +270,9 @@ jobs:
           BUILD_TOOLS_DIR="$(dirname "$APKSIGNER")"
           "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" | grep -F "package: name='com.manekdm13.jarvis'"
           BADGING="$("$BUILD_TOOLS_DIR/aapt" dump badging "$APK")"
-          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.1'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.2'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
-          test "$CODE" -ge 301
+          test "$CODE" -ge 302
           mkdir -p prior-release
           gh release download v0.2.0 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir prior-release
           PRIOR_APK="$(find prior-release -type f -name '*.apk' | head -n 1)"
