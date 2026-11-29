@@ -84,7 +84,10 @@ internal data class PendingPhoneAction(
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
-    private var voiceSessionActive = false
+    private var cloudAudioTrack: android.media.AudioTrack? = null
+    @Volatile private var voiceSessionActive = false
+    @Volatile private var cloudPlaybackActive = false
+    @Volatile private var currentSpokenText: String? = null
     private var voiceTranscript: ((String) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -92,11 +95,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.US
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                val engine = tts ?: return@TextToSpeech
+                engine.language = Locale.US
+                // Prefer the best installed English voice; the online natural voice is used when available.
+                val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                val savedVoice = preferences.getString("device_tts_voice", null)
+                val englishVoices = engine.voices.orEmpty().filter { it.locale?.language == "en" }
+                val selected = englishVoices.firstOrNull { it.name == savedVoice }
+                    ?: englishVoices.maxByOrNull { voice ->
+                        voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
+                            (if (voice.networkConnectionRequired) 100 else 0)
+                    }
+                if (selected != null) engine.voice = selected
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
-                        // Keep the microphone session active during speech so the user can interrupt.
-                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        mainHandler.post { if (voiceSessionActive && !cloudPlaybackActive) beginVoiceListening() }
                     }
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
@@ -117,7 +130,79 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun speak(message: String) {
-        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+        val text = message.trim().take(3200)
+        if (text.isBlank()) return
+        currentSpokenText = text
+        tts?.stop()
+        cloudAudioTrack?.let { runCatching { it.pause(); it.flush(); it.stop(); it.release() } }
+        cloudAudioTrack = null
+        cloudPlaybackActive = false
+        Thread {
+            val gateway = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                .getString("ai_gateway_url", null)
+                ?.takeIf { it.startsWith("https://") }
+                ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, "Kore") }.getOrNull()
+            if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
+                val pcm = cloudAudio.first
+                val sampleRate = cloudAudio.second.coerceIn(16000, 48000)
+                val minBuffer = android.media.AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    android.media.AudioFormat.CHANNEL_OUT_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(4096)
+                val track = runCatching {
+                    android.media.AudioTrack.Builder()
+                        .setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            android.media.AudioFormat.Builder()
+                                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(maxOf(minBuffer, minOf(pcm.size, sampleRate * 2)))
+                        .setTransferMode(android.media.AudioTrack.MODE_STREAM)
+                        .build()
+                }.getOrNull()
+                if (track != null) {
+                    cloudAudioTrack = track
+                    cloudPlaybackActive = true
+                    runCatching {
+                        track.play()
+                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        var offset = 0
+                        while (offset < pcm.size && cloudPlaybackActive) {
+                            val written = track.write(pcm, offset, pcm.size - offset, android.media.AudioTrack.WRITE_BLOCKING)
+                            if (written <= 0) break
+                            offset += written
+                        }
+                    }
+                    runCatching { track.pause(); track.flush(); track.stop(); track.release() }
+                    if (cloudAudioTrack === track) cloudAudioTrack = null
+                    cloudPlaybackActive = false
+                    mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                    return@Thread
+                }
+            }
+            // Offline/failure fallback: use the highest-quality installed Android TTS voice.
+            mainHandler.post {
+                cloudPlaybackActive = false
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+            }
+        }.start()
+    }
+
+    private fun stopCurrentSpeech() {
+        cloudPlaybackActive = false
+        cloudAudioTrack?.let { runCatching { it.pause(); it.flush(); it.stop(); it.release() } }
+        cloudAudioTrack = null
+        tts?.stop()
     }
 
     private fun startVoiceSession(callback: (String) -> Unit) {
@@ -144,19 +229,29 @@ class MainActivity : ComponentActivity() {
             else SpeechRecognizer.createSpeechRecognizer(this)
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() {
-                    // Barge-in: stop spoken output as soon as the user starts talking.
-                    if (voiceSessionActive) tts?.stop()
-                }
+                override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
                 override fun onPartialResults(partialResults: Bundle?) = Unit
                 override fun onResults(results: Bundle?) {
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!spoken.isNullOrBlank()) voiceTranscript?.invoke(spoken)
-                    else mainHandler.postDelayed({ beginVoiceListening() }, 350)
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    val normalized = spoken.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                    val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
+                        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                    val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
+                        (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
+                            words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
+                        })
+                    if (likelySpeakerEcho) {
+                        mainHandler.postDelayed({ if (voiceSessionActive && cloudPlaybackActive) beginVoiceListening() }, 250)
+                    } else if (spoken.isNotBlank()) {
+                        if (cloudPlaybackActive) stopCurrentSpeech()
+                        voiceTranscript?.invoke(spoken)
+                    } else {
+                        mainHandler.postDelayed({ beginVoiceListening() }, 350)
+                    }
                 }
                 override fun onError(error: Int) {
                     if (voiceSessionActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
@@ -183,12 +278,12 @@ class MainActivity : ComponentActivity() {
         runCatching { speechRecognizer?.stopListening() }
         speechRecognizer?.destroy()
         speechRecognizer = null
-        tts?.stop()
+        stopCurrentSpeech()
     }
 
     override fun onDestroy() {
         stopVoiceSession()
-        tts?.stop()
+        stopCurrentSpeech()
         tts?.shutdown()
         tts = null
         super.onDestroy()
