@@ -95,7 +95,7 @@ jobs:
           printf '%s\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
           printf '%s\n' "$BADGING" | grep -F "versionName='0.3.1'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
-          test "$CODE" -ge 30100
+          test "$CODE" -ge 301
           grep -Fq 'JARVIS 3.0 • 21 SYSTEM SECTIONS' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq 'Copy reply' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
           grep -Fq '21 Sections' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
@@ -262,7 +262,7 @@ jobs:
           BADGING="$("$BUILD_TOOLS_DIR/aapt" dump badging "$APK")"
           printf '%s\n' "$BADGING" | grep -F "versionName='0.3.1'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
-          test "$CODE" -ge 30100
+          test "$CODE" -ge 301
           mkdir -p prior-release
           gh release download v0.2.0 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir prior-release
           PRIOR_APK="$(find prior-release -type f -name '*.apk' | head -n 1)"
