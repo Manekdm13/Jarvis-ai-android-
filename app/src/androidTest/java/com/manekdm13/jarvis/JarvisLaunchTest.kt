@@ -270,6 +270,30 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun expiredWorkerCannotCommitAfterAnotherRequestReclaimsLease() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE).edit().clear().commit()
+        val task = JarvisTaskEngine(context).create("Research food safety regulations")
+        val engine = JarvisTaskEngine(context)
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+        assertTrue(engine.claimForExecution(task.id, "old-request", now = 1_000L))
+        assertTrue(engine.claimForExecution(
+            task.id,
+            "recovery-request",
+            now = 1_000L + JarvisTaskEngine.EXECUTION_LEASE_MILLIS + 1L
+        ))
+
+        assertFalse(engine.finishIfInProgress(
+            task.id, JarvisTaskStatus.COMPLETED, "Stale result", "old-request"
+        ))
+        assertEquals(JarvisTaskStatus.IN_PROGRESS, engine.load().single().status)
+        assertEquals("recovery-request", engine.load().single().executionOwnerId)
+        assertTrue(engine.finishIfInProgress(
+            task.id, JarvisTaskStatus.COMPLETED, "Recovered result", "recovery-request"
+        ))
+    }
+
+    @Test
     fun lateWorkerCannotOverwriteCancellation() {
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         testContext.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
