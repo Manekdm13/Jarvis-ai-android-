@@ -20,6 +20,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 class JarvisLaunchTest {
     @get:Rule
@@ -237,6 +239,37 @@ class JarvisLaunchTest {
         assertTrue(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Draft prepared"))
         assertFalse(engine.claimForExecution(task.id, "worker-a"))
         assertFalse(engine.load().single().approvalGranted)
+    }
+
+    @Test
+    fun concurrentEngineInstancesCannotClaimOneTaskTwice() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val task = JarvisTaskEngine(context).create("Concurrent lease race test")
+        JarvisTaskEngine(context).updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+
+        val ready = CountDownLatch(2)
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit<Boolean> {
+                ready.countDown()
+                start.await()
+                JarvisTaskEngine(context).claimForExecution(task.id, "parallel-worker-A")
+            }
+            val second = pool.submit<Boolean> {
+                ready.countDown()
+                start.await()
+                JarvisTaskEngine(context).claimForExecution(task.id, "parallel-worker-B")
+            }
+            assertTrue("Both worker threads should be ready", ready.await(5, TimeUnit.SECONDS))
+            start.countDown()
+            val wins = listOf(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS)).count { it }
+            assertEquals("Exactly one distinct WorkManager request may own a task", 1, wins)
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test
