@@ -171,7 +171,7 @@ jobs:
           retention-days: 7
 
   live-browser-run:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/task-engine-durable-execution-lease')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [worker-typecheck, build, emulator-smoke-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -216,7 +216,7 @@ jobs:
           NODE
 
   signed-installable-apk:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/task-engine-durable-execution-lease')
     needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -230,7 +230,7 @@ jobs:
       - name: Check out main
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
