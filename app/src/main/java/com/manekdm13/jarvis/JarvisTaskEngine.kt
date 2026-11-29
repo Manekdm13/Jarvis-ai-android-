@@ -23,7 +23,8 @@ data class JarvisTask(
     val createdAt: Long,
     val updatedAt: Long,
     val notes: String = "",
-    val planId: String? = null
+    val planId: String? = null,
+    val approvalGranted: Boolean = false
 )
 
 /**
@@ -99,6 +100,59 @@ class JarvisTaskEngine(context: Context) {
         return updatedTask
     }
 
+    /** Persist explicit one-time approval for preparation of a consequential task. */
+    @Synchronized
+    fun approveForExecution(id: String): JarvisTask? {
+        var approved: JarvisTask? = null
+        val updated = load().map { task ->
+            if (task.id != id || task.status != JarvisTaskStatus.WAITING_FOR_APPROVAL) task else task.copy(
+                status = JarvisTaskStatus.IN_PROGRESS,
+                approvalGranted = true,
+                updatedAt = System.currentTimeMillis()
+            ).also { approved = it }
+        }
+        if (approved != null) save(updated)
+        return approved
+    }
+
+    /**
+     * Atomically checks the persisted run state before the worker starts. A sensitive
+     * task cannot be started by directly enqueueing WorkManager without user approval.
+     */
+    @Synchronized
+    fun claimForExecution(id: String): Boolean {
+        val tasks = load()
+        val task = tasks.firstOrNull { it.id == id } ?: return false
+        if (task.status != JarvisTaskStatus.IN_PROGRESS) return false
+        if (JarvisTaskApprovalPolicy.requiresApproval(task.title + " " + task.notes) && !task.approvalGranted) {
+            save(tasks.map { current ->
+                if (current.id == id) current.copy(
+                    status = JarvisTaskStatus.WAITING_FOR_APPROVAL,
+                    updatedAt = System.currentTimeMillis()
+                ) else current
+            })
+            return false
+        }
+        return true
+    }
+
+    /** Completion/failure may not overwrite a user cancellation or another state change. */
+    @Synchronized
+    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null): Boolean {
+        require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
+        var changed = false
+        val updated = load().map { task ->
+            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS) task else task.copy(
+                status = status,
+                updatedAt = System.currentTimeMillis(),
+                notes = notes?.trim() ?: task.notes,
+                approvalGranted = false
+            ).also { changed = true }
+        }
+        if (changed) save(updated)
+        return changed
+    }
+
     @Synchronized
     fun delete(id: String) = save(load().filterNot { it.id == id })
 
@@ -115,7 +169,8 @@ class JarvisTaskEngine(context: Context) {
                 createdAt = item.optLong("createdAt"),
                 updatedAt = item.optLong("updatedAt"),
                 notes = item.optString("notes"),
-                planId = item.optString("planId").takeIf { it.isNotBlank() }
+                planId = item.optString("planId").takeIf { it.isNotBlank() },
+                approvalGranted = item.optBoolean("approvalGranted", false)
             ).takeIf { it.id.isNotBlank() && it.title.isNotBlank() }
         }
     }
@@ -132,6 +187,7 @@ class JarvisTaskEngine(context: Context) {
                 put("updatedAt", task.updatedAt)
                 put("notes", task.notes)
                 put("planId", task.planId ?: "")
+                put("approvalGranted", task.approvalGranted)
             })
         }
         val encrypted = encrypt(array.toString())
