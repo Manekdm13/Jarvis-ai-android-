@@ -270,7 +270,7 @@ class JarvisTaskEngine(context: Context) {
         return generator.generateKey()
     }
 
-    private companion object {
+    internal companion object {
         const val PREFERENCES_NAME = "jarvis_task_ledger"
         const val KEY_CIPHERTEXT = "tasks_ciphertext_v2"
         const val KEY_LEGACY_TASKS = "tasks_v1"
