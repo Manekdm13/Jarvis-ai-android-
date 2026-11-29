@@ -36,8 +36,7 @@ data class JarvisTask(
 class JarvisTaskEngine(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    @Synchronized
-    fun load(): List<JarvisTask> {
+        fun load(): List<JarvisTask> = synchronized(LEDGER_LOCK) {
         val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
         if (!encrypted.isNullOrBlank()) {
             return runCatching { decode(decrypt(encrypted)) }
@@ -53,19 +52,17 @@ class JarvisTaskEngine(context: Context) {
         if (migrated.isNotEmpty()) save(migrated)
         preferences.edit().remove(KEY_LEGACY_TASKS).commit()
         return migrated
-    }
+        }
 
-    @Synchronized
-    fun create(title: String, notes: String = ""): JarvisTask {
+        fun create(title: String, notes: String = ""): JarvisTask = synchronized(LEDGER_LOCK) {
         require(title.isNotBlank()) { "Task title cannot be blank." }
         val now = System.currentTimeMillis()
         val task = JarvisTask(UUID.randomUUID().toString(), title.trim(), JarvisTaskStatus.PLANNED, now, now, notes.trim())
         save((load() + task).takeLast(MAX_TASKS))
         return task
-    }
+        }
 
-    @Synchronized
-    fun createPlan(title: String, stepLines: List<String>): List<JarvisTask> {
+        fun createPlan(title: String, stepLines: List<String>): List<JarvisTask> = synchronized(LEDGER_LOCK) {
         require(title.isNotBlank()) { "Plan title cannot be blank." }
         val steps = stepLines.map { line ->
             line.trim().replace(Regex("^([0-9]+[.)]|[-*•])\\s*"), "").trim()
@@ -86,10 +83,9 @@ class JarvisTaskEngine(context: Context) {
         }
         save((load() + created).takeLast(MAX_TASKS))
         return created
-    }
+        }
 
-    @Synchronized
-    fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? {
+        fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? = synchronized(LEDGER_LOCK) {
         var updatedTask: JarvisTask? = null
         val updated = load().map { task ->
             if (task.id != id) task else task.copy(
@@ -103,11 +99,10 @@ class JarvisTaskEngine(context: Context) {
         }
         if (updatedTask != null) save(updated)
         return updatedTask
-    }
+        }
 
     /** Persist explicit one-time approval for preparation of a consequential task. */
-    @Synchronized
-    fun approveForExecution(id: String): JarvisTask? {
+        fun approveForExecution(id: String): JarvisTask? = synchronized(LEDGER_LOCK) {
         var approved: JarvisTask? = null
         val updated = load().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.WAITING_FOR_APPROVAL) task else task.copy(
@@ -120,7 +115,7 @@ class JarvisTaskEngine(context: Context) {
         }
         if (approved != null) save(updated)
         return approved
-    }
+        }
 
     /**
      * Atomically checks the persisted run state before the worker starts. A sensitive
@@ -131,12 +126,11 @@ class JarvisTaskEngine(context: Context) {
      * resume their lease; a different request cannot execute concurrently. An expired
      * lease permits recovery after a worker/process disappears.
      */
-    @Synchronized
-    fun claimForExecution(
+        fun claimForExecution(
         id: String,
         workerId: String,
         now: Long = System.currentTimeMillis()
-    ): Boolean {
+    ): Boolean = synchronized(LEDGER_LOCK) {
         require(workerId.isNotBlank()) { "Worker ID cannot be blank." }
         val tasks = load()
         val task = tasks.firstOrNull { it.id == id } ?: return false
@@ -163,15 +157,14 @@ class JarvisTaskEngine(context: Context) {
         }
         save(updated)
         return true
-    }
+        }
 
     /** Extend the active lease; only its current owner may renew it. */
-    @Synchronized
-    fun renewExecutionLease(
+        fun renewExecutionLease(
         id: String,
         workerId: String,
         now: Long = System.currentTimeMillis()
-    ): Boolean {
+    ): Boolean = synchronized(LEDGER_LOCK) {
         val tasks = load()
         val task = tasks.firstOrNull { it.id == id } ?: return false
         if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionOwnerId != workerId) return false
@@ -182,11 +175,10 @@ class JarvisTaskEngine(context: Context) {
             ) else current
         })
         return true
-    }
+        }
 
     /** Commit cancellation in the ledger before asking WorkManager to stop the worker. */
-    @Synchronized
-    fun cancelIfActive(id: String, notes: String = "Cancelled by the user."): Boolean {
+        fun cancelIfActive(id: String, notes: String = "Cancelled by the user."): Boolean = synchronized(LEDGER_LOCK) {
         var changed = false
         val updated = load().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS) task else task.copy(
@@ -200,11 +192,10 @@ class JarvisTaskEngine(context: Context) {
         }
         if (changed) save(updated)
         return changed
-    }
+        }
 
     /** Completion/failure may not overwrite a user cancellation or another state change. */
-    @Synchronized
-    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null, workerId: String? = null): Boolean {
+        fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null, workerId: String? = null): Boolean = synchronized(LEDGER_LOCK) {
         require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
         var changed = false
         val updated = load().map { task ->
@@ -220,10 +211,9 @@ class JarvisTaskEngine(context: Context) {
         }
         if (changed) save(updated)
         return changed
-    }
+        }
 
-    @Synchronized
-    fun delete(id: String) = save(load().filterNot { it.id == id })
+        fun delete(id: String) = save(load().filterNot = synchronized(LEDGER_LOCK) { it.id == id     })
 
     private fun decode(raw: String): List<JarvisTask> {
         val array = JSONArray(raw)
@@ -246,8 +236,7 @@ class JarvisTaskEngine(context: Context) {
         }
     }
 
-    @Synchronized
-    private fun save(tasks: List<JarvisTask>) {
+        private fun save(tasks: List<JarvisTask>) = synchronized(LEDGER_LOCK) {
         val array = JSONArray()
         tasks.forEach { task ->
             array.put(JSONObject().apply {
@@ -267,7 +256,7 @@ class JarvisTaskEngine(context: Context) {
         check(preferences.edit().putString(KEY_CIPHERTEXT, encrypted).remove(KEY_LEGACY_TASKS).commit()) {
             "Could not persist encrypted JARVIS task ledger."
         }
-    }
+        }
 
     private fun encrypt(plainText: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -309,6 +298,7 @@ class JarvisTaskEngine(context: Context) {
     }
 
     internal companion object {
+        private val LEDGER_LOCK = Any()
         const val PREFERENCES_NAME = "jarvis_task_ledger"
         const val KEY_CIPHERTEXT = "tasks_ciphertext_v2"
         const val KEY_LEGACY_TASKS = "tasks_v1"
