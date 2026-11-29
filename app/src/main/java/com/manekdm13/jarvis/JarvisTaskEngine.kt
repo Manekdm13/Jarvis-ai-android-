@@ -213,7 +213,7 @@ class JarvisTaskEngine(context: Context) {
         return changed
         }
 
-        fun delete(id: String) = save(load().filterNot = synchronized(LEDGER_LOCK) { it.id == id     })
+    fun delete(id: String) = synchronized(LEDGER_LOCK) { save(load().filterNot { it.id == id }) }
 
     private fun decode(raw: String): List<JarvisTask> {
         val array = JSONArray(raw)
