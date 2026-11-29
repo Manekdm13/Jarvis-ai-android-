@@ -170,8 +170,38 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  deploy-worker:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [worker-typecheck]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: "062179a4bcf7eb2f04f18a486eae2994"
+    steps:
+      - name: Check out the tested Worker source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm install --no-package-lock
+      - name: Deploy tested JARVIS Worker
+        working-directory: worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::GitHub Actions secret CLOUDFLARE_API_TOKEN is required for the production Worker deployment. This is a CI deployment credential, not an app token and never goes into the APK."
+            exit 1
+          fi
+          npx wrangler deploy
+
   live-browser-run:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [deploy-worker]
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -216,6 +246,7 @@ jobs:
 
   signed-installable-apk:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [worker-typecheck, build, emulator-smoke-test, deploy-worker, live-browser-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
