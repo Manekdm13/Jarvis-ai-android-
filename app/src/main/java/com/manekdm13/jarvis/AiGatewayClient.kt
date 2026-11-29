@@ -89,6 +89,40 @@ internal object AiGatewayClient {
         }
     }
 
+
+    /** Returns model-generated PCM audio while keeping the Gemini key on the Worker. */
+    fun synthesizeSpeech(baseUrl: String, text: String, voice: String = "Kore"): Pair<ByteArray, Int> {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        require(text.isNotBlank()) { "Speech text is empty." }
+        val endpoint = if (cleanBase.endsWith("/v1/tts")) cleanBase else "$cleanBase/v1/tts"
+        val payload = JSONObject().put("text", text.take(3200)).put("voice", voice)
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 50_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val response = runCatching { JSONObject(responseText) }.getOrNull()
+            if (status !in 200..299) {
+                throw IllegalStateException(response?.optString("error")?.takeIf { it.isNotBlank() } ?: "Voice service returned HTTP $status.")
+            }
+            val encoded = response?.optString("audioBase64")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Voice service returned no audio.")
+            val mime = response.optString("mimeType", "audio/pcm;rate=24000")
+            val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
+            return android.util.Base64.decode(encoded, android.util.Base64.DEFAULT) to rate
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Runs a user-requested read-only browser task through the Worker; provider credentials stay server-side. */
     fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
