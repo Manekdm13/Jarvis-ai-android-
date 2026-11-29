@@ -85,8 +85,9 @@ jobs:
       - name: Verify runner KVM device
         run: |
           set -euo pipefail
-          ls -l /dev/kvm
           test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          ls -l /dev/kvm
           test -r /dev/kvm
           test -w /dev/kvm
       - name: Run strict instrumentation suite
