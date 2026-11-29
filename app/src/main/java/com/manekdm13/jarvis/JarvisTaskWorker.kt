@@ -39,7 +39,7 @@ internal class JarvisTaskWorker(
         ) return@withContext Result.success()
 
         // The engine atomically checks persisted approval and current status.
-        if (!engine.claimForExecution(taskId)) return@withContext Result.success()
+        if (!engine.claimForExecution(taskId, id.toString())) return@withContext Result.success()
         if (isStopped) return@withContext Result.success()
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
