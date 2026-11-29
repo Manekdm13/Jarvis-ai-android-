@@ -365,24 +365,11 @@ export default {
           ? await tokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
       });
     }
-    const isAuthenticatedHealth = request.method === "GET" && url.pathname === "/v1/health";
-    if (!isAuthenticatedHealth && (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname))) {
-      return json({ error: "Not found" }, 404);
-    }
-
-    const expectedToken = cleanSecret(env.JARVIS_APP_TOKEN);
-    const authorization = request.headers.get("Authorization") || "";
-    const providedToken = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
-    if (!tokenMatches(providedToken, expectedToken)) {
-      return json({ error: "Unauthorized. Check the JARVIS gateway access token." }, 401);
-    }
-
-    // Authenticated diagnostics prove the app token actually works without
-    // consuming a chat quota or exposing token fingerprints publicly.
-    if (isAuthenticatedHealth) {
+    const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
+    if (isGatewayHealth) {
       return json({
         ok: true,
-        authenticated: true,
+        publicAccess: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
         providers: {
@@ -396,9 +383,14 @@ export default {
         },
       });
     }
+    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
+      return json({ error: "Not found" }, 404);
+    }
 
-    const rate = await env.CHAT_LIMITER.limit({ key: providedToken });
-    if (!rate.success) return json({ error: "Rate limit reached. Please wait and try again." }, 429);
+    // No shared secret is embedded in the Android app; Cloudflare rate-limits by client IP.
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const rate = await env.CHAT_LIMITER.limit({ key: "ip:" + clientIp });
+    if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);
 
     if (url.pathname === "/v1/web-agent") {
       let webBody: any;
