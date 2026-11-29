@@ -2,7 +2,7 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    branches: [ "main", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser" ]
+    branches: [ "main", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -83,6 +83,24 @@ jobs:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Verify APK version, package identity, and required UI markers
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -s "$APK"
+          test -n "$AAPT"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.1'"
+          CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
+          test "$CODE" -ge 301
+          grep -Fq 'JARVIS 3.0 • 21 SYSTEM SECTIONS' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
+          grep -Fq 'Copy reply' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
+          grep -Fq '21 Sections' app/src/main/java/com/manekdm13/jarvis/MainActivity.kt
+          grep -Fq 'android:label="JARVIS 3.0"' app/src/main/AndroidManifest.xml
+          echo "Verified package, version 0.3.1 (code $CODE), 21-section UI, and copy-reply UI."
 
   emulator-smoke-test:
     runs-on: ubuntu-24.04
@@ -152,6 +170,42 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  live-browser-run:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify live authenticated Cloudflare Browser Run
+        env:
+          WORKER_URL: ${{ vars.JARVIS_WORKER_URL }}
+          APP_TOKEN: ${{ secrets.JARVIS_APP_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${WORKER_URL:-}" ] || [ -z "${APP_TOKEN:-}" ]; then
+            echo "::error::Configure repository variable JARVIS_WORKER_URL and Actions secret JARVIS_APP_TOKEN before the live browser gate can pass."
+            exit 1
+          fi
+          case "$WORKER_URL" in https://*) ;; *) echo "::error::JARVIS_WORKER_URL must use HTTPS."; exit 1 ;; esac
+          RESPONSE="$(mktemp)"
+          trap 'rm -f "$RESPONSE"' EXIT
+          STATUS="$(curl --silent --show-error --max-time 60 -o "$RESPONSE" -w '%{http_code}' \
+            -X POST "${WORKER_URL%/}/v1/web-agent" \
+            -H "Authorization: Bearer $APP_TOKEN" \
+            -H 'Content-Type: application/json' \
+            --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
+          test "$STATUS" = "200" || { echo "::error::Authenticated Browser Run returned HTTP $STATUS."; cat "$RESPONSE"; exit 1; }
+          node - "$RESPONSE" <<'NODE'
+          const fs = require('node:fs');
+          const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (payload.provider !== 'cloudflare_browser' || payload.status !== 'completed' ||
+              payload.mode !== 'read_only' || !payload.result?.title ||
+              !payload.result?.url?.startsWith('https://example.com')) {
+            throw new Error('Live Browser Run response did not meet the expected read-only success contract.');
+          }
+          console.log('Live authenticated Cloudflare Browser Run passed:', payload.result.title);
+          NODE
+
   signed-installable-apk:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -192,7 +246,9 @@ jobs:
           chmod 600 "$JARVIS_STORE_FILE"
       - name: Build stable signed installable APK
         run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.1
-      - name: Verify APK signature and package
+      - name: Verify APK signature, version, package, and upgrade signer
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -203,6 +259,21 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           BUILD_TOOLS_DIR="$(dirname "$APKSIGNER")"
           "$BUILD_TOOLS_DIR/aapt" dump badging "$APK" | grep -F "package: name='com.manekdm13.jarvis'"
+          BADGING="$("$BUILD_TOOLS_DIR/aapt" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "versionName='0.3.1'"
+          CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
+          test "$CODE" -ge 301
+          mkdir -p prior-release
+          gh release download v0.2.0 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir prior-release
+          PRIOR_APK="$(find prior-release -type f -name '*.apk' | head -n 1)"
+          test -n "$PRIOR_APK"
+          "$APKSIGNER" verify --verbose "$PRIOR_APK"
+          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          test -n "$PRIOR_CERT"
+          test -n "$NEW_CERT"
+          test "$PRIOR_CERT" = "$NEW_CERT"
+          echo "Verified upgrade signer matches published v0.2.0; versionCode=$CODE."
       - name: Upload signed installable APK
         uses: actions/upload-artifact@v4
         with:
