@@ -25,10 +25,10 @@ internal object AiGatewayClient {
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull()
-            if (status == 401) return "Gateway reached, but the saved app token was rejected. Check that it matches JARVIS_APP_TOKEN."
+            if (status == 401) return "Gateway rejected this request. Check that the Worker has the tokenless app routes deployed."
             if (status !in 200..299) {
                 val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
-                return detail ?: "Authenticated gateway check returned HTTP $status."
+                return detail ?: "Gateway health check returned HTTP $status."
             }
             if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("publicAccess", false)) {
                 return "Gateway responded, but did not confirm tokenless public access."
@@ -89,7 +89,7 @@ internal object AiGatewayClient {
         }
     }
 
-    /** Runs a user-requested browser task through the authenticated Worker; TinyFish credentials stay server-side. */
+    /** Runs a user-requested read-only browser task through the Worker; provider credentials stay server-side. */
     fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
