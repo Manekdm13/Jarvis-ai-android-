@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
                 val selected = englishVoices.firstOrNull { it.name == savedVoice }
                     ?: englishVoices.maxByOrNull { voice ->
                         voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
-                            (if (voice.networkConnectionRequired) 100 else 0)
+                            (if (voice.isNetworkConnectionRequired) 100 else 0)
                     }
                 if (selected != null) engine.voice = selected
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
