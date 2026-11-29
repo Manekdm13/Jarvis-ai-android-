@@ -177,13 +177,13 @@ jobs:
     steps:
       - name: Verify live authenticated Cloudflare Browser Run
         env:
-          WORKER_URL: ${{ vars.JARVIS_WORKER_URL }}
+          WORKER_URL: https://jarvis-ai-gateway.juttfaizan794.workers.dev
           APP_TOKEN: ${{ secrets.JARVIS_APP_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "${WORKER_URL:-}" ] || [ -z "${APP_TOKEN:-}" ]; then
-            echo "::error::Configure repository variable JARVIS_WORKER_URL and Actions secret JARVIS_APP_TOKEN before the live browser gate can pass."
+            echo "::error::Configure the Actions secret JARVIS_APP_TOKEN before the live browser gate can pass."
             exit 1
           fi
           case "$WORKER_URL" in https://*) ;; *) echo "::error::JARVIS_WORKER_URL must use HTTPS."; exit 1 ;; esac
