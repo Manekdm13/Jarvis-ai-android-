@@ -184,6 +184,24 @@ class JarvisTaskEngine(context: Context) {
         return true
     }
 
+    /** Commit cancellation in the ledger before asking WorkManager to stop the worker. */
+    @Synchronized
+    fun cancelIfActive(id: String, notes: String = "Cancelled by the user."): Boolean {
+        var changed = false
+        val updated = load().map { task ->
+            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS) task else task.copy(
+                status = JarvisTaskStatus.CANCELLED,
+                updatedAt = System.currentTimeMillis(),
+                notes = notes,
+                approvalGranted = false,
+                executionOwnerId = null,
+                executionLeaseUntil = 0L
+            ).also { changed = true }
+        }
+        if (changed) save(updated)
+        return changed
+    }
+
     /** Completion/failure may not overwrite a user cancellation or another state change. */
     @Synchronized
     fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null, workerId: String? = null): Boolean {
