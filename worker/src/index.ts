@@ -428,7 +428,8 @@ export default {
         },
       });
     }
-    if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);\n    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
+    if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);
+    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
       return json({ error: "Not found" }, 404);
     }
 
