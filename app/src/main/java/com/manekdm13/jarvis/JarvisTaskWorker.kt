@@ -44,7 +44,7 @@ internal class JarvisTaskWorker(
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
-            engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.")
+            engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.", id.toString())
             return@withContext Result.failure()
         }
 
@@ -83,7 +83,7 @@ internal class JarvisTaskWorker(
             } else {
                 AiGatewayClient.reply(gatewayUrl, prompt, "")
             }
-            engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS))
+            engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), id.toString())
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -94,7 +94,8 @@ internal class JarvisTaskWorker(
                 engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
-                    (error.message ?: "Background task failed.").take(1000)
+                    (error.message ?: "Background task failed.").take(1000),
+                    id.toString()
                 )
                 Result.failure()
             }
