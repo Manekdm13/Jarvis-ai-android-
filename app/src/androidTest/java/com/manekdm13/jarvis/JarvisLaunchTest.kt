@@ -312,6 +312,24 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun cancellationClearsLeaseAndCannotBeOverwrittenByWorker() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE).edit().clear().commit()
+        val task = JarvisTaskEngine(context).create("Research food safety regulations")
+        val engine = JarvisTaskEngine(context)
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+        assertTrue(engine.claimForExecution(task.id, "active-worker"))
+        assertTrue(engine.cancelIfActive(task.id))
+        val cancelled = engine.load().single()
+        assertEquals(JarvisTaskStatus.CANCELLED, cancelled.status)
+        assertNull(cancelled.executionOwnerId)
+        assertEquals(0L, cancelled.executionLeaseUntil)
+        assertFalse(engine.finishIfInProgress(
+            task.id, JarvisTaskStatus.COMPLETED, "late output", "active-worker"
+        ))
+    }
+
+    @Test
     fun lateWorkerCannotOverwriteCancellation() {
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         testContext.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
