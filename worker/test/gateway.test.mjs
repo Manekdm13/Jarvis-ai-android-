@@ -290,7 +290,7 @@ test("Cloudflare rate-limit binding receives the documented key object", async (
     request({ message: "hello" }),
     env({ CHAT_LIMITER: { limit: async (options) => { received = options; return { success: false }; } } }),
   );
-  assert.deepEqual(received, { key: token });
+  assert.deepEqual(received, { key: "ip:203.0.113.10" });
   assert.equal(res.status, 429);
 });
 
@@ -328,7 +328,7 @@ test("web-agent reports missing browser and TinyFish configuration clearly", asy
   assert.match((await res.json()).error, /Cloudflare Browser Run binding/);
 });
 
-test("TinyFish web-agent route authenticates, forwards the task, and keeps the API key server-side", async () => {
+test("TinyFish web-agent route accepts tokenless requests, forwards the task, and keeps its API key server-side", async () => {
   const original = globalThis.fetch;
   let calledUrl = "";
   let calledHeaders;
