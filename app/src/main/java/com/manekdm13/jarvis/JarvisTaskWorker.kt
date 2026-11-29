@@ -12,6 +12,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -52,6 +55,15 @@ internal class JarvisTaskWorker(
             .putString(KEY_TASK_ID, taskId)
             .putString(KEY_STATUS, "Working in the background")
             .build())
+
+        val leaseHeartbeat = launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(LEASE_HEARTBEAT_INTERVAL_MILLIS)
+                if (!engine.renewExecutionLease(taskId, id.toString())) {
+                    throw CancellationException("JARVIS task execution lease was lost.")
+                }
+            }
+        }
 
         try {
             val prompt = buildString {
@@ -99,6 +111,8 @@ internal class JarvisTaskWorker(
                 )
                 Result.failure()
             }
+        } finally {
+            leaseHeartbeat.cancel()
         }
     }
 
@@ -118,6 +132,7 @@ internal class JarvisTaskWorker(
         const val KEY_TASK_ID = "jarvis_task_id"
         const val KEY_STATUS = "jarvis_task_status"
         private const val MAX_RETRIES = 2
+        private const val LEASE_HEARTBEAT_INTERVAL_MILLIS = 60_000L
         private const val MAX_STORED_RESULT_CHARS = 6000
     }
 }
