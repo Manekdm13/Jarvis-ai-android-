@@ -5,10 +5,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 internal object AiGatewayClient {
-    /** Verifies the saved bearer token against the protected gateway diagnostics endpoint. */
-    fun checkHealth(baseUrl: String, token: String): String {
-        val cleanToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\"").removeSurrounding("'")
-        require(cleanToken.isNotBlank()) { "Enter your private gateway access token in JARVIS settings." }
+    /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
+    fun checkHealth(baseUrl: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val endpoint = when {
@@ -21,7 +19,6 @@ internal object AiGatewayClient {
             connectTimeout = 15_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer $cleanToken")
         }
         try {
             val status = connection.responseCode
@@ -33,8 +30,8 @@ internal object AiGatewayClient {
                 val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
                 return detail ?: "Authenticated gateway check returned HTTP $status."
             }
-            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("authenticated", false)) {
-                return "Gateway responded, but did not confirm authenticated access."
+            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("publicAccess", false)) {
+                return "Gateway responded, but did not confirm tokenless public access."
             }
             val providers = json.optJSONObject("providers")
             val configured = listOf("gemini", "groq", "openrouter", "workers_ai", "grok")
@@ -45,15 +42,13 @@ internal object AiGatewayClient {
                 providers?.optBoolean("tinyfish", false) == true -> "TinyFish is configured."
                 else -> "No browser provider is configured."
             }
-            return "Authenticated gateway check succeeded. $providerStatus $browserStatus"
+            return "Gateway reached successfully. No private token is required. $providerStatus $browserStatus"
         } finally {
             connection.disconnect()
         }
     }
 
-    fun reply(baseUrl: String, token: String, message: String, history: String, specialistId: String? = null): String {
-        require(token.isNotBlank()) { "Enter your private gateway access token in JARVIS settings." }
-        val cleanToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\"").removeSurrounding("'")
+    fun reply(baseUrl: String, message: String, history: String, specialistId: String? = null): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val endpoint = if (cleanBase.endsWith("/v1/chat")) cleanBase else "$cleanBase/v1/chat"
@@ -68,7 +63,6 @@ internal object AiGatewayClient {
             readTimeout = 60_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Authorization", "Bearer $cleanToken")
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -96,9 +90,7 @@ internal object AiGatewayClient {
     }
 
     /** Runs a user-requested browser task through the authenticated Worker; TinyFish credentials stay server-side. */
-    fun runWebAgent(baseUrl: String, token: String, targetUrl: String, goal: String): String {
-        require(token.isNotBlank()) { "Enter your private gateway access token in JARVIS settings." }
-        val cleanToken = token.replace(Regex("[\\s\\uFEFF]+"), "").removeSurrounding("\"").removeSurrounding("'")
+    fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         require(targetUrl.trim().startsWith("https://") || targetUrl.trim().startsWith("http://")) {
@@ -113,7 +105,6 @@ internal object AiGatewayClient {
             readTimeout = 180_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Authorization", "Bearer $cleanToken")
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
