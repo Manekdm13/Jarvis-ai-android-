@@ -557,7 +557,7 @@ private fun JarvisApp(
                 )
         ) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp).then(if (selectedTab == "home" || selectedTab == "settings" || selectedTab == "library" || selectedTab == "modules" || selectedTab == "section" || selectedTab == "agent" || selectedTab == "chat") Modifier.verticalScroll(sectionHubScrollState) else Modifier),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp).then(if (selectedTab == "chat") Modifier else if (selectedTab == "home" || selectedTab == "settings" || selectedTab == "library" || selectedTab == "modules" || selectedTab == "section" || selectedTab == "agent") Modifier.verticalScroll(sectionHubScrollState) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -571,7 +571,7 @@ private fun JarvisApp(
                             color = Color(0xFFF5F5F5)
                         )
                         Text(
-                            "PERSONAL INTELLIGENCE SYSTEM",
+                            "Your personal assistant",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFF9F9F9F)
                         )
@@ -1086,9 +1086,9 @@ private fun JarvisApp(
                     }
                 } else if (selectedTab == "chat") {
                 Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xCC1A1A1A)),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 360.dp)
+                    shape = RoundedCornerShape(0.dp),
+                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.Transparent),
+                    modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
                     LazyColumn(
                         state = listState,
@@ -1102,16 +1102,14 @@ private fun JarvisApp(
                                 horizontalArrangement = if (isJarvis) Arrangement.Start else Arrangement.End
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(
-                                        topStart = 18.dp,
-                                        topEnd = 18.dp,
-                                        bottomEnd = if (isJarvis) 18.dp else 5.dp,
-                                        bottomStart = if (isJarvis) 5.dp else 18.dp
-                                    ),
-                                    color = if (isJarvis) Color(0xFF292929) else Color(0xFF353535),
-                                    modifier = Modifier.fillMaxWidth(0.92f)
+                                    shape = if (isJarvis) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp),
+                                    color = if (isJarvis) Color.Transparent else Color(0xFF242424),
+                                    modifier = Modifier.fillMaxWidth(if (isJarvis) 1f else 0.92f)
                                 ) {
-                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                                    Column(modifier = Modifier.padding(
+                                        horizontal = if (isJarvis) 2.dp else 14.dp,
+                                        vertical = if (isJarvis) 6.dp else 11.dp
+                                    )) {
                                         Text(
                                             if (isJarvis) "JARVIS" else "YOU",
                                             color = if (isJarvis) Color(0xFFC6C6C6) else Color(0xFFBBBBBB),
