@@ -349,6 +349,51 @@ async function askOpenRouter(env: Env, system: string, prompt: string): Promise<
   return { reply, model: data?.model || model };
 }
 
+
+async function handleTts(request: Request, env: Env): Promise<Response> {
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > 8000) return json({ error: "Speech text is too long." }, 413);
+  let body: any;
+  try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON." }, 400); }
+  const text = cleanText(body?.text, 3200);
+  if (!text) return json({ error: "Text is required." }, 400);
+  const voice = cleanText(body?.voice, 40) || "Kore";
+  const allowedVoices = new Set(["Kore", "Aoede", "Leda", "Zephyr", "Puck", "Charon", "Fenrir", "Orus", "Enceladus", "Achernar", "Autonoe", "Callirrhoe", "Despina", "Erinome", "Gacrux", "Iapetus", "Laomedeia", "Pulcherrima", "Rasalgethi", "Sadachbia", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zubenelgenubi"]);
+  if (!allowedVoices.has(voice)) return json({ error: "Unsupported voice." }, 400);
+  if (!geminiApiKey(env)) return json({ error: "Gemini TTS is not configured on this gateway." }, 503);
+  const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+  const rate = await env.CHAT_LIMITER.limit({ key: "tts:" + clientIp });
+  if (!rate.success) return json({ error: "Voice rate limit reached. Please wait a moment." }, 429);
+  const model = "gemini-3.8-flash-lite-tts";
+  const response = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": geminiApiKey(env) },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: "Speak naturally in a calm, warm, clear, conversational assistant voice. Use natural pacing and short pauses. Do not sound robotic or overly theatrical. Text to speak exactly: " + text }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } }
+        }
+      }),
+    },
+    45_000
+  );
+  const result: any = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = result?.error?.message || "Gemini TTS request failed.";
+    return json({ error: String(detail).slice(0, 400) }, response.status);
+  }
+  const part = result?.candidates?.[0]?.content?.parts?.find((item: any) => item?.inlineData?.data);
+  const audioBase64 = part?.inlineData?.data;
+  const mimeType = part?.inlineData?.mimeType || "audio/pcm;rate=24000";
+  if (typeof audioBase64 !== "string" || !audioBase64) {
+    return json({ error: "Gemini TTS returned no audio payload." }, 502);
+  }
+  return json({ audioBase64, mimeType, voice, model });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -383,7 +428,7 @@ export default {
         },
       });
     }
-    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
+    if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);\n    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
       return json({ error: "Not found" }, 404);
     }
 
