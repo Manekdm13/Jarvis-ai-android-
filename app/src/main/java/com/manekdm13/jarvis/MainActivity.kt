@@ -70,7 +70,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -213,7 +212,6 @@ private fun JarvisApp(
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
         )
     }
-    var gatewayToken by remember { mutableStateOf(SecureTokenStore.load(context)) }
     var gatewayTestStatus by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -420,7 +418,7 @@ private fun JarvisApp(
                     }
                     scope.launch {
                         val answer = withContext(Dispatchers.IO) {
-                            runCatching { AiGatewayClient.reply(gatewayUrl, gatewayToken, question, history, activeSectionId) }
+                            runCatching { AiGatewayClient.reply(gatewayUrl, question, history, activeSectionId) }
                         }
                         isThinking = false
                         record(question, answer.getOrElse { error ->
@@ -621,7 +619,6 @@ private fun JarvisApp(
                                             runCatching {
                                                 AiGatewayClient.reply(
                                                     gatewayUrl,
-                                                    gatewayToken,
                                                     "Create a practical execution plan for this goal: $goal. Return 4 to 8 concrete, ordered, independently trackable steps. Output ONLY a numbered list, one action per line. Do not claim to perform any action, access private accounts, send messages, spend money, or change data. Mark steps that will later require user approval in the wording.",
                                                     "You are JARVIS's task planner. Plans must be realistic, testable, and safe. Do not invent completed work."
                                                 )
@@ -765,21 +762,12 @@ private fun JarvisApp(
                                 placeholder = { Text("https://your-worker.workers.dev") },
                                 singleLine = true
                             )
-                            OutlinedTextField(
-                                value = gatewayToken,
-                                onValueChange = { value -> gatewayToken = value; SecureTokenStore.save(context, value) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Private gateway token") },
-                                placeholder = { Text("Your JARVIS access token") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation()
-                            )
                             Button(
                                 onClick = {
                                     gatewayTestStatus = "Testing connection from the JARVIS app…"
                                     scope.launch {
                                         val result = withContext(Dispatchers.IO) {
-                                            runCatching { AiGatewayClient.checkHealth(gatewayUrl, gatewayToken) }
+                                            runCatching { AiGatewayClient.checkHealth(gatewayUrl) }
                                         }
                                         gatewayTestStatus = result.fold(
                                             onSuccess = { it },
@@ -1123,7 +1111,7 @@ private fun JarvisApp(
                         scope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    AiGatewayClient.runWebAgent(gatewayUrl, gatewayToken, webAgentUrl, webAgentGoal)
+                                    AiGatewayClient.runWebAgent(gatewayUrl, webAgentUrl, webAgentGoal)
                                 }
                             }
                             isRunningWebAgent = false
