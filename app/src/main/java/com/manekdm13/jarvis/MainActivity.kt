@@ -779,8 +779,8 @@ private fun JarvisApp(
                                         }
                                         if (task.status == JarvisTaskStatus.IN_PROGRESS) {
                                             TextButton(onClick = {
+                                                taskEngine.cancelIfActive(task.id)
                                                 JarvisTaskScheduler.cancel(context, task.id)
-                                                taskEngine.updateStatus(task.id, JarvisTaskStatus.CANCELLED, "Cancelled by the user.")
                                                 agentTasks = taskEngine.load()
                                             }) { Text("Cancel") }
                                         }
