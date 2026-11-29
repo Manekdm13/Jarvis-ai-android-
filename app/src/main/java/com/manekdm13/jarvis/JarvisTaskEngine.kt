@@ -167,11 +167,12 @@ class JarvisTaskEngine(context: Context) {
 
     /** Completion/failure may not overwrite a user cancellation or another state change. */
     @Synchronized
-    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null): Boolean {
+    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null, workerId: String? = null): Boolean {
         require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
         var changed = false
         val updated = load().map { task ->
-            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS) task else task.copy(
+            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS ||
+                (workerId != null && task.executionOwnerId != workerId)) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
                 notes = notes?.trim() ?: task.notes,
