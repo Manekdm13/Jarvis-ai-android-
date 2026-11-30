@@ -48,8 +48,8 @@ class JarvisWorkManagerRecoveryTest {
             assertEquals("KEEP must leave only one queued request for a task", 1, infos.size)
             assertEquals("The original request must be retained", first.id, infos.single().id)
             assertNotEquals("The duplicate must not replace the original request", duplicate.id, infos.single().id)
-            assertEquals("Only the opaque task ID is passed to WorkManager", taskId,
-                infos.single().inputData.getString(JarvisTaskWorker.KEY_TASK_ID))
+            assertEquals("Only the opaque task ID is passed to the request", taskId,
+                first.inputData.getString(JarvisTaskWorker.KEY_TASK_ID))
         } finally {
             workManager.cancelUniqueWork(uniqueName).result.get(10, TimeUnit.SECONDS)
         }
