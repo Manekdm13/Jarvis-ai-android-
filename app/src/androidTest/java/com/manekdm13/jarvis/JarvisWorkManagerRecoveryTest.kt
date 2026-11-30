@@ -1,12 +1,9 @@
 package com.manekdm13.jarvis
 
-import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.work.Configuration
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Data
-import androidx.work.testing.WorkManagerTestInitHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -21,11 +18,9 @@ import java.util.concurrent.TimeUnit
 class JarvisWorkManagerRecoveryTest {
     @Test
     fun repeatedEnqueueForSameTaskKeepsOneDurableWorkRequest() {
-        val context = InstrumentationRegistry.getInstrumentation().context
-        WorkManagerTestInitHelper.initializeTestWorkManager(
-            context,
-            Configuration.Builder().setMinimumLoggingLevel(Log.ERROR).build()
-        )
+        // Use the app's real WorkManager singleton and persisted database,
+        // not a simulated scheduler or a separate test database.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val workManager = WorkManager.getInstance(context)
         val taskId = "recovery-test-${UUID.randomUUID()}"
         val uniqueName = JarvisTaskScheduler.uniqueWorkName(taskId)
