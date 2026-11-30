@@ -103,4 +103,57 @@ class JarvisTaskLedgerRecoveryTest {
             engine.delete(task.id)
         }
     }
+
+    @Test
+    fun unreadableEncryptedLedgerIsPreservedAndWritesAreBlocked() {
+        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val original = preferences.getString("tasks_ciphertext_v2", null)
+        val corruptValue = "not-a-valid-encrypted-ledger"
+        try {
+            assertTrue(preferences.edit().putString("tasks_ciphertext_v2", corruptValue).commit())
+            val damagedEngine = JarvisTaskEngine(context)
+            assertTrue(damagedEngine.load().isEmpty())
+            assertNotNull("Caller must be told recovery is needed", damagedEngine.loadError)
+            assertEquals(corruptValue, preferences.getString("tasks_ciphertext_v2", null))
+            var writeBlocked = false
+            try {
+                damagedEngine.create("Must not overwrite damaged ledger")
+            } catch (_: IllegalStateException) {
+                writeBlocked = true
+            }
+            assertTrue("Writes must be blocked while the ledger is unreadable", writeBlocked)
+            assertEquals(corruptValue, preferences.getString("tasks_ciphertext_v2", null))
+        } finally {
+            val editor = preferences.edit()
+            if (original == null) editor.remove("tasks_ciphertext_v2") else editor.putString("tasks_ciphertext_v2", original)
+            editor.commit()
+        }
+    }
+
+    @Test
+    fun unreadableLegacyLedgerIsNotDeletedDuringMigration() {
+        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val encryptedOriginal = preferences.getString("tasks_ciphertext_v2", null)
+        val legacyOriginal = preferences.getString("tasks_v1", null)
+        try {
+            preferences.edit().remove("tasks_ciphertext_v2").putString("tasks_v1", "{broken-json").commit()
+            val engine = JarvisTaskEngine(context)
+            assertTrue(engine.load().isEmpty())
+            assertNotNull(engine.loadError)
+            assertEquals("{broken-json", preferences.getString("tasks_v1", null))
+            var writeBlocked = false
+            try {
+                engine.create("Must not overwrite unreadable legacy data")
+            } catch (_: IllegalStateException) {
+                writeBlocked = true
+            }
+            assertTrue(writeBlocked)
+            assertEquals("{broken-json", preferences.getString("tasks_v1", null))
+        } finally {
+            val editor = preferences.edit()
+            if (encryptedOriginal == null) editor.remove("tasks_ciphertext_v2") else editor.putString("tasks_ciphertext_v2", encryptedOriginal)
+            if (legacyOriginal == null) editor.remove("tasks_v1") else editor.putString("tasks_v1", legacyOriginal)
+            editor.commit()
+        }
+    }
 }
