@@ -335,11 +335,13 @@ private fun JarvisApp(
     var activeSectionId by remember { mutableStateOf<String?>(null) }
     val taskEngine = remember(context) { JarvisTaskEngine(context.applicationContext) }
     var agentTasks by remember(taskEngine) { mutableStateOf(taskEngine.load()) }
+    var taskLedgerError by remember(taskEngine) { mutableStateOf(taskEngine.loadError) }
     LaunchedEffect(selectedTab) {
         if (selectedTab == "agent") {
             // Reconcile persisted in-progress ledger tasks with WorkManager's durable queue.
             recoverInterruptedTasks(context, taskEngine)
             agentTasks = taskEngine.load()
+            taskLedgerError = taskEngine.loadError
         }
     }
     var newTaskTitle by remember { mutableStateOf("") }
@@ -688,9 +690,18 @@ private fun JarvisApp(
                 if (selectedTab == "agent") {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text("AUTONOMOUS WORKSPACE", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { agentTasks = taskEngine.load() }) { Text("Refresh") }
+                        TextButton(onClick = { agentTasks = taskEngine.load(); taskLedgerError = taskEngine.loadError }) { Text("Refresh") }
                     }
                     Text("Background tasks are persisted by WorkManager and the encrypted task ledger. JARVIS can research, reason and draft while the app is closed. Sending, publishing, deleting, purchasing and phone actions are not performed by this worker.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodySmall)
+                    taskLedgerError?.let { warning ->
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF38251C))) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("TASK DATA NEEDS ATTENTION", color = Color(0xFFFFC28A), style = MaterialTheme.typography.labelLarge)
+                                Text(warning, color = Color(0xFFF0D7C2), style = MaterialTheme.typography.bodySmall)
+                                Text("JARVIS has preserved the stored data and blocked writes to avoid overwriting it. Do not clear app data or reinstall until this is investigated.", color = Color(0xFFF0D7C2), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D))) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(value = newTaskTitle, onValueChange = { newTaskTitle = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Add a task for JARVIS to track") }, placeholder = { Text("e.g. Prepare my scholarship shortlist") }, minLines = 2, maxLines = 3)
