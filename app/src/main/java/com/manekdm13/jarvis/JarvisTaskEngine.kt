@@ -38,8 +38,7 @@ class JarvisTaskEngine(context: Context) {
 
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    @Synchronized
-    fun load(): List<JarvisTask> {
+    fun load(): List<JarvisTask> = synchronized(CLAIM_LOCK) {
         val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
         loadError = null
         if (!encrypted.isNullOrBlank()) {
@@ -71,8 +70,7 @@ class JarvisTaskEngine(context: Context) {
         return migrated
     }
 
-    @Synchronized
-    fun create(title: String, notes: String = ""): JarvisTask {
+    fun create(title: String, notes: String = ""): JarvisTask = synchronized(CLAIM_LOCK) {
         require(title.isNotBlank()) { "Task title cannot be blank." }
         val now = System.currentTimeMillis()
         val task = JarvisTask(UUID.randomUUID().toString(), title.trim(), JarvisTaskStatus.PLANNED, now, now, notes.trim())
@@ -80,8 +78,7 @@ class JarvisTaskEngine(context: Context) {
         return task
     }
 
-    @Synchronized
-    fun createPlan(title: String, stepLines: List<String>): List<JarvisTask> {
+    fun createPlan(title: String, stepLines: List<String>): List<JarvisTask> = synchronized(CLAIM_LOCK) {
         require(title.isNotBlank()) { "Plan title cannot be blank." }
         val steps = stepLines.map { line ->
             line.trim().replace(Regex("^([0-9]+[.)]|[-*•])\\s*"), "").trim()
@@ -104,8 +101,7 @@ class JarvisTaskEngine(context: Context) {
         return created
     }
 
-    @Synchronized
-    fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? {
+    fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? = synchronized(CLAIM_LOCK) {
         var updatedTask: JarvisTask? = null
         val updated = load().map { task ->
             if (task.id != id) task else task.copy(
@@ -121,8 +117,7 @@ class JarvisTaskEngine(context: Context) {
     }
 
     /** Persist explicit one-time approval for preparation of a consequential task. */
-    @Synchronized
-    fun approveForExecution(id: String): JarvisTask? {
+    fun approveForExecution(id: String): JarvisTask? = synchronized(CLAIM_LOCK) {
         var approved: JarvisTask? = null
         val updated = load().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.WAITING_FOR_APPROVAL) task else task.copy(
@@ -176,8 +171,7 @@ class JarvisTaskEngine(context: Context) {
     }
 
     /** Completion/failure may not overwrite a user cancellation or another state change. */
-    @Synchronized
-    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null): Boolean {
+    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null): Boolean = synchronized(CLAIM_LOCK) {
         require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
         var changed = false
         val updated = load().map { task ->
@@ -193,8 +187,7 @@ class JarvisTaskEngine(context: Context) {
         return changed
     }
 
-    @Synchronized
-    fun delete(id: String) = save(load().filterNot { it.id == id })
+    fun delete(id: String) = synchronized(CLAIM_LOCK) { save(load().filterNot { it.id == id }) }
 
     private fun decode(raw: String): List<JarvisTask> {
         val array = JSONArray(raw)
@@ -216,8 +209,7 @@ class JarvisTaskEngine(context: Context) {
         }
     }
 
-    @Synchronized
-    private fun save(tasks: List<JarvisTask>) {
+    private fun save(tasks: List<JarvisTask>) = synchronized(CLAIM_LOCK) {
         check(loadError == null) { loadError ?: "Task ledger is unavailable; refusing to overwrite stored data." }
         val array = JSONArray()
         tasks.forEach { task ->
