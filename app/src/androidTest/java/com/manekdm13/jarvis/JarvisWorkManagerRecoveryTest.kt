@@ -47,4 +47,30 @@ class JarvisWorkManagerRecoveryTest {
             workManager.cancelUniqueWork(uniqueName).result.get(10, TimeUnit.SECONDS)
         }
     }
+    @Test
+    fun startupRecoverySelectsOnlyPersistedInProgressTasks() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val engine = JarvisTaskEngine(context)
+        val runnable = engine.create("Startup recovery runnable ${UUID.randomUUID()}")
+        val approval = engine.create("Send an email startup approval ${UUID.randomUUID()}")
+        val enqueued = mutableListOf<String>()
+
+        try {
+            engine.updateStatus(runnable.id, JarvisTaskStatus.IN_PROGRESS)
+            engine.updateStatus(approval.id, JarvisTaskStatus.WAITING_FOR_APPROVAL)
+
+            val recovered = recoverInterruptedTasks(context, engine) { taskId -> enqueued += taskId }
+
+            assertEquals(listOf(runnable.id), recovered)
+            assertEquals(listOf(runnable.id), enqueued)
+            assertEquals(
+                JarvisTaskStatus.WAITING_FOR_APPROVAL,
+                JarvisTaskEngine(context).load().first { it.id == approval.id }.status
+            )
+        } finally {
+            engine.delete(runnable.id)
+            engine.delete(approval.id)
+        }
+    }
+
 }
