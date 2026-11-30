@@ -11,8 +11,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Exercises WorkManager's real unique-work database in an isolated
- * instrumentation context. The one-day delay keeps the worker enqueued,
+ * Exercises the app's real persisted WorkManager unique-work database in
+ * instrumentation. The one-day delay keeps the worker enqueued,
  * so duplicate scheduling is tested without contacting the AI gateway.
  */
 class JarvisWorkManagerRecoveryTest {
