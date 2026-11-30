@@ -33,23 +33,40 @@ data class JarvisTask(
  * WorkManager stores only an opaque task ID; goals and results remain encrypted here.
  */
 class JarvisTaskEngine(context: Context) {
+    var loadError: String? = null
+        private set
+
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     @Synchronized
     fun load(): List<JarvisTask> {
         val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
+        loadError = null
         if (!encrypted.isNullOrBlank()) {
-            return runCatching { decode(decrypt(encrypted)) }
-                .getOrElse {
-                    preferences.edit().remove(KEY_CIPHERTEXT).commit()
-                    emptyList()
-                }
+            return try {
+                decode(decrypt(encrypted))
+            } catch (_: Exception) {
+                loadError = "The encrypted task ledger could not be opened. Stored data was preserved."
+                emptyList()
+            }
         }
 
-        // One-time migration from the original plaintext v1 ledger.
+        // Migrate legacy data only after successful decode and encrypted persistence.
         val legacy = preferences.getString(KEY_LEGACY_TASKS, null) ?: return emptyList()
-        val migrated = runCatching { decode(legacy) }.getOrDefault(emptyList())
-        if (migrated.isNotEmpty()) save(migrated)
+        val migrated = try {
+            decode(legacy)
+        } catch (_: Exception) {
+            loadError = "The legacy task ledger could not be read. Original data was preserved."
+            return emptyList()
+        }
+        if (migrated.isNotEmpty()) {
+            try {
+                save(migrated)
+            } catch (_: Exception) {
+                loadError = "The legacy task ledger could not be encrypted. Original data was preserved."
+                return emptyList()
+            }
+        }
         preferences.edit().remove(KEY_LEGACY_TASKS).commit()
         return migrated
     }
@@ -201,6 +218,7 @@ class JarvisTaskEngine(context: Context) {
 
     @Synchronized
     private fun save(tasks: List<JarvisTask>) {
+        check(loadError == null) { loadError ?: "Task ledger is unavailable; refusing to overwrite stored data." }
         val array = JSONArray()
         tasks.forEach { task ->
             array.put(JSONObject().apply {
