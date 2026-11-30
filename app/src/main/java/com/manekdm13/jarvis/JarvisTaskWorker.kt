@@ -156,8 +156,12 @@ internal object JarvisTaskScheduler {
 }
 
 /** Re-enqueues persisted in-progress tasks after startup using WorkManager's durable unique-work queue. */
-internal fun recoverInterruptedTasks(context: Context, engine: JarvisTaskEngine): List<String> {
+internal fun recoverInterruptedTasks(
+    context: Context,
+    engine: JarvisTaskEngine,
+    enqueueTask: (String) -> Unit = { taskId -> JarvisTaskScheduler.enqueue(context, taskId) }
+): List<String> {
     val interrupted = engine.load().filter { it.status == JarvisTaskStatus.IN_PROGRESS }
-    interrupted.forEach { task -> JarvisTaskScheduler.enqueue(context, task.id) }
+    interrupted.forEach { task -> enqueueTask(task.id) }
     return interrupted.map { it.id }
 }
