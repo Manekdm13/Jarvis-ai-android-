@@ -104,7 +104,9 @@ class JarvisTaskEngine(context: Context) {
     fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? = synchronized(CLAIM_LOCK) {
         var updatedTask: JarvisTask? = null
         val updated = load().map { task ->
-            if (task.id != id) task else task.copy(
+            if (task.id != id || task.status == JarvisTaskStatus.COMPLETED ||
+                task.status == JarvisTaskStatus.FAILED || task.status == JarvisTaskStatus.CANCELLED
+            ) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
                 notes = notes?.trim() ?: task.notes,
