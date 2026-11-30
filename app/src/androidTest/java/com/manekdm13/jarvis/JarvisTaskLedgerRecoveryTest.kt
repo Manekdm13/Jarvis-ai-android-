@@ -105,6 +105,39 @@ class JarvisTaskLedgerRecoveryTest {
     }
 
     @Test
+    fun concurrentCancellationAndCompletionCannotOverwriteTerminalState() {
+        val setup = JarvisTaskEngine(context)
+        val task = setup.create("Concurrent terminal transition test")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            setup.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+            val completion = pool.submit<Boolean> {
+                gate.await()
+                JarvisTaskEngine(context).finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "done")
+            }
+            val cancellation = pool.submit<JarvisTask?> {
+                gate.await()
+                JarvisTaskEngine(context).updateStatus(task.id, JarvisTaskStatus.CANCELLED, "cancelled")
+            }
+            gate.countDown()
+            val completed = completion.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            val cancelled = cancellation.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            val finalStatus = JarvisTaskEngine(context).load().first { it.id == task.id }.status
+            if (cancelled != null) {
+                assertEquals(JarvisTaskStatus.CANCELLED, finalStatus)
+                assertFalse("Completion must lose if cancellation committed first", completed)
+            } else {
+                assertTrue("A rejected cancellation means completion committed first", completed)
+                assertEquals(JarvisTaskStatus.COMPLETED, finalStatus)
+            }
+        } finally {
+            pool.shutdownNow()
+            setup.delete(task.id)
+        }
+    }
+
+    @Test
     fun unreadableEncryptedLedgerIsPreservedAndWritesAreBlocked() {
         val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
         val original = preferences.getString("tasks_ciphertext_v2", null)
