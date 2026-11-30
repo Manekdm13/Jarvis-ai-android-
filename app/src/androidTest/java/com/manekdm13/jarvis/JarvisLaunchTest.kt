@@ -214,6 +214,43 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun backgroundWorkerCannotBypassApprovalAndApprovalIsOneTime() {
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
+        testContext.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val engine = JarvisTaskEngine(testContext)
+        val task = engine.create("Send an email to the office")
+
+        // Even if a worker is directly enqueued after the UI state is set,
+        // the engine requires a persisted approval checkpoint.
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+        assertFalse(engine.claimForExecution(task.id))
+        assertEquals(JarvisTaskStatus.WAITING_FOR_APPROVAL, engine.load().single().status)
+
+        val approved = engine.approveForExecution(task.id)
+        assertTrue(approved?.approvalGranted == true)
+        assertTrue(engine.claimForExecution(task.id))
+        assertTrue(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Draft prepared"))
+        assertFalse(engine.claimForExecution(task.id))
+        assertFalse(engine.load().single().approvalGranted)
+    }
+
+    @Test
+    fun lateWorkerCannotOverwriteCancellation() {
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
+        testContext.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val engine = JarvisTaskEngine(testContext)
+        val task = engine.create("Research food safety regulations")
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+        assertTrue(engine.claimForExecution(task.id))
+
+        engine.updateStatus(task.id, JarvisTaskStatus.CANCELLED, "Cancelled by the user.")
+        assertFalse(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Late result"))
+        assertEquals(JarvisTaskStatus.CANCELLED, engine.load().single().status)
+    }
+
+    @Test
     fun autonomousAgentCreatesGroupedMultiStepPlans() {
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         testContext.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)

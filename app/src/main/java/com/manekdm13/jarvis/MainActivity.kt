@@ -1320,8 +1320,8 @@ private fun JarvisApp(
             confirmButton = {
                 Button(onClick = {
                     pendingTaskApproval = null
-                    taskEngine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
-                    JarvisTaskScheduler.enqueue(context, task.id)
+                    val approved = taskEngine.approveForExecution(task.id)
+                    if (approved != null) JarvisTaskScheduler.enqueue(context, task.id)
                     agentTasks = taskEngine.load()
                 }) { Text("Approve preparation once") }
             },
