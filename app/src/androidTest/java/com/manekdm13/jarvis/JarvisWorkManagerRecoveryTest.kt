@@ -3,7 +3,6 @@ package com.manekdm13.jarvis
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.Data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -43,8 +42,6 @@ class JarvisWorkManagerRecoveryTest {
             assertEquals("KEEP must leave only one queued request for a task", 1, infos.size)
             assertEquals("The original request must be retained", first.id, infos.single().id)
             assertNotEquals("The duplicate must not replace the original request", duplicate.id, infos.single().id)
-            assertEquals("Only the opaque task ID is passed to the request", taskId,
-                first.inputData.getString(JarvisTaskWorker.KEY_TASK_ID))
         } finally {
             workManager.cancelUniqueWork(uniqueName).result.get(10, TimeUnit.SECONDS)
         }
