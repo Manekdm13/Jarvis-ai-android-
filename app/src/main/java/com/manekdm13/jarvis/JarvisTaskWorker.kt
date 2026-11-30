@@ -40,7 +40,9 @@ internal class JarvisTaskWorker(
 
         // The engine atomically checks persisted approval and current status.
         if (!engine.claimForExecution(taskId)) return@withContext Result.success()
-        if (isStopped) return@withContext Result.success()
+        // If WorkManager stops us after claiming, do not mark the task as successfully
+        // consumed while its durable ledger still says IN_PROGRESS. A retry can reclaim it.
+        if (isStopped) return@withContext Result.retry()
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
