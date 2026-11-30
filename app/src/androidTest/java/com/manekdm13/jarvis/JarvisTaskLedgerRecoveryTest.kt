@@ -29,8 +29,11 @@ class JarvisTaskLedgerRecoveryTest {
             val recovered = recoveredEngine.load().firstOrNull { it.id == task.id }
             assertNotNull("Task must survive a fresh engine instance", recovered)
             assertEquals(JarvisTaskStatus.IN_PROGRESS, recovered?.status)
-            assertTrue("Persisted in-progress work should be claimable for retry",
-                recoveredEngine.claimForExecution(task.id))
+            val claimTime = System.currentTimeMillis()
+            assertFalse("A second engine must not claim an actively leased task",
+                recoveredEngine.claimForExecution(task.id, claimTime + 1_000L))
+            assertTrue("An expired lease must permit interrupted-task recovery",
+                recoveredEngine.claimForExecution(task.id, claimTime + 31 * 60 * 1_000L))
         } finally {
             engine.delete(task.id)
         }
@@ -71,6 +74,32 @@ class JarvisTaskLedgerRecoveryTest {
             assertEquals(JarvisTaskStatus.CANCELLED,
                 JarvisTaskEngine(context).load().first { it.id == task.id }.status)
         } finally {
+            engine.delete(task.id)
+        }
+    }
+
+    @Test
+    fun concurrentEngineInstancesCannotClaimTheSameTask() {
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Concurrent lease claim test")
+        val start = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            val first = pool.submit<Boolean> {
+                start.await()
+                JarvisTaskEngine(context).claimForExecution(task.id)
+            }
+            val second = pool.submit<Boolean> {
+                start.await()
+                JarvisTaskEngine(context).claimForExecution(task.id)
+            }
+            start.countDown()
+            val claims = listOf(first.get(10, java.util.concurrent.TimeUnit.SECONDS),
+                second.get(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals("Exactly one concurrent worker may acquire the lease", 1, claims.count { it })
+        } finally {
+            pool.shutdownNow()
             engine.delete(task.id)
         }
     }
