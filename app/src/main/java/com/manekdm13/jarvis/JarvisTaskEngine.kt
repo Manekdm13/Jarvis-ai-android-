@@ -42,7 +42,7 @@ class JarvisTaskEngine(context: Context) {
         val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
         loadError = null
         if (!encrypted.isNullOrBlank()) {
-            return try {
+            return@synchronized try {
                 decode(decrypt(encrypted))
             } catch (_: Exception) {
                 loadError = "The encrypted task ledger could not be opened. Stored data was preserved."
@@ -51,23 +51,23 @@ class JarvisTaskEngine(context: Context) {
         }
 
         // Migrate legacy data only after successful decode and encrypted persistence.
-        val legacy = preferences.getString(KEY_LEGACY_TASKS, null) ?: return emptyList()
+        val legacy = preferences.getString(KEY_LEGACY_TASKS, null) ?: return@synchronized emptyList()
         val migrated = try {
             decode(legacy)
         } catch (_: Exception) {
             loadError = "The legacy task ledger could not be read. Original data was preserved."
-            return emptyList()
+            return@synchronized emptyList()
         }
         if (migrated.isNotEmpty()) {
             try {
                 save(migrated)
             } catch (_: Exception) {
                 loadError = "The legacy task ledger could not be encrypted. Original data was preserved."
-                return emptyList()
+                return@synchronized emptyList()
             }
         }
         preferences.edit().remove(KEY_LEGACY_TASKS).commit()
-        return migrated
+        migrated
     }
 
     fun create(title: String, notes: String = ""): JarvisTask = synchronized(CLAIM_LOCK) {
@@ -75,7 +75,7 @@ class JarvisTaskEngine(context: Context) {
         val now = System.currentTimeMillis()
         val task = JarvisTask(UUID.randomUUID().toString(), title.trim(), JarvisTaskStatus.PLANNED, now, now, notes.trim())
         save((load() + task).takeLast(MAX_TASKS))
-        return task
+        task
     }
 
     fun createPlan(title: String, stepLines: List<String>): List<JarvisTask> = synchronized(CLAIM_LOCK) {
@@ -98,7 +98,7 @@ class JarvisTaskEngine(context: Context) {
             )
         }
         save((load() + created).takeLast(MAX_TASKS))
-        return created
+        created
     }
 
     fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? = synchronized(CLAIM_LOCK) {
@@ -113,7 +113,7 @@ class JarvisTaskEngine(context: Context) {
             ).also { updatedTask = it }
         }
         if (updatedTask != null) save(updated)
-        return updatedTask
+        updatedTask
     }
 
     /** Persist explicit one-time approval for preparation of a consequential task. */
@@ -128,7 +128,7 @@ class JarvisTaskEngine(context: Context) {
             ).also { approved = it }
         }
         if (approved != null) save(updated)
-        return approved
+        approved
     }
 
     /**
@@ -184,7 +184,7 @@ class JarvisTaskEngine(context: Context) {
             ).also { changed = true }
         }
         if (changed) save(updated)
-        return changed
+        changed
     }
 
     fun delete(id: String) = synchronized(CLAIM_LOCK) { save(load().filterNot { it.id == id }) }
