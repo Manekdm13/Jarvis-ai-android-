@@ -105,6 +105,31 @@ class JarvisTaskLedgerRecoveryTest {
     }
 
     @Test
+    fun concurrentEngineInstancesDoNotLoseTaskCreations() {
+        val setup = JarvisTaskEngine(context)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        val createdIds = java.util.Collections.synchronizedList(mutableListOf<String>())
+        try {
+            val futures = (1..6).map { index ->
+                pool.submit {
+                    gate.await()
+                    val created = JarvisTaskEngine(context).create("Concurrent creation $index")
+                    createdIds += created.id
+                }
+            }
+            gate.countDown()
+            futures.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+            val persistedIds = JarvisTaskEngine(context).load().map { it.id }.toSet()
+            assertEquals("Every concurrent creation must remain persisted", 6, createdIds.size)
+            assertTrue("No task creation may be lost", persistedIds.containsAll(createdIds))
+        } finally {
+            createdIds.forEach { setup.delete(it) }
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun concurrentCancellationAndCompletionCannotOverwriteTerminalState() {
         val setup = JarvisTaskEngine(context)
         val task = setup.create("Concurrent terminal transition test")
