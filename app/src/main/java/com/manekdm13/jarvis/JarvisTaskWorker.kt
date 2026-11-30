@@ -39,10 +39,15 @@ internal class JarvisTaskWorker(
         ) return@withContext Result.success()
 
         // The engine atomically checks persisted approval and current status.
-        if (!engine.claimForExecution(taskId)) return@withContext Result.success()
-        // If WorkManager stops us after claiming, do not mark the task as successfully
-        // consumed while its durable ledger still says IN_PROGRESS. A retry can reclaim it.
-        if (isStopped) return@withContext Result.retry()
+        if (!engine.claimForExecution(taskId)) {
+            val latest = engine.load().firstOrNull { it.id == taskId }
+            return@withContext if (latest?.status == JarvisTaskStatus.IN_PROGRESS) Result.retry()
+            else Result.success()
+        }
+        if (isStopped) {
+            engine.releaseExecutionLease(taskId)
+            return@withContext Result.retry()
+        }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
@@ -88,9 +93,11 @@ internal class JarvisTaskWorker(
             engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS))
             Result.success()
         } catch (cancelled: CancellationException) {
+            engine.releaseExecutionLease(taskId)
             throw cancelled
         } catch (error: Exception) {
             if (runAttemptCount < MAX_RETRIES) {
+                engine.releaseExecutionLease(taskId)
                 Result.retry()
             } else {
                 engine.finishIfInProgress(
