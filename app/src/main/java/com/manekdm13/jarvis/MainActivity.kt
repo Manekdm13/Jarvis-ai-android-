@@ -337,10 +337,8 @@ private fun JarvisApp(
     var agentTasks by remember(taskEngine) { mutableStateOf(taskEngine.load()) }
     LaunchedEffect(selectedTab) {
         if (selectedTab == "agent") {
-            // Re-enqueue any ledger task left IN_PROGRESS if the process died
-            // between persisting its state and WorkManager accepting the request.
-            val interrupted = taskEngine.load().filter { it.status == JarvisTaskStatus.IN_PROGRESS }
-            interrupted.forEach { JarvisTaskScheduler.enqueue(context, it.id) }
+            // Reconcile persisted in-progress ledger tasks with WorkManager's durable queue.
+            recoverInterruptedTasks(context, taskEngine)
             agentTasks = taskEngine.load()
         }
     }
