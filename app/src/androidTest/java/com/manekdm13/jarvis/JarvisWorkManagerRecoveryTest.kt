@@ -5,6 +5,7 @@ import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import java.util.UUID
@@ -51,6 +52,11 @@ class JarvisWorkManagerRecoveryTest {
     fun startupRecoverySelectsOnlyPersistedInProgressTasks() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val engine = JarvisTaskEngine(context)
+        // Other instrumentation tests may leave legitimate in-progress ledger
+        // entries. Recovery must include them rather than assuming an empty store.
+        val preexistingInProgress = engine.load()
+            .filter { it.status == JarvisTaskStatus.IN_PROGRESS }
+            .map { it.id }
         val runnable = engine.create("Startup recovery runnable ${UUID.randomUUID()}")
         val approval = engine.create("Send an email startup approval ${UUID.randomUUID()}")
         val enqueued = mutableListOf<String>()
@@ -61,8 +67,10 @@ class JarvisWorkManagerRecoveryTest {
 
             val recovered = recoverInterruptedTasks(context, engine) { taskId -> enqueued += taskId }
 
-            assertEquals(listOf(runnable.id), recovered)
-            assertEquals(listOf(runnable.id), enqueued)
+            val expectedRecovered = (preexistingInProgress + runnable.id).distinct().sorted()
+            assertEquals(expectedRecovered, recovered.sorted())
+            assertEquals(expectedRecovered, enqueued.sorted())
+            assertFalse(approval.id in recovered)
             assertEquals(
                 JarvisTaskStatus.WAITING_FOR_APPROVAL,
                 JarvisTaskEngine(context).load().first { it.id == approval.id }.status
