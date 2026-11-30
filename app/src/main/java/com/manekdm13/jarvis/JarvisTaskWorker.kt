@@ -134,13 +134,20 @@ internal object JarvisTaskScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag(TAG)
             .build()
-        WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork("jarvis-task-$taskId", ExistingWorkPolicy.KEEP, request)
+        enqueueUnique(WorkManager.getInstance(context.applicationContext), taskId, request)
     }
+
+    /** Shared enqueue policy so instrumentation can verify the real unique-work path. */
+    internal fun enqueueUnique(workManager: WorkManager, taskId: String, request: androidx.work.OneTimeWorkRequest) {
+        require(taskId.isNotBlank()) { "Task ID cannot be blank." }
+        workManager.enqueueUniqueWork(uniqueWorkName(taskId), ExistingWorkPolicy.KEEP, request)
+    }
+
+    internal fun uniqueWorkName(taskId: String): String = "jarvis-task-$taskId"
 
     fun cancel(context: Context, taskId: String) {
         WorkManager.getInstance(context.applicationContext)
-            .cancelUniqueWork("jarvis-task-$taskId")
+            .cancelUniqueWork(uniqueWorkName(taskId))
     }
 
     private const val TAG = "jarvis-background-task"
