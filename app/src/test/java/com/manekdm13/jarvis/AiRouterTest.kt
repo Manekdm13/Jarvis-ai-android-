@@ -2,7 +2,6 @@ package com.manekdm13.jarvis
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,6 +80,32 @@ class AiRouterTest {
 
         assertTrue(error is kotlinx.coroutines.CancellationException)
         assertEquals(0, local.calls)
+    }
+
+    @Test
+    fun blankPromptIsRejectedBeforeCallingAnyProvider() = runBlocking {
+        val online = FakeOnline("cloud answer")
+        val local = FakeLocal("local answer")
+
+        val error = runCatching {
+            AiRouter(online, local).generate("   ", AiMode.AUTO)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertEquals(0, online.calls)
+        assertEquals(0, local.calls)
+    }
+
+    @Test
+    fun emptyOnlineResponseCanUseReadyLocalFallback() = runBlocking {
+        val online = FakeOnline("   ")
+        val local = FakeLocal("offline answer")
+
+        val response = AiRouter(online, local).generate("hello", AiMode.AUTO)
+
+        assertEquals("offline answer", response.text)
+        assertEquals(AiResponseSource.LOCAL, response.source)
+        assertEquals(1, local.calls)
     }
 
     private class FakeOnline(
