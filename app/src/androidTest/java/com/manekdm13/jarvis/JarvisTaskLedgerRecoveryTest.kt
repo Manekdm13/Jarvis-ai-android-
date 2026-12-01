@@ -17,6 +17,35 @@ class JarvisTaskLedgerRecoveryTest {
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun startupRecoveryRefusesUnreadableLedgerAndPreservesOriginalData() {
+        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val encryptedOriginal = preferences.getString("tasks_ciphertext_v2", null)
+        val legacyOriginal = preferences.getString("tasks_v1", null)
+        val malformed = "[{}]"
+        try {
+            preferences.edit().remove("tasks_ciphertext_v2").putString("tasks_v1", malformed).commit()
+            val engine = JarvisTaskEngine(context)
+            var blocked = false
+            try {
+                recoverInterruptedTasks(context, engine) {
+                    throw AssertionError("Recovery must not enqueue from an unreadable ledger")
+                }
+            } catch (_: IllegalStateException) {
+                blocked = true
+            }
+            assertTrue("Recovery must report an unreadable ledger", blocked)
+            assertNotNull(engine.loadError)
+            assertEquals("Malformed legacy data must remain intact", malformed,
+                preferences.getString("tasks_v1", null))
+        } finally {
+            val editor = preferences.edit()
+            if (encryptedOriginal == null) editor.remove("tasks_ciphertext_v2") else editor.putString("tasks_ciphertext_v2", encryptedOriginal)
+            if (legacyOriginal == null) editor.remove("tasks_v1") else editor.putString("tasks_v1", legacyOriginal)
+            editor.commit()
+        }
+    }
+
+    @Test
     fun inProgressTaskCanBeRecoveredFromEncryptedLedgerByFreshEngine() {
         val engine = JarvisTaskEngine(context)
         val task = engine.create("Research recovery test ${System.currentTimeMillis()}")
