@@ -94,7 +94,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Reconcile the encrypted task ledger with WorkManager after process restart.
-        runCatching { recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext)) }
+        try {
+            recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext))
+        } catch (error: Exception) {
+            // Keep startup available, but never hide a recovery failure or overwrite unreadable data.
+            android.util.Log.e("JARVIS", "Background task recovery was blocked; saved task data was preserved.", error)
+        }
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
