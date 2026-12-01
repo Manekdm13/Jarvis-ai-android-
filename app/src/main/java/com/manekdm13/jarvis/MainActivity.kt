@@ -93,6 +93,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Re-enqueue durable IN_PROGRESS tasks if their unique WorkManager request disappeared.
+        runCatching { JarvisTaskRecovery.recoverPending(applicationContext) }
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
