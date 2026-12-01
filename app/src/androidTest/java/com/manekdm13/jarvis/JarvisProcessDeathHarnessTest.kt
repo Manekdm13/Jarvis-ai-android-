@@ -83,6 +83,9 @@ class JarvisProcessDeathHarnessTest {
         assertNotNull("Prepare phase must persist a task ID", taskId)
         assertNotNull("Prepare phase must persist a WorkManager ID", expectedWorkId)
         assertNotNull("Prepare phase must persist the unique work name", uniqueName)
+        val savedTaskId = requireNotNull(taskId)
+        val savedWorkId = requireNotNull(expectedWorkId)
+        val savedUniqueName = requireNotNull(uniqueName)
 
         val engine = JarvisTaskEngine(context)
         val workManager = WorkManager.getInstance(context)
