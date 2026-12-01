@@ -520,15 +520,22 @@ private fun JarvisApp(
                         append(messages.takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
-                        val answer = withContext(Dispatchers.IO) {
-                            runCatching {
+                        val answer: Result<String> = try {
+                            Result.success(withContext(Dispatchers.IO) {
                                 AiRouter(
                                     online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
                                     local = UnavailableLocalAiProvider()
                                 ).generate(question, AiMode.AUTO).text
-                            }
+                            })
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            // Cancellation is control flow: do not turn it into a user-visible error.
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Result.failure(error)
+                        } finally {
+                            // Ensure a cancelled request cannot leave the chat spinner stuck.
+                            isThinking = false
                         }
-                        isThinking = false
                         record(question, answer.getOrElse { error ->
                             "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
                         })
