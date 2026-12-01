@@ -189,6 +189,34 @@ class JarvisTaskLedgerRecoveryTest {
     }
 
     @Test
+    fun structurallyInvalidLegacyRecordIsPreservedAndBlocksWrites() {
+        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val encryptedOriginal = preferences.getString("tasks_ciphertext_v2", null)
+        val legacyOriginal = preferences.getString("tasks_v1", null)
+        val malformedButValidJson = "[{}]"
+        try {
+            preferences.edit().remove("tasks_ciphertext_v2").putString("tasks_v1", malformedButValidJson).commit()
+            val engine = JarvisTaskEngine(context)
+            assertTrue(engine.load().isEmpty())
+            assertNotNull("Invalid task records must be reported, not silently skipped", engine.loadError)
+            assertEquals(malformedButValidJson, preferences.getString("tasks_v1", null))
+            var writeBlocked = false
+            try {
+                engine.create("Must not overwrite structurally invalid legacy data")
+            } catch (_: IllegalStateException) {
+                writeBlocked = true
+            }
+            assertTrue("Writes must be blocked when any task record is malformed", writeBlocked)
+            assertEquals(malformedButValidJson, preferences.getString("tasks_v1", null))
+        } finally {
+            val editor = preferences.edit()
+            if (encryptedOriginal == null) editor.remove("tasks_ciphertext_v2") else editor.putString("tasks_ciphertext_v2", encryptedOriginal)
+            if (legacyOriginal == null) editor.remove("tasks_v1") else editor.putString("tasks_v1", legacyOriginal)
+            editor.commit()
+        }
+    }
+
+    @Test
     fun unreadableLegacyLedgerIsNotDeletedDuringMigration() {
         val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
         val encryptedOriginal = preferences.getString("tasks_ciphertext_v2", null)
