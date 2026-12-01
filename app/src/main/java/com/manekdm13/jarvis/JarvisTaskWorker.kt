@@ -45,7 +45,12 @@ internal class JarvisTaskWorker(
 
         // The engine atomically checks persisted approval and current status.
         if (!engine.claimForExecution(taskId)) {
-            val latest = engine.load().firstOrNull { it.id == taskId }
+            val latestTasks = engine.load()
+            engine.loadError?.let { ledgerError ->
+                android.util.Log.e("JarvisTaskWorker", "Task claim was blocked because the ledger became unreadable: $ledgerError")
+                return@withContext Result.failure()
+            }
+            val latest = latestTasks.firstOrNull { it.id == taskId }
             return@withContext if (latest?.status == JarvisTaskStatus.IN_PROGRESS) Result.retry()
             else Result.success()
         }
