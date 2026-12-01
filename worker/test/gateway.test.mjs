@@ -105,6 +105,8 @@ test("chat succeeds without Authorization, sends helpful answer guidance, and ap
     assert.equal(data.reply, "Tokenless chat works");
     assert.match(capturedBody.system_instruction, /Answer the actual question first/);
     assert.match(capturedBody.system_instruction, /plain, natural language/);
+    assert.ok(capturedBody.system_instruction.includes("\n"), "system prompt entries must be separated by real newlines");
+    assert.ok(!capturedBody.system_instruction.includes("\\n"), "system prompt must not contain literal escaped newline sequences");
     assert.match(capturedBody.system_instruction, /ACTIVE SPECIALIST MODE \(knowledge\)/);
     assert.match(capturedBody.input, /previous question/);
     assert.match(capturedBody.input, /User message:\nhello/);
