@@ -74,7 +74,7 @@ class JarvisTaskEngine(context: Context) {
         require(title.isNotBlank()) { "Task title cannot be blank." }
         val now = System.currentTimeMillis()
         val task = JarvisTask(UUID.randomUUID().toString(), title.trim(), JarvisTaskStatus.PLANNED, now, now, notes.trim())
-        save((load() + task).takeLast(MAX_TASKS))
+        save((loadForMutation() + task).takeLast(MAX_TASKS))
         task
     }
 
@@ -97,13 +97,13 @@ class JarvisTaskEngine(context: Context) {
                 planId = planId
             )
         }
-        save((load() + created).takeLast(MAX_TASKS))
+        save((loadForMutation() + created).takeLast(MAX_TASKS))
         created
     }
 
     fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? = synchronized(CLAIM_LOCK) {
         var updatedTask: JarvisTask? = null
-        val updated = load().map { task ->
+        val updated = loadForMutation().map { task ->
             if (task.id != id || task.status == JarvisTaskStatus.COMPLETED ||
                 task.status == JarvisTaskStatus.FAILED || task.status == JarvisTaskStatus.CANCELLED
             ) task else task.copy(
@@ -121,7 +121,7 @@ class JarvisTaskEngine(context: Context) {
     /** Persist explicit one-time approval for preparation of a consequential task. */
     fun approveForExecution(id: String): JarvisTask? = synchronized(CLAIM_LOCK) {
         var approved: JarvisTask? = null
-        val updated = load().map { task ->
+        val updated = loadForMutation().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.WAITING_FOR_APPROVAL) task else task.copy(
                 status = JarvisTaskStatus.IN_PROGRESS,
                 approvalGranted = true,
@@ -139,7 +139,7 @@ class JarvisTaskEngine(context: Context) {
      */
     fun claimForExecution(id: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
         synchronized(CLAIM_LOCK) {
-            val tasks = load()
+            val tasks = loadForMutation()
             val task = tasks.firstOrNull { it.id == id } ?: return@synchronized false
             if (task.status != JarvisTaskStatus.IN_PROGRESS) return@synchronized false
             if (task.executionLeaseUntilMillis > nowMillis) return@synchronized false
@@ -163,7 +163,7 @@ class JarvisTaskEngine(context: Context) {
         }
 
     fun releaseExecutionLease(id: String): Boolean = synchronized(CLAIM_LOCK) {
-        val tasks = load()
+        val tasks = loadForMutation()
         val task = tasks.firstOrNull { it.id == id } ?: return@synchronized false
         if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionLeaseUntilMillis == 0L) return@synchronized false
         save(tasks.map { current ->
@@ -176,7 +176,7 @@ class JarvisTaskEngine(context: Context) {
     fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null): Boolean = synchronized(CLAIM_LOCK) {
         require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
         var changed = false
-        val updated = load().map { task ->
+        val updated = loadForMutation().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
@@ -189,7 +189,14 @@ class JarvisTaskEngine(context: Context) {
         changed
     }
 
-    fun delete(id: String) = synchronized(CLAIM_LOCK) { save(load().filterNot { it.id == id }) }
+    fun delete(id: String) = synchronized(CLAIM_LOCK) { save(loadForMutation().filterNot { it.id == id }) }
+
+    /** Mutations must never interpret an unreadable ledger as an empty task list. */
+    private fun loadForMutation(): List<JarvisTask> {
+        val tasks = load()
+        check(loadError == null) { loadError ?: "Task ledger is unavailable; refusing to modify stored data." }
+        return tasks
+    }
 
     private fun decode(raw: String): List<JarvisTask> {
         val array = JSONArray(raw)
