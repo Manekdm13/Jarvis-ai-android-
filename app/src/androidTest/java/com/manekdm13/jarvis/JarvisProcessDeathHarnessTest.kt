@@ -90,19 +90,19 @@ class JarvisProcessDeathHarnessTest {
             // MainActivity has already run its startup hook; this second reconciliation
             // verifies that startup recovery remains idempotent under KEEP semantics.
             val recovered = recoverInterruptedTasks(context, engine)
-            assertTrue("The interrupted task must be selected for recovery", taskId in recovered)
+            assertTrue("The interrupted task must be selected for recovery", savedTaskId in recovered)
 
-            val infos = workManager.getWorkInfosForUniqueWork(uniqueName!!).get(10, TimeUnit.SECONDS)
+            val infos = workManager.getWorkInfosForUniqueWork(savedUniqueName).get(10, TimeUnit.SECONDS)
             assertEquals("Exactly one durable request must remain after restart", 1, infos.size)
-            assertEquals(expectedWorkId, infos.single().id.toString())
+            assertEquals(savedWorkId, infos.single().id.toString())
             assertEquals(WorkInfo.State.ENQUEUED, infos.single().state)
 
-            val persistedTask = engine.load().firstOrNull { it.id == taskId }
+            val persistedTask = engine.load().firstOrNull { it.id == savedTaskId }
             assertNotNull("The encrypted task ledger must survive process death", persistedTask)
             assertEquals(JarvisTaskStatus.IN_PROGRESS, persistedTask?.status)
         } finally {
-            if (uniqueName != null) workManager.cancelUniqueWork(uniqueName).result.get(10, TimeUnit.SECONDS)
-            if (taskId != null) engine.delete(taskId)
+            workManager.cancelUniqueWork(savedUniqueName).result.get(10, TimeUnit.SECONDS)
+            engine.delete(savedTaskId)
             checkpoint.edit().clear().commit()
         }
     }
