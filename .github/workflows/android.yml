@@ -71,7 +71,9 @@ jobs:
             if [ "$build_status" -eq 0 ]; then
               break
             fi
-            if ! grep -Eqi '429 Too Many Requests|status code 429|HTTP 429' app-build.log || [ "$attempt" -eq 3 ]; then
+            # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
+            sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
+            if ! grep -Eqi '429.*Too Many Requests|Too Many Requests.*429|status code 429|HTTP 429' app-build-clean.log || [ "$attempt" -eq 3 ]; then
               break
             fi
             echo "Dependency repository rate-limited this attempt; retrying after 20 seconds."
@@ -89,6 +91,7 @@ jobs:
           name: jarvis-android-build-diagnostics
           path: |
             app-build.log
+            app-build-clean.log
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
