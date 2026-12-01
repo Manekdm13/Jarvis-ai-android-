@@ -193,13 +193,24 @@ class JarvisTaskEngine(context: Context) {
 
     private fun decode(raw: String): List<JarvisTask> {
         val array = JSONArray(raw)
-        return (0 until array.length()).mapNotNull { index ->
-            val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val status = runCatching { JarvisTaskStatus.valueOf(item.optString("status")) }
-                .getOrDefault(JarvisTaskStatus.PLANNED)
+        val decoded = (0 until array.length()).map { index ->
+            val item = requireNotNull(array.optJSONObject(index)) {
+                "Task ledger entry at index $index is not an object."
+            }
+            val id = item.optString("id").trim()
+            val title = item.optString("title").trim()
+            require(id.isNotEmpty()) { "Task ledger entry at index $index has no ID." }
+            require(title.isNotEmpty()) { "Task ledger entry at index $index has no title." }
+            val statusName = item.optString("status").trim()
+            require(statusName.isNotEmpty()) { "Task ledger entry $id has no status." }
+            val status = try {
+                JarvisTaskStatus.valueOf(statusName)
+            } catch (error: IllegalArgumentException) {
+                throw IllegalArgumentException("Task ledger entry $id has an unknown status.", error)
+            }
             JarvisTask(
-                id = item.optString("id"),
-                title = item.optString("title"),
+                id = id,
+                title = title,
                 status = status,
                 createdAt = item.optLong("createdAt"),
                 updatedAt = item.optLong("updatedAt"),
@@ -207,8 +218,12 @@ class JarvisTaskEngine(context: Context) {
                 planId = item.optString("planId").takeIf { it.isNotBlank() },
                 approvalGranted = item.optBoolean("approvalGranted", false),
                 executionLeaseUntilMillis = item.optLong("executionLeaseUntilMillis", 0L)
-            ).takeIf { it.id.isNotBlank() && it.title.isNotBlank() }
+            )
         }
+        require(decoded.map { it.id }.distinct().size == decoded.size) {
+            "Task ledger contains duplicate IDs."
+        }
+        return decoded
     }
 
     private fun save(tasks: List<JarvisTask>) = synchronized(CLAIM_LOCK) {
