@@ -35,6 +35,20 @@ class JarvisTaskLedgerRecoveryTest {
             }
             assertTrue("Recovery must report an unreadable ledger", blocked)
             assertNotNull(engine.loadError)
+            var claimBlocked = false
+            try {
+                engine.claimForExecution("missing-task")
+            } catch (_: IllegalStateException) {
+                claimBlocked = true
+            }
+            assertTrue("Execution claims must fail loudly when the ledger is unreadable", claimBlocked)
+            var creationBlocked = false
+            try {
+                engine.create("Must not overwrite corrupted ledger")
+            } catch (_: IllegalStateException) {
+                creationBlocked = true
+            }
+            assertTrue("New tasks must not overwrite corrupted ledger data", creationBlocked)
             assertEquals("Malformed legacy data must remain intact", malformed,
                 preferences.getString("tasks_v1", null))
         } finally {
