@@ -31,7 +31,12 @@ internal class JarvisTaskWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
         val engine = JarvisTaskEngine(applicationContext)
-        val task = engine.load().firstOrNull { it.id == taskId } ?: return@withContext Result.failure()
+        val tasks = engine.load()
+        engine.loadError?.let { ledgerError ->
+            android.util.Log.e("JarvisTaskWorker", "Refusing to execute task because ledger could not be read: $ledgerError")
+            return@withContext Result.failure()
+        }
+        val task = tasks.firstOrNull { it.id == taskId } ?: return@withContext Result.failure()
 
         if (task.status == JarvisTaskStatus.WAITING_FOR_APPROVAL ||
             task.status == JarvisTaskStatus.CANCELLED ||
@@ -168,7 +173,11 @@ internal fun recoverInterruptedTasks(
     engine: JarvisTaskEngine,
     enqueueTask: (String) -> Unit = { taskId -> JarvisTaskScheduler.enqueue(context, taskId) }
 ): List<String> {
-    val interrupted = engine.load().filter { it.status == JarvisTaskStatus.IN_PROGRESS }
+    val tasks = engine.load()
+    check(engine.loadError == null) {
+        engine.loadError ?: "Task ledger is unavailable; refusing to schedule recovery from incomplete data."
+    }
+    val interrupted = tasks.filter { it.status == JarvisTaskStatus.IN_PROGRESS }
     interrupted.forEach { task -> enqueueTask(task.id) }
     return interrupted.map { it.id }
 }
