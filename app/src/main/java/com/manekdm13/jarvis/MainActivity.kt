@@ -521,7 +521,12 @@ private fun JarvisApp(
                     }
                     scope.launch {
                         val answer = withContext(Dispatchers.IO) {
-                            runCatching { AiGatewayClient.reply(gatewayUrl, question, history, activeSectionId) }
+                            runCatching {
+                                AiRouter(
+                                    online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
+                                    local = UnavailableLocalAiProvider()
+                                ).generate(question, AiMode.AUTO).text
+                            }
                         }
                         isThinking = false
                         record(question, answer.getOrElse { error ->
