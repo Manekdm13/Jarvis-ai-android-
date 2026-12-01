@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+          gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
           build_status=${PIPESTATUS[0]}
           if [ "$build_status" -ne 0 ]; then
             echo "## Android build failure details" >> "$GITHUB_STEP_SUMMARY"
@@ -75,7 +75,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-android-build-diagnostics
-          path: app-build.log
+          path: |
+            app-build.log
+            app/build/reports/tests/testDebugUnitTest/**
+            app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
