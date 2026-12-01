@@ -62,12 +62,24 @@ jobs:
       - name: Build debug APK with actionable diagnostics
         shell: bash
         run: |
-          set +e
-          gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
-          build_status=${PIPESTATUS[0]}
+          set -uo pipefail
+          build_status=1
+          for attempt in 1 2 3; do
+            echo "Android build attempt $attempt/3"
+            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+            build_status=${PIPESTATUS[0]}
+            if [ "$build_status" -eq 0 ]; then
+              break
+            fi
+            if ! grep -Eqi '429 Too Many Requests|status code 429|HTTP 429' app-build.log || [ "$attempt" -eq 3 ]; then
+              break
+            fi
+            echo "Dependency repository rate-limited this attempt; retrying after 20 seconds."
+            sleep 20
+          done
           if [ "$build_status" -ne 0 ]; then
             echo "## Android build failure details" >> "$GITHUB_STEP_SUMMARY"
-            grep -E "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to" app-build.log | tail -n 80 | tee -a "$GITHUB_STEP_SUMMARY" || true
+            grep -E "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to|429 Too Many Requests" app-build.log | tail -n 80 | tee -a "$GITHUB_STEP_SUMMARY" || true
             exit "$build_status"
           fi
       - name: Upload Android build diagnostics
