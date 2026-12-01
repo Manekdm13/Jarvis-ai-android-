@@ -617,7 +617,7 @@ export default {
       "Do not ask for passwords, API keys, or authentication codes. Do not claim access to private device data that was not provided.",
       "Be honest about uncertainty, provider limitations, unavailable tools, and failed operations. Never fabricate facts, results, sources, or completed work.",
       ...(specialistId ? ["ACTIVE SPECIALIST MODE (" + specialistId + "): " + SPECIALIST_INSTRUCTIONS[specialistId]] : []),
-    ].join("\\n");
+    ].join("\n");
 
     const prompt = (history ? "Recent conversation (context only):\n" + history + "\n\n" : "") +
       "User message:\n" + message;
