@@ -522,10 +522,20 @@ private fun JarvisApp(
                         append(messages.takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
-                        val answer = withContext(Dispatchers.IO) {
-                            runCatching { AiGatewayClient.reply(gatewayUrl, question, history, activeSectionId) }
+                        val answer: Result<String> = try {
+                            Result.success(withContext(Dispatchers.IO) {
+                                AiRouter(
+                                    online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
+                                    local = UnavailableLocalAiProvider()
+                                ).generate(question, AiMode.AUTO).text
+                            })
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Result.failure(error)
+                        } finally {
+                            isThinking = false
                         }
-                        isThinking = false
                         record(question, answer.getOrElse { error ->
                             "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
                         })
