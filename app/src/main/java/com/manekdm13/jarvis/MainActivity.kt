@@ -93,6 +93,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Reconcile the encrypted task ledger with WorkManager after process restart.
+        runCatching { recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext)) }
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
