@@ -107,7 +107,7 @@ test("chat succeeds without Authorization, sends helpful answer guidance, and ap
     assert.match(capturedBody.system_instruction, /plain, natural language/);
     assert.match(capturedBody.system_instruction, /ACTIVE SPECIALIST MODE \(knowledge\)/);
     assert.match(capturedBody.input, /previous question/);
-    assert.match(capturedBody.input, /User message:\\nhello/);
+    assert.match(capturedBody.input, /User message:\nhello/);
     assert.equal(capturedBody.generation_config.max_output_tokens, 3200);
     assert.deepEqual(limiterCalls, ["ip:203.0.113.10"]);
   } finally { globalThis.fetch = original; }
