@@ -43,8 +43,9 @@ internal class JarvisTaskWorker(
             task.status == JarvisTaskStatus.COMPLETED
         ) return@withContext Result.success()
 
-        // The engine atomically checks persisted approval and current status.
-        if (!engine.claimForExecution(taskId)) {
+        // Claim with a unique fencing token so expired workers cannot mutate a newer run.
+        val leaseToken = engine.claimExecutionLease(taskId)
+        if (leaseToken == null) {
             val latestTasks = engine.load()
             engine.loadError?.let { ledgerError ->
                 android.util.Log.e("JarvisTaskWorker", "Task claim was blocked because the ledger became unreadable: $ledgerError")
@@ -55,13 +56,13 @@ internal class JarvisTaskWorker(
             else Result.success()
         }
         if (isStopped) {
-            engine.releaseExecutionLease(taskId)
+            engine.releaseExecutionLease(taskId, leaseToken)
             return@withContext Result.retry()
         }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
-            engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.")
+            engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.", leaseToken)
             return@withContext Result.failure()
         }
 
@@ -100,20 +101,21 @@ internal class JarvisTaskWorker(
             } else {
                 AiGatewayClient.reply(gatewayUrl, prompt, "")
             }
-            engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS))
+            engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
             Result.success()
         } catch (cancelled: CancellationException) {
-            engine.releaseExecutionLease(taskId)
+            engine.releaseExecutionLease(taskId, leaseToken)
             throw cancelled
         } catch (error: Exception) {
             if (runAttemptCount < MAX_RETRIES) {
-                engine.releaseExecutionLease(taskId)
+                engine.releaseExecutionLease(taskId, leaseToken)
                 Result.retry()
             } else {
                 engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
-                    (error.message ?: "Background task failed.").take(1000)
+                    (error.message ?: "Background task failed.").take(1000),
+                    leaseToken
                 )
                 Result.failure()
             }
