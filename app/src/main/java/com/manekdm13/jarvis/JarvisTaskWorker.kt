@@ -107,11 +107,11 @@ internal class JarvisTaskWorker(
             engine.releaseExecutionLease(taskId, leaseToken)
             throw cancelled
         } catch (error: Exception) {
-            if (error is AiGatewayHttpException && !error.isRetryable) {
+            if (!JarvisTaskFailurePolicy.isRetryable(error)) {
                 engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
-                    "Permanent AI gateway error (HTTP " + error.statusCode + "): " + error.message,
+                    JarvisTaskFailurePolicy.diagnostic(error),
                     leaseToken
                 )
                 Result.failure()
