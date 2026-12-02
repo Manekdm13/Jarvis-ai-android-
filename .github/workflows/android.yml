@@ -11,7 +11,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.sha }}
+  # Serialize CI for the same PR/ref across commits to avoid duplicate emulator
+  # boots and concurrent dependency downloads competing for runner/repository limits.
+  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -73,7 +75,7 @@ jobs:
             fi
             # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
             sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
-            if ! grep -Eqi '429.*Too Many Requests|Too Many Requests.*429|status code 429|HTTP 429' app-build-clean.log || [ "$attempt" -eq 3 ]; then
+            if ! grep -Eqi '429.*Too Many Requests|Too Many Requests.*429|status code 429|HTTP 429|Could not find junit:junit:4\\.13\\.2|Could not find .*|Could not resolve .*' app-build-clean.log || [ "$attempt" -eq 3 ]; then
               break
             fi
             echo "Dependency repository rate-limited this attempt; retrying after 20 seconds."
