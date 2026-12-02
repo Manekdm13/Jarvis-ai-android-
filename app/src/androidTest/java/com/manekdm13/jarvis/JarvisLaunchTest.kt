@@ -229,8 +229,14 @@ class JarvisLaunchTest {
 
         val approved = engine.approveForExecution(task.id)
         assertTrue(approved?.approvalGranted == true)
-        assertTrue(engine.claimForExecution(task.id))
-        assertTrue(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Draft prepared"))
+        val leaseToken = engine.claimExecutionLease(task.id)
+        assertNotNull("Approved task must receive an execution lease", leaseToken)
+        assertTrue(engine.finishIfInProgress(
+            task.id,
+            JarvisTaskStatus.COMPLETED,
+            "Draft prepared",
+            leaseToken
+        ))
         assertFalse(engine.claimForExecution(task.id))
         assertFalse(engine.load().single().approvalGranted)
     }
