@@ -181,7 +181,7 @@ class JarvisTaskEngine(context: Context) {
         val tasks = loadForMutation()
         val task = tasks.firstOrNull { it.id == id } ?: return@synchronized false
         if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionLeaseUntilMillis == 0L) return@synchronized false
-        if (leaseToken != null && task.executionLeaseToken != leaseToken) return@synchronized false
+        if (task.executionLeaseToken != null && task.executionLeaseToken != leaseToken) return@synchronized false
         save(tasks.map { current ->
             if (current.id == id) current.copy(
                 executionLeaseUntilMillis = 0L,
@@ -202,7 +202,7 @@ class JarvisTaskEngine(context: Context) {
         var changed = false
         val updated = loadForMutation().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS ||
-                (leaseToken != null && task.executionLeaseToken != leaseToken)
+                (task.executionLeaseToken != null && task.executionLeaseToken != leaseToken)
             ) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
