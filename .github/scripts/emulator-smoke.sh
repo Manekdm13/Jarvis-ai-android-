@@ -2,19 +2,30 @@
 set -euo pipefail
 
 mkdir -p artifacts/emulator
-timeout 120s adb wait-for-device
 
-for attempt in $(seq 1 60); do
-  booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-  if [ "$booted" = "1" ]; then
-    break
-  fi
-  sleep 5
-done
+wait_for_android_boot() {
+  timeout 180s adb wait-for-device
+  for attempt in $(seq 1 60); do
+    state="$(adb devices | awk '$1 == "emulator-5554" { print $2 }')"
+    if [ "$state" = "device" ]; then
+      booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+      if [ "$booted" = "1" ]; then
+        return 0
+      fi
+    fi
+    sleep 5
+  done
+  adb devices -l >&2 || true
+  echo "Emulator did not return online and finish booting." >&2
+  return 1
+}
 
-test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+wait_for_android_boot
 adb devices -l
 gradle connectedDebugAndroidTest --no-daemon --stacktrace --info
+# Instrumentation can briefly reset the ADB transport; wait for online state
+# before starting the separate host-orchestrated recovery harness.
+wait_for_android_boot
 
 # Run destructive process-death steps from the CI host, not from the
 # instrumentation process that the test intentionally terminates.
@@ -23,6 +34,7 @@ run_harness() {
   local method="$2"
   local output="$3"
   local result
+  wait_for_android_boot
   result="$(adb shell am instrument -w -e jarvisRecoveryPhase "$phase" -e class "com.manekdm13.jarvis.JarvisProcessDeathHarnessTest#$method" com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)"
   printf '%s\n' "$result" | tee "$output"
   printf '%s' "$result" | grep -q "OK (1 test)"
@@ -38,13 +50,5 @@ run_harness verify verifyAfterRestart artifacts/emulator/process-death-verify.tx
 # not just a force-stop/relaunch of the app process.
 run_harness prepare prepareCheckpoint artifacts/emulator/reboot-prepare.txt
 adb reboot
-timeout 180s adb wait-for-device
-for attempt in $(seq 1 60); do
-  booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-  if [ "$booted" = "1" ]; then
-    break
-  fi
-  sleep 5
-done
-test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+wait_for_android_boot
 run_harness verify verifyAfterRestart artifacts/emulator/reboot-verify.txt
