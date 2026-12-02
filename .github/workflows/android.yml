@@ -14,7 +14,8 @@ concurrency:
   # Serialize CI for the same PR/ref across commits to avoid duplicate emulator
   # boots and concurrent dependency downloads competing for runner/repository limits.
   group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  # Cancel obsolete runs for this PR/ref when a newer commit is pushed.
+  cancel-in-progress: true
 
 jobs:
   worker-typecheck:
