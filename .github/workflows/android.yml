@@ -75,11 +75,12 @@ jobs:
             fi
             # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
             sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
-            if ! grep -Eqi '429.*Too Many Requests|Too Many Requests.*429|status code 429|HTTP 429|Could not find junit:junit:4\\.13\\.2|Could not find .*|Could not resolve .*' app-build-clean.log || [ "$attempt" -eq 3 ]; then
+            if ! grep -Eqi '429|Too Many Requests|Could not find|Could not resolve' app-build.log || [ "$attempt" -eq 3 ]; then
               break
             fi
-            echo "Dependency repository rate-limited this attempt; retrying after 20 seconds."
-            sleep 20
+            wait_seconds=$((20 * attempt))
+            echo "Dependency repository rate-limited this attempt; retrying after ${wait_seconds} seconds."
+            sleep "$wait_seconds"
           done
           if [ "$build_status" -ne 0 ]; then
             echo "## Android build failure details" >> "$GITHUB_STEP_SUMMARY"
