@@ -34,9 +34,14 @@ run_harness() {
   local method="$2"
   local output="$3"
   local result
+  local status=0
   wait_for_android_boot
-  result="$(adb shell am instrument -w -e jarvisRecoveryPhase "$phase" -e class "com.manekdm13.jarvis.JarvisProcessDeathHarnessTest#$method" com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)"
+  result="$(adb shell am instrument -w -e jarvisRecoveryPhase "$phase" -e class "com.manekdm13.jarvis.JarvisProcessDeathHarnessTest#$method" com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)" || status=$?
   printf '%s\n' "$result" | tee "$output"
+  if [ "$status" -ne 0 ]; then
+    echo "Instrumentation harness failed with exit code $status (phase=$phase, method=$method)." >&2
+    return "$status"
+  fi
   printf '%s' "$result" | grep -q "OK (1 test)"
 }
 
