@@ -107,7 +107,15 @@ internal class JarvisTaskWorker(
             engine.releaseExecutionLease(taskId, leaseToken)
             throw cancelled
         } catch (error: Exception) {
-            if (runAttemptCount < MAX_RETRIES) {
+            if (error is AiGatewayHttpException && !error.isRetryable) {
+                engine.finishIfInProgress(
+                    taskId,
+                    JarvisTaskStatus.FAILED,
+                    "Permanent AI gateway error (HTTP " + error.statusCode + "): " + error.message,
+                    leaseToken
+                )
+                Result.failure()
+            } else if (runAttemptCount < MAX_RETRIES) {
                 engine.releaseExecutionLease(taskId, leaseToken)
                 Result.retry()
             } else {
