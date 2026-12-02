@@ -163,8 +163,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            bash -euo pipefail <<'JARVIS_SCRIPT'
-            set -euo pipefail
+            set -eu
             mkdir -p artifacts/emulator
             timeout 120s adb wait-for-device
             for attempt in $(seq 1 60); do
@@ -193,8 +192,6 @@ jobs:
             adb shell am start -n com.manekdm13.jarvis/.MainActivity | tee artifacts/emulator/process-death-relaunch.txt
             sleep 3
             run_harness verify verifyAfterRestart artifacts/emulator/process-death-verify.txt
-            JARVIS_SCRIPT
-
       - name: Capture runner diagnostics if emulator action failed before test script
         if: always()
         timeout-minutes: 3
