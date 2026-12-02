@@ -60,4 +60,8 @@ run_harness verify verifyAfterRestart artifacts/emulator/process-death-verify.tx
 run_harness prepare prepareCheckpoint artifacts/emulator/reboot-prepare.txt
 adb reboot
 wait_for_android_boot
+# The reboot itself does not guarantee Android will reopen the app. Explicitly
+# launch MainActivity so its production startup recovery hook runs before verify.
+adb shell am start -n com.manekdm13.jarvis/.MainActivity | tee artifacts/emulator/reboot-relaunch.txt
+sleep 3
 run_harness verify verifyAfterRestart artifacts/emulator/reboot-verify.txt
