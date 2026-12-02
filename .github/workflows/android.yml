@@ -163,6 +163,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
+            # Run the full harness as one Bash process; the action shell splits multiline input.
             bash .github/scripts/emulator-smoke.sh
 
       - name: Capture runner diagnostics if emulator action failed before test script
