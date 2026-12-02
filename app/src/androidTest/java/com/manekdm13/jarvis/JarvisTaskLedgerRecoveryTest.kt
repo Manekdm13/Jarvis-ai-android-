@@ -105,6 +105,31 @@ class JarvisTaskLedgerRecoveryTest {
     }
 
     @Test
+    fun expiredWorkerCannotFinishOrReleaseNewerWorkersLease() {
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Lease fencing stale worker test")
+        try {
+            assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            val firstToken = engine.claimExecutionLease(task.id, 1_000_000L)
+            assertNotNull("First worker must receive a lease token", firstToken)
+
+            val secondToken = engine.claimExecutionLease(task.id, 1_000_000L + 31 * 60 * 1_000L)
+            assertNotNull("A worker must be able to reclaim an expired lease", secondToken)
+            assertFalse("Old worker cannot release the newer lease",
+                engine.releaseExecutionLease(task.id, firstToken))
+            assertFalse("Old worker cannot commit a result after lease expiry",
+                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "stale", firstToken))
+            assertTrue("Current worker can commit using its own lease",
+                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "fresh", secondToken))
+            val saved = JarvisTaskEngine(context).load().first { it.id == task.id }
+            assertEquals(JarvisTaskStatus.COMPLETED, saved.status)
+            assertEquals("fresh", saved.notes)
+        } finally {
+            engine.delete(task.id)
+        }
+    }
+
+    @Test
     fun cancellationCannotBeOverwrittenByLateWorkerCompletion() {
         val engine = JarvisTaskEngine(context)
         val task = engine.create("Cancellation race recovery test")
