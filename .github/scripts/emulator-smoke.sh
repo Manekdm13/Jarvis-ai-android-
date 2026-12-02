@@ -4,8 +4,12 @@ set -euo pipefail
 mkdir -p artifacts/emulator
 
 wait_for_android_boot() {
-  timeout 180s adb wait-for-device
+  # ADB may report the emulator as offline immediately after instrumentation
+  # reconnects. Reconnect the transport while polling rather than waiting on
+  # adb wait-for-device, which can otherwise stall without repairing it.
   for attempt in $(seq 1 60); do
+    adb start-server >/dev/null 2>&1 || true
+    adb reconnect offline >/dev/null 2>&1 || true
     state="$(adb devices | awk '$1 == "emulator-5554" { print $2 }')"
     if [ "$state" = "device" ]; then
       booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
@@ -16,7 +20,7 @@ wait_for_android_boot() {
     sleep 5
   done
   adb devices -l >&2 || true
-  echo "Emulator did not return online and finish booting." >&2
+  echo "Emulator did not return online and finish booting after ADB reconnect attempts." >&2
   return 1
 }
 
