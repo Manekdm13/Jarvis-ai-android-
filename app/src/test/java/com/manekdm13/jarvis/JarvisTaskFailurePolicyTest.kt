@@ -27,6 +27,15 @@ class JarvisTaskFailurePolicyTest {
         assertFalse(JarvisTaskFailurePolicy.isRetryable(AiGatewayHttpException(401, "unauthorized")))
     }
 
+    @Test fun diagnosticsIncludeSpecificRecoveryGuidance() {
+        val auth = JarvisTaskFailurePolicy.diagnostic(AiGatewayHttpException(401, "unauthorized"))
+        assertTrue(auth.contains("Check gateway access"))
+        val rateLimit = JarvisTaskFailurePolicy.diagnostic(AiGatewayHttpException(429, "rate limited"))
+        assertTrue(rateLimit.contains("rate limit"))
+        val tls = JarvisTaskFailurePolicy.diagnostic(SSLHandshakeException("certificate rejected"))
+        assertTrue(tls.contains("TLS certificate"))
+    }
+
     @Test fun diagnosticsAreBounded() {
         val diagnostic = JarvisTaskFailurePolicy.diagnostic(IOException("x".repeat(2000)))
         assertTrue(diagnostic.length <= 1000)
