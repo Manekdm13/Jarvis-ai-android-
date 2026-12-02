@@ -31,6 +31,15 @@ gradle connectedDebugAndroidTest --no-daemon --stacktrace --info
 # before starting the separate host-orchestrated recovery harness.
 wait_for_android_boot
 
+# Gradle's connected test task uninstalls both APKs when its run finishes.
+# Reinstall them before the host starts a fresh instrumentation session.
+APP_APK="app/build/outputs/apk/debug/app-debug.apk"
+TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+test -s "$APP_APK"
+test -s "$TEST_APK"
+adb install -r "$APP_APK" | tee artifacts/emulator/harness-app-install.txt
+adb install -r "$TEST_APK" | tee artifacts/emulator/harness-test-install.txt
+
 # Run destructive process-death steps from the CI host, not from the
 # instrumentation process that the test intentionally terminates.
 run_harness() {
