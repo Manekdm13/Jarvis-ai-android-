@@ -25,7 +25,8 @@ data class JarvisTask(
     val notes: String = "",
     val planId: String? = null,
     val approvalGranted: Boolean = false,
-    val executionLeaseUntilMillis: Long = 0L
+    val executionLeaseUntilMillis: Long = 0L,
+    val executionLeaseToken: String? = null
 )
 
 /**
@@ -111,7 +112,8 @@ class JarvisTaskEngine(context: Context) {
                 updatedAt = System.currentTimeMillis(),
                 notes = notes?.trim() ?: task.notes,
                 approvalGranted = if (status == JarvisTaskStatus.IN_PROGRESS) task.approvalGranted else false,
-                executionLeaseUntilMillis = 0L
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
             ).also { updatedTask = it }
         }
         if (updatedTask != null) save(updated)
@@ -126,7 +128,8 @@ class JarvisTaskEngine(context: Context) {
                 status = JarvisTaskStatus.IN_PROGRESS,
                 approvalGranted = true,
                 updatedAt = System.currentTimeMillis(),
-                executionLeaseUntilMillis = 0L
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
             ).also { approved = it }
         }
         if (approved != null) save(updated)
@@ -137,52 +140,76 @@ class JarvisTaskEngine(context: Context) {
      * Atomically checks the persisted run state before the worker starts. A sensitive
      * task cannot be started by directly enqueueing WorkManager without user approval.
      */
+    /** Compatibility helper for existing tests and callers that only need a claim result. */
     fun claimForExecution(id: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        claimExecutionLease(id, nowMillis) != null
+
+    /**
+     * Atomically claims the task and returns a unique lease token.
+     * Completion/release must present this token so an expired worker cannot
+     * overwrite the result of a newer worker that reclaimed the task.
+     */
+    fun claimExecutionLease(id: String, nowMillis: Long = System.currentTimeMillis()): String? =
         synchronized(CLAIM_LOCK) {
             val tasks = loadForMutation()
-            val task = tasks.firstOrNull { it.id == id } ?: return@synchronized false
-            if (task.status != JarvisTaskStatus.IN_PROGRESS) return@synchronized false
-            if (task.executionLeaseUntilMillis > nowMillis) return@synchronized false
+            val task = tasks.firstOrNull { it.id == id } ?: return@synchronized null
+            if (task.status != JarvisTaskStatus.IN_PROGRESS) return@synchronized null
+            if (task.executionLeaseUntilMillis > nowMillis) return@synchronized null
             if (JarvisTaskApprovalPolicy.requiresApproval(task.title + " " + task.notes) && !task.approvalGranted) {
                 save(tasks.map { current ->
                     if (current.id == id) current.copy(
                         status = JarvisTaskStatus.WAITING_FOR_APPROVAL,
                         updatedAt = nowMillis,
-                        executionLeaseUntilMillis = 0L
+                        executionLeaseUntilMillis = 0L,
+                        executionLeaseToken = null
                     ) else current
                 })
-                return@synchronized false
+                return@synchronized null
             }
+            val token = UUID.randomUUID().toString()
             save(tasks.map { current ->
                 if (current.id == id) current.copy(
                     executionLeaseUntilMillis = nowMillis + EXECUTION_LEASE_DURATION_MS,
+                    executionLeaseToken = token,
                     updatedAt = nowMillis
                 ) else current
             })
-            true
+            token
         }
 
-    fun releaseExecutionLease(id: String): Boolean = synchronized(CLAIM_LOCK) {
+    fun releaseExecutionLease(id: String, leaseToken: String? = null): Boolean = synchronized(CLAIM_LOCK) {
         val tasks = loadForMutation()
         val task = tasks.firstOrNull { it.id == id } ?: return@synchronized false
         if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionLeaseUntilMillis == 0L) return@synchronized false
+        if (leaseToken != null && task.executionLeaseToken != leaseToken) return@synchronized false
         save(tasks.map { current ->
-            if (current.id == id) current.copy(executionLeaseUntilMillis = 0L) else current
+            if (current.id == id) current.copy(
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
+            ) else current
         })
         true
     }
 
-    /** Completion/failure may not overwrite a user cancellation or another state change. */
-    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null): Boolean = synchronized(CLAIM_LOCK) {
+    /** Completion/failure may not overwrite cancellation or a newer worker's lease. */
+    fun finishIfInProgress(
+        id: String,
+        status: JarvisTaskStatus,
+        notes: String? = null,
+        leaseToken: String? = null
+    ): Boolean = synchronized(CLAIM_LOCK) {
         require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
         var changed = false
         val updated = loadForMutation().map { task ->
-            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS) task else task.copy(
+            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS ||
+                (leaseToken != null && task.executionLeaseToken != leaseToken)
+            ) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
                 notes = notes?.trim() ?: task.notes,
                 approvalGranted = false,
-                executionLeaseUntilMillis = 0L
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
             ).also { changed = true }
         }
         if (changed) save(updated)
@@ -224,7 +251,8 @@ class JarvisTaskEngine(context: Context) {
                 notes = item.optString("notes"),
                 planId = item.optString("planId").takeIf { it.isNotBlank() },
                 approvalGranted = item.optBoolean("approvalGranted", false),
-                executionLeaseUntilMillis = item.optLong("executionLeaseUntilMillis", 0L)
+                executionLeaseUntilMillis = item.optLong("executionLeaseUntilMillis", 0L),
+                executionLeaseToken = item.optString("executionLeaseToken").takeIf { it.isNotBlank() }
             )
         }
         require(decoded.map { it.id }.distinct().size == decoded.size) {
@@ -247,6 +275,7 @@ class JarvisTaskEngine(context: Context) {
                 put("planId", task.planId ?: "")
                 put("approvalGranted", task.approvalGranted)
                 put("executionLeaseUntilMillis", task.executionLeaseUntilMillis)
+                put("executionLeaseToken", task.executionLeaseToken ?: "")
             })
         }
         val encrypted = encrypt(array.toString())
