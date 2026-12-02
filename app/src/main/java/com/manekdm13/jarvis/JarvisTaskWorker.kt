@@ -122,7 +122,7 @@ internal class JarvisTaskWorker(
                 engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
-                    (error.message ?: "Background task failed.").take(1000),
+                    JarvisTaskFailurePolicy.diagnostic(error),
                     leaseToken
                 )
                 Result.failure()
