@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity() {
                             "No offline English voice is installed. Text replies still work offline.",
                             Toast.LENGTH_LONG
                         ).show()
+                        if (voiceSessionActive) beginVoiceListening()
                     } else {
                         tts?.voice = offlineVoice
                         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
