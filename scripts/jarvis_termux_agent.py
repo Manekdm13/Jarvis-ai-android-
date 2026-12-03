@@ -225,7 +225,25 @@ def main():
         setup()
         return
     config = load_config()
-    heartbeat(config)
+    try:
+        heartbeat(config)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise SystemExit(
+                "JARVIS device bridge rejected this token (HTTP "
+                + str(exc.code) + "). The saved token is invalid or has been rotated. "
+                "Run: python scripts/jarvis_termux_agent.py --setup "
+                "and enter the current device bridge token. Do not paste the token into chat."
+            ) from None
+        raise SystemExit(
+            "JARVIS could not complete its startup heartbeat (HTTP "
+            + str(exc.code) + "). Check the gateway URL and try again."
+        ) from None
+    except urllib.error.URLError as exc:
+        raise SystemExit(
+            "JARVIS could not reach the device gateway. Check your internet connection "
+            "and configured gateway URL, then try again."
+        ) from None
     report(config, "agent_started", details={"agent_version": VERSION})
     print("JARVIS Termux agent connected. Polling approved GitHub task issues.")
     try:
