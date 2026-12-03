@@ -23,6 +23,9 @@ internal object JarvisLocalModelManager {
     private const val MIN_MODEL_BYTES = 500L * 1024L * 1024L
     private const val MAX_MODEL_BYTES = 700L * 1024L * 1024L
 
+    @Volatile
+    private var verifiedFileFingerprint: String? = null
+
     fun modelFile(context: Context): File =
         File(File(context.filesDir, "ai-models/qwen3-0.6b"), MODEL_FILE_NAME)
 
@@ -35,11 +38,26 @@ internal object JarvisLocalModelManager {
             runCatching { marker.readText().trim() == EXPECTED_SHA256 }.getOrDefault(false)
     }
 
+    /**
+     * Re-hashes the private model at most once per process/file fingerprint.
+     * Keep isInstalled() cheap because the UI reads it during composition.
+     */
+    suspend fun verifyInstalled(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!isInstalled(context)) return@withContext false
+        val file = modelFile(context)
+        val fingerprint = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        if (verifiedFileFingerprint == fingerprint) return@withContext true
+        val valid = runCatching { sha256(file).equals(EXPECTED_SHA256, ignoreCase = true) }
+            .getOrDefault(false)
+        if (valid) verifiedFileFingerprint = fingerprint
+        valid
+    }
+
     suspend fun download(
         context: Context,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
-        if (isInstalled(context)) return@withContext modelFile(context)
+        if (verifyInstalled(context)) return@withContext modelFile(context)
 
         val target = modelFile(context)
         val parent = checkNotNull(target.parentFile)
@@ -100,6 +118,7 @@ internal object JarvisLocalModelManager {
             if (target.exists()) check(target.delete()) { "Could not replace the previous model file." }
             check(partial.renameTo(target)) { "Could not move the verified model into private storage." }
             marker.writeText(EXPECTED_SHA256)
+            verifiedFileFingerprint = "${target.absolutePath}:${target.length()}:${target.lastModified()}"
             target
         } catch (error: Exception) {
             partial.delete()
