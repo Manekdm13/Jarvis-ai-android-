@@ -87,8 +87,8 @@ private object LiteRtLocalRuntime {
                 }
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
-                    runCatching { conversation.cancelProcess() }
-                    runCatching { conversation.close() }
+                    try { conversation.cancelProcess() } catch (_: Exception) { }
+                    try { conversation.close() } catch (_: Exception) { }
                 }
                 throw cancelled
             } catch (error: Exception) {
