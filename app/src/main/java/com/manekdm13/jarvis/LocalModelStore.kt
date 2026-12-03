@@ -122,7 +122,7 @@ internal class LocalModelStore(private val privateModelDirectory: File) {
             if (artifact.expectedBytes != null && downloaded != artifact.expectedBytes) {
                 throw IOException("Downloaded model size does not match the pinned artifact metadata.")
             }
-            val actualDigest = digest.digest().joinToString("") { "%02x".format(it) }
+            val actualDigest = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             if (!actualDigest.equals(artifact.sha256, ignoreCase = true)) {
                 throw IOException("Model SHA-256 verification failed; the downloaded file was rejected.")
             }
@@ -150,6 +150,6 @@ internal class LocalModelStore(private val privateModelDirectory: File) {
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 }
