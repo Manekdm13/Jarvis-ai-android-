@@ -46,7 +46,7 @@ private object LiteRtLocalRuntime {
     suspend fun generate(context: Context, prompt: String, systemInstruction: String): String =
         withContext(dispatcher) {
             val model = JarvisLocalModelManager.modelFile(context)
-            check(JarvisLocalModelManager.isInstalled(context)) {
+            check(JarvisLocalModelManager.verifyInstalled(context)) {
                 "The offline model is missing or failed its integrity check. Download it again in Settings."
             }
 
