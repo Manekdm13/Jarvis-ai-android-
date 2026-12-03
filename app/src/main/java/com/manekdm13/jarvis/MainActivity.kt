@@ -168,7 +168,19 @@ class MainActivity : ComponentActivity() {
             if (offlineOnly || lastResponseWasLocal) {
                 mainHandler.post {
                     cloudPlaybackActive = false
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                    val offlineVoice = tts?.voices.orEmpty()
+                        .filter { !it.isNetworkConnectionRequired && it.locale?.language == "en" }
+                        .maxByOrNull { it.quality }
+                    if (offlineVoice == null) {
+                        Toast.makeText(
+                            this,
+                            "No offline English voice is installed. Text replies still work offline.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        tts?.voice = offlineVoice
+                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                    }
                 }
                 return@Thread
             }
