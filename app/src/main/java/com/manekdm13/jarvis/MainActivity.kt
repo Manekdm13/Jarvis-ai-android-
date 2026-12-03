@@ -321,6 +321,12 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
+    var aiMode by remember { mutableStateOf(settings.getString("ai_mode", "AUTO") ?: "AUTO") }
+    var aiModeMenuExpanded by remember { mutableStateOf(false) }
+    var localModelAvailable by remember(context) { mutableStateOf(JarvisLocalModelManager.isInstalled(context.applicationContext)) }
+    var localModelDownloading by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableFloatStateOf(0f) }
+    var localModelStatusText by remember { mutableStateOf("") }
     var voiceChoice by remember { mutableStateOf(settings.getString("jarvis_voice", "Aoede") ?: "Aoede") }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
@@ -515,7 +521,8 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             else -> {
-                if (gatewayUrl.isBlank()) {
+                val requestedMode = runCatching { AiMode.valueOf(aiMode) }.getOrDefault(AiMode.AUTO)
+                if (gatewayUrl.isBlank() && requestedMode == AiMode.ONLINE_ONLY) {
                     record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
                 } else {
                     isThinking = true
@@ -533,8 +540,8 @@ private fun JarvisApp(
                             Result.success(withContext(Dispatchers.IO) {
                                 AiRouter(
                                     online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
-                                    local = UnavailableLocalAiProvider()
-                                ).generate(question, AiMode.AUTO).text
+                                    local = LiteRtLocalAiProvider(context.applicationContext, history)
+                                ).generate(question, requestedMode).text
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -544,7 +551,7 @@ private fun JarvisApp(
                             isThinking = false
                         }
                         record(question, answer.getOrElse { error ->
-                            "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
+                            "AI request failed: ${error.message ?: "unknown provider error"}"
                         })
                     }
                 }
@@ -930,6 +937,95 @@ private fun JarvisApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text("Preview voice") }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("ON-DEVICE AI", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "${JarvisLocalModelManager.MODEL_LABEL} is a real on-device language model (${JarvisLocalModelManager.MODEL_SIZE_LABEL}). It is downloaded only when you choose, stored in private app storage, and never included in the APK. First use loads it into memory.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { aiModeMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("AI mode: " + when (aiMode) {
+                                        "ONLINE_ONLY" -> "Online only"
+                                        "OFFLINE_ONLY" -> "Offline only"
+                                        else -> "Automatic (online with offline fallback)"
+                                    })
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = aiModeMenuExpanded,
+                                    onDismissRequest = { aiModeMenuExpanded = false }
+                                ) {
+                                    listOf(
+                                        "AUTO" to "Automatic (online with offline fallback)",
+                                        "ONLINE_ONLY" to "Online only",
+                                        "OFFLINE_ONLY" to "Offline only"
+                                    ).forEach { (value, label) ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(label) },
+                                            onClick = {
+                                                aiMode = value
+                                                settings.edit().putString("ai_mode", value).apply()
+                                                aiModeMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                if (localModelAvailable) "Offline model installed and checksum-verified."
+                                else "Offline model not installed. Download is approximately 614 MB.",
+                                color = Color(0xFFC0C0C0),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (localModelDownloading) {
+                                Text(
+                                    if (localModelProgress > 0f) "Downloading offline model: ${(localModelProgress * 100).toInt()}%"
+                                    else "Connecting to the model host…",
+                                    color = Color(0xFFC0C0C0),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (localModelStatusText.isNotBlank()) {
+                                Text(localModelStatusText, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedButton(
+                                enabled = !localModelDownloading && !localModelAvailable,
+                                onClick = {
+                                    localModelDownloading = true
+                                    localModelProgress = 0f
+                                    localModelStatusText = "Downloading and verifying the offline model…"
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                JarvisLocalModelManager.download(context.applicationContext) { downloaded, total ->
+                                                    Handler(Looper.getMainLooper()).post {
+                                                        if (total > 0L) {
+                                                            localModelProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            localModelAvailable = JarvisLocalModelManager.isInstalled(context.applicationContext)
+                                            localModelStatusText = if (localModelAvailable) {
+                                                "Model downloaded and SHA-256 verified. Offline AI is ready; the first answer will load the model."
+                                            } else {
+                                                "The model could not be verified. Please retry."
+                                            }
+                                        } catch (error: Exception) {
+                                            localModelStatusText = "Offline model download failed: ${error.message ?: "unknown error"}"
+                                        } finally {
+                                            localModelDownloading = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text(if (localModelAvailable) "Offline model installed ✓" else if (localModelDownloading) "Downloading…" else "Download offline model (~614 MB)") }
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             OutlinedTextField(
                                 value = gatewayUrl,
