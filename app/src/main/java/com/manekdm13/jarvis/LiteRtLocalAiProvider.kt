@@ -1,0 +1,99 @@
+package com.manekdm13.jarvis
+
+import android.content.Context
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import java.util.concurrent.Executors
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
+
+internal class LiteRtLocalAiProvider(
+    context: Context,
+    private val systemInstruction: String
+) : LocalAiProvider {
+    private val appContext = context.applicationContext
+
+    override val status: LocalModelStatus
+        get() = if (JarvisLocalModelManager.isInstalled(appContext)) {
+            LocalModelStatus.READY
+        } else {
+            LocalModelStatus.NOT_DOWNLOADED
+        }
+
+    override suspend fun generate(prompt: String): String {
+        check(status == LocalModelStatus.READY) {
+            "Offline AI model is not installed. Open Settings and download the ${JarvisLocalModelManager.MODEL_LABEL} model first."
+        }
+        return LiteRtLocalRuntime.generate(appContext, prompt, systemInstruction)
+    }
+}
+
+private object LiteRtLocalRuntime {
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "jarvis-litert-engine").apply { isDaemon = true }
+    }
+    private val dispatcher = executor.asCoroutineDispatcher()
+    private var engine: Engine? = null
+    private var loadedModelPath: String? = null
+
+    suspend fun generate(context: Context, prompt: String, systemInstruction: String): String =
+        withContext(dispatcher) {
+            val model = JarvisLocalModelManager.modelFile(context)
+            check(JarvisLocalModelManager.isInstalled(context)) {
+                "The offline model is missing or failed its integrity check. Download it again in Settings."
+            }
+
+            if (engine == null || loadedModelPath != model.absolutePath) {
+                engine?.close()
+                engine = null
+                loadedModelPath = null
+                val candidate = Engine(
+                    EngineConfig(
+                        modelPath = model.absolutePath,
+                        backend = Backend.CPU(),
+                        cacheDir = context.cacheDir.absolutePath
+                    )
+                )
+                // Keep the candidate only after initialize succeeds. LiteRT-LM requires
+                // that an engine whose initialization failed is not closed.
+                candidate.initialize()
+                engine = candidate
+                loadedModelPath = model.absolutePath
+            }
+
+            val conversation: Conversation = checkNotNull(engine).createConversation(
+                ConversationConfig(
+                    systemInstruction = Contents.of(
+                        systemInstruction.take(12_000).ifBlank {
+                            "You are JARVIS, a concise and helpful offline assistant. Be clear about uncertainty."
+                        }
+                    )
+                )
+            )
+            try {
+                val answer = StringBuilder()
+                conversation.sendMessageAsync(prompt).collect { chunk ->
+                    answer.append(chunk.toString())
+                }
+                answer.toString().trim().also {
+                    check(it.isNotBlank()) { "The offline model returned an empty response." }
+                }
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) {
+                    try { conversation.cancelProcess() } catch (_: Exception) { }
+                    try { conversation.close() } catch (_: Exception) { }
+                }
+                throw cancelled
+            } catch (error: Exception) {
+                runCatching { conversation.close() }
+                throw error
+            }
+        }
+}
