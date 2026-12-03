@@ -8,6 +8,8 @@ import json
 import os
 import platform
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -31,6 +33,23 @@ REDACT = [
     (re.compile(r"(?i)(api[_-]?key|token|password|secret)(\s*[:=]\s*)[^\s,;]+"), r"\1\2[REDACTED]"),
 ]
 
+def _is_retryable_network_error(exc) -> bool:
+    """Retry only transient transport failures; never retry auth/config/TLS-cert errors."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in (408, 425, 429, 500, 502, 503, 504)
+    if isinstance(exc, urllib.error.URLError):
+        return _is_retryable_network_error(exc.reason)
+    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionResetError,
+                        ConnectionAbortedError, BrokenPipeError, ssl.SSLEOFError)):
+        return True
+    if isinstance(exc, ssl.SSLError):
+        message = str(exc).lower()
+        return "unexpected eof" in message or "eof occurred" in message
+    if isinstance(exc, OSError):
+        return getattr(exc, "errno", None) in (32, 54, 104, 110, 111, 113)
+    return False
+
+
 def http_json(url: str, token: str | None = None, method: str = "GET", payload=None):
     data = None if payload is None else json.dumps(payload).encode()
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "JARVIS-Termux-Agent/" + VERSION}
@@ -38,10 +57,35 @@ def http_json(url: str, token: str | None = None, method: str = "GET", payload=N
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(request, timeout=25) as response:
-        raw = response.read(1_000_000)
-        return json.loads(raw.decode("utf-8")) if raw else {}
+
+    # Mobile networks can briefly terminate TLS sockets. Retry only transient
+    # transport/HTTP failures with bounded exponential backoff. HTTP 401/403,
+    # 404 (legacy-route detection), certificate errors, and other permanent
+    # failures are returned immediately to the existing caller logic.
+    max_attempts = 5
+    for attempt in range(max_attempts):
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                raw = response.read(1_000_000)
+                return json.loads(raw.decode("utf-8")) if raw else {}
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
+                socket.timeout, ConnectionResetError, ConnectionAbortedError,
+                BrokenPipeError, ssl.SSLError, OSError) as exc:
+            if attempt >= max_attempts - 1 or not _is_retryable_network_error(exc):
+                raise
+            delay = min(2 ** (attempt + 1), 16)
+            if isinstance(exc, urllib.error.HTTPError):
+                retry_after = exc.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    delay = min(max(delay, int(retry_after)), 30)
+            print(
+                "Temporary network failure; retrying in "
+                + str(delay) + "s (attempt " + str(attempt + 1)
+                + "/" + str(max_attempts - 1) + ").",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
 
 def redact(value: str) -> str:
     for pattern, replacement in REDACT:
