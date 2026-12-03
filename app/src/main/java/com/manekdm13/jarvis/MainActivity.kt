@@ -22,6 +22,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -286,6 +287,14 @@ class MainActivity : ComponentActivity() {
         speechRecognizer?.destroy()
         speechRecognizer = null
         stopCurrentSpeech()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            // LiteRT-LM serializes unload behind any active inference on its owner thread.
+            lifecycleScope.launch { runCatching { LiteRtLocalAiProvider.unload() } }
+        }
     }
 
     override fun onDestroy() {
