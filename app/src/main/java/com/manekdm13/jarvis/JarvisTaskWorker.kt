@@ -31,20 +31,38 @@ internal class JarvisTaskWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
         val engine = JarvisTaskEngine(applicationContext)
-        val task = engine.load().firstOrNull { it.id == taskId } ?: return@withContext Result.failure()
+        val tasks = engine.load()
+        engine.loadError?.let { ledgerError ->
+            android.util.Log.e("JarvisTaskWorker", "Refusing to execute task because ledger could not be read: $ledgerError")
+            return@withContext Result.failure()
+        }
+        val task = tasks.firstOrNull { it.id == taskId } ?: return@withContext Result.failure()
 
         if (task.status == JarvisTaskStatus.WAITING_FOR_APPROVAL ||
             task.status == JarvisTaskStatus.CANCELLED ||
             task.status == JarvisTaskStatus.COMPLETED
         ) return@withContext Result.success()
 
-        // The engine atomically checks persisted approval and current status.
-        if (!engine.claimForExecution(taskId)) return@withContext Result.success()
-        if (isStopped) return@withContext Result.success()
+        // Claim with a unique fencing token so expired workers cannot mutate a newer run.
+        val leaseToken = engine.claimExecutionLease(taskId)
+        if (leaseToken == null) {
+            val latestTasks = engine.load()
+            engine.loadError?.let { ledgerError ->
+                android.util.Log.e("JarvisTaskWorker", "Task claim was blocked because the ledger became unreadable: $ledgerError")
+                return@withContext Result.failure()
+            }
+            val latest = latestTasks.firstOrNull { it.id == taskId }
+            return@withContext if (latest?.status == JarvisTaskStatus.IN_PROGRESS) Result.retry()
+            else Result.success()
+        }
+        if (isStopped) {
+            engine.releaseExecutionLease(taskId, leaseToken)
+            return@withContext Result.retry()
+        }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
-            engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.")
+            engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.", leaseToken)
             return@withContext Result.failure()
         }
 
@@ -83,18 +101,21 @@ internal class JarvisTaskWorker(
             } else {
                 AiGatewayClient.reply(gatewayUrl, prompt, "")
             }
-            engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS))
+            engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
             Result.success()
         } catch (cancelled: CancellationException) {
+            engine.releaseExecutionLease(taskId, leaseToken)
             throw cancelled
         } catch (error: Exception) {
             if (runAttemptCount < MAX_RETRIES) {
+                engine.releaseExecutionLease(taskId, leaseToken)
                 Result.retry()
             } else {
                 engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
-                    (error.message ?: "Background task failed.").take(1000)
+                    (error.message ?: "Background task failed.").take(1000),
+                    leaseToken
                 )
                 Result.failure()
             }
@@ -134,14 +155,36 @@ internal object JarvisTaskScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag(TAG)
             .build()
-        WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork("jarvis-task-$taskId", ExistingWorkPolicy.KEEP, request)
+        enqueueUnique(WorkManager.getInstance(context.applicationContext), taskId, request)
     }
+
+    /** Shared enqueue policy so instrumentation can verify the real unique-work path. */
+    internal fun enqueueUnique(workManager: WorkManager, taskId: String, request: androidx.work.OneTimeWorkRequest) {
+        require(taskId.isNotBlank()) { "Task ID cannot be blank." }
+        workManager.enqueueUniqueWork(uniqueWorkName(taskId), ExistingWorkPolicy.KEEP, request)
+    }
+
+    internal fun uniqueWorkName(taskId: String): String = "jarvis-task-$taskId"
 
     fun cancel(context: Context, taskId: String) {
         WorkManager.getInstance(context.applicationContext)
-            .cancelUniqueWork("jarvis-task-$taskId")
+            .cancelUniqueWork(uniqueWorkName(taskId))
     }
 
     private const val TAG = "jarvis-background-task"
+}
+
+/** Re-enqueues persisted in-progress tasks after startup using WorkManager's durable unique-work queue. */
+internal fun recoverInterruptedTasks(
+    context: Context,
+    engine: JarvisTaskEngine,
+    enqueueTask: (String) -> Unit = { taskId -> JarvisTaskScheduler.enqueue(context, taskId) }
+): List<String> {
+    val tasks = engine.load()
+    check(engine.loadError == null) {
+        engine.loadError ?: "Task ledger is unavailable; refusing to schedule recovery from incomplete data."
+    }
+    val interrupted = tasks.filter { it.status == JarvisTaskStatus.IN_PROGRESS }
+    interrupted.forEach { task -> enqueueTask(task.id) }
+    return interrupted.map { it.id }
 }

@@ -4,15 +4,18 @@ on:
   push:
     branches: [ "main", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "test/workmanager-unique-task-recovery" ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.sha }}
-  cancel-in-progress: false
+  # Serialize CI for the same PR/ref across commits to avoid duplicate emulator
+  # boots and concurrent dependency downloads competing for runner/repository limits.
+  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}
+  # Cancel obsolete runs for this PR/ref when a newer commit is pushed.
+  cancel-in-progress: true
 
 jobs:
   worker-typecheck:
@@ -62,12 +65,27 @@ jobs:
       - name: Build debug APK with actionable diagnostics
         shell: bash
         run: |
-          set +e
-          gradle assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
-          build_status=${PIPESTATUS[0]}
+          set -uo pipefail
+          build_status=1
+          for attempt in 1 2 3; do
+            echo "Android build attempt $attempt/3"
+            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+            build_status=${PIPESTATUS[0]}
+            if [ "$build_status" -eq 0 ]; then
+              break
+            fi
+            # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
+            sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
+            if ! grep -Eqi '429|Too Many Requests|Could not find|Could not resolve' app-build.log || [ "$attempt" -eq 3 ]; then
+              break
+            fi
+            wait_seconds=$((20 * attempt))
+            echo "Dependency repository rate-limited this attempt; retrying after ${wait_seconds} seconds."
+            sleep "$wait_seconds"
+          done
           if [ "$build_status" -ne 0 ]; then
             echo "## Android build failure details" >> "$GITHUB_STEP_SUMMARY"
-            grep -E "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to" app-build.log | tail -n 80 | tee -a "$GITHUB_STEP_SUMMARY" || true
+            grep -E "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to|429 Too Many Requests" app-build.log | tail -n 80 | tee -a "$GITHUB_STEP_SUMMARY" || true
             exit "$build_status"
           fi
       - name: Upload Android build diagnostics
@@ -75,7 +93,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-android-build-diagnostics
-          path: app-build.log
+          path: |
+            app-build.log
+            app-build-clean.log
+            app/build/reports/tests/testDebugUnitTest/**
+            app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -145,7 +167,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            bash -lc 'set -euo pipefail; mkdir -p artifacts/emulator; timeout 120s adb wait-for-device; for attempt in $(seq 1 60); do booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\\r" || true)"; if [ "$booted" = "1" ]; then break; fi; sleep 5; done; test "$(adb shell getprop sys.boot_completed | tr -d "\\r")" = "1"; adb devices -l; gradle connectedDebugAndroidTest --no-daemon --stacktrace --info'
+            # Run the full harness as one Bash process; the action shell splits multiline input.
+            bash .github/scripts/emulator-smoke.sh
 
       - name: Capture runner diagnostics if emulator action failed before test script
         if: always()

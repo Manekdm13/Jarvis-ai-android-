@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p artifacts/emulator
+
+wait_for_android_boot() {
+  # ADB may report the emulator as offline immediately after instrumentation
+  # reconnects. Reconnect the transport while polling rather than waiting on
+  # adb wait-for-device, which can otherwise stall without repairing it.
+  for attempt in $(seq 1 60); do
+    adb start-server >/dev/null 2>&1 || true
+    adb reconnect offline >/dev/null 2>&1 || true
+    state="$(adb devices | awk '$1 == "emulator-5554" { print $2 }')"
+    if [ "$state" = "device" ]; then
+      booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+      if [ "$booted" = "1" ]; then
+        return 0
+      fi
+    fi
+    sleep 5
+  done
+  adb devices -l >&2 || true
+  echo "Emulator did not return online and finish booting after ADB reconnect attempts." >&2
+  return 1
+}
+
+wait_for_android_boot
+adb devices -l
+gradle connectedDebugAndroidTest --no-daemon --stacktrace --info
+# Instrumentation can briefly reset the ADB transport; wait for online state
+# before starting the separate host-orchestrated recovery harness.
+wait_for_android_boot
+
+# Gradle's connected test task uninstalls both APKs when its run finishes.
+# Reinstall them before the host starts a fresh instrumentation session.
+APP_APK="app/build/outputs/apk/debug/app-debug.apk"
+TEST_APK="app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+test -s "$APP_APK"
+test -s "$TEST_APK"
+adb install -r "$APP_APK" | tee artifacts/emulator/harness-app-install.txt
+adb install -r "$TEST_APK" | tee artifacts/emulator/harness-test-install.txt
+
+# Run destructive process-death steps from the CI host, not from the
+# instrumentation process that the test intentionally terminates.
+run_harness() {
+  local phase="$1"
+  local method="$2"
+  local output="$3"
+  local result
+  local status=0
+  wait_for_android_boot
+  result="$(adb shell am instrument -w -e jarvisRecoveryPhase "$phase" -e class "com.manekdm13.jarvis.JarvisProcessDeathHarnessTest#$method" com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)" || status=$?
+  printf '%s\n' "$result" | tee "$output"
+  if [ "$status" -ne 0 ]; then
+    echo "Instrumentation harness failed with exit code $status (phase=$phase, method=$method)." >&2
+    return "$status"
+  fi
+  printf '%s' "$result" | grep -q "OK (1 test)"
+}
+
+run_harness prepare prepareCheckpoint artifacts/emulator/process-death-prepare.txt
+adb shell am force-stop com.manekdm13.jarvis
+adb shell am start -n com.manekdm13.jarvis/.MainActivity | tee artifacts/emulator/process-death-relaunch.txt
+sleep 3
+run_harness verify verifyAfterRestart artifacts/emulator/process-death-verify.txt
+
+# Verify WorkManager and the encrypted task ledger survive a full emulator reboot,
+# not just a force-stop/relaunch of the app process.
+run_harness prepare prepareCheckpoint artifacts/emulator/reboot-prepare.txt
+adb reboot
+wait_for_android_boot
+# The reboot itself does not guarantee Android will reopen the app. Explicitly
+# launch MainActivity so its production startup recovery hook runs before verify.
+adb shell am start -n com.manekdm13.jarvis/.MainActivity | tee artifacts/emulator/reboot-relaunch.txt
+sleep 3
+run_harness verify verifyAfterRestart artifacts/emulator/reboot-verify.txt

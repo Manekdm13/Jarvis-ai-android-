@@ -24,7 +24,9 @@ data class JarvisTask(
     val updatedAt: Long,
     val notes: String = "",
     val planId: String? = null,
-    val approvalGranted: Boolean = false
+    val approvalGranted: Boolean = false,
+    val executionLeaseUntilMillis: Long = 0L,
+    val executionLeaseToken: String? = null
 )
 
 /**
@@ -32,38 +34,52 @@ data class JarvisTask(
  * WorkManager stores only an opaque task ID; goals and results remain encrypted here.
  */
 class JarvisTaskEngine(context: Context) {
+    var loadError: String? = null
+        private set
+
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    @Synchronized
-    fun load(): List<JarvisTask> {
+    fun load(): List<JarvisTask> = synchronized(CLAIM_LOCK) {
         val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
+        loadError = null
         if (!encrypted.isNullOrBlank()) {
-            return runCatching { decode(decrypt(encrypted)) }
-                .getOrElse {
-                    preferences.edit().remove(KEY_CIPHERTEXT).commit()
-                    emptyList()
-                }
+            return@synchronized try {
+                decode(decrypt(encrypted))
+            } catch (_: Exception) {
+                loadError = "The encrypted task ledger could not be opened. Stored data was preserved."
+                emptyList()
+            }
         }
 
-        // One-time migration from the original plaintext v1 ledger.
-        val legacy = preferences.getString(KEY_LEGACY_TASKS, null) ?: return emptyList()
-        val migrated = runCatching { decode(legacy) }.getOrDefault(emptyList())
-        if (migrated.isNotEmpty()) save(migrated)
+        // Migrate legacy data only after successful decode and encrypted persistence.
+        val legacy = preferences.getString(KEY_LEGACY_TASKS, null) ?: return@synchronized emptyList()
+        val migrated = try {
+            decode(legacy)
+        } catch (_: Exception) {
+            loadError = "The legacy task ledger could not be read. Original data was preserved."
+            return@synchronized emptyList()
+        }
+        if (migrated.isNotEmpty()) {
+            try {
+                save(migrated)
+            } catch (_: Exception) {
+                loadError = "The legacy task ledger could not be encrypted. Original data was preserved."
+                return@synchronized emptyList()
+            }
+        }
         preferences.edit().remove(KEY_LEGACY_TASKS).commit()
-        return migrated
+        migrated
     }
 
-    @Synchronized
-    fun create(title: String, notes: String = ""): JarvisTask {
+    fun create(title: String, notes: String = ""): JarvisTask = synchronized(CLAIM_LOCK) {
         require(title.isNotBlank()) { "Task title cannot be blank." }
         val now = System.currentTimeMillis()
         val task = JarvisTask(UUID.randomUUID().toString(), title.trim(), JarvisTaskStatus.PLANNED, now, now, notes.trim())
-        save((load() + task).takeLast(MAX_TASKS))
-        return task
+        save((loadForMutation() + task).takeLast(MAX_TASKS))
+        task
     }
 
-    @Synchronized
-    fun createPlan(title: String, stepLines: List<String>): List<JarvisTask> {
+    fun createPlan(title: String, stepLines: List<String>): List<JarvisTask> = synchronized(CLAIM_LOCK) {
         require(title.isNotBlank()) { "Plan title cannot be blank." }
         val steps = stepLines.map { line ->
             line.trim().replace(Regex("^([0-9]+[.)]|[-*•])\\s*"), "").trim()
@@ -82,102 +98,171 @@ class JarvisTaskEngine(context: Context) {
                 planId = planId
             )
         }
-        save((load() + created).takeLast(MAX_TASKS))
-        return created
+        save((loadForMutation() + created).takeLast(MAX_TASKS))
+        created
     }
 
-    @Synchronized
-    fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? {
+    fun updateStatus(id: String, status: JarvisTaskStatus, notes: String? = null): JarvisTask? = synchronized(CLAIM_LOCK) {
         var updatedTask: JarvisTask? = null
-        val updated = load().map { task ->
-            if (task.id != id) task else task.copy(
+        val updated = loadForMutation().map { task ->
+            if (task.id != id || task.status == JarvisTaskStatus.COMPLETED ||
+                task.status == JarvisTaskStatus.FAILED || task.status == JarvisTaskStatus.CANCELLED
+            ) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
                 notes = notes?.trim() ?: task.notes,
-                approvalGranted = if (status == JarvisTaskStatus.IN_PROGRESS) task.approvalGranted else false
+                approvalGranted = if (status == JarvisTaskStatus.IN_PROGRESS) task.approvalGranted else false,
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
             ).also { updatedTask = it }
         }
         if (updatedTask != null) save(updated)
-        return updatedTask
+        updatedTask
     }
 
     /** Persist explicit one-time approval for preparation of a consequential task. */
-    @Synchronized
-    fun approveForExecution(id: String): JarvisTask? {
+    fun approveForExecution(id: String): JarvisTask? = synchronized(CLAIM_LOCK) {
         var approved: JarvisTask? = null
-        val updated = load().map { task ->
+        val updated = loadForMutation().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.WAITING_FOR_APPROVAL) task else task.copy(
                 status = JarvisTaskStatus.IN_PROGRESS,
                 approvalGranted = true,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
             ).also { approved = it }
         }
         if (approved != null) save(updated)
-        return approved
+        approved
     }
 
     /**
      * Atomically checks the persisted run state before the worker starts. A sensitive
      * task cannot be started by directly enqueueing WorkManager without user approval.
      */
-    @Synchronized
-    fun claimForExecution(id: String): Boolean {
-        val tasks = load()
-        val task = tasks.firstOrNull { it.id == id } ?: return false
-        if (task.status != JarvisTaskStatus.IN_PROGRESS) return false
-        if (JarvisTaskApprovalPolicy.requiresApproval(task.title + " " + task.notes) && !task.approvalGranted) {
+    /** Compatibility helper for existing tests and callers that only need a claim result. */
+    fun claimForExecution(id: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        claimExecutionLease(id, nowMillis) != null
+
+    /**
+     * Atomically claims the task and returns a unique lease token.
+     * Completion/release must present this token so an expired worker cannot
+     * overwrite the result of a newer worker that reclaimed the task.
+     */
+    fun claimExecutionLease(id: String, nowMillis: Long = System.currentTimeMillis()): String? =
+        synchronized(CLAIM_LOCK) {
+            val tasks = loadForMutation()
+            val task = tasks.firstOrNull { it.id == id } ?: return@synchronized null
+            if (task.status != JarvisTaskStatus.IN_PROGRESS) return@synchronized null
+            if (task.executionLeaseUntilMillis > nowMillis) return@synchronized null
+            if (JarvisTaskApprovalPolicy.requiresApproval(task.title + " " + task.notes) && !task.approvalGranted) {
+                save(tasks.map { current ->
+                    if (current.id == id) current.copy(
+                        status = JarvisTaskStatus.WAITING_FOR_APPROVAL,
+                        updatedAt = nowMillis,
+                        executionLeaseUntilMillis = 0L,
+                        executionLeaseToken = null
+                    ) else current
+                })
+                return@synchronized null
+            }
+            val token = UUID.randomUUID().toString()
             save(tasks.map { current ->
                 if (current.id == id) current.copy(
-                    status = JarvisTaskStatus.WAITING_FOR_APPROVAL,
-                    updatedAt = System.currentTimeMillis()
+                    executionLeaseUntilMillis = nowMillis + EXECUTION_LEASE_DURATION_MS,
+                    executionLeaseToken = token,
+                    updatedAt = nowMillis
                 ) else current
             })
-            return false
+            token
         }
-        return true
+
+    fun releaseExecutionLease(id: String, leaseToken: String? = null): Boolean = synchronized(CLAIM_LOCK) {
+        val tasks = loadForMutation()
+        val task = tasks.firstOrNull { it.id == id } ?: return@synchronized false
+        if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionLeaseUntilMillis == 0L) return@synchronized false
+        if (task.executionLeaseToken != null && task.executionLeaseToken != leaseToken) return@synchronized false
+        save(tasks.map { current ->
+            if (current.id == id) current.copy(
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
+            ) else current
+        })
+        true
     }
 
-    /** Completion/failure may not overwrite a user cancellation or another state change. */
-    @Synchronized
-    fun finishIfInProgress(id: String, status: JarvisTaskStatus, notes: String? = null): Boolean {
+    /** Completion/failure may not overwrite cancellation or a newer worker's lease. */
+    fun finishIfInProgress(
+        id: String,
+        status: JarvisTaskStatus,
+        notes: String? = null,
+        leaseToken: String? = null
+    ): Boolean = synchronized(CLAIM_LOCK) {
         require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
         var changed = false
-        val updated = load().map { task ->
-            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS) task else task.copy(
+        val updated = loadForMutation().map { task ->
+            if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS ||
+                (task.executionLeaseToken != null && task.executionLeaseToken != leaseToken)
+            ) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),
                 notes = notes?.trim() ?: task.notes,
-                approvalGranted = false
+                approvalGranted = false,
+                executionLeaseUntilMillis = 0L,
+                executionLeaseToken = null
             ).also { changed = true }
         }
         if (changed) save(updated)
-        return changed
+        changed
     }
 
-    @Synchronized
-    fun delete(id: String) = save(load().filterNot { it.id == id })
+    fun delete(id: String) = synchronized(CLAIM_LOCK) { save(loadForMutation().filterNot { it.id == id }) }
+
+    /** Mutations must never interpret an unreadable ledger as an empty task list. */
+    private fun loadForMutation(): List<JarvisTask> {
+        val tasks = load()
+        check(loadError == null) { loadError ?: "Task ledger is unavailable; refusing to modify stored data." }
+        return tasks
+    }
 
     private fun decode(raw: String): List<JarvisTask> {
         val array = JSONArray(raw)
-        return (0 until array.length()).mapNotNull { index ->
-            val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val status = runCatching { JarvisTaskStatus.valueOf(item.optString("status")) }
-                .getOrDefault(JarvisTaskStatus.PLANNED)
+        val decoded = (0 until array.length()).map { index ->
+            val item = requireNotNull(array.optJSONObject(index)) {
+                "Task ledger entry at index $index is not an object."
+            }
+            val id = item.optString("id").trim()
+            val title = item.optString("title").trim()
+            require(id.isNotEmpty()) { "Task ledger entry at index $index has no ID." }
+            require(title.isNotEmpty()) { "Task ledger entry at index $index has no title." }
+            val statusName = item.optString("status").trim()
+            require(statusName.isNotEmpty()) { "Task ledger entry $id has no status." }
+            val status = try {
+                JarvisTaskStatus.valueOf(statusName)
+            } catch (error: IllegalArgumentException) {
+                throw IllegalArgumentException("Task ledger entry $id has an unknown status.", error)
+            }
             JarvisTask(
-                id = item.optString("id"),
-                title = item.optString("title"),
+                id = id,
+                title = title,
                 status = status,
                 createdAt = item.optLong("createdAt"),
                 updatedAt = item.optLong("updatedAt"),
                 notes = item.optString("notes"),
                 planId = item.optString("planId").takeIf { it.isNotBlank() },
-                approvalGranted = item.optBoolean("approvalGranted", false)
-            ).takeIf { it.id.isNotBlank() && it.title.isNotBlank() }
+                approvalGranted = item.optBoolean("approvalGranted", false),
+                executionLeaseUntilMillis = item.optLong("executionLeaseUntilMillis", 0L),
+                executionLeaseToken = item.optString("executionLeaseToken").takeIf { it.isNotBlank() }
+            )
         }
+        require(decoded.map { it.id }.distinct().size == decoded.size) {
+            "Task ledger contains duplicate IDs."
+        }
+        return decoded
     }
 
-    @Synchronized
-    private fun save(tasks: List<JarvisTask>) {
+    private fun save(tasks: List<JarvisTask>) = synchronized(CLAIM_LOCK) {
+        check(loadError == null) { loadError ?: "Task ledger is unavailable; refusing to overwrite stored data." }
         val array = JSONArray()
         tasks.forEach { task ->
             array.put(JSONObject().apply {
@@ -189,6 +274,8 @@ class JarvisTaskEngine(context: Context) {
                 put("notes", task.notes)
                 put("planId", task.planId ?: "")
                 put("approvalGranted", task.approvalGranted)
+                put("executionLeaseUntilMillis", task.executionLeaseUntilMillis)
+                put("executionLeaseToken", task.executionLeaseToken ?: "")
             })
         }
         val encrypted = encrypt(array.toString())
@@ -237,6 +324,8 @@ class JarvisTaskEngine(context: Context) {
     }
 
     private companion object {
+        val CLAIM_LOCK = Any()
+        const val EXECUTION_LEASE_DURATION_MS = 30 * 60 * 1000L
         const val PREFERENCES_NAME = "jarvis_task_ledger"
         const val KEY_CIPHERTEXT = "tasks_ciphertext_v2"
         const val KEY_LEGACY_TASKS = "tasks_v1"

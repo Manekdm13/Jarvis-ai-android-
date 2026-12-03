@@ -90,15 +90,27 @@ test("versioned health endpoint is public and reports tokenless access", async (
   assert.equal(JSON.stringify(data).includes(token), false);
 });
 
-test("chat succeeds without Authorization and applies IP-based rate limiting", async () => {
+test("chat succeeds without Authorization, sends helpful answer guidance, and applies IP rate limiting", async () => {
   const original = globalThis.fetch;
+  let capturedBody;
   limiterCalls.length = 0;
-  globalThis.fetch = async () => response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Tokenless chat works" }] }] });
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Tokenless chat works" }] }] });
+  };
   try {
-    const res = await worker.fetch(request({ message: "hello" }), env());
+    const res = await worker.fetch(request({ message: "hello", history: "YOU: previous question", specialistId: "knowledge" }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.reply, "Tokenless chat works");
+    assert.match(capturedBody.system_instruction, /Answer the actual question first/);
+    assert.match(capturedBody.system_instruction, /plain, natural language/);
+    assert.ok(capturedBody.system_instruction.includes("\n"), "system prompt entries must be separated by real newlines");
+    assert.ok(!capturedBody.system_instruction.includes("\\n"), "system prompt must not contain literal escaped newline sequences");
+    assert.match(capturedBody.system_instruction, /ACTIVE SPECIALIST MODE \(knowledge\)/);
+    assert.match(capturedBody.input, /previous question/);
+    assert.match(capturedBody.input, /User message:\nhello/);
+    assert.equal(capturedBody.generation_config.max_output_tokens, 3200);
     assert.deepEqual(limiterCalls, ["ip:203.0.113.10"]);
   } finally { globalThis.fetch = original; }
 });
