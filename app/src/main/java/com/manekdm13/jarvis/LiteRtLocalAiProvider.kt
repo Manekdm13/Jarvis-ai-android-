@@ -7,6 +7,7 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -92,7 +93,10 @@ private object LiteRtLocalRuntime {
                         systemInstruction.take(3_000).ifBlank {
                             "You are JARVIS, a concise and helpful offline assistant. Be clear about uncertainty."
                         }
-                    )
+                    ),
+                    // Keep private reasoning off the user-visible stream and cap output for the 4K model.
+                    thinkingConfig = ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0),
+                    maxOutputToken = 512
                 )
             )
             try {
