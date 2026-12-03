@@ -372,11 +372,13 @@ private fun JarvisApp(
             listOf("JARVIS: Online. Phone actions require your approval before they run.")
         })
     }
+    var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
 
     fun record(question: String, reply: String) {
         val updated = (messages + "YOU: $question" + "JARVIS: $reply").takeLast(100)
         messages = updated
         memory.save(updated)
+        memoryError = memory.loadError
         memoryEntries = updated
         onSpeak(reply)
     }
@@ -631,7 +633,7 @@ private fun JarvisApp(
                                 }
                                 showSettings = tab == "settings"
                                 showRemember = tab == "tasks"
-                                if (tab == "tasks") memoryEntries = memory.load()
+                                if (tab == "tasks") { memoryEntries = memory.load(); memoryError = memory.loadError }
                                 if (tab == "agent") agentTasks = taskEngine.load()
                             }) {
                                 Text(label, color = if (selectedTab == tab) Color(0xFFCECECE) else Color(0xFFA2A2A2), style = MaterialTheme.typography.labelMedium)
@@ -1111,6 +1113,19 @@ private fun JarvisApp(
                         }
                     }
                 } else if (selectedTab == "chat") {
+                memoryError?.let { warning ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF38251C))
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("CONVERSATION MEMORY NEEDS ATTENTION", color = Color(0xFFFFC28A), style = MaterialTheme.typography.labelLarge)
+                            Text(warning, color = Color(0xFFF0D7C2), style = MaterialTheme.typography.bodySmall)
+                            Text("JARVIS preserved the stored ciphertext and blocked overwriting it. Do not clear app data or reinstall until this is investigated.", color = Color(0xFFF0D7C2), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
                 Card(
                     shape = RoundedCornerShape(0.dp),
                     colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.Transparent),

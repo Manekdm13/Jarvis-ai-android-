@@ -4,6 +4,15 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** HTTP failure returned by the AI gateway, with an explicit retry policy. */
+internal class AiGatewayHttpException(
+    val statusCode: Int,
+    message: String
+) : IllegalStateException(message) {
+    val isRetryable: Boolean
+        get() = statusCode == 408 || statusCode == 425 || statusCode == 429 || statusCode in 500..599
+}
+
 internal object AiGatewayClient {
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
@@ -78,7 +87,8 @@ internal object AiGatewayClient {
                         details.optString(index).takeIf { it.isNotBlank() }
                     }.distinct().joinToString("; ")
                 }?.takeIf { it.isNotBlank() }
-                throw IllegalStateException(
+                throw AiGatewayHttpException(
+                    status,
                     if (providerDetails != null) "$messageText ($providerDetails)" else messageText
                 )
             }
@@ -150,7 +160,7 @@ internal object AiGatewayClient {
                 val message = response?.optString("error")?.takeIf { it.isNotBlank() }
                     ?: "TinyFish web agent returned HTTP $status."
                 val details = response?.optString("details")?.takeIf { it.isNotBlank() }
-                throw IllegalStateException(if (details != null) "$message $details" else message)
+                throw AiGatewayHttpException(status, if (details != null) "$message $details" else message)
             }
             val result = response?.opt("result")
             if (result is JSONObject) {
