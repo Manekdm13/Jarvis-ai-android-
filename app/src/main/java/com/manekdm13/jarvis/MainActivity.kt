@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import android.Manifest
 import android.content.Context
+import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
@@ -134,6 +135,21 @@ class MainActivity : ComponentActivity() {
                 onStartVoice = { callback -> startVoiceSession(callback) },
                 onStopVoice = { stopVoiceSession() }
             )
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            lifecycleScope.launch {
+                try {
+                    LiteRtLocalAiProvider.unload()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w("JARVIS", "Could not unload the offline model under memory pressure.", error)
+                }
+            }
         }
     }
 
