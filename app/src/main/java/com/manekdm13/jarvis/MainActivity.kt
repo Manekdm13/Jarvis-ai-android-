@@ -86,6 +86,7 @@ internal data class PendingPhoneAction(
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
+    private var speechRecognizerOnDevice = false
     private var cloudAudioTrack: android.media.AudioTrack? = null
     @Volatile private var voiceSessionActive = false
     @Volatile private var cloudPlaybackActive = false
@@ -267,20 +268,30 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Speech recognition is unavailable on this device.", Toast.LENGTH_LONG).show()
             return
         }
+        val offlineOnly = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
+        val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        if (offlineOnly && !onDeviceAvailable) {
+            voiceSessionActive = false
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            speechRecognizerOnDevice = false
+            Toast.makeText(
+                this,
+                "On-device speech recognition is unavailable. Offline text chat is still available.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        if (offlineOnly && speechRecognizer != null && !speechRecognizerOnDevice) {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            speechRecognizerOnDevice = false
+        }
         if (speechRecognizer == null) {
-            val offlineOnly = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                .getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
-            val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-            if (offlineOnly && !onDeviceAvailable) {
-                voiceSessionActive = false
-                Toast.makeText(
-                    this,
-                    "On-device speech recognition is unavailable. Offline text chat is still available.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return
-            }
+            speechRecognizerOnDevice = onDeviceAvailable
             speechRecognizer = if (onDeviceAvailable) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
             } else {
@@ -337,15 +348,8 @@ class MainActivity : ComponentActivity() {
         runCatching { speechRecognizer?.stopListening() }
         speechRecognizer?.destroy()
         speechRecognizer = null
+        speechRecognizerOnDevice = false
         stopCurrentSpeech()
-    }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            // LiteRT-LM serializes unload behind any active inference on its owner thread.
-            lifecycleScope.launch { runCatching { LiteRtLocalAiProvider.unload() } }
-        }
     }
 
     override fun onDestroy() {
