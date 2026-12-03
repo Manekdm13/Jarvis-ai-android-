@@ -49,7 +49,13 @@ internal object JarvisLocalModelManager {
         if (verifiedFileFingerprint == fingerprint) return@withContext true
         val valid = runCatching { sha256(file).equals(EXPECTED_SHA256, ignoreCase = true) }
             .getOrDefault(false)
-        if (valid) verifiedFileFingerprint = fingerprint
+        if (valid) {
+            verifiedFileFingerprint = fingerprint
+        } else {
+            // Remove the install marker so the UI/router cannot treat a corrupt file as READY.
+            verifiedFileFingerprint = null
+            File(file.parentFile, "${MODEL_FILE_NAME}.sha256").delete()
+        }
         valid
     }
 
