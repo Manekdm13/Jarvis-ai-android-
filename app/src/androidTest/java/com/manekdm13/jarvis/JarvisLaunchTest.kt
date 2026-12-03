@@ -107,14 +107,16 @@ class JarvisLaunchTest {
             ConversationMemory(testContext).load()
         )
 
-        // A malformed packed IV/ciphertext must be discarded safely, not crash
-        // startup or return corrupted conversation text.
-        preferences.edit().putString("conversation_ciphertext", "AQID").apply()
-        assertEquals(emptyList<String>(), ConversationMemory(testContext).load())
-        assertFalse(
-            "Corrupt ciphertext should be removed after the failed decrypt",
-            preferences.contains("conversation_ciphertext")
-        )
+        // A malformed packed IV/ciphertext must be handled safely without
+        // deleting the only stored copy or allowing a later save to overwrite it.
+        preferences.edit().putString("conversation_ciphertext", "AQID").commit()
+        val damagedMemory = ConversationMemory(testContext)
+        assertEquals(emptyList<String>(), damagedMemory.load())
+        assertNotNull("Unreadable history should expose a recovery diagnostic", damagedMemory.loadError)
+        assertFalse("A failed restore must block replacement writes",
+            damagedMemory.save(listOf("replacement conversation")))
+        assertEquals("Original ciphertext must be preserved for recovery",
+            "AQID", preferences.getString("conversation_ciphertext", null))
     }
 
     @Test
