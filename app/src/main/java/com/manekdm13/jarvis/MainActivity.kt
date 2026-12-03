@@ -1003,7 +1003,7 @@ private fun JarvisApp(
                                         try {
                                             withContext(Dispatchers.IO) {
                                                 JarvisLocalModelManager.download(context.applicationContext) { downloaded, total ->
-                                                    context.mainExecutor.execute {
+                                                    Handler(Looper.getMainLooper()).post {
                                                         if (total > 0L) {
                                                             localModelProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
                                                         }
