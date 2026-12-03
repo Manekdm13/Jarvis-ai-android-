@@ -45,6 +45,9 @@ private object LiteRtLocalRuntime {
 
     suspend fun generate(context: Context, prompt: String, systemInstruction: String): String =
         withContext(dispatcher) {
+            require(prompt.length <= 6_000) {
+                "This offline model supports prompts up to 6,000 characters. Shorten the request or use Online mode for longer input."
+            }
             val model = JarvisLocalModelManager.modelFile(context)
             check(JarvisLocalModelManager.verifyInstalled(context)) {
                 "The offline model is missing or failed its integrity check. Download it again in Settings."
@@ -71,7 +74,7 @@ private object LiteRtLocalRuntime {
             val conversation: Conversation = checkNotNull(engine).createConversation(
                 ConversationConfig(
                     systemInstruction = Contents.of(
-                        systemInstruction.take(12_000).ifBlank {
+                        systemInstruction.take(6_000).ifBlank {
                             "You are JARVIS, a concise and helpful offline assistant. Be clear about uncertainty."
                         }
                     )
