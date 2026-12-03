@@ -380,8 +380,13 @@ private fun JarvisApp(
     }
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
 
-    fun record(question: String, reply: String) {
-        val updated = (messages + "YOU: $question" + "JARVIS: $reply").takeLast(100)
+    fun record(question: String, reply: String, source: AiResponseSource? = null) {
+        val sourceLabel = when (source) {
+            AiResponseSource.LOCAL -> "JARVIS (OFFLINE): "
+            AiResponseSource.ONLINE -> "JARVIS (ONLINE): "
+            null -> "JARVIS: "
+        }
+        val updated = (messages + "YOU: $question" + "$sourceLabel$reply").takeLast(100)
         messages = updated
         memory.save(updated)
         memoryError = memory.loadError
@@ -536,12 +541,12 @@ private fun JarvisApp(
                         append(messages.takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
-                        val answer: Result<String> = try {
+                        val answer: Result<RoutedAiResponse> = try {
                             Result.success(withContext(Dispatchers.IO) {
                                 AiRouter(
                                     online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
                                     local = LiteRtLocalAiProvider(context.applicationContext, history)
-                                ).generate(question, requestedMode).text
+                                ).generate(question, requestedMode)
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -550,9 +555,12 @@ private fun JarvisApp(
                         } finally {
                             isThinking = false
                         }
-                        record(question, answer.getOrElse { error ->
-                            "AI request failed: ${error.message ?: "unknown provider error"}"
-                        })
+                        answer.fold(
+                            onSuccess = { response -> record(question, response.text, response.source) },
+                            onFailure = { error ->
+                                record(question, "AI request failed: ${error.message ?: "unknown provider error"}")
+                            }
+                        )
                     }
                 }
             }
