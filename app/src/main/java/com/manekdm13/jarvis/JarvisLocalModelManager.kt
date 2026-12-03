@@ -76,15 +76,20 @@ internal object JarvisLocalModelManager {
         try {
             val response = connection.responseCode
             check(response in 200..299) { "Model download failed with HTTP $response." }
+            check(connection.url.protocol.equals("https", ignoreCase = true)) {
+                "Model download redirected to a non-HTTPS URL."
+            }
             val expectedLength = connection.contentLengthLong
             if (expectedLength > 0L) {
                 require(expectedLength in MIN_MODEL_BYTES..MAX_MODEL_BYTES) {
                     "The model server returned an unexpected file size ($expectedLength bytes)."
                 }
-                val available = StatFs(context.filesDir.absolutePath).availableBytes
-                require(available >= expectedLength + 128L * 1024L * 1024L) {
-                    "Not enough free storage. JARVIS needs the model size plus temporary download space."
-                }
+            }
+            val requiredStorage = (expectedLength.takeIf { it > 0L } ?: MAX_MODEL_BYTES) +
+                128L * 1024L * 1024L
+            val available = StatFs(context.filesDir.absolutePath).availableBytes
+            require(available >= requiredStorage) {
+                "Not enough free storage. JARVIS needs the model size plus temporary download space."
             }
 
             var downloaded = 0L
