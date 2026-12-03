@@ -46,7 +46,7 @@ private object LiteRtLocalRuntime {
     suspend fun generate(context: Context, prompt: String, systemInstruction: String): String =
         withContext(dispatcher) {
             val model = JarvisLocalModelManager.modelFile(context)
-            check(JarvisLocalModelManager.isInstalled(context)) {
+            check(JarvisLocalModelManager.verifyInstalled(context)) {
                 "The offline model is missing or failed its integrity check. Download it again in Settings."
             }
 
@@ -87,13 +87,14 @@ private object LiteRtLocalRuntime {
                 }
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
-                    try { conversation.cancelProcess() } catch (_: Exception) { }
-                    try { conversation.close() } catch (_: Exception) { }
+                    runCatching { conversation.cancelProcess() }
                 }
                 throw cancelled
-            } catch (error: Exception) {
-                runCatching { conversation.close() }
-                throw error
+            } finally {
+                // Conversations own native resources. Close after success, failure, and cancellation.
+                withContext(NonCancellable) {
+                    runCatching { conversation.close() }
+                }
             }
         }
 }
