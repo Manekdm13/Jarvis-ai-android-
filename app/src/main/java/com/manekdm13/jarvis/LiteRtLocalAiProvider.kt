@@ -87,13 +87,14 @@ private object LiteRtLocalRuntime {
                 }
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
-                    try { conversation.cancelProcess() } catch (_: Exception) { }
-                    try { conversation.close() } catch (_: Exception) { }
+                    runCatching { conversation.cancelProcess() }
                 }
                 throw cancelled
-            } catch (error: Exception) {
-                runCatching { conversation.close() }
-                throw error
+            } finally {
+                // Conversations own native resources. Close after success, failure, and cancellation.
+                withContext(NonCancellable) {
+                    runCatching { conversation.close() }
+                }
             }
         }
 }
