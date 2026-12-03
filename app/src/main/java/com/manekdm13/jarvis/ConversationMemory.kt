@@ -20,9 +20,13 @@ import javax.crypto.spec.GCMParameterSpec
  * the app's private preferences.
  */
 internal class ConversationMemory(context: Context) {
+    var loadError: String? = null
+        private set
+
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     fun load(): List<String> {
+        loadError = null
         val encoded = preferences.getString(CIPHERTEXT_KEY, null) ?: return emptyList()
 
         return try {
@@ -39,15 +43,18 @@ internal class ConversationMemory(context: Context) {
             (0 until array.length())
                 .mapNotNull { index -> array.optString(index).takeIf(String::isNotBlank) }
                 .takeLast(MAX_MESSAGES)
-        } catch (_: Exception) {
-            // A cleared/rotated Keystore key or damaged ciphertext must not crash startup.
-            preferences.edit().remove(CIPHERTEXT_KEY).apply()
+        } catch (error: Exception) {
+            // Preserve ciphertext: a missing Keystore key or damaged record must never
+            // silently erase the only stored copy of the user's conversation history.
+            loadError = "Conversation history could not be decrypted. Stored data was preserved."
             emptyList()
         }
     }
 
-    fun save(messages: List<String>) {
-        try {
+    fun save(messages: List<String>): Boolean {
+        // Do not overwrite an unreadable record with a new, incomplete history.
+        if (loadError != null) return false
+        return try {
             val array = JSONArray()
             messages.takeLast(MAX_MESSAGES).forEach(array::put)
 
@@ -59,11 +66,14 @@ internal class ConversationMemory(context: Context) {
             System.arraycopy(iv, 0, packed, 0, iv.size)
             System.arraycopy(ciphertext, 0, packed, iv.size, ciphertext.size)
 
-            preferences.edit()
+            val persisted = preferences.edit()
                 .putString(CIPHERTEXT_KEY, Base64.encodeToString(packed, Base64.NO_WRAP))
-                .apply()
+                .commit()
+            if (!persisted) loadError = "Conversation history could not be saved to device storage."
+            persisted
         } catch (_: Exception) {
-            // Persistence is best-effort; a Keystore/storage issue must not block chat.
+            loadError = "Conversation history could not be encrypted or saved. Existing stored data was preserved."
+            false
         }
     }
 
