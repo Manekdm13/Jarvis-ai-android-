@@ -107,14 +107,22 @@ internal class JarvisTaskWorker(
             engine.releaseExecutionLease(taskId, leaseToken)
             throw cancelled
         } catch (error: Exception) {
-            if (runAttemptCount < MAX_RETRIES) {
+            if (!JarvisTaskFailurePolicy.isRetryable(error)) {
+                engine.finishIfInProgress(
+                    taskId,
+                    JarvisTaskStatus.FAILED,
+                    JarvisTaskFailurePolicy.diagnostic(error),
+                    leaseToken
+                )
+                Result.failure()
+            } else if (runAttemptCount < MAX_RETRIES) {
                 engine.releaseExecutionLease(taskId, leaseToken)
                 Result.retry()
             } else {
                 engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
-                    (error.message ?: "Background task failed.").take(1000),
+                    JarvisTaskFailurePolicy.diagnostic(error),
                     leaseToken
                 )
                 Result.failure()
