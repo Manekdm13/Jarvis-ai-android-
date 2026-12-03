@@ -74,7 +74,7 @@ private object LiteRtLocalRuntime {
             val conversation: Conversation = checkNotNull(engine).createConversation(
                 ConversationConfig(
                     systemInstruction = Contents.of(
-                        systemInstruction.take(6_000).ifBlank {
+                        systemInstruction.take(3_000).ifBlank {
                             "You are JARVIS, a concise and helpful offline assistant. Be clear about uncertainty."
                         }
                     )
