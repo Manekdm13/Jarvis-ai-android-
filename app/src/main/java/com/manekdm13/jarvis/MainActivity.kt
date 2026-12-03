@@ -162,11 +162,20 @@ class MainActivity : ComponentActivity() {
         cloudAudioTrack = null
         cloudPlaybackActive = false
         Thread {
-            val gateway = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                .getString("ai_gateway_url", null)
+            val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            val offlineOnly = preferences.getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
+            val lastResponseWasLocal = preferences.getString("last_ai_response_source", null) == "LOCAL"
+            if (offlineOnly || lastResponseWasLocal) {
+                mainHandler.post {
+                    cloudPlaybackActive = false
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                }
+                return@Thread
+            }
+            val gateway = preferences.getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
+            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, preferences.getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
                 val sampleRate = cloudAudio.second.coerceIn(16000, 48000)
@@ -247,10 +256,24 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (speechRecognizer == null) {
-            speechRecognizer = if (Build.VERSION.SDK_INT >= 31 &&
+            val offlineOnly = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                .getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
+            val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-            ) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            else SpeechRecognizer.createSpeechRecognizer(this)
+            if (offlineOnly && !onDeviceAvailable) {
+                voiceSessionActive = false
+                Toast.makeText(
+                    this,
+                    "On-device speech recognition is unavailable. Offline text chat is still available.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            speechRecognizer = if (onDeviceAvailable) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
@@ -406,6 +429,11 @@ private fun JarvisApp(
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
 
     fun record(question: String, reply: String, source: AiResponseSource? = null) {
+        when (source) {
+            AiResponseSource.LOCAL -> settings.edit().putString("last_ai_response_source", "LOCAL").apply()
+            AiResponseSource.ONLINE -> settings.edit().putString("last_ai_response_source", "ONLINE").apply()
+            null -> settings.edit().remove("last_ai_response_source").apply()
+        }
         val sourceLabel = when (source) {
             AiResponseSource.LOCAL -> "JARVIS (OFFLINE): "
             AiResponseSource.ONLINE -> "JARVIS (ONLINE): "
