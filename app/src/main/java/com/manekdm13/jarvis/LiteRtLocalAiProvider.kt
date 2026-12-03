@@ -33,6 +33,11 @@ internal class LiteRtLocalAiProvider(
         }
         return LiteRtLocalRuntime.generate(appContext, prompt, systemInstruction)
     }
+
+    companion object {
+        /** Release the native model on Android memory pressure. */
+        suspend fun unload() = LiteRtLocalRuntime.unload()
+    }
 }
 
 private object LiteRtLocalRuntime {
@@ -42,6 +47,16 @@ private object LiteRtLocalRuntime {
     private val dispatcher = executor.asCoroutineDispatcher()
     private var engine: Engine? = null
     private var loadedModelPath: String? = null
+
+    suspend fun unload() = withContext(dispatcher) {
+        val current = engine
+        try {
+            current?.close()
+        } finally {
+            engine = null
+            loadedModelPath = null
+        }
+    }
 
     suspend fun generate(context: Context, prompt: String, systemInstruction: String): String =
         withContext(dispatcher) {
