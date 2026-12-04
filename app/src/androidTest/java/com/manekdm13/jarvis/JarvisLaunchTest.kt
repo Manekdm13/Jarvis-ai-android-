@@ -244,6 +244,59 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun sameWorkManagerRequestCanResumeItsLeaseAfterProcessRecreation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Research recovery lease ownership")
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+
+        val originalToken = requireNotNull(
+            engine.claimExecutionLease(task.id, nowMillis = 1_000L, ownerId = "request-A")
+        )
+        assertNull(engine.claimExecutionLease(task.id, nowMillis = 2_000L, ownerId = "request-B"))
+
+        val resumedToken = engine.claimExecutionLease(
+            task.id,
+            nowMillis = 3_000L,
+            ownerId = "request-A"
+        )
+        assertEquals("The same WorkManager request must resume its fencing token", originalToken, resumedToken)
+        assertTrue(engine.renewExecutionLease(task.id, "request-A", originalToken, nowMillis = 4_000L))
+        assertFalse(engine.renewExecutionLease(task.id, "request-B", originalToken, nowMillis = 5_000L))
+    }
+
+    @Test
+    fun expiredRequestLeaseCanBeTakenOverWithoutAllowingStaleCompletion() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Research expired lease takeover")
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+
+        val oldToken = requireNotNull(
+            engine.claimExecutionLease(task.id, nowMillis = 1_000L, ownerId = "request-old")
+        )
+        val newToken = requireNotNull(
+            engine.claimExecutionLease(task.id, nowMillis = 2_000_000L, ownerId = "request-new")
+        )
+        assertFalse(engine.finishIfInProgress(
+            task.id,
+            JarvisTaskStatus.COMPLETED,
+            "Stale result",
+            oldToken
+        ))
+        assertTrue(engine.finishIfInProgress(
+            task.id,
+            JarvisTaskStatus.COMPLETED,
+            "Recovered result",
+            newToken
+        ))
+    }
+
+    @Test
     fun lateWorkerCannotOverwriteCancellation() {
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         testContext.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
