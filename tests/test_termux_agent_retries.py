@@ -1,4 +1,5 @@
 import io
+import socket
 import ssl
 import unittest
 import urllib.error
