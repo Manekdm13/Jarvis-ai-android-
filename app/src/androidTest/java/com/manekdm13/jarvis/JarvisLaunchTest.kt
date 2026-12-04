@@ -257,7 +257,7 @@ class JarvisLaunchTest {
         )
         assertNull(engine.claimExecutionLease(task.id, nowMillis = 2_000L, ownerId = "request-B"))
 
-        val resumedToken = engine.claimExecutionLease(
+        val resumedToken = JarvisTaskEngine(context).claimExecutionLease(
             task.id,
             nowMillis = 3_000L,
             ownerId = "request-A"
@@ -265,6 +265,25 @@ class JarvisLaunchTest {
         assertEquals("The same WorkManager request must resume its fencing token", originalToken, resumedToken)
         assertTrue(engine.renewExecutionLease(task.id, "request-A", originalToken, nowMillis = 4_000L))
         assertFalse(engine.renewExecutionLease(task.id, "request-B", originalToken, nowMillis = 5_000L))
+    }
+
+    @Test
+    fun aRequestCanAdoptAnOwnerlessLeaseCreatedBeforeUpgrade() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("jarvis_task_ledger", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Research legacy lease migration")
+        engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+
+        val legacyToken = requireNotNull(engine.claimExecutionLease(task.id, nowMillis = 1_000L))
+        val adoptedToken = JarvisTaskEngine(context).claimExecutionLease(
+            task.id,
+            nowMillis = 2_000L,
+            ownerId = "recovered-request"
+        )
+        assertEquals(legacyToken, adoptedToken)
+        assertNull(engine.claimExecutionLease(task.id, nowMillis = 3_000L, ownerId = "competing-request"))
     }
 
     @Test
