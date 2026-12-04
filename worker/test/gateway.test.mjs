@@ -537,7 +537,7 @@ test("complex requests use two independent providers and a distinct council chai
       } },
     });
     const res = await worker.fetch(request({
-      message: "Compare and design a robust architecture for a multi-provider personal AI assistant, including trade-offs, risks, and a practical implementation plan.",
+      message: "Compare and design a robust approach for a community scholarship search, including trade-offs, risks, and a practical implementation plan.",
     }), councilEnv);
     const data = await res.json();
     assert.equal(res.status, 200);
