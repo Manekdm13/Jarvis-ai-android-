@@ -313,10 +313,11 @@ def main():
                 break
             time.sleep(max(15, min(args.interval, 300)))
     except KeyboardInterrupt:
+        # Ctrl+C is an intentional local shutdown. Do not make a network call
+        # from finally: a disconnected mobile network could otherwise keep the
+        # process alive through the HTTP retry/backoff window.
         pass
     finally:
-        try: report(config, "agent_stopped")
-        except Exception: pass
         print("JARVIS Termux agent stopped.")
 
 if __name__ == "__main__":
