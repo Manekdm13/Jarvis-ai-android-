@@ -91,6 +91,34 @@ def http_json(url: str, token: str | None = None, method: str = "GET", payload=N
             )
             time.sleep(delay)
 
+def describe_http_error(exc: urllib.error.HTTPError) -> str:
+    """Identify the rejecting service and safe response details without leaking credentials."""
+    parsed = urllib.parse.urlsplit(exc.url or "")
+    endpoint = (parsed.netloc or "unknown-host") + (parsed.path or "/")
+    try:
+        raw = exc.read(4096).decode("utf-8", errors="replace")
+        try:
+            body = json.loads(raw)
+            message = str(body.get("message") or body.get("error") or body.get("detail") or raw)
+        except (json.JSONDecodeError, AttributeError):
+            message = raw or exc.reason or "No response body"
+    except Exception:
+        message = str(exc.reason or "Unable to read response body")
+    message = redact(message)
+    details = []
+    for header, label in (
+        ("X-RateLimit-Remaining", "rate-limit-remaining"),
+        ("X-RateLimit-Reset", "rate-limit-reset-unix"),
+        ("Retry-After", "retry-after"),
+        ("CF-Ray", "cf-ray"),
+    ):
+        value = exc.headers.get(header) if exc.headers else None
+        if value:
+            details.append(label + "=" + str(value))
+    suffix = " (" + ", ".join(details) + ")" if details else ""
+    return "HTTP " + str(exc.code) + " from " + endpoint + ": " + message[:700] + suffix
+
+
 def redact(value: str) -> str:
     for pattern, replacement in REDACT:
         value = pattern.sub(replacement, value)
@@ -304,7 +332,13 @@ def main():
                 heartbeat(config)
                 process_pending(config)
             except urllib.error.HTTPError as exc:
-                print("Network/API error:", exc.code, file=sys.stderr)
+                print("Network/API error:", describe_http_error(exc), file=sys.stderr)
+                if exc.code in (401, 403):
+                    print(
+                        "Authorization failures are not retried. Check whether the rejection came "
+                        "from the Cloudflare device bridge or GitHub API using the endpoint above.",
+                        file=sys.stderr,
+                    )
             except Exception as exc:
                 print("Agent error:", redact(str(exc)), file=sys.stderr)
                 try: report(config, "poll_error", details={"error": redact(str(exc))})
