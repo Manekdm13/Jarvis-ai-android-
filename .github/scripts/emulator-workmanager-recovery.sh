@@ -18,10 +18,12 @@ wait_for_boot
 adb devices -l
 gradle connectedDebugAndroidTest --no-daemon --stacktrace --info -Pandroid.testInstrumentationRunnerArguments.notClass=com.manekdm13.jarvis.JarvisWorkManagerRebootTest
 
-adb shell settings put global airplane_mode_on 1
-adb shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true
+# Use ConnectivityService's supported shell command. Sending the protected
+# AIRPLANE_MODE broadcast directly is rejected on Android 14.
+adb shell cmd connectivity airplane-mode enable
 gradle connectedDebugAndroidTest --no-daemon --stacktrace --info -Pandroid.testInstrumentationRunnerArguments.class=com.manekdm13.jarvis.JarvisWorkManagerRebootTest#enqueueRecoveryTaskBeforeDeviceRestart
 
 adb reboot
 wait_for_boot
+adb shell cmd connectivity airplane-mode disable
 gradle connectedDebugAndroidTest --no-daemon --stacktrace --info -Pandroid.testInstrumentationRunnerArguments.class=com.manekdm13.jarvis.JarvisWorkManagerRebootTest#verifyRecoveryAfterDeviceRestartAndResumeWhenNetworkReturns
