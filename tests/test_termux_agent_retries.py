@@ -17,6 +17,11 @@ class RetryClassificationTests(unittest.TestCase):
         error = ssl.SSLCertVerificationError("certificate verify failed")
         self.assertFalse(agent._is_retryable_network_error(error))
 
+    def test_mobile_dns_resolution_failure_is_retryable(self):
+        error = socket.gaierror(-2, "Name or service not known")
+        self.assertTrue(agent._is_retryable_network_error(error))
+        self.assertTrue(agent._is_retryable_network_error(urllib.error.URLError(error)))
+
     def test_retryable_http_statuses(self):
         for status in (408, 425, 429, 500, 502, 503, 504):
             error = urllib.error.HTTPError("https://example.test", status, "retry", {}, None)
