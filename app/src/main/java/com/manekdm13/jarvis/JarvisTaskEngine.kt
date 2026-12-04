@@ -160,14 +160,18 @@ class JarvisTaskEngine(context: Context) {
             val tasks = loadForMutation()
             val task = tasks.firstOrNull { it.id == id } ?: return@synchronized null
             if (task.status != JarvisTaskStatus.IN_PROGRESS) return@synchronized null
+            if (ownerId != null) require(ownerId.isNotBlank()) { "Execution owner ID cannot be blank." }
             if (task.executionLeaseUntilMillis > nowMillis) {
                 // WorkManager reuses the same request UUID when recovering an interrupted worker.
-                // Let that request resume its lease, but never let a competing request take it.
-                if (ownerId == null || task.executionLeaseOwnerId != ownerId) return@synchronized null
+                // Adopt legacy ownerless leases once during upgrade, then restrict resumption to that request.
+                if (ownerId == null ||
+                    (task.executionLeaseOwnerId != null && task.executionLeaseOwnerId != ownerId)
+                ) return@synchronized null
                 val existingToken = task.executionLeaseToken ?: return@synchronized null
                 save(tasks.map { current ->
                     if (current.id == id) current.copy(
                         executionLeaseUntilMillis = nowMillis + EXECUTION_LEASE_DURATION_MS,
+                        executionLeaseOwnerId = ownerId,
                         updatedAt = nowMillis
                     ) else current
                 })
