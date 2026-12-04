@@ -58,5 +58,39 @@ class RetryClassificationTests(unittest.TestCase):
         sleep.assert_not_called()
 
 
+class HttpErrorDiagnosticsTests(unittest.TestCase):
+    def test_http_error_reports_endpoint_rate_limit_and_body(self):
+        headers = {
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": "1796400000",
+            "CF-Ray": "test-ray-id",
+        }
+        error = urllib.error.HTTPError(
+            "https://api.github.com/repos/example/repo/issues",
+            403,
+            "Forbidden",
+            headers,
+            io.BytesIO(b'{"message":"API rate limit exceeded"}'),
+        )
+        diagnostic = agent.describe_http_error(error)
+        self.assertIn("api.github.com/repos/example/repo/issues", diagnostic)
+        self.assertIn("API rate limit exceeded", diagnostic)
+        self.assertIn("rate-limit-remaining=0", diagnostic)
+        self.assertIn("cf-ray=test-ray-id", diagnostic)
+
+    def test_http_error_diagnostic_redacts_bearer_tokens(self):
+        error = urllib.error.HTTPError(
+            "https://gateway.example.test/v1/device/heartbeat",
+            403,
+            "Forbidden",
+            {},
+            io.BytesIO(b'{"error":"Bearer abcdefghijklmnopqrstuvwxyz0123456789 denied"}'),
+        )
+        diagnostic = agent.describe_http_error(error)
+        self.assertIn("gateway.example.test/v1/device/heartbeat", diagnostic)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", diagnostic)
+        self.assertIn("[REDACTED]", diagnostic)
+
+
 if __name__ == "__main__":
     unittest.main()
