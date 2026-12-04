@@ -8,6 +8,8 @@ import json
 import os
 import platform
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -31,6 +33,27 @@ REDACT = [
     (re.compile(r"(?i)(api[_-]?key|token|password|secret)(\s*[:=]\s*)[^\s,;]+"), r"\1\2[REDACTED]"),
 ]
 
+def _is_retryable_network_error(exc) -> bool:
+    """Retry only transient transport failures; never retry auth/config/TLS-cert errors."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in (408, 425, 429, 500, 502, 503, 504)
+    if isinstance(exc, urllib.error.URLError):
+        return _is_retryable_network_error(exc.reason)
+    # Android/Termux mobile DNS can briefly return EAI_NONAME even for a
+    # valid host. Retry name-resolution failures with the same bounded policy.
+    if isinstance(exc, socket.gaierror):
+        return True
+    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionResetError,
+                        ConnectionAbortedError, BrokenPipeError, ssl.SSLEOFError)):
+        return True
+    if isinstance(exc, ssl.SSLError):
+        message = str(exc).lower()
+        return "unexpected eof" in message or "eof occurred" in message
+    if isinstance(exc, OSError):
+        return getattr(exc, "errno", None) in (32, 54, 104, 110, 111, 113)
+    return False
+
+
 def http_json(url: str, token: str | None = None, method: str = "GET", payload=None):
     data = None if payload is None else json.dumps(payload).encode()
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "JARVIS-Termux-Agent/" + VERSION}
@@ -38,10 +61,63 @@ def http_json(url: str, token: str | None = None, method: str = "GET", payload=N
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(request, timeout=25) as response:
-        raw = response.read(1_000_000)
-        return json.loads(raw.decode("utf-8")) if raw else {}
+
+    # Mobile networks can briefly terminate TLS sockets. Retry only transient
+    # transport/HTTP failures with bounded exponential backoff. HTTP 401/403,
+    # 404 (legacy-route detection), certificate errors, and other permanent
+    # failures are returned immediately to the existing caller logic.
+    max_attempts = 5
+    for attempt in range(max_attempts):
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                raw = response.read(1_000_000)
+                return json.loads(raw.decode("utf-8")) if raw else {}
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
+                socket.timeout, ConnectionResetError, ConnectionAbortedError,
+                BrokenPipeError, ssl.SSLError, OSError) as exc:
+            if attempt >= max_attempts - 1 or not _is_retryable_network_error(exc):
+                raise
+            delay = min(2 ** (attempt + 1), 16)
+            if isinstance(exc, urllib.error.HTTPError):
+                retry_after = exc.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    delay = min(max(delay, int(retry_after)), 30)
+            print(
+                "Temporary network failure; retrying in "
+                + str(delay) + "s (attempt " + str(attempt + 1)
+                + "/" + str(max_attempts - 1) + ").",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+
+def describe_http_error(exc: urllib.error.HTTPError) -> str:
+    """Identify the rejecting service and safe response details without leaking credentials."""
+    parsed = urllib.parse.urlsplit(exc.url or "")
+    endpoint = (parsed.netloc or "unknown-host") + (parsed.path or "/")
+    try:
+        raw = exc.read(4096).decode("utf-8", errors="replace")
+        try:
+            body = json.loads(raw)
+            message = str(body.get("message") or body.get("error") or body.get("detail") or raw)
+        except (json.JSONDecodeError, AttributeError):
+            message = raw or exc.reason or "No response body"
+    except Exception:
+        message = str(exc.reason or "Unable to read response body")
+    message = redact(message)
+    details = []
+    for header, label in (
+        ("X-RateLimit-Remaining", "rate-limit-remaining"),
+        ("X-RateLimit-Reset", "rate-limit-reset-unix"),
+        ("Retry-After", "retry-after"),
+        ("CF-Ray", "cf-ray"),
+    ):
+        value = exc.headers.get(header) if exc.headers else None
+        if value:
+            details.append(label + "=" + str(value))
+    suffix = " (" + ", ".join(details) + ")" if details else ""
+    return "HTTP " + str(exc.code) + " from " + endpoint + ": " + message[:700] + suffix
+
 
 def redact(value: str) -> str:
     for pattern, replacement in REDACT:
@@ -168,7 +244,29 @@ def heartbeat(config):
 
 def get_tasks():
     url = "https://api.github.com/repos/" + REPO + "/issues?state=open&per_page=100"
-    return http_json(url)
+    try:
+        return http_json(url)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            # The public GitHub API permits only 60 unauthenticated requests/hour.
+            # Report the actual rate-limit/permission reason instead of retrying
+            # a permanent denial every poll cycle.
+            remaining = exc.headers.get("X-RateLimit-Remaining", "unknown")
+            reset = exc.headers.get("X-RateLimit-Reset", "unknown")
+            retry_after = exc.headers.get("Retry-After", "unknown")
+            try:
+                body = json.loads(exc.read(4096).decode("utf-8", errors="replace"))
+                message = str(body.get("message", "GitHub denied the Issues API request"))
+            except Exception:
+                message = "GitHub denied the Issues API request"
+            raise RuntimeError(
+                "GitHub Issues API HTTP 403: " + message
+                + " (rate-limit remaining=" + remaining
+                + ", reset-unix=" + reset
+                + ", retry-after=" + retry_after + "). "
+                + "If this is not a rate limit, check repository visibility and token permissions."
+            ) from None
+        raise
 
 def load_state():
     if not STATE_FILE.exists():
@@ -219,7 +317,7 @@ def main():
     parser = argparse.ArgumentParser(description="JARVIS safe Termux task agent")
     parser.add_argument("--setup", action="store_true", help="securely configure the device token")
     parser.add_argument("--once", action="store_true", help="poll once and exit")
-    parser.add_argument("--interval", type=int, default=30, help="poll interval in seconds")
+    parser.add_argument("--interval", type=int, default=300, help="poll interval in seconds (default 5 minutes to stay below GitHub unauthenticated API limits)")
     args = parser.parse_args()
     if args.setup:
         setup()
@@ -252,7 +350,13 @@ def main():
                 heartbeat(config)
                 process_pending(config)
             except urllib.error.HTTPError as exc:
-                print("Network/API error:", exc.code, file=sys.stderr)
+                print("Network/API error:", describe_http_error(exc), file=sys.stderr)
+                if exc.code in (401, 403):
+                    print(
+                        "Authorization failures are not retried. Check whether the rejection came "
+                        "from the Cloudflare device bridge or GitHub API using the endpoint above.",
+                        file=sys.stderr,
+                    )
             except Exception as exc:
                 print("Agent error:", redact(str(exc)), file=sys.stderr)
                 try: report(config, "poll_error", details={"error": redact(str(exc))})
@@ -261,10 +365,11 @@ def main():
                 break
             time.sleep(max(15, min(args.interval, 300)))
     except KeyboardInterrupt:
+        # Ctrl+C is an intentional local shutdown. Do not make a network call
+        # from finally: a disconnected mobile network could otherwise keep the
+        # process alive through the HTTP retry/backoff window.
         pass
     finally:
-        try: report(config, "agent_stopped")
-        except Exception: pass
         print("JARVIS Termux agent stopped.")
 
 if __name__ == "__main__":

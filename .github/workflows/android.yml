@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Test Termux agent retry policy
+        run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
