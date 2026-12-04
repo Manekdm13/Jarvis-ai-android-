@@ -15,10 +15,10 @@ import java.util.concurrent.TimeUnit
 /**
  * Two-phase emulator test driven by CI around an actual emulator reboot.
  *
- * The first method queues production work while airplane mode is enabled.
- * CI reboots the emulator between methods. The second method verifies the
+ * CI disables connectivity with ConnectivityService, queues production work,
+ * and reboots the emulator between methods. The second method verifies the
  * encrypted task ledger and WorkManager's persistent unique-work row survived,
- * then restores connectivity and verifies the production worker resumes.
+ * then verifies the production worker resumes after CI restores connectivity.
  */
 @RunWith(AndroidJUnit4::class)
 class JarvisWorkManagerRebootTest {
@@ -62,12 +62,8 @@ class JarvisWorkManagerRebootTest {
         assertEquals("The WorkManager request must survive reboot without duplication", 1, infos.size)
         assertEquals(WorkInfo.State.ENQUEUED, infos.single().state)
 
-        // Turn airplane mode off from the instrumentation shell. The worker has
-        // no gateway URL by design, so it should execute and persist a controlled failure.
-        instrumentation.uiAutomation.executeShellCommand("settings put global airplane_mode_on 0").close()
-        instrumentation.uiAutomation.executeShellCommand(
-            "am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false"
-        ).close()
+        // CI restores connectivity before this phase. The worker has no gateway
+        // URL by design, so it should execute and persist a controlled failure.
 
         val deadline = android.os.SystemClock.elapsedRealtime() + 30_000L
         do {
