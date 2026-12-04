@@ -216,7 +216,29 @@ def heartbeat(config):
 
 def get_tasks():
     url = "https://api.github.com/repos/" + REPO + "/issues?state=open&per_page=100"
-    return http_json(url)
+    try:
+        return http_json(url)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            # The public GitHub API permits only 60 unauthenticated requests/hour.
+            # Report the actual rate-limit/permission reason instead of retrying
+            # a permanent denial every poll cycle.
+            remaining = exc.headers.get("X-RateLimit-Remaining", "unknown")
+            reset = exc.headers.get("X-RateLimit-Reset", "unknown")
+            retry_after = exc.headers.get("Retry-After", "unknown")
+            try:
+                body = json.loads(exc.read(4096).decode("utf-8", errors="replace"))
+                message = str(body.get("message", "GitHub denied the Issues API request"))
+            except Exception:
+                message = "GitHub denied the Issues API request"
+            raise RuntimeError(
+                "GitHub Issues API HTTP 403: " + message
+                + " (rate-limit remaining=" + remaining
+                + ", reset-unix=" + reset
+                + ", retry-after=" + retry_after + "). "
+                + "If this is not a rate limit, check repository visibility and token permissions."
+            ) from None
+        raise
 
 def load_state():
     if not STATE_FILE.exists():
@@ -267,7 +289,7 @@ def main():
     parser = argparse.ArgumentParser(description="JARVIS safe Termux task agent")
     parser.add_argument("--setup", action="store_true", help="securely configure the device token")
     parser.add_argument("--once", action="store_true", help="poll once and exit")
-    parser.add_argument("--interval", type=int, default=30, help="poll interval in seconds")
+    parser.add_argument("--interval", type=int, default=300, help="poll interval in seconds (default 5 minutes to stay below GitHub unauthenticated API limits)")
     args = parser.parse_args()
     if args.setup:
         setup()
