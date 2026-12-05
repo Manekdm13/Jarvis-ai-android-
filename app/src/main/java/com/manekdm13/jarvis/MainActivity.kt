@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var currentSpokenText: String? = null
     private val voiceTurnGuard = VoiceTurnGuard()
     private var voiceTranscript: ((String) -> Unit)? = null
+    private var voicePartialTranscript: ((String) -> Unit)? = null
     private var taskConversationEventConsumer: ((TaskConversationEventStore.Event) -> Unit)? = null
     private val taskConversationEventStore by lazy { TaskConversationEventStore(applicationContext) }
     private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
@@ -187,7 +188,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisApp(
                 onSpeak = { speak(it) },
-                onStartVoice = { callback -> startVoiceSession(callback) },
+                onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
                 onTaskEventConsumerChanged = { consumer ->
                     taskConversationEventConsumer = consumer
@@ -276,9 +277,10 @@ class MainActivity : ComponentActivity() {
         tts?.stop()
     }
 
-    private fun startVoiceSession(callback: (String) -> Unit) {
+    private fun startVoiceSession(callback: (String) -> Unit, onPartial: (String) -> Unit) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show(); return }
         voiceTranscript = callback
+        voicePartialTranscript = onPartial
         // Recover any utterances persisted while the UI or process was detached.
         dispatchPendingVoiceEvents()
         voiceSessionActive = true
@@ -286,12 +288,13 @@ class MainActivity : ComponentActivity() {
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
     private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
-    private fun stopVoiceSession() { voiceSessionActive = false; voiceTranscript = null; runCatching { startService(JarvisVoiceSessionService.stopIntent(this)) }; stopCurrentSpeech() }
+    private fun stopVoiceSession() { voiceSessionActive = false; voiceTranscript = null; voicePartialTranscript?.invoke(""); voicePartialTranscript = null; runCatching { startService(JarvisVoiceSessionService.stopIntent(this)) }; stopCurrentSpeech() }
     private val voiceEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
-                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> dispatchPendingVoiceEvents()
+                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> { voicePartialTranscript?.invoke(""); dispatchPendingVoiceEvents() }
+                JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
                 JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
                 JarvisVoiceSessionService.ACTION_STATE -> if (value == "stopped") voiceSessionActive = false
@@ -302,7 +305,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (!voiceReceiverRegistered) {
-            val filter = IntentFilter().apply { addAction(JarvisVoiceSessionService.ACTION_TRANSCRIPT); addAction(JarvisVoiceSessionService.ACTION_STATE); addAction(JarvisVoiceSessionService.ACTION_ERROR); addAction(JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE) }
+            val filter = IntentFilter().apply { addAction(JarvisVoiceSessionService.ACTION_TRANSCRIPT); addAction(JarvisVoiceSessionService.ACTION_PARTIAL); addAction(JarvisVoiceSessionService.ACTION_STATE); addAction(JarvisVoiceSessionService.ACTION_ERROR); addAction(JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE) }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceEventReceiver, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(voiceEventReceiver, filter)
             voiceReceiverRegistered = true
         }
@@ -321,7 +324,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun JarvisApp(
     onSpeak: (String) -> Unit,
-    onStartVoice: ((String) -> Unit) -> Unit,
+    onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
     onTaskEventConsumerChanged: (((TaskConversationEventStore.Event) -> Unit)?) -> Unit
 ) {
@@ -386,6 +389,7 @@ private fun JarvisApp(
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
+    var voicePartialText by remember { mutableStateOf("") }
     var galleryAccessGranted by remember { mutableStateOf(false) }
     var libraryStatus by remember { mutableStateOf("") }
     var messages by remember(memory) {
@@ -446,7 +450,7 @@ private fun JarvisApp(
     ) { granted ->
         if (granted) {
             voiceSessionActive = true
-            onStartVoice(voiceTranscriptHandler)
+            onStartVoice(voiceTranscriptHandler) { partial -> voicePartialText = partial }
         } else {
             record("voice call", "Microphone permission was not granted.")
         }
@@ -1272,7 +1276,7 @@ private fun JarvisApp(
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text("LIVE VOICE SESSION", color = Color(0xFFDCDCDC), style = MaterialTheme.typography.labelMedium)
-                                        Text("JARVIS is listening for your next instruction", color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodySmall)
+                                        Text(voicePartialText.ifBlank { "JARVIS is listening for your next instruction" }, color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                     }
                                     TextButton(onClick = { onStopVoice(); voiceSessionActive = false }) { Text("End call") }
                                 }
