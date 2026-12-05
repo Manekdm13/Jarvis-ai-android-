@@ -40,6 +40,38 @@ test -s "$TEST_APK"
 adb install -r "$APP_APK" | tee artifacts/emulator/harness-app-install.txt
 adb install -r "$TEST_APK" | tee artifacts/emulator/harness-test-install.txt
 
+# Exercise the actual native LiteRT runtime in CI, not a skip-only placeholder.
+# Download the pinned model on the host, verify its published SHA-256, then
+# stream it into the debug app's private files directory before forcing the test.
+MODEL_URL="https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm"
+MODEL_SHA256="c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"
+MODEL_FILE="artifacts/emulator/Qwen3-0.6B.litertlm"
+mkdir -p "$(dirname "$MODEL_FILE")"
+echo "Downloading pinned Qwen3 0.6B LiteRT model for required offline inference acceptance..."
+curl --fail --location --retry 4 --retry-all-errors --connect-timeout 30 --max-time 900 \
+  --user-agent "JARVIS-Android-CI/3.0" "$MODEL_URL" --output "$MODEL_FILE"
+echo "$MODEL_SHA256  $MODEL_FILE" | sha256sum --check -
+MODEL_BYTES="$(stat -c '%s' "$MODEL_FILE")"
+test "$MODEL_BYTES" -ge 524288000
+adb shell run-as com.manekdm13.jarvis mkdir -p files/ai-models/qwen3-0.6b
+adb exec-in run-as com.manekdm13.jarvis sh -c 'cat > files/ai-models/qwen3-0.6b/Qwen3-0.6B.litertlm' < "$MODEL_FILE"
+adb shell run-as com.manekdm13.jarvis sh -c "printf '%s\\n' '$MODEL_SHA256' > files/ai-models/qwen3-0.6b/Qwen3-0.6B.litertlm.sha256"
+rm -f "$MODEL_FILE"
+
+# Require a real model-backed native run. This fails if the model was not
+# copied correctly, the SHA-256 check fails, inference errors, or unload/reload breaks.
+offline_result=""
+offline_status=0
+offline_result="$(adb shell am instrument -w \
+  -e jarvis.requireOfflineModel true \
+  -e class 'com.manekdm13.jarvis.LiteRtOfflineInferenceInstrumentedTest#verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded' \
+  com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)" || offline_status=$?
+printf '%s\\n' "$offline_result" | tee artifacts/emulator/offline-inference-required.txt
+if [ "$offline_status" -ne 0 ] || ! printf '%s' "$offline_result" | grep -q 'OK (1 test)'; then
+  echo "Required model-backed LiteRT offline inference acceptance test failed." >&2
+  exit 1
+fi
+
 # Run destructive process-death steps from the CI host, not from the
 # instrumentation process that the test intentionally terminates.
 run_harness() {
