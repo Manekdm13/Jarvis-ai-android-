@@ -4,6 +4,9 @@ package com.manekdm13.jarvis
 internal object JarvisTextEntryPolicy {
     const val MAX_TEXT_CHARS = 10_000
 
-    fun mayType(text: String, userApproved: Boolean): Boolean =
-        userApproved && text.isNotBlank() && text.length <= MAX_TEXT_CHARS
+    fun mayType(
+        text: String,
+        userApproved: Boolean,
+        isPasswordField: Boolean = false
+    ): Boolean = userApproved && !isPasswordField && text.isNotBlank() && text.length <= MAX_TEXT_CHARS
 }
