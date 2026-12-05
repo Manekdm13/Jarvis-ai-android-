@@ -37,7 +37,7 @@ class JarvisAccessibilityService : AccessibilityService() {
      * Replaces text only in the currently focused editable field.
      * This primitive never presses Send, Submit, Enter, or any other action button.
      */
-    fun setFocusedText(text: String): Boolean {
+    private fun setFocusedText(text: String): Boolean {
         if (text.length > MAX_TYPED_TEXT_CHARS) return false
         val root = rootInActiveWindow ?: return false
         val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
