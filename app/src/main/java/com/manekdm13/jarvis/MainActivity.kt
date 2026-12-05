@@ -88,6 +88,8 @@ class MainActivity : ComponentActivity() {
     @Volatile private var cloudPlaybackActive = false
     @Volatile private var currentSpokenText: String? = null
     private var voiceTranscript: ((String) -> Unit)? = null
+    private var taskConversationEventConsumer: ((TaskConversationEventStore.Event) -> Unit)? = null
+    private val taskConversationEventStore by lazy { TaskConversationEventStore(applicationContext) }
     private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
     private val dispatchingVoiceEventIds = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -120,6 +122,22 @@ class MainActivity : ComponentActivity() {
                 android.util.Log.e("JARVIS", "Voice transcript dispatch failed; it remains queued.", error)
             } finally {
                 dispatchingVoiceEventIds.remove(event.id)
+            }
+        }
+    }
+
+    private fun dispatchPendingTaskConversationEvents() {
+        val consumer = taskConversationEventConsumer ?: return
+        val pending = runCatching { taskConversationEventStore.pending() }.getOrElse { error ->
+            android.util.Log.e("JARVIS", "Could not read task conversation outbox; events were preserved.", error)
+            return
+        }
+        pending.forEach { event ->
+            try {
+                consumer.invoke(event)
+                taskConversationEventStore.acknowledge(event.id)
+            } catch (error: Exception) {
+                android.util.Log.e("JARVIS", "Task update remains queued because conversation persistence failed.", error)
             }
         }
     }
@@ -261,6 +279,7 @@ class MainActivity : ComponentActivity() {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
                 JarvisVoiceSessionService.ACTION_TRANSCRIPT -> dispatchPendingVoiceEvents()
+                JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
                 JarvisVoiceSessionService.ACTION_STATE -> if (value == "stopped") voiceSessionActive = false
             }
@@ -270,7 +289,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (!voiceReceiverRegistered) {
-            val filter = IntentFilter().apply { addAction(JarvisVoiceSessionService.ACTION_TRANSCRIPT); addAction(JarvisVoiceSessionService.ACTION_STATE); addAction(JarvisVoiceSessionService.ACTION_ERROR) }
+            val filter = IntentFilter().apply { addAction(JarvisVoiceSessionService.ACTION_TRANSCRIPT); addAction(JarvisVoiceSessionService.ACTION_STATE); addAction(JarvisVoiceSessionService.ACTION_ERROR); addAction(JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE) }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceEventReceiver, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(voiceEventReceiver, filter)
             voiceReceiverRegistered = true
         }
@@ -375,6 +394,22 @@ private fun JarvisApp(
         memoryEntries = updated
         onSpeak(reply)
     }
+
+    taskConversationEventConsumer = { event ->
+        val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
+        if (line !in messages) {
+            val updated = (messages + line).takeLast(100)
+            if (!memory.save(updated)) {
+                memoryError = memory.loadError
+                throw IllegalStateException(memory.loadError ?: "Could not save the task update.")
+            }
+            messages = updated
+            memoryError = memory.loadError
+            memoryEntries = updated
+        }
+        if (voiceSessionActive) onSpeak(event.message)
+    }
+    dispatchPendingTaskConversationEvents()
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(messages.size) {
