@@ -41,11 +41,11 @@ internal object JarvisLocalModelManager {
             runCatching { marker.readText().trim() == EXPECTED_SHA256 }.getOrDefault(false)
     }
 
-    suspend fun verifyInstalled(context: Context): Boolean = withContext(Dispatchers.IO) {
+    suspend fun verifyInstalled(context: Context, forceRecheck: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         if (!isInstalled(context)) return@withContext false
         val file = modelFile(context)
         val fingerprint = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
-        if (verifiedFileFingerprint == fingerprint) return@withContext true
+        if (!forceRecheck && verifiedFileFingerprint == fingerprint) return@withContext true
         val valid = runCatching { sha256(file).equals(EXPECTED_SHA256, ignoreCase = true) }
             .getOrDefault(false)
         if (valid) {
@@ -62,7 +62,7 @@ internal object JarvisLocalModelManager {
         context: Context,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
-        if (verifyInstalled(context)) return@withContext modelFile(context)
+        if (verifyInstalled(context, forceRecheck = true)) return@withContext modelFile(context)
 
         val target = modelFile(context)
         val parent = checkNotNull(target.parentFile)
