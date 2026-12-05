@@ -7,9 +7,12 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 
 internal object JarvisLocalModelManager {
@@ -38,11 +41,11 @@ internal object JarvisLocalModelManager {
             runCatching { marker.readText().trim() == EXPECTED_SHA256 }.getOrDefault(false)
     }
 
-    suspend fun verifyInstalled(context: Context): Boolean = withContext(Dispatchers.IO) {
+    suspend fun verifyInstalled(context: Context, forceRecheck: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         if (!isInstalled(context)) return@withContext false
         val file = modelFile(context)
         val fingerprint = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
-        if (verifiedFileFingerprint == fingerprint) return@withContext true
+        if (!forceRecheck && verifiedFileFingerprint == fingerprint) return@withContext true
         val valid = runCatching { sha256(file).equals(EXPECTED_SHA256, ignoreCase = true) }
             .getOrDefault(false)
         if (valid) {
@@ -54,11 +57,12 @@ internal object JarvisLocalModelManager {
         valid
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     suspend fun download(
         context: Context,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
-        if (verifyInstalled(context)) return@withContext modelFile(context)
+        if (verifyInstalled(context, forceRecheck = true)) return@withContext modelFile(context)
 
         val target = modelFile(context)
         val parent = checkNotNull(target.parentFile)
@@ -73,6 +77,15 @@ internal object JarvisLocalModelManager {
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "JARVIS-Android/3.0")
         }
+        // Disconnect as soon as the coroutine is cancelling. A blocking HTTP read
+        // otherwise may hold the IO worker until the 60-second read timeout expires.
+        val cancellationHandle = currentCoroutineContext().job.invokeOnCompletion(
+            onCancelling = true,
+            invokeImmediately = true
+        ) { cause ->
+            if (cause is CancellationException) connection.disconnect()
+        }
+        val markerPartial = File(parent, "${MODEL_FILE_NAME}.sha256.part")
 
         try {
             val response = connection.responseCode
@@ -117,19 +130,27 @@ internal object JarvisLocalModelManager {
                 require(downloaded == expectedLength) { "The model download was incomplete. Please retry." }
             }
             val actualHash = sha256(partial)
+            currentCoroutineContext().ensureActive()
             require(actualHash.equals(EXPECTED_SHA256, ignoreCase = true)) {
                 "Model integrity check failed. The incomplete or changed file was rejected."
             }
 
+            // Prepare the checksum marker before replacing the installed model. Check
+            // cancellation immediately before the destructive replacement step.
+            markerPartial.writeText(EXPECTED_SHA256)
+            currentCoroutineContext().ensureActive()
             if (target.exists()) check(target.delete()) { "Could not replace the previous model file." }
             check(partial.renameTo(target)) { "Could not move the verified model into private storage." }
-            marker.writeText(EXPECTED_SHA256)
+            if (marker.exists()) check(marker.delete()) { "Could not replace the previous model checksum." }
+            check(markerPartial.renameTo(marker)) { "Could not finalize the model checksum marker." }
             verifiedFileFingerprint = "${target.absolutePath}:${target.length()}:${target.lastModified()}"
             target
         } catch (error: Exception) {
             partial.delete()
+            markerPartial.delete()
             throw error
         } finally {
+            cancellationHandle.dispose()
             connection.disconnect()
         }
     }
