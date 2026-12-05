@@ -24,7 +24,7 @@ class LiteRtOfflineInferenceInstrumentedTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val modelInstalled = JarvisLocalModelManager.verifyInstalled(context)
-        val requireModel = instrumentation.arguments
+        val requireModel = InstrumentationRegistry.getArguments()
             .getString("jarvis.requireOfflineModel")
             ?.toBooleanStrictOrNull() == true
 
