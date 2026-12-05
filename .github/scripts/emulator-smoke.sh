@@ -64,7 +64,7 @@ adb shell run-as com.manekdm13.jarvis test -d "$MODEL_RELATIVE_DIR"
 # staging directory or shell-side absolute-path redirection is involved.
 adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH'" < "$MODEL_FILE"
 adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH"
-INSTALLED_MODEL_BYTES="$(adb shell run-as com.manekdm13.jarvis wc -c < "$MODEL_RELATIVE_PATH" | tr -d '\r ')"
+INSTALLED_MODEL_BYTES="$(adb shell run-as com.manekdm13.jarvis wc -c "$MODEL_RELATIVE_PATH" | awk '{print $1}' | tr -d '\r ')"
 test "$INSTALLED_MODEL_BYTES" = "$MODEL_BYTES"
 INSTALLED_MODEL_SHA256="$(adb shell run-as com.manekdm13.jarvis sha256sum "$MODEL_RELATIVE_PATH" | awk '{print $1}')"
 test "$INSTALLED_MODEL_SHA256" = "$MODEL_SHA256"
