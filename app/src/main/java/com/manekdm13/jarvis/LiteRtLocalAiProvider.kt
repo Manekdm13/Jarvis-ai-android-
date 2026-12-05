@@ -49,13 +49,15 @@ private object LiteRtLocalRuntime {
     private var loadedModelPath: String? = null
 
     suspend fun unload() = withContext(dispatcher) {
+        closeEngine()
+    }
+
+    private fun closeEngine() {
         val current = engine
-        try {
-            current?.close()
-        } finally {
-            engine = null
-            loadedModelPath = null
-        }
+        // Clear references before closing so a close failure cannot leave a stale engine reusable.
+        engine = null
+        loadedModelPath = null
+        current?.close()
     }
 
     suspend fun generate(context: Context, prompt: String, systemInstruction: String): String =
@@ -69,9 +71,7 @@ private object LiteRtLocalRuntime {
             }
 
             if (engine == null || loadedModelPath != model.absolutePath) {
-                engine?.close()
-                engine = null
-                loadedModelPath = null
+                closeEngine()
                 val candidate = Engine(
                     EngineConfig(
                         modelPath = model.absolutePath,
@@ -79,7 +79,13 @@ private object LiteRtLocalRuntime {
                         cacheDir = context.cacheDir.absolutePath
                     )
                 )
-                candidate.initialize()
+                try {
+                    candidate.initialize()
+                } catch (failure: Throwable) {
+                    // A failed or cancelled initialization must not leak native engine resources.
+                    runCatching { candidate.close() }
+                    throw failure
+                }
                 engine = candidate
                 loadedModelPath = model.absolutePath
             }
