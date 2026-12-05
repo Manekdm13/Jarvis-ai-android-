@@ -322,7 +322,16 @@ class MainActivity : ComponentActivity() {
                 JarvisVoiceSessionService.ACTION_TRANSCRIPT -> { voicePartialTranscript?.invoke(""); dispatchPendingVoiceEvents() }
                 JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
                 JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
-                JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
+                JarvisVoiceSessionService.ACTION_ERROR -> {
+                    // A fatal service startup/recognition error must also end the visible call state.
+                    voiceSessionActive = false
+                    voiceTranscript = null
+                    voicePartialTranscript?.invoke("")
+                    voicePartialTranscript = null
+                    stopCurrentSpeech()
+                    voiceStateConsumer?.invoke("error")
+                    Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
+                }
                 JarvisVoiceSessionService.ACTION_STATE -> {
                     voiceStateConsumer?.invoke(value)
                     when (value) {
@@ -464,9 +473,10 @@ private fun JarvisApp(
                 "resuming" -> "Reconnecting audio…"
                 "interrupted" -> "Call audio interrupted — waiting to resume"
                 "stopped" -> "Voice call ended"
+                "error" -> "Voice call could not start. Check permissions and try again."
                 else -> "Connecting…"
             }
-            if (state == "stopped") voiceSessionActive = false
+            if (state == "stopped" || state == "error") voiceSessionActive = false
         }
         onTaskEventConsumerChanged { event ->
         val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
