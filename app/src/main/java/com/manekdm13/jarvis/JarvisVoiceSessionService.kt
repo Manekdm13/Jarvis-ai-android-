@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -39,6 +41,32 @@ class JarvisVoiceSessionService : Service() {
     private var listening = false
     private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = Locale.getDefault().toLanguageTag()
+
+    // The Activity can reattach after rotation/process recreation and ask for the
+    // current session state without restarting microphone capture.
+    private val stateQueryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_QUERY_STATE) return
+            val state = when {
+                !restartGate.isActive -> "stopped"
+                !audioFocusHeld -> "interrupted"
+                listening -> "listening"
+                else -> "processing"
+            }
+            sendEvent(ACTION_STATE, state)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = android.content.IntentFilter(ACTION_QUERY_STATE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(stateQueryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(stateQueryReceiver, filter)
+        }
+    }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         handler.post {
@@ -290,6 +318,7 @@ class JarvisVoiceSessionService : Service() {
     override fun onDestroy() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(stateQueryReceiver) }
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
         recognizer = null
@@ -304,6 +333,7 @@ class JarvisVoiceSessionService : Service() {
         const val ACTION_PARTIAL = "com.manekdm13.jarvis.voice.PARTIAL"
         const val ACTION_STATE = "com.manekdm13.jarvis.voice.STATE"
         const val ACTION_ERROR = "com.manekdm13.jarvis.voice.ERROR"
+        const val ACTION_QUERY_STATE = "com.manekdm13.jarvis.voice.QUERY_STATE"
         const val EXTRA_LANGUAGE_TAG = "language_tag"
         const val EXTRA_VALUE = "value"
         const val EXTRA_EVENT_ID = "event_id"
