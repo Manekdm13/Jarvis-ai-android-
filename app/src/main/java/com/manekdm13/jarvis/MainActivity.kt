@@ -88,7 +88,41 @@ class MainActivity : ComponentActivity() {
     @Volatile private var cloudPlaybackActive = false
     @Volatile private var currentSpokenText: String? = null
     private var voiceTranscript: ((String) -> Unit)? = null
+    private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
+    private val dispatchingVoiceEventIds = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Drain persisted transcripts only while a conversation handler is attached. */
+    private fun dispatchPendingVoiceEvents() {
+        val handler = voiceTranscript ?: return
+        val pending = runCatching { voiceEventInbox.pending() }.getOrElse { error ->
+            android.util.Log.e("JARVIS", "Could not read durable voice inbox; pending data was preserved.", error)
+            return
+        }
+        pending.forEach { event ->
+            if (!dispatchingVoiceEventIds.add(event.id)) return@forEach
+            try {
+                val normalized = event.transcript.lowercase(Locale.ROOT)
+                    .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
+                    .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
+                    (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
+                        words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
+                    })
+                if (!likelySpeakerEcho) {
+                    if (cloudPlaybackActive) stopCurrentSpeech()
+                    handler.invoke(event.transcript)
+                }
+                // Acknowledge only after the attached conversation handler accepted it.
+                voiceEventInbox.acknowledge(event.id)
+            } catch (error: Exception) {
+                android.util.Log.e("JARVIS", "Voice transcript dispatch failed; it remains queued.", error)
+            } finally {
+                dispatchingVoiceEventIds.remove(event.id)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -224,19 +258,7 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
-                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> if (value.isNotBlank()) {
-                    val normalized = value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                    val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
-                        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                    val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
-                        (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
-                            words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
-                        })
-                    if (!likelySpeakerEcho) {
-                        if (cloudPlaybackActive) stopCurrentSpeech()
-                        voiceTranscript?.invoke(value)
-                    }
-                }
+                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> dispatchPendingVoiceEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
                 JarvisVoiceSessionService.ACTION_STATE -> if (value == "stopped") voiceSessionActive = false
             }
@@ -250,6 +272,7 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceEventReceiver, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(voiceEventReceiver, filter)
             voiceReceiverRegistered = true
         }
+        dispatchPendingVoiceEvents()
     }
     override fun onStop() { if (voiceReceiverRegistered) { runCatching { unregisterReceiver(voiceEventReceiver) }; voiceReceiverRegistered = false }; super.onStop() }
 
