@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -x
 
 mkdir -p artifacts/emulator
 
@@ -68,6 +69,8 @@ INSTALLED_MODEL_BYTES="$(adb shell run-as com.manekdm13.jarvis wc -c "$MODEL_REL
 test "$INSTALLED_MODEL_BYTES" = "$MODEL_BYTES"
 INSTALLED_MODEL_SHA256="$(adb shell run-as com.manekdm13.jarvis sha256sum "$MODEL_RELATIVE_PATH" | awk '{print $1}')"
 test "$INSTALLED_MODEL_SHA256" = "$MODEL_SHA256"
+# The 585 MB model is needed only on-device; do not bloat the diagnostic artifact.
+rm -f "$MODEL_FILE"
 printf '%s\n' "$MODEL_SHA256" > artifacts/emulator/model.sha256
 adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH.sha256'" < artifacts/emulator/model.sha256
 adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH.sha256"
