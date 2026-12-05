@@ -15,6 +15,11 @@ class JarvisTextEntryPolicyTest {
         assertFalse(JarvisTextEntryPolicy.mayType("   ", userApproved = true))
     }
 
+    @Test fun rejectsPasswordFields() {
+        assertFalse(JarvisTextEntryPolicy.mayType("secret", userApproved = true, isPasswordField = true))
+        assertTrue(JarvisTextEntryPolicy.mayType("ordinary text", userApproved = true, isPasswordField = false))
+    }
+
     @Test fun rejectsOversizedText() {
         assertFalse(JarvisTextEntryPolicy.mayType("x".repeat(JarvisTextEntryPolicy.MAX_TEXT_CHARS + 1), true))
         assertTrue(JarvisTextEntryPolicy.mayType("x".repeat(JarvisTextEntryPolicy.MAX_TEXT_CHARS), true))
