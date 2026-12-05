@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -13,8 +15,6 @@ import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.RecognitionListener
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
@@ -83,13 +83,46 @@ internal data class PendingPhoneAction(
 
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
-    private var speechRecognizer: SpeechRecognizer? = null
     private var cloudAudioTrack: android.media.AudioTrack? = null
     @Volatile private var voiceSessionActive = false
     @Volatile private var cloudPlaybackActive = false
     @Volatile private var currentSpokenText: String? = null
     private var voiceTranscript: ((String) -> Unit)? = null
+    private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
+    private val dispatchingVoiceEventIds = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Drain persisted transcripts only while a conversation handler is attached. */
+    private fun dispatchPendingVoiceEvents() {
+        val handler = voiceTranscript ?: return
+        val pending = runCatching { voiceEventInbox.pending() }.getOrElse { error ->
+            android.util.Log.e("JARVIS", "Could not read durable voice inbox; pending data was preserved.", error)
+            return
+        }
+        pending.forEach { event ->
+            if (!dispatchingVoiceEventIds.add(event.id)) return@forEach
+            try {
+                val normalized = event.transcript.lowercase(Locale.ROOT)
+                    .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
+                    .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
+                    (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
+                        words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
+                    })
+                if (!likelySpeakerEcho) {
+                    if (cloudPlaybackActive) stopCurrentSpeech()
+                    handler.invoke(event.transcript)
+                }
+                // Acknowledge only after the attached conversation handler accepted it.
+                voiceEventInbox.acknowledge(event.id)
+            } catch (error: Exception) {
+                android.util.Log.e("JARVIS", "Voice transcript dispatch failed; it remains queued.", error)
+            } finally {
+                dispatchingVoiceEventIds.remove(event.id)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -213,83 +246,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startVoiceSession(callback: (String) -> Unit) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show(); return }
         voiceTranscript = callback
+        // Recover any utterances persisted while the UI or process was detached.
+        dispatchPendingVoiceEvents()
         voiceSessionActive = true
-        beginVoiceListening()
+        try { val intent = JarvisVoiceSessionService.startIntent(this); if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent) }
+        catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
-
-    private fun beginVoiceListening() {
-        if (!voiceSessionActive) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            voiceSessionActive = false
-            return
+    private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
+    private fun stopVoiceSession() { voiceSessionActive = false; voiceTranscript = null; runCatching { startService(JarvisVoiceSessionService.stopIntent(this)) }; stopCurrentSpeech() }
+    private val voiceEventReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
+            when (intent?.action) {
+                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> dispatchPendingVoiceEvents()
+                JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
+                JarvisVoiceSessionService.ACTION_STATE -> if (value == "stopped") voiceSessionActive = false
+            }
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            voiceSessionActive = false
-            Toast.makeText(this, "Speech recognition is unavailable on this device.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (speechRecognizer == null) {
-            speechRecognizer = if (Build.VERSION.SDK_INT >= 31 &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-            ) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            else SpeechRecognizer.createSpeechRecognizer(this)
-            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
-                override fun onResults(results: Bundle?) {
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                    val normalized = spoken.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                    val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
-                        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                    val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
-                        (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
-                            words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
-                        })
-                    if (likelySpeakerEcho) {
-                        mainHandler.postDelayed({ if (voiceSessionActive && cloudPlaybackActive) beginVoiceListening() }, 250)
-                    } else if (spoken.isNotBlank()) {
-                        if (cloudPlaybackActive) stopCurrentSpeech()
-                        voiceTranscript?.invoke(spoken)
-                    } else {
-                        mainHandler.postDelayed({ beginVoiceListening() }, 350)
-                    }
-                }
-                override fun onError(error: Int) {
-                    if (voiceSessionActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                        mainHandler.postDelayed({ beginVoiceListening() }, 700)
-                    } else {
-                        voiceSessionActive = false
-                    }
-                }
-            })
-        }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        }
-        runCatching { speechRecognizer?.startListening(intent) }
-            .onFailure { mainHandler.postDelayed({ beginVoiceListening() }, 900) }
     }
-
-    private fun stopVoiceSession() {
-        voiceSessionActive = false
-        voiceTranscript = null
-        runCatching { speechRecognizer?.stopListening() }
-        speechRecognizer?.destroy()
-        speechRecognizer = null
-        stopCurrentSpeech()
+    private var voiceReceiverRegistered = false
+    override fun onStart() {
+        super.onStart()
+        if (!voiceReceiverRegistered) {
+            val filter = IntentFilter().apply { addAction(JarvisVoiceSessionService.ACTION_TRANSCRIPT); addAction(JarvisVoiceSessionService.ACTION_STATE); addAction(JarvisVoiceSessionService.ACTION_ERROR) }
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceEventReceiver, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(voiceEventReceiver, filter)
+            voiceReceiverRegistered = true
+        }
+        dispatchPendingVoiceEvents()
     }
+    override fun onStop() { if (voiceReceiverRegistered) { runCatching { unregisterReceiver(voiceEventReceiver) }; voiceReceiverRegistered = false }; super.onStop() }
 
     override fun onDestroy() {
-        stopVoiceSession()
         stopCurrentSpeech()
         tts?.shutdown()
         tts = null
@@ -375,7 +364,11 @@ private fun JarvisApp(
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
 
     fun record(question: String, reply: String) {
-        val updated = (messages + "YOU: $question" + "JARVIS: $reply").takeLast(100)
+        // Voice turns persist their user message before AI work starts. Avoid writing
+        // that same question a second time when the reply eventually arrives.
+        val withQuestion = if (messages.lastOrNull() == "YOU: $question") messages
+            else messages + "YOU: $question"
+        val updated = (withQuestion + "JARVIS: $reply").takeLast(100)
         messages = updated
         memory.save(updated)
         memoryError = memory.loadError
@@ -552,7 +545,21 @@ private fun JarvisApp(
         }
     }
 
-    voiceTranscriptHandler = { spoken -> selectedTab = "chat"; input = spoken; sendMessage() }
+    voiceTranscriptHandler = { spoken ->
+        selectedTab = "chat"
+        val updated = (messages + "YOU: $spoken").takeLast(100)
+        // Persist the utterance before acknowledging its durable inbox event.
+        // If storage fails, throw so the inbox retains the event for a later retry.
+        if (!memory.save(updated)) {
+            memoryError = memory.loadError
+            throw IllegalStateException(memory.loadError ?: "Could not save the voice message.")
+        }
+        messages = updated
+        memoryError = memory.loadError
+        memoryEntries = updated
+        input = spoken
+        sendMessage()
+    }
 
     val jarvisColors = darkColorScheme(
         primary = Color(0xFFF2F2F2),
