@@ -364,7 +364,11 @@ private fun JarvisApp(
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
 
     fun record(question: String, reply: String) {
-        val updated = (messages + "YOU: $question" + "JARVIS: $reply").takeLast(100)
+        // Voice turns persist their user message before AI work starts. Avoid writing
+        // that same question a second time when the reply eventually arrives.
+        val withQuestion = if (messages.lastOrNull() == "YOU: $question") messages
+            else messages + "YOU: $question"
+        val updated = (withQuestion + "JARVIS: $reply").takeLast(100)
         messages = updated
         memory.save(updated)
         memoryError = memory.loadError
@@ -541,7 +545,21 @@ private fun JarvisApp(
         }
     }
 
-    voiceTranscriptHandler = { spoken -> selectedTab = "chat"; input = spoken; sendMessage() }
+    voiceTranscriptHandler = { spoken ->
+        selectedTab = "chat"
+        val updated = (messages + "YOU: $spoken").takeLast(100)
+        // Persist the utterance before acknowledging its durable inbox event.
+        // If storage fails, throw so the inbox retains the event for a later retry.
+        if (!memory.save(updated)) {
+            memoryError = memory.loadError
+            throw IllegalStateException(memory.loadError ?: "Could not save the voice message.")
+        }
+        messages = updated
+        memoryError = memory.loadError
+        memoryEntries = updated
+        input = spoken
+        sendMessage()
+    }
 
     val jarvisColors = darkColorScheme(
         primary = Color(0xFFF2F2F2),
