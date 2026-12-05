@@ -224,7 +224,19 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
-                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> if (value.isNotBlank()) { if (cloudPlaybackActive) stopCurrentSpeech(); voiceTranscript?.invoke(value) }
+                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> if (value.isNotBlank()) {
+                    val normalized = value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                    val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
+                        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+                    val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
+                        (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
+                            words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
+                        })
+                    if (!likelySpeakerEcho) {
+                        if (cloudPlaybackActive) stopCurrentSpeech()
+                        voiceTranscript?.invoke(value)
+                    }
+                }
                 JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
                 JarvisVoiceSessionService.ACTION_STATE -> if (value == "stopped") voiceSessionActive = false
             }
