@@ -47,6 +47,13 @@ adb install -r "$TEST_APK" | tee artifacts/emulator/harness-test-install.txt
 MODEL_URL="https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm"
 MODEL_SHA256="c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"
 MODEL_FILE="artifacts/emulator/Qwen3-0.6B.litertlm"
+DEVICE_STAGING_FILE="/data/local/tmp/jarvis-qwen3-0.6b.litertlm"
+# Always remove the large host download, including when a transfer or test fails.
+cleanup_model_transfer() {
+  rm -f "$MODEL_FILE"
+  adb shell rm -f "$DEVICE_STAGING_FILE" >/dev/null 2>&1 || true
+}
+trap cleanup_model_transfer EXIT
 mkdir -p "$(dirname "$MODEL_FILE")"
 echo "Downloading pinned Qwen3 0.6B LiteRT model for required offline inference acceptance..."
 curl --fail --location --retry 4 --retry-all-errors --connect-timeout 30 --max-time 900 \
@@ -61,16 +68,21 @@ MODEL_RELATIVE_DIR="files/ai-models/qwen3-0.6b"
 MODEL_RELATIVE_PATH="$MODEL_RELATIVE_DIR/Qwen3-0.6B.litertlm"
 adb shell run-as com.manekdm13.jarvis mkdir -p "$MODEL_RELATIVE_DIR"
 adb shell run-as com.manekdm13.jarvis test -d "$MODEL_RELATIVE_DIR"
-# Feed the model to a process running as the application UID; no world-readable
-# staging directory or shell-side absolute-path redirection is involved.
-adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH'" < "$MODEL_FILE"
+# Use adb push for the large host-to-device transfer. Streaming a 585 MB
+# stdin payload through adb exec-in can be truncated by the emulator transport.
+# Stage in Android's shared temp directory, then copy as the app UID into its
+# private files directory; the model is never made world-readable in app storage.
+adb push "$MODEL_FILE" "$DEVICE_STAGING_FILE" | tee artifacts/emulator/model-device-push.txt
+adb shell test -s "$DEVICE_STAGING_FILE"
+adb shell run-as com.manekdm13.jarvis cp "$DEVICE_STAGING_FILE" "$MODEL_RELATIVE_PATH"
+adb shell run-as com.manekdm13.jarvis chmod 600 "$MODEL_RELATIVE_PATH"
 adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH"
 INSTALLED_MODEL_BYTES="$(adb shell run-as com.manekdm13.jarvis wc -c "$MODEL_RELATIVE_PATH" | awk '{print $1}' | tr -d '\r ')"
 test "$INSTALLED_MODEL_BYTES" = "$MODEL_BYTES"
 INSTALLED_MODEL_SHA256="$(adb shell run-as com.manekdm13.jarvis sha256sum "$MODEL_RELATIVE_PATH" | awk '{print $1}')"
 test "$INSTALLED_MODEL_SHA256" = "$MODEL_SHA256"
-# The 585 MB model is needed only on-device; do not bloat the diagnostic artifact.
-rm -f "$MODEL_FILE"
+# The EXIT trap removes the host download and temporary device staging copy;
+# retain only the small checksum marker in diagnostics.
 printf '%s\n' "$MODEL_SHA256" > artifacts/emulator/model.sha256
 adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH.sha256'" < artifacts/emulator/model.sha256
 adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH.sha256"
