@@ -71,7 +71,7 @@ class JarvisVoiceSessionServiceIntegrationTest {
                 }
                 assertTrue(
                     "Using the notification Stop action must remove the foreground session notification.",
-                    removed
+                    removed == true
                 )
             } finally {
                 // Keep the emulator clean even if an assertion fails.
