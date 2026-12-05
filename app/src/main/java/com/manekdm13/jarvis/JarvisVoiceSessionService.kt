@@ -1,0 +1,241 @@
+package com.manekdm13.jarvis
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.core.app.NotificationCompat
+import java.util.Locale
+
+/**
+ * User-started microphone session owner. Start only from a visible Activity after
+ * RECORD_AUDIO is granted. The ongoing notification always exposes a Stop action.
+ *
+ * Transcripts are delivered as package-scoped broadcasts so the UI can attach/detach
+ * without owning the SpeechRecognizer lifecycle.
+ */
+class JarvisVoiceSessionService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+    private var languageTag: String = Locale.getDefault().toLanguageTag()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSession()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                languageTag = intent.getStringExtra(EXTRA_LANGUAGE_TAG)
+                    ?.takeIf { it.isNotBlank() } ?: Locale.getDefault().toLanguageTag()
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    publishError("Microphone permission is required.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                createNotificationChannel()
+                val notification = buildNotification()
+                try {
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                } catch (error: SecurityException) {
+                    publishError("Android blocked microphone service startup. Start the call from JARVIS while it is visible.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startRecognition()
+            }
+            else -> return START_NOT_STICKY
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startRecognition() {
+        if (listening) return
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            publishError("Speech recognition is unavailable on this device.")
+            stopSession()
+            return
+        }
+        if (recognizer == null) {
+            recognizer = runCatching {
+                if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(this)
+                }
+            }.getOrElse {
+                publishError("Could not initialize speech recognition: " + (it.message ?: "unknown error"))
+                stopSession()
+                return
+            }
+            recognizer?.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    sendEvent(ACTION_STATE, "listening")
+                }
+                override fun onBeginningOfSpeech() {
+                    sendEvent(ACTION_STATE, "hearing")
+                }
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+
+                override fun onResults(results: Bundle?) {
+                    listening = false
+                    val transcript = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim().orEmpty()
+                    if (transcript.isNotBlank()) {
+                        // Persist first so detached UI/process recreation cannot drop the utterance.
+                        runCatching { VoiceEventInbox(applicationContext).enqueueTranscript(transcript) }
+                            .onSuccess { event ->
+                                if (event != null) sendTranscriptAvailable(event.id)
+                                else publishError("Voice transcript was not queued: inbox is full or unavailable.")
+                            }
+                            .onFailure { error ->
+                                publishError("Voice transcript could not be saved safely: " + (error.message ?: "storage error"))
+                            }
+                    }
+                    scheduleRecognitionRestart(250)
+                }
+
+                override fun onError(error: Int) {
+                    listening = false
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        publishError("Microphone permission was revoked.")
+                        stopSession()
+                    } else {
+                        scheduleRecognitionRestart(650)
+                    }
+                }
+            })
+        }
+        val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        }
+        listening = true
+        runCatching { recognizer?.startListening(request) }
+            .onFailure {
+                listening = false
+                scheduleRecognitionRestart(900)
+            }
+    }
+
+    private fun scheduleRecognitionRestart(delayMs: Long) {
+        if (!isSessionRunning()) return
+        handler.postDelayed({
+            if (isSessionRunning() && !listening) startRecognition()
+        }, delayMs)
+    }
+
+    private fun isSessionRunning(): Boolean =
+        Build.VERSION.SDK_INT >= 24 && getSystemService(NotificationManager::class.java)
+            .getNotificationChannel(CHANNEL_ID) != null && recognizer != null
+
+    private fun sendEvent(action: String, value: String) {
+        sendBroadcast(Intent(action).setPackage(packageName).putExtra(EXTRA_VALUE, value))
+    }
+
+    private fun sendTranscriptAvailable(eventId: String) {
+        sendBroadcast(Intent(ACTION_TRANSCRIPT).setPackage(packageName).putExtra(EXTRA_EVENT_ID, eventId))
+    }
+
+    private fun publishError(message: String) = sendEvent(ACTION_ERROR, message)
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "JARVIS voice call", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Visible status and stop control while JARVIS is using the microphone."
+                    setShowBadge(false)
+                }
+            )
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val stopIntent = Intent(this, JarvisVoiceSessionService::class.java).setAction(ACTION_STOP)
+        val stopPendingIntent = PendingIntent.getService(
+            this, 701, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val contentPendingIntent = openIntent?.let {
+            PendingIntent.getActivity(this, 702, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("JARVIS voice call is active")
+            .setContentText("Microphone listening is on. Tap Stop to end the call.")
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentPendingIntent)
+            .addAction(android.R.drawable.ic_media_pause, "Stop call", stopPendingIntent)
+            .build()
+    }
+
+    private fun stopSession() {
+        handler.removeCallbacksAndMessages(null)
+        listening = false
+        runCatching { recognizer?.cancel() }
+        recognizer?.destroy()
+        recognizer = null
+        sendEvent(ACTION_STATE, "stopped")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        runCatching { recognizer?.cancel() }
+        recognizer?.destroy()
+        recognizer = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "com.manekdm13.jarvis.voice.START"
+        const val ACTION_STOP = "com.manekdm13.jarvis.voice.STOP"
+        const val ACTION_TRANSCRIPT = "com.manekdm13.jarvis.voice.TRANSCRIPT"
+        const val ACTION_STATE = "com.manekdm13.jarvis.voice.STATE"
+        const val ACTION_ERROR = "com.manekdm13.jarvis.voice.ERROR"
+        const val EXTRA_LANGUAGE_TAG = "language_tag"
+        const val EXTRA_VALUE = "value"
+        const val EXTRA_EVENT_ID = "event_id"
+        private const val CHANNEL_ID = "jarvis_voice_session"
+        private const val NOTIFICATION_ID = 7301
+
+        fun startIntent(context: android.content.Context, languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
+            Intent(context, JarvisVoiceSessionService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_LANGUAGE_TAG, languageTag)
+
+        fun stopIntent(context: android.content.Context): Intent =
+            Intent(context, JarvisVoiceSessionService::class.java).setAction(ACTION_STOP)
+    }
+}
