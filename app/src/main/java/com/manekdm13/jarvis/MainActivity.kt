@@ -445,6 +445,7 @@ private fun JarvisApp(
     val scope = rememberCoroutineScope()
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
+    var pendingTextEntry by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
     var voicePartialText by remember { mutableStateOf("") }
@@ -620,6 +621,16 @@ private fun JarvisApp(
             }
             normalizedCommand in setOf("go home", "press home") -> {
                 record(question, if (JarvisAccessibilityService.globalHome()) "Returned to the home screen." else "Accessibility access is not enabled.")
+                return
+            }
+            normalizedCommand.startsWith("type ") -> {
+                val textToType = question.substringAfter("type ", "").trim()
+                if (textToType.isBlank()) {
+                    record(question, "Tell me the text to enter after 'type'.")
+                } else {
+                    pendingTextEntry = textToType
+                    record(question, "I prepared the text entry. Review the focused field and approve before I type anything.")
+                }
                 return
             }
             normalizedCommand.startsWith("tap ") -> {
@@ -1467,7 +1478,34 @@ private fun JarvisApp(
         )
     }
 
-    pendingTapTarget?.let { target ->
+    pendingTextEntry?.let { textToType ->
+        AlertDialog(
+            onDismissRequest = { pendingTextEntry = null },
+            title = { Text("Approve text entry") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("JARVIS will enter this text into the currently focused, visible text field:")
+                    Text(textToType, style = MaterialTheme.typography.bodyMedium)
+                    Text("Check the app and field before approving. This only types text; it will not press Enter, Send, or Submit. Password fields are blocked.")
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingTextEntry = null
+                    val success = JarvisAccessibilityService.typeIntoFocusedField(textToType, userApproved = true)
+                    record("type $textToType", if (success) "Entered the text in the focused field. Nothing was submitted." else "I couldn't enter the text. Check that JARVIS Accessibility is enabled and a non-password text field is focused.")
+                }) { Text("Approve typing once") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = {
+                    pendingTextEntry = null
+                    record("type $textToType", "Denied. No text was entered.")
+                }) { Text("Deny") }
+            }
+        )
+    }
+
+    pendingTapTarget?.let { target |
         AlertDialog(
             onDismissRequest = { pendingTapTarget = null },
             title = { Text("Approve screen interaction") },
