@@ -398,6 +398,13 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
+    var preferOfflineAi by remember {
+        mutableStateOf(settings.getBoolean("prefer_offline_ai", false))
+    }
+    var localModelStatus by remember { mutableStateOf("Checking offline model…") }
+    var isLocalModelReady by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableStateOf(0f) }
+    var isDownloadingLocalModel by remember { mutableStateOf(false) }
     var voiceChoice by remember {
         val savedVoice = settings.getString("jarvis_voice", null)
         // Achird is the friendly natural default; preserve any other explicit user choice.
@@ -443,6 +450,16 @@ private fun JarvisApp(
     var rememberSearch by remember { mutableStateOf("") }
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(context) {
+        isLocalModelReady = withContext(Dispatchers.IO) {
+            JarvisLocalModelManager.verifyInstalled(context)
+        }
+        localModelStatus = if (isLocalModelReady) {
+            "Offline model verified and ready."
+        } else {
+            "Offline model not installed."
+        }
+    }
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
@@ -649,6 +666,49 @@ private fun JarvisApp(
                 return
             }
         }
+        if (normalizedCommand in setOf("download offline model", "install offline model", "get offline ai")) {
+            if (isDownloadingLocalModel) {
+                record(question, "The offline model download is already running.")
+            } else {
+                isDownloadingLocalModel = true
+                localModelProgress = 0f
+                localModelStatus = "Starting secure model download…"
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            JarvisLocalModelManager.download(context) { downloaded, total ->
+                                if (total > 0L) {
+                                    scope.launch {
+                                        localModelProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                        localModelStatus = "Downloading offline model: ${(localModelProgress * 100).toInt()}%"
+                                    }
+                                }
+                            }
+                        }
+                        val verified = withContext(Dispatchers.IO) {
+                            JarvisLocalModelManager.verifyInstalled(context)
+                        }
+                        isLocalModelReady = verified
+                        localModelStatus = if (verified) {
+                            "Offline model downloaded and checksum verified."
+                        } else {
+                            "Model download finished, but verification failed. Please retry."
+                        }
+                        record(question, localModelStatus)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        localModelStatus = "Model download cancelled. The incomplete file was discarded."
+                        throw cancelled
+                    } catch (error: Exception) {
+                        localModelStatus = "Offline model download failed: ${error.message ?: "unknown error"}"
+                        record(question, localModelStatus)
+                    } finally {
+                        isDownloadingLocalModel = false
+                    }
+                }
+            }
+            return
+        }
+
         val prepared = resolvePhoneAction(context, question)
         when {
             prepared?.first != null -> {
@@ -657,8 +717,8 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             else -> {
-                if (gatewayUrl.isBlank()) {
-                    record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
+                if (gatewayUrl.isBlank() && !preferOfflineAi && !isLocalModelReady) {
+                    record(question, "Online AI is not configured yet. Configure your gateway, or enable Offline-only mode after downloading the local model.")
                 } else {
                     isThinking = true
                     val history = buildString {
@@ -675,8 +735,22 @@ private fun JarvisApp(
                             Result.success(withContext(Dispatchers.IO) {
                                 AiRouter(
                                     online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
-                                    local = UnavailableLocalAiProvider()
-                                ).generate(question, AiMode.AUTO).text
+                                    local = LiteRtLocalAiProvider(
+                                        context,
+                                        buildString {
+                                            append("You are JARVIS, a helpful, honest assistant. Keep answers clear and concise. ")
+                                            if (activeUserProfile.isNotBlank()) {
+                                                append("USER PROFILE (user-provided):\n")
+                                                append(activeUserProfile.trim())
+                                                append("\n\n")
+                                            }
+                                            append(history)
+                                        }
+                                    )
+                                ).generate(
+                                    question,
+                                    if (preferOfflineAi) AiMode.OFFLINE_ONLY else AiMode.AUTO
+                                ).text
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -1127,6 +1201,47 @@ private fun JarvisApp(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
+
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("ON-DEVICE AI", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Download the Qwen3 0.6B LiteRT model once (about 614 MB). It is stored in JARVIS private app storage and verified before use. Offline answers run locally on your phone.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(localModelStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            if (isDownloadingLocalModel) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { localModelProgress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isDownloadingLocalModel) {
+                                        input = "download offline model"
+                                        selectedTab = "chat"
+                                        sendMessage()
+                                    }
+                                },
+                                enabled = !isDownloadingLocalModel && localModelStatus != "Offline model downloaded and checksum verified.",
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text(if (isDownloadingLocalModel) "Downloading model…" else "Download offline model") }
+                            OutlinedButton(
+                                onClick = {
+                                    preferOfflineAi = !preferOfflineAi
+                                    settings.edit().putBoolean("prefer_offline_ai", preferOfflineAi).apply()
+                                },
+                                enabled = isLocalModelReady || preferOfflineAi,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text(if (preferOfflineAi) "Offline-only mode is ON" else "Use offline-only mode") }
+                            Text(
+                                if (preferOfflineAi) "JARVIS will answer using the on-device model only." else "Automatic mode prefers online AI and uses the local model if the online provider fails.",
+                                color = Color(0xFFA6A6A6),
+                                style = MaterialTheme.typography.bodySmall
+                            )
 
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             Text("DEVICE ACCESS", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
