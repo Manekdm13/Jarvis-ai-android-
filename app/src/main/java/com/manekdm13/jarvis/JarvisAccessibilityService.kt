@@ -47,12 +47,13 @@ class JarvisAccessibilityService : AccessibilityService() {
      * Replaces text only in the currently focused editable field.
      * This primitive never presses Send, Submit, Enter, or any other action button.
      */
-    private fun setFocusedText(text: String): Boolean {
+    private fun setFocusedText(text: String, expectedTarget: AccessibilityNodeInfo? = null): Boolean {
         if (text.length > MAX_TYPED_TEXT_CHARS) return false
         val root = rootInActiveWindow ?: return false
         // Never type into JARVIS itself: approval is shown in a non-focusable accessibility overlay.
         if (root.packageName?.toString() == packageName) return false
         val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        if (expectedTarget != null && target != expectedTarget) return false
         if (target.packageName?.toString() == packageName) return false
         if (!target.isEditable || !target.isEnabled || !target.isVisibleToUser) return false
         if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = target.isPassword)) return false
@@ -63,7 +64,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     /** Shows a touchable but non-focusable approval surface over the target app. */
-    private fun showTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
+    private fun showTextEntryApproval(text: String, expectedTarget: AccessibilityNodeInfo, onResult: (Boolean?) -> Unit): Boolean {
         if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
         var finished = false
@@ -115,7 +116,11 @@ class JarvisAccessibilityService : AccessibilityService() {
             finished = true
             runCatching { manager.removeView(overlay) }
             // Removing the non-focusable overlay leaves the underlying app's input focus intact.
-            onResult(if (approved) setFocusedText(text) else null)
+            try {
+                onResult(if (approved) setFocusedText(text, expectedTarget) else null)
+            } finally {
+                expectedTarget.recycle()
+            }
         }
         val deny = Button(this).apply {
             this.text = "Deny"
@@ -147,6 +152,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             manager.addView(overlay, params)
             true
         } catch (_: Exception) {
+            expectedTarget.recycle()
             false
         }
     }
@@ -199,7 +205,13 @@ class JarvisAccessibilityService : AccessibilityService() {
         /** The approval surface does not take input focus away from the target app. */
         fun requestTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
             if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
-            return instance?.showTextEntryApproval(text, onResult) ?: false
+            val service = instance ?: return false
+            val root = service.rootInActiveWindow ?: return false
+            if (root.packageName?.toString() == service.packageName) return false
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+            if (!focused.isEditable || !focused.isEnabled || !focused.isVisibleToUser || focused.isPassword) return false
+            val snapshot = AccessibilityNodeInfo.obtain(focused)
+            return service.showTextEntryApproval(text, snapshot, onResult)
         }
         fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
             if (!JarvisTextEntryPolicy.mayType(text, userApproved, isPasswordField = false)) return false
