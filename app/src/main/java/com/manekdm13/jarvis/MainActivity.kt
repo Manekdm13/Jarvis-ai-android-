@@ -402,6 +402,7 @@ private fun JarvisApp(
         mutableStateOf(settings.getBoolean("prefer_offline_ai", false))
     }
     var localModelStatus by remember { mutableStateOf("Checking offline model…") }
+    var isLocalModelReady by remember { mutableStateOf(false) }
     var localModelProgress by remember { mutableStateOf(0f) }
     var isDownloadingLocalModel by remember { mutableStateOf(false) }
     var voiceChoice by remember {
@@ -450,12 +451,13 @@ private fun JarvisApp(
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(context) {
-        localModelStatus = withContext(Dispatchers.IO) {
-            if (JarvisLocalModelManager.verifyInstalled(context)) {
-                "Offline model verified and ready."
-            } else {
-                "Offline model not installed."
-            }
+        isLocalModelReady = withContext(Dispatchers.IO) {
+            JarvisLocalModelManager.verifyInstalled(context)
+        }
+        localModelStatus = if (isLocalModelReady) {
+            "Offline model verified and ready."
+        } else {
+            "Offline model not installed."
         }
     }
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
@@ -665,6 +667,7 @@ private fun JarvisApp(
                         val verified = withContext(Dispatchers.IO) {
                             JarvisLocalModelManager.verifyInstalled(context)
                         }
+                        isLocalModelReady = verified
                         localModelStatus = if (verified) {
                             "Offline model downloaded and checksum verified."
                         } else {
@@ -693,7 +696,7 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             else -> {
-                if (gatewayUrl.isBlank() && !preferOfflineAi && localModelStatus != "Offline model downloaded and checksum verified.") {
+                if (gatewayUrl.isBlank() && !preferOfflineAi && !isLocalModelReady) {
                     record(question, "Online AI is not configured yet. Configure your gateway, or enable Offline-only mode after downloading the local model.")
                 } else {
                     isThinking = true
@@ -1209,7 +1212,7 @@ private fun JarvisApp(
                                     preferOfflineAi = !preferOfflineAi
                                     settings.edit().putBoolean("prefer_offline_ai", preferOfflineAi).apply()
                                 },
-                                enabled = localModelStatus == "Offline model downloaded and checksum verified." || preferOfflineAi,
+                                enabled = isLocalModelReady || preferOfflineAi,
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text(if (preferOfflineAi) "Offline-only mode is ON" else "Use offline-only mode") }
