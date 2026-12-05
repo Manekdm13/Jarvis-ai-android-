@@ -445,7 +445,6 @@ private fun JarvisApp(
     val scope = rememberCoroutineScope()
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
-    var pendingTextEntry by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
     var voicePartialText by remember { mutableStateOf("") }
@@ -628,8 +627,14 @@ private fun JarvisApp(
                 if (textToType.isBlank()) {
                     record(question, "Tell me the text to enter after 'type'.")
                 } else {
-                    pendingTextEntry = textToType
-                    record(question, "I prepared the text entry. Review the focused field and approve before I type anything.")
+                    val requested = JarvisAccessibilityService.requestTextEntryApproval(textToType) { entered ->
+                        record("type $textToType", if (entered) "Entered the text in the focused field. Nothing was submitted." else "Text was not entered. The target field may have lost focus, may be a password field, or may not support text replacement.")
+                    }
+                    if (requested) {
+                        record(question, "I placed a non-focusable approval panel over the current app. Approve once or deny; nothing is submitted.")
+                    } else {
+                        record(question, "I couldn't show the approval panel. Check that JARVIS Accessibility is enabled and try again.")
+                    }
                 }
                 return
             }
@@ -1474,33 +1479,6 @@ private fun JarvisApp(
                     enabled = !isRunningWebAgent,
                     onClick = { showWebAgentDialog = false }
                 ) { Text("Cancel") }
-            }
-        )
-    }
-
-    pendingTextEntry?.let { textToType ->
-        AlertDialog(
-            onDismissRequest = { pendingTextEntry = null },
-            title = { Text("Approve text entry") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("JARVIS will enter this text into the currently focused, visible text field:")
-                    Text(textToType, style = MaterialTheme.typography.bodyMedium)
-                    Text("Check the app and field before approving. This only types text; it will not press Enter, Send, or Submit. Password fields are blocked.")
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    pendingTextEntry = null
-                    val success = JarvisAccessibilityService.typeIntoFocusedField(textToType, userApproved = true)
-                    record("type $textToType", if (success) "Entered the text in the focused field. Nothing was submitted." else "I couldn't enter the text. Check that JARVIS Accessibility is enabled and a non-password text field is focused.")
-                }) { Text("Approve typing once") }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = {
-                    pendingTextEntry = null
-                    record("type $textToType", "Denied. No text was entered.")
-                }) { Text("Deny") }
             }
         )
     }
