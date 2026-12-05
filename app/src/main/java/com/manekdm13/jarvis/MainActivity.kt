@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import android.Manifest
 import android.content.Context
+import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
@@ -22,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +86,7 @@ internal data class PendingPhoneAction(
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
     private var speechRecognizer: SpeechRecognizer? = null
+    private var speechRecognizerOnDevice = false
     private var cloudAudioTrack: android.media.AudioTrack? = null
     @Volatile private var voiceSessionActive = false
     @Volatile private var cloudPlaybackActive = false
@@ -136,6 +139,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            lifecycleScope.launch {
+                try {
+                    LiteRtLocalAiProvider.unload()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w("JARVIS", "Could not unload the offline model under memory pressure.", error)
+                }
+            }
+        }
+    }
+
     private fun speak(message: String) {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
@@ -145,11 +163,33 @@ class MainActivity : ComponentActivity() {
         cloudAudioTrack = null
         cloudPlaybackActive = false
         Thread {
-            val gateway = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                .getString("ai_gateway_url", null)
+            val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            val offlineOnly = preferences.getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
+            val lastResponseWasLocal = preferences.getString("last_ai_response_source", null) == "LOCAL"
+            if (offlineOnly || lastResponseWasLocal) {
+                mainHandler.post {
+                    cloudPlaybackActive = false
+                    val offlineVoice = tts?.voices.orEmpty()
+                        .filter { !it.isNetworkConnectionRequired && it.locale?.language == "en" }
+                        .maxByOrNull { it.quality }
+                    if (offlineVoice == null) {
+                        Toast.makeText(
+                            this,
+                            "No offline English voice is installed. Text replies still work offline.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        if (voiceSessionActive) beginVoiceListening()
+                    } else {
+                        tts?.voice = offlineVoice
+                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                    }
+                }
+                return@Thread
+            }
+            val gateway = preferences.getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
+            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, preferences.getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
                 val sampleRate = cloudAudio.second.coerceIn(16000, 48000)
@@ -229,11 +269,35 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Speech recognition is unavailable on this device.", Toast.LENGTH_LONG).show()
             return
         }
+        val offlineOnly = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
+        val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        if (offlineOnly && !onDeviceAvailable) {
+            voiceSessionActive = false
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            speechRecognizerOnDevice = false
+            Toast.makeText(
+                this,
+                "On-device speech recognition is unavailable. Offline text chat is still available.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        if (offlineOnly && speechRecognizer != null && !speechRecognizerOnDevice) {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            speechRecognizerOnDevice = false
+        }
         if (speechRecognizer == null) {
-            speechRecognizer = if (Build.VERSION.SDK_INT >= 31 &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-            ) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            else SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizerOnDevice = onDeviceAvailable
+            speechRecognizer = if (onDeviceAvailable) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
@@ -285,6 +349,7 @@ class MainActivity : ComponentActivity() {
         runCatching { speechRecognizer?.stopListening() }
         speechRecognizer?.destroy()
         speechRecognizer = null
+        speechRecognizerOnDevice = false
         stopCurrentSpeech()
     }
 
@@ -321,6 +386,12 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
+    var aiMode by remember { mutableStateOf(settings.getString("ai_mode", "AUTO") ?: "AUTO") }
+    var aiModeMenuExpanded by remember { mutableStateOf(false) }
+    var localModelAvailable by remember(context) { mutableStateOf(JarvisLocalModelManager.isInstalled(context.applicationContext)) }
+    var localModelDownloading by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableFloatStateOf(0f) }
+    var localModelStatusText by remember { mutableStateOf("") }
     var voiceChoice by remember { mutableStateOf(settings.getString("jarvis_voice", "Aoede") ?: "Aoede") }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
@@ -374,8 +445,18 @@ private fun JarvisApp(
     }
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
 
-    fun record(question: String, reply: String) {
-        val updated = (messages + "YOU: $question" + "JARVIS: $reply").takeLast(100)
+    fun record(question: String, reply: String, source: AiResponseSource? = null) {
+        when (source) {
+            AiResponseSource.LOCAL -> settings.edit().putString("last_ai_response_source", "LOCAL").apply()
+            AiResponseSource.ONLINE -> settings.edit().putString("last_ai_response_source", "ONLINE").apply()
+            null -> settings.edit().remove("last_ai_response_source").apply()
+        }
+        val sourceLabel = when (source) {
+            AiResponseSource.LOCAL -> "JARVIS (OFFLINE): "
+            AiResponseSource.ONLINE -> "JARVIS (ONLINE): "
+            null -> "JARVIS: "
+        }
+        val updated = (messages + "YOU: $question" + "$sourceLabel$reply").takeLast(100)
         messages = updated
         memory.save(updated)
         memoryError = memory.loadError
@@ -515,7 +596,8 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             else -> {
-                if (gatewayUrl.isBlank()) {
+                val requestedMode = runCatching { AiMode.valueOf(aiMode) }.getOrDefault(AiMode.AUTO)
+                if (gatewayUrl.isBlank() && requestedMode == AiMode.ONLINE_ONLY) {
                     record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
                 } else {
                     isThinking = true
@@ -529,12 +611,12 @@ private fun JarvisApp(
                         append(messages.takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
-                        val answer: Result<String> = try {
+                        val answer: Result<RoutedAiResponse> = try {
                             Result.success(withContext(Dispatchers.IO) {
                                 AiRouter(
                                     online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
-                                    local = UnavailableLocalAiProvider()
-                                ).generate(question, AiMode.AUTO).text
+                                    local = LiteRtLocalAiProvider(context.applicationContext, history)
+                                ).generate(question, requestedMode)
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -543,9 +625,12 @@ private fun JarvisApp(
                         } finally {
                             isThinking = false
                         }
-                        record(question, answer.getOrElse { error ->
-                            "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
-                        })
+                        answer.fold(
+                            onSuccess = { response -> record(question, response.text, response.source) },
+                            onFailure = { error ->
+                                record(question, "AI request failed: ${error.message ?: "unknown provider error"}")
+                            }
+                        )
                     }
                 }
             }
@@ -930,6 +1015,97 @@ private fun JarvisApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text("Preview voice") }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("ON-DEVICE AI", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "${JarvisLocalModelManager.MODEL_LABEL} is a real on-device language model (${JarvisLocalModelManager.MODEL_SIZE_LABEL}). It is downloaded only when you choose, stored in private app storage, and never included in the APK. First use loads it into memory.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { aiModeMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("AI mode: " + when (aiMode) {
+                                        "ONLINE_ONLY" -> "Online only"
+                                        "OFFLINE_ONLY" -> "Offline only"
+                                        else -> "Automatic (online with offline fallback)"
+                                    })
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = aiModeMenuExpanded,
+                                    onDismissRequest = { aiModeMenuExpanded = false }
+                                ) {
+                                    listOf(
+                                        "AUTO" to "Automatic (online with offline fallback)",
+                                        "ONLINE_ONLY" to "Online only",
+                                        "OFFLINE_ONLY" to "Offline only"
+                                    ).forEach { (value, label) ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(label) },
+                                            onClick = {
+                                                aiMode = value
+                                                settings.edit().putString("ai_mode", value).apply()
+                                                aiModeMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                if (localModelAvailable) "Offline model installed and checksum-verified."
+                                else "Offline model not installed. Download is approximately 614 MB.",
+                                color = Color(0xFFC0C0C0),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (localModelDownloading) {
+                                Text(
+                                    if (localModelProgress > 0f) "Downloading offline model: ${(localModelProgress * 100).toInt()}%"
+                                    else "Connecting to the model host…",
+                                    color = Color(0xFFC0C0C0),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (localModelStatusText.isNotBlank()) {
+                                Text(localModelStatusText, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedButton(
+                                enabled = !localModelDownloading && !localModelAvailable,
+                                onClick = {
+                                    localModelDownloading = true
+                                    localModelProgress = 0f
+                                    localModelStatusText = "Downloading and verifying the offline model…"
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                JarvisLocalModelManager.download(context.applicationContext) { downloaded, total ->
+                                                    Handler(Looper.getMainLooper()).post {
+                                                        if (total > 0L) {
+                                                            localModelProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            localModelAvailable = JarvisLocalModelManager.isInstalled(context.applicationContext)
+                                            localModelStatusText = if (localModelAvailable) {
+                                                "Model downloaded and SHA-256 verified. Offline AI is ready; the first answer will load the model."
+                                            } else {
+                                                "The model could not be verified. Please retry."
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (error: Exception) {
+                                            localModelStatusText = "Offline model download failed: ${error.message ?: "unknown error"}"
+                                        } finally {
+                                            localModelDownloading = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text(if (localModelAvailable) "Offline model installed ✓" else if (localModelDownloading) "Downloading…" else "Download offline model (~614 MB)") }
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             OutlinedTextField(
                                 value = gatewayUrl,
