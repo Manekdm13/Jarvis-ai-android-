@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var localTtsPlaybackActive = false
     @Volatile private var currentSpokenText: String? = null
     private val voiceTurnGuard = VoiceTurnGuard()
+    private val playbackGenerationGate = VoicePlaybackGenerationGate()
     private var voiceTranscript: ((String) -> Unit)? = null
     private var voicePartialTranscript: ((String) -> Unit)? = null
     private var taskConversationEventConsumer: ((TaskConversationEventStore.Event) -> Unit)? = null
@@ -171,14 +172,17 @@ class MainActivity : ComponentActivity() {
                 if (selected != null) engine.voice = selected
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
+                        if (!isCurrentPlaybackUtterance(utteranceId)) return
                         localTtsPlaybackActive = true
                         mainHandler.post { if (voiceSessionActive && !cloudPlaybackActive) beginVoiceListening() }
                     }
                     override fun onDone(utteranceId: String?) {
+                        if (!isCurrentPlaybackUtterance(utteranceId)) return
                         localTtsPlaybackActive = false
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
                     }
                     override fun onError(utteranceId: String?) {
+                        if (!isCurrentPlaybackUtterance(utteranceId)) return
                         localTtsPlaybackActive = false
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
                     }
@@ -201,6 +205,8 @@ class MainActivity : ComponentActivity() {
     private fun speak(message: String) {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
+        val playbackToken = playbackGenerationGate.begin()
+        val utteranceId = "jarvis_reply_$playbackToken"
         currentSpokenText = text
         tts?.stop()
         cloudAudioTrack?.let { runCatching { it.pause(); it.flush(); it.stop(); it.release() } }
@@ -212,6 +218,7 @@ class MainActivity : ComponentActivity() {
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
             val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
+            if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
                 val sampleRate = cloudAudio.second.coerceIn(16000, 48000)
@@ -240,8 +247,14 @@ class MainActivity : ComponentActivity() {
                         .build()
                 }.getOrNull()
                 if (track != null) {
-                    cloudAudioTrack = track
-                    cloudPlaybackActive = true
+                    val ownsPlayback = playbackGenerationGate.runIfCurrent(playbackToken) {
+                        cloudAudioTrack = track
+                        cloudPlaybackActive = true
+                    }
+                    if (!ownsPlayback) {
+                        runCatching { track.release() }
+                        return@Thread
+                    }
                     runCatching {
                         track.play()
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
@@ -254,22 +267,33 @@ class MainActivity : ComponentActivity() {
                     }
                     runCatching { track.pause(); track.flush(); track.stop(); track.release() }
                     if (cloudAudioTrack === track) cloudAudioTrack = null
-                    cloudPlaybackActive = false
-                    mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                    if (playbackGenerationGate.isCurrent(playbackToken)) {
+                        cloudPlaybackActive = false
+                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                    }
                     return@Thread
                 }
             }
             // Offline/failure fallback: use the highest-quality installed Android TTS voice.
             mainHandler.post {
+                if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
                 localTtsPlaybackActive = true
-                val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
-                if (result == TextToSpeech.ERROR) localTtsPlaybackActive = false
+                val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                if (result == TextToSpeech.ERROR && playbackGenerationGate.isCurrent(playbackToken)) {
+                    localTtsPlaybackActive = false
+                }
             }
         }.start()
     }
 
+    private fun isCurrentPlaybackUtterance(utteranceId: String?): Boolean {
+        val token = utteranceId?.substringAfterLast('_')?.toLongOrNull() ?: return false
+        return playbackGenerationGate.isCurrent(token)
+    }
+
     private fun stopCurrentSpeech() {
+        playbackGenerationGate.invalidate()
         cloudPlaybackActive = false
         localTtsPlaybackActive = false
         cloudAudioTrack?.let { runCatching { it.pause(); it.flush(); it.stop(); it.release() } }
