@@ -56,6 +56,10 @@ internal class JarvisTaskWorker(
                 return@withContext Result.failure()
             }
             val latest = latestTasks.firstOrNull { it.id == taskId }
+            if (latest?.status == JarvisTaskStatus.WAITING_FOR_APPROVAL) {
+                publishConversationEvent(taskId, latest.title, TaskConversationEventStore.Kind.WAITING_FOR_APPROVAL,
+                    "This task needs your approval before I can continue. Please review the pending approval in JARVIS.")
+            }
             return@withContext if (latest?.status == JarvisTaskStatus.IN_PROGRESS) Result.retry()
             else Result.success()
         }
