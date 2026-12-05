@@ -38,17 +38,17 @@ test("natural TTS endpoint keeps Gemini credentials server-side and returns audi
     const res = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
-      body: JSON.stringify({ text: "Hello, I'm JARVIS.", voice: "Aoede" }),
+      body: JSON.stringify({ text: "Hello, I'm JARVIS.", voice: "Achird" }),
     }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.audioBase64, "AQIDBA==");
     assert.equal(data.mimeType, "audio/pcm;rate=24000");
-    assert.equal(data.voice, "Aoede");
+    assert.equal(data.voice, "Achird");
     assert.equal(capturedUrl, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent");
     assert.equal(capturedHeaders.get("x-goog-api-key"), "test-gemini-key");
     assert.deepEqual(capturedBody.generationConfig.responseModalities, ["AUDIO"]);
-    assert.equal(capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Aoede");
+    assert.equal(capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Achird");
     assert.deepEqual(limiterCalls, ["tts:203.0.113.10"]);
   } finally { globalThis.fetch = original; }
 });
