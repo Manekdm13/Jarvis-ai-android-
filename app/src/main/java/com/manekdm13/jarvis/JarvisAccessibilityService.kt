@@ -92,7 +92,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
         /** Call only after the task's user-approval checkpoint has been satisfied. */
         fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
-            if (!userApproved || text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved)) return false
             return instance?.setFocusedText(text) ?: false
         }
         fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
