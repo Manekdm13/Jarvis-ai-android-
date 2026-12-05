@@ -1,0 +1,74 @@
+package com.manekdm13.jarvis
+
+/**
+ * Pure, deterministic guard for voice turns.
+ *
+ * Android's SpeechRecognizer can hear the device speaker while JARVIS is talking.
+ * Comparison must preserve Unicode letters (including Urdu/Arabic script); an
+ * ASCII-only filter turns Urdu into an empty string and defeats echo protection.
+ */
+internal class VoiceTurnGuard(
+    private val duplicateWindowMs: Long = DEFAULT_DUPLICATE_WINDOW_MS
+) {
+    private var lastAcceptedTranscript: String = ""
+    private var lastAcceptedAtMs: Long = Long.MIN_VALUE
+
+    @Synchronized
+    fun isLikelyAssistantEcho(
+        transcript: String,
+        assistantText: String,
+        playbackActive: Boolean
+    ): Boolean {
+        if (!playbackActive) return false
+        val heard = normalize(transcript)
+        val spoken = normalize(assistantText)
+        if (heard.length < MIN_ECHO_CHARS || spoken.isBlank()) return false
+        if (spoken.contains(heard)) return true
+
+        val heardWords = heard.split(' ').filter { it.length > 1 }.toSet()
+        if (heardWords.size < MIN_ECHO_WORDS) return false
+        val spokenWords = spoken.split(' ').filter { it.length > 1 }.toSet()
+        val overlap = heardWords.count { it in spokenWords }.toDouble() / heardWords.size
+        return overlap >= ECHO_WORD_OVERLAP
+    }
+
+    /**
+     * Suppresses immediate duplicate final-result callbacks without blocking a
+     * legitimate repeated phrase after the short debounce window.
+     */
+    @Synchronized
+    fun isDuplicateUserTurn(
+        transcript: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val normalized = normalize(transcript)
+        if (normalized.isBlank()) return false
+        val duplicate = normalized == lastAcceptedTranscript &&
+            lastAcceptedAtMs != Long.MIN_VALUE &&
+            nowMs >= lastAcceptedAtMs &&
+            nowMs - lastAcceptedAtMs <= duplicateWindowMs
+        if (!duplicate) {
+            lastAcceptedTranscript = normalized
+            lastAcceptedAtMs = nowMs
+        }
+        return duplicate
+    }
+
+    internal companion object {
+        private const val MIN_ECHO_CHARS = 8
+        private const val MIN_ECHO_WORDS = 3
+        private const val ECHO_WORD_OVERLAP = 0.75
+        private const val DEFAULT_DUPLICATE_WINDOW_MS = 1_800L
+
+        /** Keeps all Unicode letters/digits, including Urdu script. */
+        internal fun normalize(value: String): String = buildString(value.length) {
+            value.forEach { character ->
+                when {
+                    character.isLetterOrDigit() -> append(character.lowercaseChar())
+                    character.isWhitespace() -> append(' ')
+                    else -> append(' ')
+                }
+            }
+        }.trim().replace(Regex("\\s+"), " ")
+    }
+}
