@@ -42,6 +42,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return false
         val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         if (!target.isEditable || !target.isEnabled || !target.isVisibleToUser) return false
+        if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = target.isPassword)) return false
         val arguments = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
@@ -92,7 +93,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
         /** Call only after the task's user-approval checkpoint has been satisfied. */
         fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
-            if (!JarvisTextEntryPolicy.mayType(text, userApproved)) return false
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved, isPasswordField = false)) return false
             return instance?.setFocusedText(text) ?: false
         }
         fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
