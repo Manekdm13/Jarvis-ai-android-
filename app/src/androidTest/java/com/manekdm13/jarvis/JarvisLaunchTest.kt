@@ -327,7 +327,7 @@ class JarvisLaunchTest {
 
         engine.updateStatus(task.id, JarvisTaskStatus.CANCELLED, "Cancelled by the user.")
         assertFalse(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Late result"))
-        assertEquals(JarvisTaskStatus.CANCELLED, engine.load().single().status)
+        assertEquals(JarvisTaskStatus.CANCELLED, engine.load().firstOrNull { it.id == task.id }?.status)
     }
 
     @Test
