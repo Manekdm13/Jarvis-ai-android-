@@ -182,7 +182,11 @@ class MainActivity : ComponentActivity() {
             JarvisApp(
                 onSpeak = { speak(it) },
                 onStartVoice = { callback -> startVoiceSession(callback) },
-                onStopVoice = { stopVoiceSession() }
+                onStopVoice = { stopVoiceSession() },
+                onTaskEventConsumerChanged = { consumer ->
+                    taskConversationEventConsumer = consumer
+                    dispatchPendingTaskConversationEvents()
+                }
             )
         }
     }
@@ -309,7 +313,8 @@ class MainActivity : ComponentActivity() {
 private fun JarvisApp(
     onSpeak: (String) -> Unit,
     onStartVoice: ((String) -> Unit) -> Unit,
-    onStopVoice: () -> Unit
+    onStopVoice: () -> Unit,
+    onTaskEventConsumerChanged: (((TaskConversationEventStore.Event) -> Unit)?) -> Unit
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -395,7 +400,8 @@ private fun JarvisApp(
         onSpeak(reply)
     }
 
-    taskConversationEventConsumer = { event ->
+    SideEffect {
+        onTaskEventConsumerChanged { event ->
         val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
         if (line !in messages) {
             val updated = (messages + line).takeLast(100)
@@ -410,6 +416,8 @@ private fun JarvisApp(
         if (voiceSessionActive) onSpeak(event.message)
     }
     dispatchPendingTaskConversationEvents()
+    }
+
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(messages.size) {
