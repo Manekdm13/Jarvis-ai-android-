@@ -53,9 +53,17 @@ curl --fail --location --retry 4 --retry-all-errors --connect-timeout 30 --max-t
 echo "$MODEL_SHA256  $MODEL_FILE" | sha256sum --check -
 MODEL_BYTES="$(stat -c '%s' "$MODEL_FILE")"
 test "$MODEL_BYTES" -ge 524288000
-adb shell run-as com.manekdm13.jarvis mkdir -p files/ai-models/qwen3-0.6b
-adb exec-in run-as com.manekdm13.jarvis sh -c 'cat > files/ai-models/qwen3-0.6b/Qwen3-0.6B.litertlm' < "$MODEL_FILE"
-adb shell run-as com.manekdm13.jarvis sh -c "printf '%s\\n' '$MODEL_SHA256' > files/ai-models/qwen3-0.6b/Qwen3-0.6B.litertlm.sha256"
+# run-as starts in the app data directory, but adb shell/exec-in commands can
+# differ in their working-directory handling. Use the absolute app-private path
+# consistently and assert each filesystem step before launching instrumentation.
+MODEL_DIR="/data/user/0/com.manekdm13.jarvis/files/ai-models/qwen3-0.6b"
+MODEL_PATH="$MODEL_DIR/Qwen3-0.6B.litertlm"
+adb shell run-as com.manekdm13.jarvis sh -c "mkdir -p '$MODEL_DIR' && test -d '$MODEL_DIR'"
+adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_PATH'" < "$MODEL_FILE"
+adb shell run-as com.manekdm13.jarvis test -s "$MODEL_PATH"
+adb shell run-as com.manekdm13.jarvis sh -c "test \$(wc -c < '$MODEL_PATH') -eq '$MODEL_BYTES'"
+adb shell run-as com.manekdm13.jarvis sh -c "printf '%s\\n' '$MODEL_SHA256' > '$MODEL_PATH.sha256'"
+adb shell run-as com.manekdm13.jarvis sh -c "test \$(cat '$MODEL_PATH.sha256') = '$MODEL_SHA256'"
 rm -f "$MODEL_FILE"
 
 # Require a real model-backed native run. This fails if the model was not
