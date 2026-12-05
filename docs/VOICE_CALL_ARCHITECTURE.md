@@ -95,3 +95,10 @@ This is a staged engineering plan, not a claim that persistent listening or full
 - No automatic microphone start at boot.
 - No autonomous execution of consequential phone/account actions.
 - No APK release before CI, instrumentation, and physical-device validation.
+
+
+### Phase 3a — durable task-to-conversation event handoff (implementation in progress)
+- Background workers append start, approval-required, completion, and terminal-failure updates to an encrypted, bounded device-local outbox.
+- The Activity drains these events when the conversation handler is attached and when a worker broadcasts that new events are available. Events are acknowledged only after the update is persisted to encrypted conversation history.
+- If the Activity is detached or process is unavailable, task updates remain queued and are delivered on the next attach. Task execution remains in WorkManager and does not block microphone recognition.
+- This first slice reports lifecycle milestones, not token-by-token model reasoning or percentage completion. Fine-grained progress requires provider/task-stage instrumentation and is not claimed here.
