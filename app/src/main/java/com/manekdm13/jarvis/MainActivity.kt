@@ -248,6 +248,8 @@ class MainActivity : ComponentActivity() {
     private fun startVoiceSession(callback: (String) -> Unit) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show(); return }
         voiceTranscript = callback
+        // Recover any utterances persisted while the UI or process was detached.
+        dispatchPendingVoiceEvents()
         voiceSessionActive = true
         try { val intent = JarvisVoiceSessionService.startIntent(this); if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent) }
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
