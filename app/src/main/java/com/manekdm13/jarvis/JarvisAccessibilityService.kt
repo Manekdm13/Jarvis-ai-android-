@@ -204,6 +204,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
         /** The approval surface does not take input focus away from the target app. */
         fun requestTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
+            if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
             if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
             val service = instance ?: return false
             val root = service.rootInActiveWindow ?: return false
