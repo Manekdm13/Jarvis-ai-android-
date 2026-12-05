@@ -76,10 +76,17 @@ class JarvisVoiceSessionService : Service() {
             return
         }
         if (recognizer == null) {
-            recognizer = if (Build.VERSION.SDK_INT >= 31 &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-            ) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            else SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = runCatching {
+                if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(this)
+                }
+            }.getOrElse {
+                publishError("Could not initialize speech recognition: " + (it.message ?: "unknown error"))
+                stopSession()
+                return
+            }
             recognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     sendEvent(ACTION_STATE, "listening")
@@ -187,8 +194,7 @@ class JarvisVoiceSessionService : Service() {
         recognizer?.destroy()
         recognizer = null
         sendEvent(ACTION_STATE, "stopped")
-        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
-        else @Suppress("DEPRECATION") stopForeground(true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
