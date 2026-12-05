@@ -510,3 +510,38 @@ test("gateway token accepts harmless surrounding whitespace from secret paste", 
   const res = await worker.fetch(request({ message: "hello" }), env({ JARVIS_APP_TOKEN: wrappedToken }));
   assert.equal(res.status, 200);
 });
+
+
+test("provider timeout remains active while reading the response body and allows fallback", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  const providerCalls = [];
+  globalThis.setTimeout = (callback, delay, ...args) =>
+    originalSetTimeout(callback, delay === 25_000 ? 5 : delay, ...args);
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    providerCalls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          init.signal.addEventListener("abort", () => controller.error(new Error("simulated stalled response body")), { once: true });
+        },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (target.includes("api.groq.com")) {
+      return response({ model: "groq-timeout-fallback", choices: [{ message: { content: "Fallback completed after the first provider stalled." } }] });
+    }
+    throw new Error("Unexpected provider request: " + target);
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Give me a helpful answer about this question." }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "groq");
+    assert.equal(data.reply, "Fallback completed after the first provider stalled.");
+    assert.equal(providerCalls.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});

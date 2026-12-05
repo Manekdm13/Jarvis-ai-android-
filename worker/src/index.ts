@@ -187,13 +187,54 @@ const SPECIALIST_INSTRUCTIONS: Record<string, string> = {
   improvement: "Propose measurable, user-approved improvements. Separate recommendations from implemented changes and never silently change permissions or policy."
 };
 
-function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
   const controller = new AbortController();
+  const timeoutError = () => new Error("Provider request timed out after " + timeoutMs + " ms");
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(input, { ...init, signal: controller.signal }).catch((error: unknown) => {
-    if (controller.signal.aborted) throw new Error("Provider request timed out after " + timeoutMs + " ms");
+
+  let response: Response;
+  try {
+    response = await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    clearTimeout(timer);
+    if (controller.signal.aborted) throw timeoutError();
     throw error;
-  }).finally(() => clearTimeout(timer));
+  }
+
+  // Fetch resolves when headers arrive, not when response.json()/text() finishes.
+  // Keep the deadline active until the response body has been fully consumed.
+  if (!response.body) {
+    clearTimeout(timer);
+    return response;
+  }
+
+  const reader = response.body.getReader();
+  const timedBody = new ReadableStream<Uint8Array>({
+    async pull(streamController) {
+      try {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          clearTimeout(timer);
+          streamController.close();
+        } else {
+          streamController.enqueue(chunk.value);
+        }
+      } catch (error) {
+        clearTimeout(timer);
+        streamController.error(controller.signal.aborted ? timeoutError() : error);
+      }
+    },
+    async cancel(reason) {
+      clearTimeout(timer);
+      await reader.cancel(reason);
+    },
+  });
+
+  return new Response(timedBody, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
 
 function providerOrder(message: string): Provider[] {
