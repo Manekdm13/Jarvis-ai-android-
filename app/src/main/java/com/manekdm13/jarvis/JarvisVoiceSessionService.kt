@@ -30,6 +30,7 @@ class JarvisVoiceSessionService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = Locale.getDefault().toLanguageTag()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -61,6 +62,7 @@ class JarvisVoiceSessionService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                restartGate.activate()
                 startRecognition()
             }
             else -> return START_NOT_STICKY
@@ -69,7 +71,7 @@ class JarvisVoiceSessionService : Service() {
     }
 
     private fun startRecognition() {
-        if (listening) return
+        if (!restartGate.isActive || listening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             publishError("Speech recognition is unavailable on this device.")
             stopSession()
@@ -102,6 +104,7 @@ class JarvisVoiceSessionService : Service() {
 
                 override fun onResults(results: Bundle?) {
                     listening = false
+                    if (!restartGate.isActive) return
                     val transcript = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
@@ -121,6 +124,7 @@ class JarvisVoiceSessionService : Service() {
 
                 override fun onError(error: Int) {
                     listening = false
+                    if (!restartGate.isActive) return
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         publishError("Microphone permission was revoked.")
                         stopSession()
@@ -145,15 +149,11 @@ class JarvisVoiceSessionService : Service() {
     }
 
     private fun scheduleRecognitionRestart(delayMs: Long) {
-        if (!isSessionRunning()) return
+        if (!restartGate.requestRestart()) return
         handler.postDelayed({
-            if (isSessionRunning() && !listening) startRecognition()
+            if (restartGate.consumeRestart() && !listening) startRecognition()
         }, delayMs)
     }
-
-    private fun isSessionRunning(): Boolean =
-        Build.VERSION.SDK_INT >= 24 && getSystemService(NotificationManager::class.java)
-            .getNotificationChannel(CHANNEL_ID) != null && recognizer != null
 
     private fun sendEvent(action: String, value: String) {
         sendBroadcast(Intent(action).setPackage(packageName).putExtra(EXTRA_VALUE, value))
@@ -200,6 +200,7 @@ class JarvisVoiceSessionService : Service() {
     }
 
     private fun stopSession() {
+        restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
         listening = false
         runCatching { recognizer?.cancel() }
@@ -211,6 +212,7 @@ class JarvisVoiceSessionService : Service() {
     }
 
     override fun onDestroy() {
+        restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
