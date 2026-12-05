@@ -58,7 +58,8 @@ test "$MODEL_BYTES" -ge 524288000
 # consistently and assert each filesystem step before launching instrumentation.
 MODEL_DIR="/data/user/0/com.manekdm13.jarvis/files/ai-models/qwen3-0.6b"
 MODEL_PATH="$MODEL_DIR/Qwen3-0.6B.litertlm"
-adb shell run-as com.manekdm13.jarvis sh -c "mkdir -p '$MODEL_DIR' && test -d '$MODEL_DIR'"
+adb shell run-as com.manekdm13.jarvis mkdir -p files/ai-models/qwen3-0.6b
+adb shell run-as com.manekdm13.jarvis test -d files/ai-models/qwen3-0.6b
 adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_PATH'" < "$MODEL_FILE"
 adb shell run-as com.manekdm13.jarvis test -s "$MODEL_PATH"
 adb shell run-as com.manekdm13.jarvis sh -c "test \$(wc -c < '$MODEL_PATH') -eq '$MODEL_BYTES'"
