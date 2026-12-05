@@ -321,7 +321,13 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
-    var voiceChoice by remember { mutableStateOf(settings.getString("jarvis_voice", "Achird") ?: "Achird") }
+    var voiceChoice by remember {
+        val savedVoice = settings.getString("jarvis_voice", null)
+        // Achird replaces Aoede as JARVIS's default; preserve any other explicit user selection.
+        val initialVoice = if (savedVoice == null || savedVoice == "Aoede") "Achird" else savedVoice
+        if (initialVoice != savedVoice) settings.edit().putString("jarvis_voice", initialVoice).apply()
+        mutableStateOf(initialVoice)
+    }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
