@@ -413,9 +413,8 @@ private fun JarvisApp(
             memoryError = memory.loadError
             memoryEntries = updated
         }
-        if (voiceSessionActive) onSpeak(event.message)
-    }
-    dispatchPendingTaskConversationEvents()
+            if (voiceSessionActive) onSpeak(event.message)
+        }
     }
 
 
