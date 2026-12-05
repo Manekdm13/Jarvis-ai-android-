@@ -729,7 +729,7 @@ private fun JarvisApp(
                                 onClick = {
                                     selectedTab = "chat"
                                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                        voiceSessionActive = true; onStartVoice(voiceTranscriptHandler)
+                                        voiceSessionActive = true; onStartVoice(voiceTranscriptHandler) { partial -> voicePartialText = partial }
                                     } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 },
                                 Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(18.dp)
@@ -1297,7 +1297,7 @@ private fun JarvisApp(
                                         voiceSessionActive = false
                                     } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                         voiceSessionActive = true
-                                        onStartVoice(voiceTranscriptHandler)
+                                        onStartVoice(voiceTranscriptHandler) { partial -> voicePartialText = partial }
                                     } else {
                                         microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
