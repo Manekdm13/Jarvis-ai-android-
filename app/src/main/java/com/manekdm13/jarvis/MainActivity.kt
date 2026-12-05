@@ -624,7 +624,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand.startsWith("type ") -> {
-                val textToType = question.substringAfter("type ", "").trim()
+                val textToType = question.trim().substringAfter(' ', "").trim()
                 if (textToType.isBlank()) {
                     record(question, "Tell me the text to enter after 'type'.")
                 } else {
