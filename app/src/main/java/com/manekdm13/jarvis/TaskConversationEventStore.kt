@@ -24,8 +24,9 @@ internal class TaskConversationEventStore(context: Context) {
     fun append(taskId: String, taskTitle: String, kind: Kind, message: String): Event = synchronized(LOCK) {
         require(taskId.isNotBlank() && taskTitle.isNotBlank() && message.isNotBlank())
         val current = read()
+        check(current.size < MAX_EVENTS) { "Task conversation outbox is full; pending updates were preserved." }
         val event = Event(UUID.randomUUID().toString(), taskId, taskTitle.trim(), kind, message.trim(), System.currentTimeMillis())
-        persist((current + event).takeLast(MAX_EVENTS))
+        persist(current + event)
         event
     }
 
