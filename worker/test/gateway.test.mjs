@@ -510,3 +510,70 @@ test("gateway token accepts harmless surrounding whitespace from secret paste", 
   const res = await worker.fetch(request({ message: "hello" }), env({ JARVIS_APP_TOKEN: wrappedToken }));
   assert.equal(res.status, 200);
 });
+
+
+test("complex requests use two independent providers and a distinct council chair", async () => {
+  const original = globalThis.fetch;
+  const providerCalls = [];
+  let chairInput = null;
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    providerCalls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return response({ model: "gemini-council-test", status: "completed", steps: [
+        { type: "model_output", content: [{ type: "text", text: "Gemini independent analysis." }] }
+      ] });
+    }
+    if (target.includes("api.groq.com")) {
+      return response({ model: "groq-council-test", choices: [{ message: { content: "Groq independent analysis." } }] });
+    }
+    throw new Error("Unexpected provider request: " + target);
+  };
+  try {
+    const councilEnv = env({
+      AI: { run: async (_model, input) => {
+        chairInput = input;
+        return { response: "Council reviewed both analyses and produced a balanced recommendation." };
+      } },
+    });
+    const res = await worker.fetch(request({
+      message: "Compare and design a robust approach for a community scholarship search, including trade-offs, risks, and a practical implementation plan.",
+    }), councilEnv);
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.strategy, "llm-council");
+    assert.equal(data.reply, "Council reviewed both analyses and produced a balanced recommendation.");
+    assert.deepEqual(data.council, { used: true, peers: ["gemini", "groq"], chair: "workers_ai" });
+    assert.equal(providerCalls.length, 2);
+    assert.match(chairInput.messages[0].content, /COUNCIL ROLE: You are the final JARVIS Council Chair/);
+    assert.match(chairInput.messages[1].content, /Gemini independent analysis/);
+    assert.match(chairInput.messages[1].content, /Groq independent analysis/);
+  } finally { globalThis.fetch = original; }
+});
+
+test("complex requests fall back to one model when fewer than three providers are configured", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return response({ model: "gemini-single-test", status: "completed", steps: [
+      { type: "model_output", content: [{ type: "text", text: "Single-provider fallback answer." }] }
+    ] });
+  };
+  try {
+    const onlyGemini = env({
+      OPENROUTER_API_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      AI: undefined,
+      GROK_API_KEY: undefined,
+    });
+    const res = await worker.fetch(request({
+      message: "Evaluate the risks and compare implementation alternatives for a durable task recovery architecture.",
+    }), onlyGemini);
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.reply, "Single-provider fallback answer.");
+    assert.deepEqual(data.council, { used: false });
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
+});
