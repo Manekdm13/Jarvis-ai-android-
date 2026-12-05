@@ -2,6 +2,16 @@ package com.manekdm13.jarvis
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Bundle
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.ArrayDeque
@@ -40,7 +50,10 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun setFocusedText(text: String): Boolean {
         if (text.length > MAX_TYPED_TEXT_CHARS) return false
         val root = rootInActiveWindow ?: return false
+        // Never type into JARVIS itself: approval is shown in a non-focusable accessibility overlay.
+        if (root.packageName?.toString() == packageName) return false
         val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        if (target.packageName?.toString() == packageName) return false
         if (!target.isEditable || !target.isEnabled || !target.isVisibleToUser) return false
         if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = target.isPassword)) return false
         val arguments = Bundle().apply {
@@ -48,6 +61,121 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
         return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
     }
+
+    /** Shows a touchable but non-focusable approval surface over the target app. */
+    private fun showTextEntryApproval(text: String, onResult: (Boolean) -> Unit): Boolean {
+        if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
+        val manager = getSystemService(WINDOW_SERVICE) as WindowManager
+        var finished = false
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(248, 248, 248))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(190, 190, 190))
+            }
+            elevation = dp(12).toFloat()
+        }
+        val heading = TextView(this).apply {
+            text = "Approve text entry"
+            textSize = 18f
+            setTextColor(Color.rgb(20, 20, 20))
+        }
+        val instructions = TextView(this).apply {
+            text = "JARVIS will enter this exact text in the currently focused field. It will not press Enter, Send, or Submit. Password fields are blocked."
+            textSize = 14f
+            setTextColor(Color.rgb(55, 55, 55))
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val preview = TextView(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(Color.BLACK)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.LTGRAY)
+            }
+        }
+        val scroll = ScrollView(this).apply {
+            addView(preview)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(112)
+            )
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        lateinit var overlay: View
+        fun finish(approved: Boolean) {
+            if (finished) return
+            finished = true
+            runCatching { manager.removeView(overlay) }
+            // Removing the non-focusable overlay leaves the underlying app's input focus intact.
+            val entered = approved && setFocusedText(text)
+            onResult(entered)
+        }
+        val deny = Button(this).apply {
+            text = "Deny"
+            setOnClickListener { finish(false) }
+        }
+        val approve = Button(this).apply {
+            text = "Approve once"
+            setOnClickListener { finish(true) }
+        }
+        actions.addView(deny)
+        actions.addView(approve)
+        container.addView(heading)
+        container.addView(instructions)
+        container.addView(scroll)
+        container.addView(actions)
+        overlay = container
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(24)
+        }
+        return try {
+            manager.addView(overlay, params)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val MAX_TYPED_TEXT_CHARS = 10_000
+        @Volatile private var instance: JarvisAccessibilityService? = null
+        fun isRunning(): Boolean = instance != null
+        fun readScreen(): String = instance?.readVisibleScreen()
+            ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
+        fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
+        /** The approval surface does not take input focus away from the target app. */
+        fun requestTextEntryApproval(text: String, onResult: (Boolean) -> Unit): Boolean {
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
+            return instance?.showTextEntryApproval(text, onResult) ?: false
+        }
+        fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved, isPasswordField = false)) return false
+            return instance?.setFocusedText(text) ?: false
+        }
+        fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
+        fun globalBack(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
+        fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
+    }
+}
 
     fun clickText(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
@@ -84,20 +212,5 @@ class JarvisAccessibilityService : AccessibilityService() {
         return false
     }
 
-    companion object {
-        private const val MAX_TYPED_TEXT_CHARS = 10_000
-        @Volatile private var instance: JarvisAccessibilityService? = null
-        fun isRunning(): Boolean = instance != null
-        fun readScreen(): String = instance?.readVisibleScreen()
-            ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
-        fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
-        /** Call only after the task's user-approval checkpoint has been satisfied. */
-        fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
-            if (!JarvisTextEntryPolicy.mayType(text, userApproved, isPasswordField = false)) return false
-            return instance?.setFocusedText(text) ?: false
-        }
-        fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
-        fun globalBack(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
-        fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
-    }
+
 }
