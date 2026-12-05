@@ -693,7 +693,7 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             else -> {
-                if (gatewayUrl.isBlank() && !preferOfflineAi) {
+                if (gatewayUrl.isBlank() && !preferOfflineAi && localModelStatus != "Offline model downloaded and checksum verified.") {
                     record(question, "Online AI is not configured yet. Configure your gateway, or enable Offline-only mode after downloading the local model.")
                 } else {
                     isThinking = true
@@ -1197,6 +1197,7 @@ private fun JarvisApp(
                                     if (!isDownloadingLocalModel) {
                                         input = "download offline model"
                                         selectedTab = "chat"
+                                        sendMessage()
                                     }
                                 },
                                 enabled = !isDownloadingLocalModel && localModelStatus != "Offline model downloaded and checksum verified.",
