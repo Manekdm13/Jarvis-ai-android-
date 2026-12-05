@@ -63,7 +63,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     /** Shows a touchable but non-focusable approval surface over the target app. */
-    private fun showTextEntryApproval(text: String, onResult: (Boolean) -> Unit): Boolean {
+    private fun showTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
         if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
         var finished = false
@@ -115,8 +115,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             finished = true
             runCatching { manager.removeView(overlay) }
             // Removing the non-focusable overlay leaves the underlying app's input focus intact.
-            val entered = approved && setFocusedText(text)
-            onResult(entered)
+            onResult(if (approved) setFocusedText(text) else null)
         }
         val deny = Button(this).apply {
             text = "Deny"
@@ -162,7 +161,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
         fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
         /** The approval surface does not take input focus away from the target app. */
-        fun requestTextEntryApproval(text: String, onResult: (Boolean) -> Unit): Boolean {
+        fun requestTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
             if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
             return instance?.showTextEntryApproval(text, onResult) ?: false
         }
