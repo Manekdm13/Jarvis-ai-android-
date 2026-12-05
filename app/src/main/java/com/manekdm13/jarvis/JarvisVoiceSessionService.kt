@@ -100,7 +100,15 @@ class JarvisVoiceSessionService : Service() {
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (!restartGate.isActive) return
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotBlank()) sendEvent(ACTION_PARTIAL, partial.take(MAX_PARTIAL_CHARS))
+                }
 
                 override fun onResults(results: Bundle?) {
                     listening = false
@@ -108,6 +116,7 @@ class JarvisVoiceSessionService : Service() {
                     val transcript = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
+                    sendEvent(ACTION_PARTIAL, "")
                     if (transcript.isNotBlank()) {
                         // Persist first so detached UI/process recreation cannot drop the utterance.
                         runCatching { VoiceEventInbox(applicationContext).enqueueTranscript(transcript) }
@@ -224,6 +233,7 @@ class JarvisVoiceSessionService : Service() {
         const val ACTION_START = "com.manekdm13.jarvis.voice.START"
         const val ACTION_STOP = "com.manekdm13.jarvis.voice.STOP"
         const val ACTION_TRANSCRIPT = "com.manekdm13.jarvis.voice.TRANSCRIPT"
+        const val ACTION_PARTIAL = "com.manekdm13.jarvis.voice.PARTIAL"
         const val ACTION_STATE = "com.manekdm13.jarvis.voice.STATE"
         const val ACTION_ERROR = "com.manekdm13.jarvis.voice.ERROR"
         const val EXTRA_LANGUAGE_TAG = "language_tag"
@@ -231,6 +241,7 @@ class JarvisVoiceSessionService : Service() {
         const val EXTRA_EVENT_ID = "event_id"
         private const val CHANNEL_ID = "jarvis_voice_session"
         private const val NOTIFICATION_ID = 7301
+        private const val MAX_PARTIAL_CHARS = 240
 
         fun startIntent(context: android.content.Context, languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
             Intent(context, JarvisVoiceSessionService::class.java)
