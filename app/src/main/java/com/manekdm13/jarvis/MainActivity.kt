@@ -359,6 +359,8 @@ class MainActivity : ComponentActivity() {
             voiceReceiverRegistered = true
         }
         dispatchPendingVoiceEvents()
+        // Reattach to an already-running foreground voice service without starting a new session.
+        sendBroadcast(Intent(JarvisVoiceSessionService.ACTION_QUERY_STATE).setPackage(packageName))
     }
     override fun onStop() { if (voiceReceiverRegistered) { runCatching { unregisterReceiver(voiceEventReceiver) }; voiceReceiverRegistered = false }; super.onStop() }
 
@@ -477,6 +479,7 @@ private fun JarvisApp(
                 else -> "Connecting…"
             }
             if (state == "stopped" || state == "error") voiceSessionActive = false
+            else voiceSessionActive = true
         }
         onTaskEventConsumerChanged { event ->
         val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
