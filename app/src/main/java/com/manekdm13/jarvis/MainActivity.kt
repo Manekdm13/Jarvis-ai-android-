@@ -86,7 +86,9 @@ class MainActivity : ComponentActivity() {
     private var cloudAudioTrack: android.media.AudioTrack? = null
     @Volatile private var voiceSessionActive = false
     @Volatile private var cloudPlaybackActive = false
+    @Volatile private var localTtsPlaybackActive = false
     @Volatile private var currentSpokenText: String? = null
+    private val voiceTurnGuard = VoiceTurnGuard()
     private var voiceTranscript: ((String) -> Unit)? = null
     private var taskConversationEventConsumer: ((TaskConversationEventStore.Event) -> Unit)? = null
     private val taskConversationEventStore by lazy { TaskConversationEventStore(applicationContext) }
@@ -104,16 +106,17 @@ class MainActivity : ComponentActivity() {
         pending.forEach { event ->
             if (!dispatchingVoiceEventIds.add(event.id)) return@forEach
             try {
-                val normalized = event.transcript.lowercase(Locale.ROOT)
-                    .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
-                    .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
-                    (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
-                        words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
-                    })
-                if (!likelySpeakerEcho) {
-                    if (cloudPlaybackActive) stopCurrentSpeech()
+                val playbackActive = cloudPlaybackActive || localTtsPlaybackActive
+                val likelySpeakerEcho = voiceTurnGuard.isLikelyAssistantEcho(
+                    transcript = event.transcript,
+                    assistantText = currentSpokenText.orEmpty(),
+                    playbackActive = playbackActive
+                )
+                val duplicateTurn = voiceTurnGuard.isDuplicateUserTurn(event.transcript)
+                if (!likelySpeakerEcho && !duplicateTurn) {
+                    // Barge-in stops either cloud PCM playback or local Android TTS,
+                    // but leaves the foreground microphone session alive.
+                    if (playbackActive) stopCurrentSpeech()
                     handler.invoke(event.transcript)
                 }
                 // Acknowledge only after the attached conversation handler accepted it.
@@ -167,12 +170,15 @@ class MainActivity : ComponentActivity() {
                 if (selected != null) engine.voice = selected
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
+                        localTtsPlaybackActive = true
                         mainHandler.post { if (voiceSessionActive && !cloudPlaybackActive) beginVoiceListening() }
                     }
                     override fun onDone(utteranceId: String?) {
+                        localTtsPlaybackActive = false
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
                     }
                     override fun onError(utteranceId: String?) {
+                        localTtsPlaybackActive = false
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
                     }
                 })
@@ -255,13 +261,16 @@ class MainActivity : ComponentActivity() {
             // Offline/failure fallback: use the highest-quality installed Android TTS voice.
             mainHandler.post {
                 cloudPlaybackActive = false
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                localTtsPlaybackActive = true
+                val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                if (result == TextToSpeech.ERROR) localTtsPlaybackActive = false
             }
         }.start()
     }
 
     private fun stopCurrentSpeech() {
         cloudPlaybackActive = false
+        localTtsPlaybackActive = false
         cloudAudioTrack?.let { runCatching { it.pause(); it.flush(); it.stop(); it.release() } }
         cloudAudioTrack = null
         tts?.stop()
