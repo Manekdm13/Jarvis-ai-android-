@@ -399,7 +399,7 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
   const text = cleanText(body?.text, 3200);
   if (!text) return json({ error: "Text is required." }, 400);
   const voice = cleanText(body?.voice, 40) || "Kore";
-  const allowedVoices = new Set(["Kore", "Aoede", "Leda", "Zephyr", "Puck", "Charon", "Fenrir", "Orus", "Enceladus", "Achernar", "Autonoe", "Callirrhoe", "Despina", "Erinome", "Gacrux", "Iapetus", "Laomedeia", "Pulcherrima", "Rasalgethi", "Sadachbia", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zubenelgenubi"]);
+  const allowedVoices = new Set(["Achird", "Algenib", "Algieba", "Alnilam", "Kore", "Aoede", "Leda", "Zephyr", "Puck", "Charon", "Fenrir", "Orus", "Enceladus", "Achernar", "Autonoe", "Callirrhoe", "Despina", "Erinome", "Gacrux", "Iapetus", "Laomedeia", "Pulcherrima", "Rasalgethi", "Sadachbia", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zubenelgenubi"]);
   if (!allowedVoices.has(voice)) return json({ error: "Unsupported voice." }, 400);
   if (!geminiApiKey(env)) return json({ error: "Gemini TTS is not configured on this gateway." }, 503);
   const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
@@ -412,7 +412,7 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": geminiApiKey(env) },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: "Speak naturally in a calm, warm, clear, conversational assistant voice. Use natural pacing and short pauses. Do not sound robotic or overly theatrical. Text to speak exactly: " + text }] }],
+        contents: [{ parts: [{ text: "Speak like a real person in a relaxed one-to-one conversation. Use a warm, friendly, confident, calm delivery with natural rhythm, subtle intonation, medium pace, and short pauses where a person would breathe. Avoid announcer-style delivery, exaggerated emotion, and robotic monotone. Speak the supplied words exactly: " + text }] }],
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } }
