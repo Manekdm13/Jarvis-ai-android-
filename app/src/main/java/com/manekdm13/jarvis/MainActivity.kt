@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity() {
                 .getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
+            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird") }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
@@ -398,7 +398,13 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
-    var voiceChoice by remember { mutableStateOf(settings.getString("jarvis_voice", "Aoede") ?: "Aoede") }
+    var voiceChoice by remember {
+        val savedVoice = settings.getString("jarvis_voice", null)
+        // Achird is the friendly natural default; preserve any other explicit user choice.
+        val initialVoice = if (savedVoice == null || savedVoice == "Aoede") "Achird" else savedVoice
+        if (initialVoice != savedVoice) settings.edit().putString("jarvis_voice", initialVoice).apply()
+        mutableStateOf(initialVoice)
+    }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -1023,6 +1029,8 @@ private fun JarvisApp(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp)
                                 ) { Text("Voice style: " + when (voiceChoice) {
+                                    "Achird" -> "Friendly & natural"
+                                    "Algieba" -> "Smooth & natural"
                                     "Aoede" -> "Warm & conversational"
                                     "Kore" -> "Calm & clear"
                                     "Leda" -> "Gentle"
@@ -1035,9 +1043,11 @@ private fun JarvisApp(
                                     expanded = voiceMenuExpanded,
                                     onDismissRequest = { voiceMenuExpanded = false }
                                 ) {
-                                    listOf("Aoede", "Kore", "Leda", "Zephyr", "Charon", "Puck").forEach { voice ->
+                                    listOf("Achird", "Algieba", "Aoede", "Kore", "Leda", "Zephyr", "Charon", "Puck").forEach { voice ->
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = { Text(when (voice) {
+                                                "Achird" -> "Achird — friendly & natural (recommended)"
+                                                "Algieba" -> "Algieba — smooth & natural"
                                                 "Aoede" -> "Aoede — warm & conversational"
                                                 "Kore" -> "Kore — calm & clear"
                                                 "Leda" -> "Leda — gentle"
