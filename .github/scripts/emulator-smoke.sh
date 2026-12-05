@@ -53,19 +53,24 @@ curl --fail --location --retry 4 --retry-all-errors --connect-timeout 30 --max-t
 echo "$MODEL_SHA256  $MODEL_FILE" | sha256sum --check -
 MODEL_BYTES="$(stat -c '%s' "$MODEL_FILE")"
 test "$MODEL_BYTES" -ge 524288000
-# run-as starts in the app data directory, but adb shell/exec-in commands can
-# differ in their working-directory handling. Use the absolute app-private path
-# consistently and assert each filesystem step before launching instrumentation.
-MODEL_DIR="/data/user/0/com.manekdm13.jarvis/files/ai-models/qwen3-0.6b"
-MODEL_PATH="$MODEL_DIR/Qwen3-0.6B.litertlm"
-adb shell run-as com.manekdm13.jarvis mkdir -p files/ai-models/qwen3-0.6b
-adb shell run-as com.manekdm13.jarvis test -d files/ai-models/qwen3-0.6b
-adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_PATH'" < "$MODEL_FILE"
-adb shell run-as com.manekdm13.jarvis test -s "$MODEL_PATH"
-adb shell run-as com.manekdm13.jarvis sh -c "test \$(wc -c < '$MODEL_PATH') -eq '$MODEL_BYTES'"
-adb shell run-as com.manekdm13.jarvis sh -c "printf '%s\\n' '$MODEL_SHA256' > '$MODEL_PATH.sha256'"
-adb shell run-as com.manekdm13.jarvis sh -c "test \$(cat '$MODEL_PATH.sha256') = '$MODEL_SHA256'"
-rm -f "$MODEL_FILE"
+# run-as executes relative to the app's private data directory. Keep every
+# destination relative: adb exec-in + an absolute /data/user/... path can make
+# the device shell attempt to open the protected path outside the run-as context.
+MODEL_RELATIVE_DIR="files/ai-models/qwen3-0.6b"
+MODEL_RELATIVE_PATH="$MODEL_RELATIVE_DIR/Qwen3-0.6B.litertlm"
+adb shell run-as com.manekdm13.jarvis mkdir -p "$MODEL_RELATIVE_DIR"
+adb shell run-as com.manekdm13.jarvis test -d "$MODEL_RELATIVE_DIR"
+# Feed the model to a process running as the application UID; no world-readable
+# staging directory or shell-side absolute-path redirection is involved.
+adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH'" < "$MODEL_FILE"
+adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH"
+INSTALLED_MODEL_BYTES="$(adb shell run-as com.manekdm13.jarvis wc -c < "$MODEL_RELATIVE_PATH" | tr -d '\r ')"
+test "$INSTALLED_MODEL_BYTES" = "$MODEL_BYTES"
+INSTALLED_MODEL_SHA256="$(adb shell run-as com.manekdm13.jarvis sha256sum "$MODEL_RELATIVE_PATH" | awk '{print $1}')"
+test "$INSTALLED_MODEL_SHA256" = "$MODEL_SHA256"
+printf '%s\n' "$MODEL_SHA256" > artifacts/emulator/model.sha256
+adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH.sha256'" < artifacts/emulator/model.sha256
+adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH.sha256"
 
 # Require a real model-backed native run. This fails if the model was not
 # copied correctly, the SHA-256 check fails, inference errors, or unload/reload breaks.
