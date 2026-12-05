@@ -1,6 +1,7 @@
 package com.manekdm13.jarvis
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.ArrayDeque
@@ -30,6 +31,21 @@ class JarvisAccessibilityService : AccessibilityService() {
             for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
         }
         return lines.distinct().take(100).joinToString("\n").ifBlank { "No readable text is exposed on this screen." }
+    }
+
+    /**
+     * Replaces text only in the currently focused editable field.
+     * This primitive never presses Send, Submit, Enter, or any other action button.
+     */
+    fun setFocusedText(text: String): Boolean {
+        if (text.length > MAX_TYPED_TEXT_CHARS) return false
+        val root = rootInActiveWindow ?: return false
+        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        if (!target.isEditable || !target.isEnabled || !target.isVisibleToUser) return false
+        val arguments = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
     }
 
     fun clickText(label: String): Boolean {
@@ -68,11 +84,17 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val MAX_TYPED_TEXT_CHARS = 10_000
         @Volatile private var instance: JarvisAccessibilityService? = null
         fun isRunning(): Boolean = instance != null
         fun readScreen(): String = instance?.readVisibleScreen()
             ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
         fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
+        /** Call only after the task's user-approval checkpoint has been satisfied. */
+        fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
+            if (!userApproved || text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
+            return instance?.setFocusedText(text) ?: false
+        }
         fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
         fun globalBack(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
         fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
