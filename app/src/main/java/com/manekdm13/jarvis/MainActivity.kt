@@ -321,7 +321,18 @@ class MainActivity : ComponentActivity() {
                 JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
                 JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
-                JarvisVoiceSessionService.ACTION_STATE -> if (value == "stopped") voiceSessionActive = false
+                JarvisVoiceSessionService.ACTION_STATE -> when (value) {
+                    "interrupted" -> {
+                        // The service lost audio focus to another call/session.
+                        // Stop assistant output immediately; the service will resume
+                        // recognition only after Android grants focus again.
+                        stopCurrentSpeech()
+                    }
+                    "stopped" -> {
+                        voiceSessionActive = false
+                        stopCurrentSpeech()
+                    }
+                }
             }
         }
     }
