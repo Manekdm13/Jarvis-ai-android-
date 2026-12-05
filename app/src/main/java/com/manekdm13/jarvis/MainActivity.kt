@@ -716,9 +716,9 @@ private fun JarvisApp(
                                         buildString {
                                             append("You are JARVIS, a helpful, honest assistant. Keep answers clear and concise. ")
                                             if (activeUserProfile.isNotBlank()) {
-                                                append("USER PROFILE (user-provided):\\n")
+                                                append("USER PROFILE (user-provided):\n")
                                                 append(activeUserProfile.trim())
-                                                append("\\n\\n")
+                                                append("\n\n")
                                             }
                                             append(history)
                                         }
