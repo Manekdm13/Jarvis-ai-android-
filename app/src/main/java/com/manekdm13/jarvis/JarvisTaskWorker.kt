@@ -123,7 +123,7 @@ internal class JarvisTaskWorker(
             }
             val completed = engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
             if (completed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.COMPLETED,
-                "The background task is complete. I’ve saved the result; ask me for the findings.")
+                "The background task is complete. Here are the findings:\n\n" + result.take(MAX_STORED_RESULT_CHARS))
             Result.success()
         } catch (cancelled: CancellationException) {
             engine.releaseExecutionLease(taskId, leaseToken)
