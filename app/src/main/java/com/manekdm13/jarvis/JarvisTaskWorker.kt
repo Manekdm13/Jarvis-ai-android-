@@ -70,6 +70,8 @@ internal class JarvisTaskWorker(
             return@withContext Result.failure()
         }
 
+        publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.STARTED,
+            "I’ve started working on this in the background.")
         setProgress(Data.Builder()
             .putString(KEY_TASK_ID, taskId)
             .putString(KEY_STATUS, "Working in the background")
@@ -115,19 +117,23 @@ internal class JarvisTaskWorker(
             } else {
                 AiGatewayClient.reply(gatewayUrl, prompt, "")
             }
-            engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
+            val completed = engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
+            if (completed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.COMPLETED,
+                "The background task is complete. I’ve saved the result; ask me for the findings.")
             Result.success()
         } catch (cancelled: CancellationException) {
             engine.releaseExecutionLease(taskId, leaseToken)
             throw cancelled
         } catch (error: Exception) {
             if (!JarvisTaskFailurePolicy.isRetryable(error)) {
-                engine.finishIfInProgress(
+                val failed = engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
                     JarvisTaskFailurePolicy.diagnostic(error),
                     leaseToken
                 )
+                if (failed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.FAILED,
+                    "I couldn’t complete the background task: " + JarvisTaskFailurePolicy.diagnostic(error))
                 Result.failure()
             } else if (runAttemptCount < MAX_RETRIES) {
                 engine.releaseExecutionLease(taskId, leaseToken)
@@ -146,7 +152,28 @@ internal class JarvisTaskWorker(
         }
     }
 
+
+    private fun publishConversationEvent(
+        taskId: String,
+        taskTitle: String,
+        kind: TaskConversationEventStore.Kind,
+        message: String
+    ) {
+        runCatching {
+            val event = TaskConversationEventStore(applicationContext).append(taskId, taskTitle, kind, message)
+            applicationContext.sendBroadcast(
+                android.content.Intent(ACTION_TASK_EVENT_AVAILABLE)
+                    .setPackage(applicationContext.packageName)
+                    .putExtra(EXTRA_TASK_EVENT_ID, event.id)
+            )
+        }.onFailure { error ->
+            android.util.Log.e("JarvisTaskWorker", "Could not publish durable conversation event.", error)
+        }
+    }
+
     companion object {
+        const val ACTION_TASK_EVENT_AVAILABLE = "com.manekdm13.jarvis.task.EVENT_AVAILABLE"
+        const val EXTRA_TASK_EVENT_ID = "task_event_id"
         internal fun extractResearchUrl(text: String): String? {
             val candidate = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
                 .find(text)?.value
