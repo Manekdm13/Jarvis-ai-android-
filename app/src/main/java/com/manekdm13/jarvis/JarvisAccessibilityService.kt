@@ -78,12 +78,12 @@ class JarvisAccessibilityService : AccessibilityService() {
             elevation = dp(12).toFloat()
         }
         val heading = TextView(this).apply {
-            text = "Approve text entry"
+            this.text = "Approve text entry"
             textSize = 18f
             setTextColor(Color.rgb(20, 20, 20))
         }
         val instructions = TextView(this).apply {
-            text = "JARVIS will enter this exact text in the currently focused field. It will not press Enter, Send, or Submit. Password fields are blocked."
+            this.text = "JARVIS will enter this exact text in the currently focused field. It will not press Enter, Send, or Submit. Password fields are blocked."
             textSize = 14f
             setTextColor(Color.rgb(55, 55, 55))
             setPadding(0, dp(8), 0, dp(8))
@@ -118,11 +118,11 @@ class JarvisAccessibilityService : AccessibilityService() {
             onResult(if (approved) setFocusedText(text) else null)
         }
         val deny = Button(this).apply {
-            text = "Deny"
+            this.text = "Deny"
             setOnClickListener { finish(false) }
         }
         val approve = Button(this).apply {
-            text = "Approve once"
+            this.text = "Approve once"
             setOnClickListener { finish(true) }
         }
         actions.addView(deny)
@@ -152,28 +152,6 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    companion object {
-        private const val MAX_TYPED_TEXT_CHARS = 10_000
-        @Volatile private var instance: JarvisAccessibilityService? = null
-        fun isRunning(): Boolean = instance != null
-        fun readScreen(): String = instance?.readVisibleScreen()
-            ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
-        fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
-        /** The approval surface does not take input focus away from the target app. */
-        fun requestTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
-            if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
-            return instance?.showTextEntryApproval(text, onResult) ?: false
-        }
-        fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
-            if (!JarvisTextEntryPolicy.mayType(text, userApproved, isPasswordField = false)) return false
-            return instance?.setFocusedText(text) ?: false
-        }
-        fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
-        fun globalBack(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
-        fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
-    }
-}
 
     fun clickText(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
@@ -209,6 +187,30 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
         return false
     }
+
+
+    companion object {
+        private const val MAX_TYPED_TEXT_CHARS = 10_000
+        @Volatile private var instance: JarvisAccessibilityService? = null
+        fun isRunning(): Boolean = instance != null
+        fun readScreen(): String = instance?.readVisibleScreen()
+            ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
+        fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
+        /** The approval surface does not take input focus away from the target app. */
+        fun requestTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
+            return instance?.showTextEntryApproval(text, onResult) ?: false
+        }
+        fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved, isPasswordField = false)) return false
+            return instance?.setFocusedText(text) ?: false
+        }
+        fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
+        fun globalBack(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
+        fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
+    }
+}
+
 
 
 }
