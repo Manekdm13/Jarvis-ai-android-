@@ -627,8 +627,13 @@ private fun JarvisApp(
                 if (textToType.isBlank()) {
                     record(question, "Tell me the text to enter after 'type'.")
                 } else {
-                    val requested = JarvisAccessibilityService.requestTextEntryApproval(textToType) { entered ->
-                        record("type $textToType", if (entered) "Entered the text in the focused field. Nothing was submitted." else "Text was not entered. The target field may have lost focus, may be a password field, or may not support text replacement.")
+                    val requested = JarvisAccessibilityService.requestTextEntryApproval(textToType) { result ->
+                        val reply = when (result) {
+                            true -> "Entered the text in the focused field. Nothing was submitted."
+                            false -> "Text was not entered. The target field may have lost focus, may be a password field, or may not support text replacement."
+                            null -> "Denied. No text was entered."
+                        }
+                        record("type $textToType", reply)
                     }
                     if (requested) {
                         record(question, "I placed a non-focusable approval panel over the current app. Approve once or deny; nothing is submitted.")
