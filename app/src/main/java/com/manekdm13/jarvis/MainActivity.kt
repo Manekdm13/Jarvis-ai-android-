@@ -1505,7 +1505,7 @@ private fun JarvisApp(
         )
     }
 
-    pendingTapTarget?.let { target |
+    pendingTapTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingTapTarget = null },
             title = { Text("Approve screen interaction") },
