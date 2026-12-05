@@ -6,8 +6,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,14 +28,70 @@ import java.util.Locale
  * User-started microphone session owner. Start only from a visible Activity after
  * RECORD_AUDIO is granted. The ongoing notification always exposes a Stop action.
  *
+ * This service owns transient voice-call audio focus and recognition lifecycle.
  * Transcripts are delivered as package-scoped broadcasts so the UI can attach/detach
  * without owning the SpeechRecognizer lifecycle.
  */
 class JarvisVoiceSessionService : Service() {
     private val handler = Handler(Looper.getMainLooper())
+    private val audioManager by lazy { getSystemService(AudioManager::class.java) }
+    private var audioFocusRequest: AudioFocusRequest? = null
+    @Volatile private var audioFocusHeld = false
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = Locale.getDefault().toLanguageTag()
+
+    // The Activity can reattach after rotation/process recreation and ask for the
+    // current session state without restarting microphone capture.
+    private val stateQueryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_QUERY_STATE) return
+            val state = when {
+                !restartGate.isActive -> "stopped"
+                !audioFocusHeld -> "interrupted"
+                listening -> "listening"
+                else -> "processing"
+            }
+            sendEvent(ACTION_STATE, state)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = android.content.IntentFilter(ACTION_QUERY_STATE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(stateQueryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(stateQueryReceiver, filter)
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        handler.post {
+            if (!restartGate.isActive) return@post
+            when (change) {
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    audioFocusHeld = true
+                    sendEvent(ACTION_STATE, "resuming")
+                    scheduleRecognitionRestart(180)
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    audioFocusHeld = false
+                    listening = false
+                    runCatching { recognizer?.cancel() }
+                    sendEvent(ACTION_STATE, "interrupted")
+                }
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    audioFocusHeld = false
+                    publishError("The voice session was interrupted by another call or audio session.")
+                    stopSession()
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,6 +122,12 @@ class JarvisVoiceSessionService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                if (!acquireAudioFocus()) {
+                    publishError("Android could not grant audio focus for the voice call.")
+                    stopSession()
+                    return START_NOT_STICKY
+                }
+                restartGate.activate()
                 startRecognition()
             }
             else -> return START_NOT_STICKY
@@ -68,8 +135,34 @@ class JarvisVoiceSessionService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun acquireAudioFocus(): Boolean {
+        if (audioFocusHeld) return true
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attributes)
+            .setOnAudioFocusChangeListener(audioFocusListener, handler)
+            .setWillPauseWhenDucked(true)
+            .build()
+        audioFocusRequest = request
+        val result = runCatching { audioManager.requestAudioFocus(request) }
+            .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        audioFocusHeld = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return audioFocusHeld
+    }
+
+    private fun releaseAudioFocus() {
+        audioFocusHeld = false
+        audioFocusRequest?.let { request ->
+            runCatching { audioManager.abandonAudioFocusRequest(request) }
+        }
+        audioFocusRequest = null
+    }
+
     private fun startRecognition() {
-        if (listening) return
+        if (!restartGate.isActive || !audioFocusHeld || listening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             publishError("Speech recognition is unavailable on this device.")
             stopSession()
@@ -96,27 +189,49 @@ class JarvisVoiceSessionService : Service() {
                 }
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
+                override fun onEndOfSpeech() {
+                    // Android has closed this recognition utterance; wait for its final hypothesis.
+                    sendEvent(ACTION_STATE, "processing")
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (!restartGate.isActive || !audioFocusHeld) return
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotBlank()) sendEvent(ACTION_PARTIAL, partial.take(MAX_PARTIAL_CHARS))
+                }
 
                 override fun onResults(results: Bundle?) {
                     listening = false
+                    if (!restartGate.isActive || !audioFocusHeld) return
                     val transcript = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
+                    sendEvent(ACTION_PARTIAL, "")
                     if (transcript.isNotBlank()) {
-                        sendEvent(ACTION_TRANSCRIPT, transcript)
+                        // Persist first so detached UI/process recreation cannot drop the utterance.
+                        runCatching { VoiceEventInbox(applicationContext).enqueueTranscript(transcript) }
+                            .onSuccess { event ->
+                                if (event != null) sendTranscriptAvailable(event.id)
+                                else publishError("Voice transcript was not queued: inbox is full or unavailable.")
+                            }
+                            .onFailure { error ->
+                                publishError("Voice transcript could not be saved safely: " + (error.message ?: "storage error"))
+                            }
                     }
                     scheduleRecognitionRestart(250)
                 }
 
                 override fun onError(error: Int) {
                     listening = false
+                    if (!restartGate.isActive) return
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         publishError("Microphone permission was revoked.")
                         stopSession()
-                    } else {
+                    } else if (audioFocusHeld) {
                         scheduleRecognitionRestart(650)
                     }
                 }
@@ -132,23 +247,23 @@ class JarvisVoiceSessionService : Service() {
         runCatching { recognizer?.startListening(request) }
             .onFailure {
                 listening = false
-                scheduleRecognitionRestart(900)
+                if (audioFocusHeld) scheduleRecognitionRestart(900)
             }
     }
 
     private fun scheduleRecognitionRestart(delayMs: Long) {
-        if (!isSessionRunning()) return
+        if (!restartGate.requestRestart()) return
         handler.postDelayed({
-            if (isSessionRunning() && !listening) startRecognition()
+            if (restartGate.consumeRestart() && !listening && audioFocusHeld) startRecognition()
         }, delayMs)
     }
 
-    private fun isSessionRunning(): Boolean =
-        Build.VERSION.SDK_INT >= 24 && getSystemService(NotificationManager::class.java)
-            .getNotificationChannel(CHANNEL_ID) != null && recognizer != null
-
     private fun sendEvent(action: String, value: String) {
         sendBroadcast(Intent(action).setPackage(packageName).putExtra(EXTRA_VALUE, value))
+    }
+
+    private fun sendTranscriptAvailable(eventId: String) {
+        sendBroadcast(Intent(ACTION_TRANSCRIPT).setPackage(packageName).putExtra(EXTRA_EVENT_ID, eventId))
     }
 
     private fun publishError(message: String) = sendEvent(ACTION_ERROR, message)
@@ -188,21 +303,26 @@ class JarvisVoiceSessionService : Service() {
     }
 
     private fun stopSession() {
+        restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
         listening = false
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
         recognizer = null
+        releaseAudioFocus()
         sendEvent(ACTION_STATE, "stopped")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(stateQueryReceiver) }
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
         recognizer = null
+        releaseAudioFocus()
         super.onDestroy()
     }
 
@@ -210,12 +330,16 @@ class JarvisVoiceSessionService : Service() {
         const val ACTION_START = "com.manekdm13.jarvis.voice.START"
         const val ACTION_STOP = "com.manekdm13.jarvis.voice.STOP"
         const val ACTION_TRANSCRIPT = "com.manekdm13.jarvis.voice.TRANSCRIPT"
+        const val ACTION_PARTIAL = "com.manekdm13.jarvis.voice.PARTIAL"
         const val ACTION_STATE = "com.manekdm13.jarvis.voice.STATE"
         const val ACTION_ERROR = "com.manekdm13.jarvis.voice.ERROR"
+        const val ACTION_QUERY_STATE = "com.manekdm13.jarvis.voice.QUERY_STATE"
         const val EXTRA_LANGUAGE_TAG = "language_tag"
         const val EXTRA_VALUE = "value"
+        const val EXTRA_EVENT_ID = "event_id"
         private const val CHANNEL_ID = "jarvis_voice_session"
         private const val NOTIFICATION_ID = 7301
+        private const val MAX_PARTIAL_CHARS = 240
 
         fun startIntent(context: android.content.Context, languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
             Intent(context, JarvisVoiceSessionService::class.java)
