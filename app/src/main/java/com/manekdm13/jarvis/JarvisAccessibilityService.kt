@@ -210,7 +210,4 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
     }
 }
-
-
-
 }
