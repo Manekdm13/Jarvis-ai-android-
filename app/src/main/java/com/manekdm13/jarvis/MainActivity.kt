@@ -86,9 +86,67 @@ class MainActivity : ComponentActivity() {
     private var cloudAudioTrack: android.media.AudioTrack? = null
     @Volatile private var voiceSessionActive = false
     @Volatile private var cloudPlaybackActive = false
+    @Volatile private var localTtsPlaybackActive = false
     @Volatile private var currentSpokenText: String? = null
+    private val voiceTurnGuard = VoiceTurnGuard()
+    private val playbackGenerationGate = VoicePlaybackGenerationGate()
     private var voiceTranscript: ((String) -> Unit)? = null
+    private var voicePartialTranscript: ((String) -> Unit)? = null
+    private var voiceStateConsumer: ((String) -> Unit)? = null
+    private var taskConversationEventConsumer: ((TaskConversationEventStore.Event) -> Unit)? = null
+    private val taskConversationEventStore by lazy { TaskConversationEventStore(applicationContext) }
+    private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
+    private val dispatchingVoiceEventIds = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Drain persisted transcripts only while a conversation handler is attached. */
+    private fun dispatchPendingVoiceEvents() {
+        val handler = voiceTranscript ?: return
+        val pending = runCatching { voiceEventInbox.pending() }.getOrElse { error ->
+            android.util.Log.e("JARVIS", "Could not read durable voice inbox; pending data was preserved.", error)
+            return
+        }
+        pending.forEach { event ->
+            if (!dispatchingVoiceEventIds.add(event.id)) return@forEach
+            try {
+                val playbackActive = cloudPlaybackActive || localTtsPlaybackActive
+                val likelySpeakerEcho = voiceTurnGuard.isLikelyAssistantEcho(
+                    transcript = event.transcript,
+                    assistantText = currentSpokenText.orEmpty(),
+                    playbackActive = playbackActive
+                )
+                val duplicateTurn = voiceTurnGuard.isDuplicateUserTurn(event.transcript)
+                if (!likelySpeakerEcho && !duplicateTurn) {
+                    // Barge-in stops either cloud PCM playback or local Android TTS,
+                    // but leaves the foreground microphone session alive.
+                    if (playbackActive) stopCurrentSpeech()
+                    handler.invoke(event.transcript)
+                }
+                // Acknowledge only after the attached conversation handler accepted it.
+                voiceEventInbox.acknowledge(event.id)
+            } catch (error: Exception) {
+                android.util.Log.e("JARVIS", "Voice transcript dispatch failed; it remains queued.", error)
+            } finally {
+                dispatchingVoiceEventIds.remove(event.id)
+            }
+        }
+    }
+
+    private fun dispatchPendingTaskConversationEvents() {
+        val consumer = taskConversationEventConsumer ?: return
+        val pending = runCatching { taskConversationEventStore.pending() }.getOrElse { error ->
+            android.util.Log.e("JARVIS", "Could not read task conversation outbox; events were preserved.", error)
+            return
+        }
+        pending.forEach { event ->
+            try {
+                consumer.invoke(event)
+                taskConversationEventStore.acknowledge(event.id)
+            } catch (error: Exception) {
+                android.util.Log.e("JARVIS", "Task update remains queued because conversation persistence failed.", error)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,12 +173,18 @@ class MainActivity : ComponentActivity() {
                 if (selected != null) engine.voice = selected
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
+                        if (!isCurrentPlaybackUtterance(utteranceId)) return
+                        localTtsPlaybackActive = true
                         mainHandler.post { if (voiceSessionActive && !cloudPlaybackActive) beginVoiceListening() }
                     }
                     override fun onDone(utteranceId: String?) {
+                        if (!isCurrentPlaybackUtterance(utteranceId)) return
+                        localTtsPlaybackActive = false
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
                     }
                     override fun onError(utteranceId: String?) {
+                        if (!isCurrentPlaybackUtterance(utteranceId)) return
+                        localTtsPlaybackActive = false
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
                     }
                 })
@@ -129,8 +193,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisApp(
                 onSpeak = { speak(it) },
-                onStartVoice = { callback -> startVoiceSession(callback) },
-                onStopVoice = { stopVoiceSession() }
+                onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
+                onStopVoice = { stopVoiceSession() },
+                onVoiceStateConsumerChanged = { consumer -> voiceStateConsumer = consumer },
+                onTaskEventConsumerChanged = { consumer ->
+                    taskConversationEventConsumer = consumer
+                    dispatchPendingTaskConversationEvents()
+                }
             )
         }
     }
@@ -138,6 +207,8 @@ class MainActivity : ComponentActivity() {
     private fun speak(message: String) {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
+        val playbackToken = playbackGenerationGate.begin()
+        val utteranceId = "jarvis_reply_$playbackToken"
         currentSpokenText = text
         tts?.stop()
         cloudAudioTrack?.let { runCatching { it.pause(); it.flush(); it.stop(); it.release() } }
@@ -148,7 +219,8 @@ class MainActivity : ComponentActivity() {
                 .getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird") }.getOrNull()
+            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Aoede") ?: "Aoede") }.getOrNull()
+            if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
                 val sampleRate = cloudAudio.second.coerceIn(16000, 48000)
@@ -161,7 +233,7 @@ class MainActivity : ComponentActivity() {
                     android.media.AudioTrack.Builder()
                         .setAudioAttributes(
                             android.media.AudioAttributes.Builder()
-                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
                                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build()
                         )
@@ -177,8 +249,14 @@ class MainActivity : ComponentActivity() {
                         .build()
                 }.getOrNull()
                 if (track != null) {
-                    cloudAudioTrack = track
-                    cloudPlaybackActive = true
+                    val ownsPlayback = playbackGenerationGate.runIfCurrent(playbackToken) {
+                        cloudAudioTrack = track
+                        cloudPlaybackActive = true
+                    }
+                    if (!ownsPlayback) {
+                        runCatching { track.release() }
+                        return@Thread
+                    }
                     runCatching {
                         track.play()
                         mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
@@ -191,54 +269,84 @@ class MainActivity : ComponentActivity() {
                     }
                     runCatching { track.pause(); track.flush(); track.stop(); track.release() }
                     if (cloudAudioTrack === track) cloudAudioTrack = null
-                    cloudPlaybackActive = false
-                    mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                    if (playbackGenerationGate.isCurrent(playbackToken)) {
+                        cloudPlaybackActive = false
+                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                    }
                     return@Thread
                 }
             }
             // Offline/failure fallback: use the highest-quality installed Android TTS voice.
             mainHandler.post {
+                if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_reply")
+                localTtsPlaybackActive = true
+                val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                if (result == TextToSpeech.ERROR && playbackGenerationGate.isCurrent(playbackToken)) {
+                    localTtsPlaybackActive = false
+                }
             }
         }.start()
     }
 
+    private fun isCurrentPlaybackUtterance(utteranceId: String?): Boolean {
+        val token = utteranceId?.substringAfterLast('_')?.toLongOrNull() ?: return false
+        return playbackGenerationGate.isCurrent(token)
+    }
+
     private fun stopCurrentSpeech() {
+        playbackGenerationGate.invalidate()
         cloudPlaybackActive = false
+        localTtsPlaybackActive = false
         cloudAudioTrack?.let { runCatching { it.pause(); it.flush(); it.stop(); it.release() } }
         cloudAudioTrack = null
         tts?.stop()
     }
 
-    private fun startVoiceSession(callback: (String) -> Unit) {
+    private fun startVoiceSession(callback: (String) -> Unit, onPartial: (String) -> Unit) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show(); return }
         voiceTranscript = callback
+        voicePartialTranscript = onPartial
+        // Recover any utterances persisted while the UI or process was detached.
+        dispatchPendingVoiceEvents()
         voiceSessionActive = true
         try { val intent = JarvisVoiceSessionService.startIntent(this); if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent) }
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
     private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
-    private fun stopVoiceSession() { voiceSessionActive = false; voiceTranscript = null; runCatching { startService(JarvisVoiceSessionService.stopIntent(this)) }; stopCurrentSpeech() }
+    private fun stopVoiceSession() { voiceSessionActive = false; voiceTranscript = null; voicePartialTranscript?.invoke(""); voicePartialTranscript = null; runCatching { startService(JarvisVoiceSessionService.stopIntent(this)) }; stopCurrentSpeech() }
     private val voiceEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
-                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> if (value.isNotBlank()) {
-                    val normalized = value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                    val assistantText = currentSpokenText.orEmpty().lowercase(Locale.ROOT)
-                        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-                    val likelySpeakerEcho = cloudPlaybackActive && normalized.length >= 8 &&
-                        (assistantText.contains(normalized) || normalized.split(" ").filter { it.length > 2 }.let { words ->
-                            words.size >= 4 && words.count { assistantText.contains(it) } >= words.size * 0.8
-                        })
-                    if (!likelySpeakerEcho) {
-                        if (cloudPlaybackActive) stopCurrentSpeech()
-                        voiceTranscript?.invoke(value)
+                JarvisVoiceSessionService.ACTION_TRANSCRIPT -> { voicePartialTranscript?.invoke(""); dispatchPendingVoiceEvents() }
+                JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
+                JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
+                JarvisVoiceSessionService.ACTION_ERROR -> {
+                    // A fatal service startup/recognition error must also end the visible call state.
+                    voiceSessionActive = false
+                    voiceTranscript = null
+                    voicePartialTranscript?.invoke("")
+                    voicePartialTranscript = null
+                    stopCurrentSpeech()
+                    voiceStateConsumer?.invoke("error")
+                    Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
+                }
+                JarvisVoiceSessionService.ACTION_STATE -> {
+                    voiceStateConsumer?.invoke(value)
+                    when (value) {
+                    "interrupted" -> {
+                        // The service lost audio focus to another call/session.
+                        // Stop assistant output immediately; the service will resume
+                        // recognition only after Android grants focus again.
+                        stopCurrentSpeech()
+                    }
+                    "stopped" -> {
+                        voiceSessionActive = false
+                        stopCurrentSpeech()
+                    }
                     }
                 }
-                JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
-                JarvisVoiceSessionService.ACTION_STATE -> if (value == "stopped") voiceSessionActive = false
             }
         }
     }
@@ -246,10 +354,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (!voiceReceiverRegistered) {
-            val filter = IntentFilter().apply { addAction(JarvisVoiceSessionService.ACTION_TRANSCRIPT); addAction(JarvisVoiceSessionService.ACTION_STATE); addAction(JarvisVoiceSessionService.ACTION_ERROR) }
+            val filter = IntentFilter().apply { addAction(JarvisVoiceSessionService.ACTION_TRANSCRIPT); addAction(JarvisVoiceSessionService.ACTION_PARTIAL); addAction(JarvisVoiceSessionService.ACTION_STATE); addAction(JarvisVoiceSessionService.ACTION_ERROR); addAction(JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE) }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(voiceEventReceiver, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(voiceEventReceiver, filter)
             voiceReceiverRegistered = true
         }
+        dispatchPendingVoiceEvents()
+        // Reattach to an already-running foreground voice service without starting a new session.
+        sendBroadcast(Intent(JarvisVoiceSessionService.ACTION_QUERY_STATE).setPackage(packageName))
     }
     override fun onStop() { if (voiceReceiverRegistered) { runCatching { unregisterReceiver(voiceEventReceiver) }; voiceReceiverRegistered = false }; super.onStop() }
 
@@ -264,8 +375,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun JarvisApp(
     onSpeak: (String) -> Unit,
-    onStartVoice: ((String) -> Unit) -> Unit,
-    onStopVoice: () -> Unit
+    onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
+    onStopVoice: () -> Unit,
+    onVoiceStateConsumerChanged: (((String) -> Unit)?) -> Unit,
+    onTaskEventConsumerChanged: (((TaskConversationEventStore.Event) -> Unit)?) -> Unit
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -285,13 +398,7 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
-    var voiceChoice by remember {
-        val savedVoice = settings.getString("jarvis_voice", null)
-        // Achird replaces Aoede as JARVIS's default; preserve any other explicit user selection.
-        val initialVoice = if (savedVoice == null || savedVoice == "Aoede") "Achird" else savedVoice
-        if (initialVoice != savedVoice) settings.edit().putString("jarvis_voice", initialVoice).apply()
-        mutableStateOf(initialVoice)
-    }
+    var voiceChoice by remember { mutableStateOf(settings.getString("jarvis_voice", "Aoede") ?: "Aoede") }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -334,6 +441,8 @@ private fun JarvisApp(
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
+    var voicePartialText by remember { mutableStateOf("") }
+    var voiceSessionStatus by remember { mutableStateOf("Starting voice call…") }
     var galleryAccessGranted by remember { mutableStateOf(false) }
     var libraryStatus by remember { mutableStateOf("") }
     var messages by remember(memory) {
@@ -345,13 +454,49 @@ private fun JarvisApp(
     var memoryError by remember(memory) { mutableStateOf(memory.loadError) }
 
     fun record(question: String, reply: String) {
-        val updated = (messages + "YOU: $question" + "JARVIS: $reply").takeLast(100)
+        // Voice turns persist their user message before AI work starts. Avoid writing
+        // that same question a second time when the reply eventually arrives.
+        val withQuestion = if (messages.lastOrNull() == "YOU: $question") messages
+            else messages + "YOU: $question"
+        val updated = (withQuestion + "JARVIS: $reply").takeLast(100)
         messages = updated
         memory.save(updated)
         memoryError = memory.loadError
         memoryEntries = updated
         onSpeak(reply)
     }
+
+    SideEffect {
+        onVoiceStateConsumerChanged { state ->
+            voiceSessionStatus = when (state) {
+                "listening" -> "Listening"
+                "hearing" -> "I’m listening…"
+                "processing" -> "Processing what you said…"
+                "resuming" -> "Reconnecting audio…"
+                "interrupted" -> "Call audio interrupted — waiting to resume"
+                "stopped" -> "Voice call ended"
+                "error" -> "Voice call could not start. Check permissions and try again."
+                else -> "Connecting…"
+            }
+            if (state == "stopped" || state == "error") voiceSessionActive = false
+            else voiceSessionActive = true
+        }
+        onTaskEventConsumerChanged { event ->
+        val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
+        if (line !in messages) {
+            val updated = (messages + line).takeLast(100)
+            if (!memory.save(updated)) {
+                memoryError = memory.loadError
+                throw IllegalStateException(memory.loadError ?: "Could not save the task update.")
+            }
+            messages = updated
+            memoryError = memory.loadError
+            memoryEntries = updated
+        }
+            if (voiceSessionActive) onSpeak(event.message)
+        }
+    }
+
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(messages.size) {
@@ -372,7 +517,7 @@ private fun JarvisApp(
     ) { granted ->
         if (granted) {
             voiceSessionActive = true
-            onStartVoice(voiceTranscriptHandler)
+            onStartVoice(voiceTranscriptHandler) { partial -> voicePartialText = partial }
         } else {
             record("voice call", "Microphone permission was not granted.")
         }
@@ -522,7 +667,21 @@ private fun JarvisApp(
         }
     }
 
-    voiceTranscriptHandler = { spoken -> selectedTab = "chat"; input = spoken; sendMessage() }
+    voiceTranscriptHandler = { spoken ->
+        selectedTab = "chat"
+        val updated = (messages + "YOU: $spoken").takeLast(100)
+        // Persist the utterance before acknowledging its durable inbox event.
+        // If storage fails, throw so the inbox retains the event for a later retry.
+        if (!memory.save(updated)) {
+            memoryError = memory.loadError
+            throw IllegalStateException(memory.loadError ?: "Could not save the voice message.")
+        }
+        messages = updated
+        memoryError = memory.loadError
+        memoryEntries = updated
+        input = spoken
+        sendMessage()
+    }
 
     val jarvisColors = darkColorScheme(
         primary = Color(0xFFF2F2F2),
@@ -637,7 +796,7 @@ private fun JarvisApp(
                                 onClick = {
                                     selectedTab = "chat"
                                     if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                        voiceSessionActive = true; onStartVoice(voiceTranscriptHandler)
+                                        voiceSessionActive = true; onStartVoice(voiceTranscriptHandler) { partial -> voicePartialText = partial }
                                     } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 },
                                 Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(18.dp)
@@ -864,8 +1023,6 @@ private fun JarvisApp(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp)
                                 ) { Text("Voice style: " + when (voiceChoice) {
-                                    "Achird" -> "Friendly & natural"
-                                    "Algieba" -> "Smooth & natural"
                                     "Aoede" -> "Warm & conversational"
                                     "Kore" -> "Calm & clear"
                                     "Leda" -> "Gentle"
@@ -878,11 +1035,9 @@ private fun JarvisApp(
                                     expanded = voiceMenuExpanded,
                                     onDismissRequest = { voiceMenuExpanded = false }
                                 ) {
-                                    listOf("Achird", "Algieba", "Aoede", "Kore", "Leda", "Zephyr", "Charon", "Puck").forEach { voice ->
+                                    listOf("Aoede", "Kore", "Leda", "Zephyr", "Charon", "Puck").forEach { voice ->
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = { Text(when (voice) {
-                                                "Achird" -> "Achird — friendly & natural (recommended)"
-                                                "Algieba" -> "Algieba — smooth & natural"
                                                 "Aoede" -> "Aoede — warm & conversational"
                                                 "Kore" -> "Kore — calm & clear"
                                                 "Leda" -> "Leda — gentle"
@@ -1188,7 +1343,7 @@ private fun JarvisApp(
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text("LIVE VOICE SESSION", color = Color(0xFFDCDCDC), style = MaterialTheme.typography.labelMedium)
-                                        Text("JARVIS is listening for your next instruction", color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodySmall)
+                                        Text(voicePartialText.ifBlank { voiceSessionStatus }, color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                     }
                                     TextButton(onClick = { onStopVoice(); voiceSessionActive = false }) { Text("End call") }
                                 }
@@ -1209,7 +1364,7 @@ private fun JarvisApp(
                                         voiceSessionActive = false
                                     } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                         voiceSessionActive = true
-                                        onStartVoice(voiceTranscriptHandler)
+                                        onStartVoice(voiceTranscriptHandler) { partial -> voicePartialText = partial }
                                     } else {
                                         microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
