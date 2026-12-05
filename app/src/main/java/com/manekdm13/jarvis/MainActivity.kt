@@ -1094,6 +1094,8 @@ private fun JarvisApp(
                                             } else {
                                                 "The model could not be verified. Please retry."
                                             }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
                                         } catch (error: Exception) {
                                             localModelStatusText = "Offline model download failed: ${error.message ?: "unknown error"}"
                                         } finally {
