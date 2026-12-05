@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
     private val playbackGenerationGate = VoicePlaybackGenerationGate()
     private var voiceTranscript: ((String) -> Unit)? = null
     private var voicePartialTranscript: ((String) -> Unit)? = null
+    private var voiceStateConsumer: ((String) -> Unit)? = null
     private var taskConversationEventConsumer: ((TaskConversationEventStore.Event) -> Unit)? = null
     private val taskConversationEventStore by lazy { TaskConversationEventStore(applicationContext) }
     private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
@@ -194,6 +195,7 @@ class MainActivity : ComponentActivity() {
                 onSpeak = { speak(it) },
                 onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
+                onVoiceStateConsumerChanged = { consumer -> voiceStateConsumer = consumer },
                 onTaskEventConsumerChanged = { consumer ->
                     taskConversationEventConsumer = consumer
                     dispatchPendingTaskConversationEvents()
@@ -321,7 +323,9 @@ class MainActivity : ComponentActivity() {
                 JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
                 JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> Toast.makeText(this@MainActivity, value, Toast.LENGTH_LONG).show()
-                JarvisVoiceSessionService.ACTION_STATE -> when (value) {
+                JarvisVoiceSessionService.ACTION_STATE -> {
+                    voiceStateConsumer?.invoke(value)
+                    when (value) {
                     "interrupted" -> {
                         // The service lost audio focus to another call/session.
                         // Stop assistant output immediately; the service will resume
@@ -331,6 +335,7 @@ class MainActivity : ComponentActivity() {
                     "stopped" -> {
                         voiceSessionActive = false
                         stopCurrentSpeech()
+                    }
                     }
                 }
             }
@@ -361,6 +366,7 @@ private fun JarvisApp(
     onSpeak: (String) -> Unit,
     onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
+    onVoiceStateConsumerChanged: (((String) -> Unit)?) -> Unit,
     onTaskEventConsumerChanged: (((TaskConversationEventStore.Event) -> Unit)?) -> Unit
 ) {
     val context = LocalContext.current
@@ -425,6 +431,7 @@ private fun JarvisApp(
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
     var voicePartialText by remember { mutableStateOf("") }
+    var voiceSessionStatus by remember { mutableStateOf("Starting voice call…") }
     var galleryAccessGranted by remember { mutableStateOf(false) }
     var libraryStatus by remember { mutableStateOf("") }
     var messages by remember(memory) {
@@ -449,6 +456,18 @@ private fun JarvisApp(
     }
 
     SideEffect {
+        onVoiceStateConsumerChanged { state ->
+            voiceSessionStatus = when (state) {
+                "listening" -> "Listening"
+                "hearing" -> "I’m listening…"
+                "processing" -> "Processing what you said…"
+                "resuming" -> "Reconnecting audio…"
+                "interrupted" -> "Call audio interrupted — waiting to resume"
+                "stopped" -> "Voice call ended"
+                else -> "Connecting…"
+            }
+            if (state == "stopped") voiceSessionActive = false
+        }
         onTaskEventConsumerChanged { event ->
         val line = "JARVIS [task ${event.taskId}]: ${event.taskTitle} — ${event.message}"
         if (line !in messages) {
@@ -1311,7 +1330,7 @@ private fun JarvisApp(
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text("LIVE VOICE SESSION", color = Color(0xFFDCDCDC), style = MaterialTheme.typography.labelMedium)
-                                        Text(voicePartialText.ifBlank { "JARVIS is listening for your next instruction" }, color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                        Text(voicePartialText.ifBlank { voiceSessionStatus }, color = Color(0xFFF3F3F3), style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                     }
                                     TextButton(onClick = { onStopVoice(); voiceSessionActive = false }) { Text("End call") }
                                 }
