@@ -66,11 +66,12 @@ private object LiteRtLocalRuntime {
                 "This offline model supports prompts up to 6,000 characters. Shorten the request or use Online mode for longer input."
             }
             val model = JarvisLocalModelManager.modelFile(context)
-            check(JarvisLocalModelManager.verifyInstalled(context)) {
+            val needsEngineInitialization = engine == null || loadedModelPath != model.absolutePath
+            check(JarvisLocalModelManager.verifyInstalled(context, forceRecheck = needsEngineInitialization)) {
                 "The offline model is missing or failed its integrity check. Download it again in Settings."
             }
 
-            if (engine == null || loadedModelPath != model.absolutePath) {
+            if (needsEngineInitialization) {
                 closeEngine()
                 val candidate = Engine(
                     EngineConfig(
