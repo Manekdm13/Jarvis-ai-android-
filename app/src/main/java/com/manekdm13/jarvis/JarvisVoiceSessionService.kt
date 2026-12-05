@@ -106,7 +106,15 @@ class JarvisVoiceSessionService : Service() {
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
                     if (transcript.isNotBlank()) {
-                        sendEvent(ACTION_TRANSCRIPT, transcript)
+                        // Persist first so detached UI/process recreation cannot drop the utterance.
+                        runCatching { VoiceEventInbox(applicationContext).enqueueTranscript(transcript) }
+                            .onSuccess { event ->
+                                if (event != null) sendTranscriptAvailable(event.id)
+                                else publishError("Voice transcript was not queued: inbox is full or unavailable.")
+                            }
+                            .onFailure { error ->
+                                publishError("Voice transcript could not be saved safely: " + (error.message ?: "storage error"))
+                            }
                     }
                     scheduleRecognitionRestart(250)
                 }
@@ -149,6 +157,10 @@ class JarvisVoiceSessionService : Service() {
 
     private fun sendEvent(action: String, value: String) {
         sendBroadcast(Intent(action).setPackage(packageName).putExtra(EXTRA_VALUE, value))
+    }
+
+    private fun sendTranscriptAvailable(eventId: String) {
+        sendBroadcast(Intent(ACTION_TRANSCRIPT).setPackage(packageName).putExtra(EXTRA_EVENT_ID, eventId))
     }
 
     private fun publishError(message: String) = sendEvent(ACTION_ERROR, message)
@@ -214,6 +226,7 @@ class JarvisVoiceSessionService : Service() {
         const val ACTION_ERROR = "com.manekdm13.jarvis.voice.ERROR"
         const val EXTRA_LANGUAGE_TAG = "language_tag"
         const val EXTRA_VALUE = "value"
+        const val EXTRA_EVENT_ID = "event_id"
         private const val CHANNEL_ID = "jarvis_voice_session"
         private const val NOTIFICATION_ID = 7301
 
