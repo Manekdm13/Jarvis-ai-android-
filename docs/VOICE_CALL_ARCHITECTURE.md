@@ -6,13 +6,15 @@ Provide a natural, continuous, interruptible voice conversation that remains act
 
 This is a staged engineering plan, not a claim that persistent listening or full-duplex audio already works.
 
-## Current baseline (verified on main)
+## Current baseline (PR #67 voice-service foundation plus durable-inbox follow-up)
 
-- `MainActivity` owns `SpeechRecognizer`, cloud `AudioTrack`, and the voice-session boolean.
-- `MainActivity.onDestroy()` stops recognition and speech. The current session therefore does not survive Activity destruction.
+- `JarvisVoiceSessionService` owns SpeechRecognizer in a microphone foreground service, with an ongoing notification and explicit Stop action.
+- `MainActivity` receives package-scoped events while attached; Activity destruction no longer explicitly stops the service.
+- Voice transcripts are now persisted first in an AES-GCM/Android-Keystore encrypted inbox. The Activity drains pending transcripts when it is attached and acknowledges each only after handing it to the conversation callback.
+- The encrypted inbox is bounded to 100 pending events. If storage is unreadable or full, the service reports an error rather than silently discarding or overwriting queued content.
 - Recognition is restarted after utterances and uses a speaker-echo heuristic; it is not a true streaming, full-duplex audio pipeline.
 - The existing WorkManager task engine and encrypted task ledger provide a separate durable execution path, but the current worker is restricted to research, planning, reasoning, and drafting.
-- The manifest currently has `RECORD_AUDIO`, but no microphone foreground-service declaration or service.
+- Durable transcript delivery is not the same as background AI execution: when the Activity is detached, queued speech is stored but is not yet answered until a conversation handler is attached again.
 
 ## Target interaction
 
@@ -50,6 +52,13 @@ This is a staged engineering plan, not a claim that persistent listening or full
 - Add unit/instrumentation tests for start, stop, duplicate start, permission denial, notification stop, Activity recreation, and cleanup.
 - Keep the current recognizer behind a replaceable adapter initially; do not claim full-duplex quality.
 
+### Phase 1b — durable transcript handoff (implemented in follow-up draft)
+- Persist each recognized utterance in an encrypted Android-Keystore-backed inbox before notifying the Activity.
+- Drain pending utterances when the Activity attaches or the user reconnects the voice call; acknowledge only after the conversation callback accepts the utterance.
+- Keep the inbox bounded and fail visibly rather than overwriting unreadable or full pending data.
+- Instrument fresh-instance recovery and acknowledgement behavior.
+- Remaining limitation: while the Activity is detached there is no background conversation coordinator consuming the inbox or generating replies. Queued transcripts are delivered when the conversation handler returns.
+
 ### Phase 2 — conversational audio quality
 - Introduce audio capture/playback coordination, voice activity detection or reliable endpointing, echo cancellation/noise suppression where supported, and interruption tests.
 - Avoid starting a new SpeechRecognizer while the previous recognizer is still active; serialize recognizer lifecycle.
@@ -86,3 +95,10 @@ This is a staged engineering plan, not a claim that persistent listening or full
 - No automatic microphone start at boot.
 - No autonomous execution of consequential phone/account actions.
 - No APK release before CI, instrumentation, and physical-device validation.
+
+
+### Phase 3a — durable task-to-conversation event handoff (implementation in progress)
+- Background workers append start, approval-required, completion, and terminal-failure updates to an encrypted, bounded device-local outbox.
+- The Activity drains these events when the conversation handler is attached and when a worker broadcasts that new events are available. Events are acknowledged only after the update is persisted to encrypted conversation history.
+- If the Activity is detached or process is unavailable, task updates remain queued and are delivered on the next attach. Task execution remains in WorkManager and does not block microphone recognition.
+- This first slice reports lifecycle milestones, not token-by-token model reasoning or percentage completion. Fine-grained progress requires provider/task-stage instrumentation and is not claimed here.
