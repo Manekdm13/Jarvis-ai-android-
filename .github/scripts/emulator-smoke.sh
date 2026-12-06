@@ -84,8 +84,18 @@ test "$INSTALLED_MODEL_SHA256" = "$MODEL_SHA256"
 # The EXIT trap removes the host download and temporary device staging copy;
 # retain only the small checksum marker in diagnostics.
 printf '%s\n' "$MODEL_SHA256" > artifacts/emulator/model.sha256
-adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH.sha256'" < artifacts/emulator/model.sha256
+# Stage the tiny checksum marker like the model itself, then copy it into
+# app-private storage as the app UID. Avoid adb exec-in/run-as stdin handling,
+# which failed to create the marker on the emulator runner.
+MARKER_STAGING_FILE="/data/local/tmp/jarvis-qwen3-0.6b.sha256"
+adb push artifacts/emulator/model.sha256 "$MARKER_STAGING_FILE" | tee artifacts/emulator/model-marker-push.txt
+adb shell test -s "$MARKER_STAGING_FILE"
+adb shell run-as com.manekdm13.jarvis cp "$MARKER_STAGING_FILE" "$MODEL_RELATIVE_PATH.sha256"
+adb shell run-as com.manekdm13.jarvis chmod 600 "$MODEL_RELATIVE_PATH.sha256"
 adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH.sha256"
+INSTALLED_MODEL_MARKER="$(adb shell run-as com.manekdm13.jarvis cat "$MODEL_RELATIVE_PATH.sha256" | tr -d '\r\n')"
+test "$INSTALLED_MODEL_MARKER" = "$MODEL_SHA256"
+adb shell rm -f "$MARKER_STAGING_FILE"
 
 # Require the real model-backed native acceptance tests to execute (not skip):
 # baseline inference, repeated engine unload/reload cycles, and a ten-turn soak.
