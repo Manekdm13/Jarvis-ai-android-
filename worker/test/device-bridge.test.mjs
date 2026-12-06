@@ -4,7 +4,7 @@ import worker from "../src/index.ts";
 
 const masterToken = "jarvis-bootstrap-test-token-".padEnd(48, "m");
 const deviceToken = "device-bridge-test-token-".padEnd(48, "x");
-const deviceTokenHash = "a34604b3c5f619a3";
+const deviceTokenHash = "a34604b3c5f619a3f6a515cc2a0857967e7bc042fb4fa544a164963f08b735c9";
 function mockDb() {
   const calls = [];
   return {
@@ -61,8 +61,10 @@ test("device heartbeat records device metadata without storing the bearer token"
   assert.equal(data.device_id, "redmi-termux");
   assert.equal(db.calls.length, 2);
   assert.match(db.calls[0].sql, /INSERT INTO devices/);
-  assert.match(db.calls[1].sql, /INSERT INTO task_events/);
+  assert.match(db.calls[0].sql, /CASE WHEN \? = 1 THEN excluded\.token_hash/);
   assert.equal(db.calls[0].values[2], deviceTokenHash);
+  assert.equal(db.calls[0].values[5], 1);
+  assert.match(db.calls[1].sql, /INSERT INTO task_events/);
   assert.equal(JSON.stringify(db.calls).includes(deviceToken), false);
   assert.equal(JSON.stringify(db.calls).includes(masterToken), false);
 });
