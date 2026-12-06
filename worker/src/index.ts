@@ -72,6 +72,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     : (typeof authBody.device_id === "string" ? authBody.device_id : "");
   const bootstrapRoute = request.method === "POST" && url.pathname === "/v1/device/heartbeat";
   const adminQueueRoute = request.method === "POST" && url.pathname === "/v1/device/tasks";
+  if (adminQueueRoute && !isBootstrapToken) return json({ error: "Bootstrap authorization is required to enqueue device tasks." }, 401);
   if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken)) {
     if (!validDeviceId(authDeviceId) || provided.length < 32) return json({ error: "Unauthorized" }, 401);
     const device = await env.DEVICE_DB.prepare(
