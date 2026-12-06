@@ -233,18 +233,22 @@ function geminiApiKey(env: Env): string {
   return cleanSecret(env.JARVIS_AI_KEY || env.GEMINI_API_KEY);
 }
 
-function fingerprintMatches(provided: string, expected: string): boolean {
+function constantTimeTextMatches(provided: string, expected: string): boolean {
   const encoder = new TextEncoder();
   const a = encoder.encode(provided);
   const b = encoder.encode(expected);
   let difference = a.length ^ b.length;
   const length = Math.max(a.length, b.length);
   for (let i = 0; i < length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  return difference === 0 && b.length === 16;
+  return difference === 0;
+}
+
+function fingerprintMatches(provided: string, expected: string): boolean {
+  return expected.length === 16 && constantTimeTextMatches(provided, expected);
 }
 
 function tokenMatches(provided: string, expected: string): boolean {
-  return provided.length >= 32 && expected.length >= 32 && fingerprintMatches(provided, expected);
+  return provided.length >= 32 && expected.length >= 32 && constantTimeTextMatches(provided, expected);
 }
 
 /** Prefer OpenRouter's free-model pool for technical tasks; Gemini for general chat. */
