@@ -116,11 +116,30 @@ internal class JarvisTaskWorker(
                 if (task.notes.isNotBlank()) append("\nContext: ").append(task.notes)
             }
             val targetUrl = extractResearchUrl(researchGoal)
+            val requestStage = if (targetUrl != null) {
+                "I found a research link. I'm opening it and gathering the requested information now."
+            } else {
+                "The task is prepared. I'm sending it to the AI gateway for research and reasoning now."
+            }
+            publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS, requestStage)
+            setProgress(Data.Builder()
+                .putString(KEY_TASK_ID, taskId)
+                .putString(KEY_STATUS, "Researching and reasoning")
+                .build())
+
             val result = if (targetUrl != null) {
                 AiGatewayClient.runWebAgent(gatewayUrl, targetUrl, researchGoal)
             } else {
                 AiGatewayClient.reply(gatewayUrl, prompt, "")
             }
+
+            publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS,
+                "The response has arrived. I'm saving the findings and checking that the task can be marked complete.")
+            setProgress(Data.Builder()
+                .putString(KEY_TASK_ID, taskId)
+                .putString(KEY_STATUS, "Saving task results")
+                .build())
+
             val completed = engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
             if (completed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.COMPLETED,
                 "The background task is complete. Here are the findings:\n\n" + result.take(MAX_STORED_RESULT_CHARS))
