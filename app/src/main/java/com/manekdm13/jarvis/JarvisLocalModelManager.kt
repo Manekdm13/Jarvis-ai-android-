@@ -13,15 +13,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal object JarvisLocalModelManager {
-    const val MODEL_LABEL = "Qwen3 0.6B"
-    const val MODEL_SIZE_LABEL = "about 614 MB"
-    private const val MODEL_FILE_NAME = "Qwen3-0.6B.litertlm"
+    const val MODEL_LABEL = "Qwen3 0.6B INT4"
+    const val MODEL_SIZE_LABEL = "about 328 MiB"
+    // INT4 weights reduce the on-device download footprint; LiteRT-LM 0.19.1 is required\n    // for the current export because its external-weights container is not safe on 0.18.x.\n    private const val MODEL_FILE_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
     private const val MODEL_URL =
-        "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm"
+        "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/8d42ab5f1db14cad987fac57aeb17d070f9e180d/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
     private const val EXPECTED_SHA256 =
-        "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"
-    private const val MIN_MODEL_BYTES = 500L * 1024L * 1024L
-    private const val MAX_MODEL_BYTES = 700L * 1024L * 1024L
+        "bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0"
+    private const val MIN_MODEL_BYTES = 300L * 1024L * 1024L
+    private const val MAX_MODEL_BYTES = 400L * 1024L * 1024L
 
     @Volatile
     private var verifiedFileFingerprint: String? = null
