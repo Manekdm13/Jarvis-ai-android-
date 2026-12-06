@@ -101,8 +101,8 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       platform: cleanText(body.platform, 80),
     });
     await env.DEVICE_DB.prepare(
-      "INSERT INTO devices (device_id, name, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name, last_seen_at=excluded.last_seen_at"
-    ).bind(deviceId, name, await tokenFingerprint(enrollingWithBootstrap ? deviceToken : provided), now, now).run();
+      "INSERT INTO devices (device_id, name, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name, last_seen_at=excluded.last_seen_at, token_hash=CASE WHEN ? = 1 THEN excluded.token_hash ELSE devices.token_hash END"
+    ).bind(deviceId, name, await tokenFingerprint(enrollingWithBootstrap ? deviceToken : provided), now, now, enrollingWithBootstrap ? 1 : 0).run();
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'heartbeat', NULL, ?, ?)"
     ).bind(crypto.randomUUID(), deviceId, details, now).run();
@@ -221,10 +221,10 @@ function cleanSecret(value?: string): string {
   return (value || "").replace(/[\s\uFEFF]+/g, "").replace(/^(["\'])(.*)\1$/, "$2");
 }
 
-/** Short one-way fingerprint for diagnosing token mismatches without exposing the token. */
+/** Store the full SHA-256 digest; never persist a raw device credential. */
 async function tokenFingerprint(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest).slice(0, 8), byte => byte.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Compare bearer tokens without returning early on the first differing byte. */
@@ -244,7 +244,7 @@ function constantTimeTextMatches(provided: string, expected: string): boolean {
 }
 
 function fingerprintMatches(provided: string, expected: string): boolean {
-  return expected.length === 16 && constantTimeTextMatches(provided, expected);
+  return expected.length === 64 && constantTimeTextMatches(provided, expected);
 }
 
 function tokenMatches(provided: string, expected: string): boolean {
