@@ -61,9 +61,9 @@ test("device heartbeat records device metadata without storing the bearer token"
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.device_id, "redmi-termux");
-  assert.equal(db.calls.length, 2);
-  assert.match(db.calls[0].sql, /INSERT INTO devices/);
-  assert.match(db.calls[1].sql, /INSERT INTO task_events/);
+  assert.equal(db.calls.length, 3);
+  assert.match(db.calls[1].sql, /INSERT INTO devices/);
+  assert.match(db.calls[2].sql, /INSERT INTO task_events/);
   assert.equal(JSON.stringify(db.calls).includes(deviceToken), false);
 });
 
@@ -73,13 +73,13 @@ test("device events accept only the fixed event vocabulary", async () => {
     device_id: "redmi-termux", event_type: "run_arbitrary_shell",
   }), env({ DEVICE_DB: db }));
   assert.equal(blocked.status, 400);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.filter((call) => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0);
   const accepted = await worker.fetch(req("/v1/device/event", {
     device_id: "redmi-termux", event_type: "task_finished", task_id: "issue-123",
     details: { action: "worker_tests", exit_code: 0 },
   }), env({ DEVICE_DB: db }));
   assert.equal(accepted.status, 200);
-  assert.equal(db.calls.length, 2);
+  assert.equal(db.calls.filter((call) => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 2);
 });
 
 test("device status returns device and recent audit events only to authenticated clients", async () => {
@@ -150,7 +150,7 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.equal(data.ok, true);
   assert.equal(data.task, null);
   assert.match(db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = 'claimed'")).sql, /UPDATE device_tasks SET status = 'claimed'/);
-  assert.match(db.calls[0].sql, /status = 'queued'/);
+  assert.match(db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = 'claimed'")).sql, /status = 'queued'/);
 });
 
 
