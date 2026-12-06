@@ -81,7 +81,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   if (isEnrollment) {
     const body = authBody;
     if (!body || !validDeviceId(body.device_id) || typeof body.device_token !== "string" ||
-        body.device_token.length < 32 || body.device_token.length > 256) {
+        body.device_token.length < 32 || body.device_token.length > 256 || tokenMatches(body.device_token, provided)) {
       return json({ error: "Enrollment requires device_id and a device_token of at least 32 characters." }, 400);
     }
     const now = new Date().toISOString();
@@ -225,7 +225,7 @@ function cleanSecret(value?: string): string {
   return (value || "").replace(/[\s\uFEFF]+/g, "").replace(/^(["\'])(.*)\1$/, "$2");
 }
 
-/** Short one-way fingerprint for diagnosing token mismatches without exposing the token. */
+/** Full SHA-256 fingerprint for per-device authentication; never store raw credentials. */
 async function tokenFingerprint(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
