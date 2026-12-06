@@ -11,39 +11,19 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Device acceptance test for the real LiteRT native runtime.
+ * Device acceptance tests for the real LiteRT native runtime.
  *
- * It skips on clean CI/emulators where the private model has not been downloaded.
- * Set the instrumentation argument jarvis.requireOfflineModel=true on a physical
- * acceptance run so a missing model fails instead of being reported as a skip.
+ * These tests skip on clean CI/emulators where the private model has not been downloaded.
+ * Set jarvis.requireOfflineModel=true so missing/corrupt model state fails acceptance.
  */
 @RunWith(AndroidJUnit4::class)
 class LiteRtOfflineInferenceInstrumentedTest {
     @Test
     fun verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded() = runBlocking {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        val modelInstalled = JarvisLocalModelManager.verifyInstalled(context)
-        val requireModel = InstrumentationRegistry.getArguments()
-            .getString("jarvis.requireOfflineModel")
-            ?.toBooleanStrictOrNull() == true
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        requireVerifiedModel(context)
 
-        if (requireModel) {
-            assertTrue(
-                "Required Qwen3 0.6B model is missing or failed SHA-256 verification.",
-                modelInstalled
-            )
-        } else {
-            assumeTrue(
-                "Install and verify Qwen3 0.6B in JARVIS Settings before this device test.",
-                modelInstalled
-            )
-        }
-
-        val provider = LiteRtLocalAiProvider(
-            context,
-            "You are JARVIS. Answer accurately and concisely."
-        )
+        val provider = newProvider(context)
         val prompts = listOf(
             "Reply with a short greeting.",
             "What is 17 multiplied by 19? Show the result.",
@@ -63,18 +43,9 @@ class LiteRtOfflineInferenceInstrumentedTest {
                         Regex("\\b323\\b").containsMatchIn(answer)
                     )
                 }
-
-                val memoryInfo = Debug.MemoryInfo()
-                Debug.getMemoryInfo(memoryInfo)
-                Log.i(
-                    TAG,
-                    "turn=${index + 1}, elapsedMs=${elapsedMs}, " +
-                        "totalPssKb=${memoryInfo.totalPss}, answerChars=${answer.length}"
-                )
+                logRuntimeMetrics("turn=${index + 1}", elapsedMs, answer)
             }
 
-            // Unload and regenerate through the same provider to verify that native
-            // resources can be recreated rather than leaving a stale engine reference.
             LiteRtLocalAiProvider.unload()
             val afterUnload = provider.generate("Reply with the word ready.")
             assertTrue("Runtime did not recover after unload.", afterUnload.isNotBlank())
@@ -83,7 +54,75 @@ class LiteRtOfflineInferenceInstrumentedTest {
         }
     }
 
+    @Test
+    fun repeatedEngineUnloadReloadCyclesRemainUsable() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        requireVerifiedModel(context)
+        val provider = newProvider(context)
+
+        try {
+            repeat(RELOAD_CYCLES) { cycle ->
+                val firstStartedAt = System.nanoTime()
+                val firstAnswer = provider.generate("For offline reload cycle ${cycle + 1}, reply briefly.")
+                val firstElapsedMs = (System.nanoTime() - firstStartedAt) / 1_000_000L
+                assertTrue("Inference failed before unload in cycle ${cycle + 1}.", firstAnswer.isNotBlank())
+                logRuntimeMetrics("reloadCycle=${cycle + 1}, phase=loaded", firstElapsedMs, firstAnswer)
+
+                LiteRtLocalAiProvider.unload()
+
+                val reloadStartedAt = System.nanoTime()
+                val reloadedAnswer = provider.generate("What is 17 multiplied by 19? Reply with the result.")
+                val reloadElapsedMs = (System.nanoTime() - reloadStartedAt) / 1_000_000L
+                assertTrue("Inference failed after reload in cycle ${cycle + 1}.", reloadedAnswer.isNotBlank())
+                assertTrue(
+                    "Reloaded runtime returned an incorrect arithmetic result in cycle ${cycle + 1}: $reloadedAnswer",
+                    Regex("\\b323\\b").containsMatchIn(reloadedAnswer)
+                )
+                logRuntimeMetrics("reloadCycle=${cycle + 1}, phase=reloaded", reloadElapsedMs, reloadedAnswer)
+
+                LiteRtLocalAiProvider.unload()
+            }
+        } finally {
+            LiteRtLocalAiProvider.unload()
+        }
+    }
+
+    private suspend fun requireVerifiedModel(context: android.content.Context) {
+        val modelInstalled = JarvisLocalModelManager.verifyInstalled(context)
+        val requireModel = InstrumentationRegistry.getArguments()
+            .getString("jarvis.requireOfflineModel")
+            ?.toBooleanStrictOrNull() == true
+
+        if (requireModel) {
+            assertTrue(
+                "Required Qwen3 0.6B model is missing or failed SHA-256 verification.",
+                modelInstalled
+            )
+        } else {
+            assumeTrue(
+                "Install and verify Qwen3 0.6B in JARVIS Settings before this device test.",
+                modelInstalled
+            )
+        }
+    }
+
+    private fun newProvider(context: android.content.Context) = LiteRtLocalAiProvider(
+        context,
+        "You are JARVIS. Answer accurately and concisely."
+    )
+
+    private fun logRuntimeMetrics(label: String, elapsedMs: Long, answer: String) {
+        val memoryInfo = Debug.MemoryInfo()
+        Debug.getMemoryInfo(memoryInfo)
+        Log.i(
+            TAG,
+            "$label, elapsedMs=$elapsedMs, totalPssKb=${memoryInfo.totalPss}, " +
+                "answerChars=${answer.length}"
+        )
+    }
+
     private companion object {
         const val TAG = "JARVIS_OFFLINE_ACCEPTANCE"
+        const val RELOAD_CYCLES = 3
     }
 }
