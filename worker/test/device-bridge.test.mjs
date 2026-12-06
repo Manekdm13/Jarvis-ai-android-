@@ -179,9 +179,9 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   const claimCall = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = 'claimed'"));
   assert.ok(claimCall);
   assert.match(claimCall.sql, /status = 'queued'/);
-  assert.match(claimCall.sql, /status = 'claimed' AND claimed_at <= \\?/);
+  assert.ok(claimCall.sql.includes("status = 'claimed' AND claimed_at <= ?"));
   assert.equal(claimCall.values[1].length, 36);
-  assert.match(claimCall.sql, /claim_token = \\?/);
+  assert.ok(claimCall.sql.includes("claim_token = ?"));
 });
 
 
@@ -210,6 +210,6 @@ test("task result endpoint completes only the current claim for the authenticate
   assert.equal(data.ok, true);
   assert.equal(data.status, "completed");
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
-  assert.match(update.sql, /status = 'claimed' AND claim_token = \\? RETURNING/);
+  assert.ok(update.sql.includes("status = 'claimed' AND claim_token = ? RETURNING"));
   assert.equal(update.values[5], claimToken);
 });
