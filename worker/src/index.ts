@@ -134,6 +134,31 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     return json({ ok: true, task: { id: task.id, action: task.action, payload, created_at: task.created_at } });
   }
 
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks/result") {
+    const body = await readSmallJson(request, 12000);
+    if (!body || !validDeviceId(body.device_id) ||
+        typeof body.task_id !== "string" || !body.task_id.trim() || body.task_id.length > 80 ||
+        !["completed", "failed"].includes(String(body.status))) {
+      return json({ error: "Invalid task result payload." }, 400);
+    }
+    const result = body.result && typeof body.result === "object" && !Array.isArray(body.result)
+      ? JSON.stringify(body.result).slice(0, 8000) : "{}";
+    const now = new Date().toISOString();
+    const updated = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ? WHERE id = ? AND device_id = ? AND status = 'claimed' RETURNING id, status"
+    ).bind(body.status, now, result, body.task_id.trim(), body.device_id).first();
+    if (!updated) return json({ error: "Task was not found or is no longer claimed by this device." }, 409);
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), body.device_id,
+      body.status === "completed" ? "task_finished" : "task_failed",
+      body.task_id.trim(), result, now).run();
+    await env.DEVICE_DB.prepare(
+      "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
+    ).bind(now, body.device_id).run();
+    return json({ ok: true, task_id: body.task_id.trim(), status: body.status, completed_at: now });
+  }
+
   if (request.method === "GET" && url.pathname === "/v1/device/status") {
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
