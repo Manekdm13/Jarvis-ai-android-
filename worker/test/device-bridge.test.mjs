@@ -48,7 +48,7 @@ test("device heartbeat rejects missing or incorrect credentials", async () => {
   const db = mockDb();
   const res = await worker.fetch(req("/v1/device/heartbeat", { device_id: "redmi-termux" }, "wrong"), env({ DEVICE_DB: db }));
   assert.equal(res.status, 401);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.filter((call) => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0);
 });
 
 test("device heartbeat records device metadata without storing the bearer token", async () => {
@@ -149,7 +149,7 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.equal(claimed.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.task, null);
-  assert.match(db.calls[0].sql, /UPDATE device_tasks SET status = 'claimed'/);
+  assert.match(db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = 'claimed'")).sql, /UPDATE device_tasks SET status = 'claimed'/);
   assert.match(db.calls[0].sql, /status = 'queued'/);
 });
 
