@@ -90,8 +90,16 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const deviceId = body.device_id;
     const enrollingWithBootstrap = isBootstrapToken;
     const deviceToken = cleanSecret(typeof body.device_token === "string" ? body.device_token : "");
-    if (enrollingWithBootstrap && deviceToken.length < 32) {
-      return json({ error: "A unique device_token of at least 32 characters is required for enrollment." }, 400);
+    if (enrollingWithBootstrap) {
+      const existingDevice = await env.DEVICE_DB.prepare(
+        "SELECT revoked_at FROM devices WHERE device_id = ?"
+      ).bind(deviceId).first();
+      if (existingDevice?.revoked_at) {
+        return json({ error: "This device has been revoked and cannot be re-enrolled." }, 403);
+      }
+      if (deviceToken.length < 32) {
+        return json({ error: "A unique device_token of at least 32 characters is required for enrollment." }, 400);
+      }
     }
     const name = cleanText(body.name, 80) || "Termux device";
     const now = new Date().toISOString();
