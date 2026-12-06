@@ -153,6 +153,11 @@ def save_private(path: Path, data):
     except OSError:
         pass
 
+def device_auth_token(config):
+    # Keep using the bootstrap credential with older Workers until they
+    # explicitly confirm that per-device credentials are active.
+    return config.get("bootstrap_token") or config["device_token"]
+
 def setup():
     print("JARVIS Termux Agent setup")
     print("Enter the one-time device bridge token supplied in your private ChatGPT conversation.")
@@ -238,7 +243,7 @@ def report(config, event_type, task_id=None, details=None):
     payload = {"device_id": config["device_id"], "event_type": event_type,
                "task_id": task_id, "details": details or {}}
     try:
-        return http_json(config["gateway"] + "/v1/device/event", config["device_token"], "POST", payload)
+        return http_json(config["gateway"] + "/v1/device/event", device_auth_token(config), "POST", payload)
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
@@ -259,7 +264,7 @@ def heartbeat(config):
         auth_token = config["device_token"]
     try:
         result = http_json(config["gateway"] + "/v1/device/heartbeat", auth_token, "POST", payload)
-        if bootstrap_token:
+        if bootstrap_token and result.get("auth_mode") == "device_scoped":
             config.pop("bootstrap_token", None)
             save_private(CONFIG_FILE, config)
             print("Device enrolled with its own private credential; bootstrap token discarded.")
@@ -305,7 +310,7 @@ def load_state():
 
 def get_device_task(config):
     url = config["gateway"] + "/v1/device/tasks/next?device_id=" + urllib.parse.quote(config["device_id"])
-    return http_json(url, config["device_token"])
+    return http_json(url, device_auth_token(config))
 
 
 def process_device_task(config, task):
@@ -323,7 +328,7 @@ def process_device_task(config, task):
         status = "failed"
     payload = {"device_id": config["device_id"], "task_id": task_id,
                "status": status, "result": {"action": action, **result}}
-    http_json(config["gateway"] + "/v1/device/tasks/result", config["device_token"], "POST", payload)
+    http_json(config["gateway"] + "/v1/device/tasks/result", device_auth_token(config), "POST", payload)
     print("Processed D1 task:", task_id, "action:", action, "status:", status)
 
 
