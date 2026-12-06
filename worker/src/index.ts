@@ -106,7 +106,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'heartbeat', NULL, ?, ?)"
     ).bind(crypto.randomUUID(), deviceId, details, now).run();
-    return json({ ok: true, device_id: deviceId, received_at: now });
+    return json({ ok: true, device_id: deviceId, received_at: now, auth_mode: "device_scoped" });
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/event") {
@@ -132,6 +132,12 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     if (!body || !validDeviceId(body.device_id) || typeof body.action !== "string" ||
         !allowedActions.has(body.action)) {
       return json({ error: "Invalid task. Provide a valid device_id and an allowlisted action." }, 400);
+    }
+    const targetDevice = await env.DEVICE_DB.prepare(
+      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!targetDevice || targetDevice.revoked_at) {
+      return json({ error: "Target device is not registered or has been revoked." }, 404);
     }
     const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
       ? JSON.stringify(body.payload).slice(0, 8000) : "{}";
