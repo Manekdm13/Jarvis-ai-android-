@@ -34,4 +34,29 @@ class TaskConversationEventStoreTest {
             store.acknowledge(second.id)
         }
     }
+    @Test
+    fun lifecycleMilestonesRemainOrderedAcrossFreshStoreInstances() {
+        val taskId = "lifecycle-${System.nanoTime()}"
+        val store = TaskConversationEventStore(context)
+        val kinds = listOf(
+            TaskConversationEventStore.Kind.STARTED,
+            TaskConversationEventStore.Kind.PROGRESS,
+            TaskConversationEventStore.Kind.PROGRESS,
+            TaskConversationEventStore.Kind.COMPLETED
+        )
+        val events = kinds.mapIndexed { index, kind ->
+            store.append(taskId, "Background research", kind, "Milestone ${index + 1}")
+        }
+        try {
+            val recovered = TaskConversationEventStore(context).pending()
+                .filter { it.taskId == taskId }
+            assertEquals(events.map { it.id }, recovered.map { it.id })
+            assertEquals(kinds, recovered.map { it.kind })
+            assertEquals(listOf("Milestone 1", "Milestone 2", "Milestone 3", "Milestone 4"),
+                recovered.map { it.message })
+        } finally {
+            events.forEach { store.acknowledge(it.id) }
+        }
+    }
+
 }
