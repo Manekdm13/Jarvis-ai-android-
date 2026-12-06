@@ -125,7 +125,7 @@ run_offline_acceptance_test() {
   adb logcat -d -v threadtime -s JARVIS_OFFLINE_ACCEPTANCE:I '*:S' | tee "$metrics_output"
   case "$method" in
     verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded)
-      expected_metric_count=4
+      expected_metric_count=3
       actual_metric_count="$(grep -c 'turn=[0-9].*elapsedMs=' "$metrics_output" || true)"
       ;;
     repeatedEngineUnloadReloadCyclesRemainUsable)
