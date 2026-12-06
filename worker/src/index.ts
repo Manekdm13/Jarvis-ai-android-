@@ -59,14 +59,39 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   }
   const authorization = request.headers.get("Authorization") || "";
   const provided = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
-  if (!tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN))) {
-    return json({ error: "Unauthorized" }, 401);
+  const isBootstrapToken = tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN));
+  let authBody: Record<string, unknown> = {};
+  if (request.method !== "GET") {
+    try {
+      const parsed: unknown = await request.clone().json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) authBody = parsed as Record<string, unknown>;
+    } catch { /* Route handlers return the precise malformed-body response. */ }
+  }
+  const authDeviceId = request.method === "GET"
+    ? (url.searchParams.get("device_id") || "")
+    : (typeof authBody.device_id === "string" ? authBody.device_id : "");
+  const bootstrapRoute = request.method === "POST" && url.pathname === "/v1/device/heartbeat";
+  const adminQueueRoute = request.method === "POST" && url.pathname === "/v1/device/tasks";
+  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken)) {
+    if (!validDeviceId(authDeviceId) || provided.length < 32) return json({ error: "Unauthorized" }, 401);
+    const device = await env.DEVICE_DB.prepare(
+      "SELECT token_hash, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(authDeviceId).first();
+    const actualFingerprint = await tokenFingerprint(provided);
+    if (!device || device.revoked_at || !fingerprintMatches(actualFingerprint, String(device.token_hash || ""))) {
+      return json({ error: "Unauthorized" }, 401);
+    }
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/heartbeat") {
     const body = await readSmallJson(request, 8000);
     if (!body || !validDeviceId(body.device_id)) return json({ error: "Invalid heartbeat payload." }, 400);
     const deviceId = body.device_id;
+    const enrollingWithBootstrap = isBootstrapToken;
+    const deviceToken = cleanSecret(typeof body.device_token === "string" ? body.device_token : "");
+    if (enrollingWithBootstrap && deviceToken.length < 32) {
+      return json({ error: "A unique device_token of at least 32 characters is required for enrollment." }, 400);
+    }
     const name = cleanText(body.name, 80) || "Termux device";
     const now = new Date().toISOString();
     const details = JSON.stringify({
@@ -77,7 +102,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     });
     await env.DEVICE_DB.prepare(
       "INSERT INTO devices (device_id, name, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name, last_seen_at=excluded.last_seen_at"
-    ).bind(deviceId, name, await tokenFingerprint(provided), now, now).run();
+    ).bind(deviceId, name, await tokenFingerprint(enrollingWithBootstrap ? deviceToken : provided), now, now).run();
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'heartbeat', NULL, ?, ?)"
     ).bind(crypto.randomUUID(), deviceId, details, now).run();
@@ -208,16 +233,18 @@ function geminiApiKey(env: Env): string {
   return cleanSecret(env.JARVIS_AI_KEY || env.GEMINI_API_KEY);
 }
 
-function tokenMatches(provided: string, expected: string): boolean {
+function fingerprintMatches(provided: string, expected: string): boolean {
   const encoder = new TextEncoder();
   const a = encoder.encode(provided);
   const b = encoder.encode(expected);
   let difference = a.length ^ b.length;
   const length = Math.max(a.length, b.length);
-  for (let i = 0; i < length; i++) {
-    difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  }
-  return difference === 0 && b.length >= 32;
+  for (let i = 0; i < length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return difference === 0 && b.length === 16;
+}
+
+function tokenMatches(provided: string, expected: string): boolean {
+  return provided.length >= 32 && expected.length >= 32 && fingerprintMatches(provided, expected);
 }
 
 /** Prefer OpenRouter's free-model pool for technical tasks; Gemini for general chat. */
