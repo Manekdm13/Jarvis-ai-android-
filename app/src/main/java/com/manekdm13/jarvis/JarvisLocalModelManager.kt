@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 internal object JarvisLocalModelManager {
     const val MODEL_LABEL = "Qwen3 0.6B INT4"
     const val MODEL_SIZE_LABEL = "about 328 MiB"
+    private const val MODEL_FILE_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
     // INT4 weights reduce the on-device download footprint. LiteRT-LM 0.19.1 is required.
     // This export uses external weights that are unsupported by the 0.18.x Android runtime.
     private const val MODEL_URL =
