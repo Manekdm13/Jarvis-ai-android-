@@ -139,6 +139,8 @@ class LiteRtOfflineInferenceInstrumentedTest {
                 )
             }
             Log.i(TAG, "soakComplete turns=${prompts.size}, peakPssKb=$peakPssKb")
+            // JUnit 4 test methods must compile to JVM void-returning methods.
+            Unit
         } finally {
             LiteRtLocalAiProvider.unload()
         }
