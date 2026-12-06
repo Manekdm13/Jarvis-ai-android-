@@ -99,13 +99,18 @@ test("task queue rejects non-allowlisted actions and queues safe tasks for a dev
   const db = mockDb();
   const denied = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux", action: "arbitrary_shell", payload: { command: "id" },
-  }), env({ DEVICE_DB: db }));
+  }, masterToken), env({ DEVICE_DB: db }));
   assert.equal(denied.status, 400);
   assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
 
+  const deviceCannotEnqueue = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "worker_tests",
+  }), env({ DEVICE_DB: mockDb() }));
+  assert.equal(deviceCannotEnqueue.status, 401);
+
   const accepted = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux", action: "worker_tests", payload: { suite: "worker" },
-  }), env({ DEVICE_DB: db }));
+  }, masterToken), env({ DEVICE_DB: db }));
   const data = await accepted.json();
   assert.equal(accepted.status, 201);
   assert.equal(data.ok, true);
