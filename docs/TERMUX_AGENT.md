@@ -4,7 +4,7 @@ This agent is an outbound-only companion for a user's own Termux checkout. It do
 
 ## Supported tasks
 
-The agent polls this public repository for issues created by `Manekdm13` whose title starts with `[JARVIS TASK]`. Task titles and JSON bodies are public because this repository is public; never put secrets, personal information, or private command output in a task. The issue body must be a JSON object containing one fixed `action` value:
+The agent first polls the authenticated Cloudflare D1 device-task queue. If the deployed Worker does not yet expose that route (HTTP 404), it falls back to polling this public repository for issues created by `Manekdm13` whose title starts with `[JARVIS TASK]`. Task issue titles and JSON bodies are public because this repository is public; never put secrets, personal information, or private command output in a task. Queue and issue tasks accept one fixed `action` value:
 
 - `termux_diagnostics`
 - `git_status`
@@ -53,7 +53,7 @@ A task issue created by the repository owner uses a title such as `[JARVIS TASK]
 {"action":"termux_diagnostics"}
 ```
 
-The agent first uses the current `/v1/device/*` API and automatically falls back to the deployed legacy `/bridge/*` API when the current route returns 404. This keeps registration and event reporting working while the Cloudflare Worker deployment is brought into sync. The agent reports status to the authenticated Worker endpoint. Results are visible to the connected Cloudflare account through D1 audit records. ChatGPT can submit task issues through the connected GitHub integration and inspect the resulting D1 audit events; this is an outbound polling bridge, not a raw SSH session.
+The agent registers and reports events through the authenticated `/v1/device/*` API, with legacy `/bridge/*` fallback for heartbeat and event reporting. It claims queued work from `/v1/device/tasks/next` and posts a bounded completion result to `/v1/device/tasks/result`; the Worker accepts completion only for a task currently claimed by that device. ChatGPT can enqueue allowlisted work through the authenticated device-task endpoint and inspect D1 task/audit records. GitHub Issues remain a compatibility fallback while the Worker deployment is being updated. This is an outbound polling bridge, not a raw SSH session.
 
 ## Security
 
