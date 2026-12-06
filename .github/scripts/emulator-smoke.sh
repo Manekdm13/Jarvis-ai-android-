@@ -87,19 +87,27 @@ printf '%s\n' "$MODEL_SHA256" > artifacts/emulator/model.sha256
 adb exec-in run-as com.manekdm13.jarvis sh -c "cat > '$MODEL_RELATIVE_PATH.sha256'" < artifacts/emulator/model.sha256
 adb shell run-as com.manekdm13.jarvis test -s "$MODEL_RELATIVE_PATH.sha256"
 
-# Require a real model-backed native run. This fails if the model was not
-# copied correctly, the SHA-256 check fails, inference errors, or unload/reload breaks.
-offline_result=""
-offline_status=0
-offline_result="$(adb shell am instrument -w \
-  -e jarvis.requireOfflineModel true \
-  -e class 'com.manekdm13.jarvis.LiteRtOfflineInferenceInstrumentedTest#verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded' \
-  com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)" || offline_status=$?
-printf '%s\\n' "$offline_result" | tee artifacts/emulator/offline-inference-required.txt
-if [ "$offline_status" -ne 0 ] || ! printf '%s' "$offline_result" | grep -q 'OK (1 test)'; then
-  echo "Required model-backed LiteRT offline inference acceptance test failed." >&2
-  exit 1
-fi
+# Require the real model-backed native acceptance tests to execute (not skip):
+# baseline inference, repeated engine unload/reload cycles, and a ten-turn soak.
+run_offline_acceptance_test() {
+  local method="$1"
+  local output="$2"
+  local result
+  local status=0
+  result="$(adb shell am instrument -w \
+    -e jarvis.requireOfflineModel true \
+    -e class "com.manekdm13.jarvis.LiteRtOfflineInferenceInstrumentedTest#$method" \
+    com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)" || status=$?
+  printf '%s\\n' "$result" | tee "$output"
+  if [ "$status" -ne 0 ] || ! printf '%s' "$result" | grep -q 'OK (1 test)'; then
+    echo "Required model-backed LiteRT acceptance test failed: $method" >&2
+    return 1
+  fi
+}
+
+run_offline_acceptance_test verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded artifacts/emulator/offline-inference-required.txt
+run_offline_acceptance_test repeatedEngineUnloadReloadCyclesRemainUsable artifacts/emulator/offline-reload-cycles-required.txt
+run_offline_acceptance_test sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns artifacts/emulator/offline-ten-turn-soak-required.txt
 
 # Run destructive process-death steps from the CI host, not from the
 # instrumentation process that the test intentionally terminates.
