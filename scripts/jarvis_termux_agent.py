@@ -273,7 +273,43 @@ def load_state():
         return {"completed_issues": []}
     return json.loads(STATE_FILE.read_text())
 
+def get_device_task(config):
+    url = config["gateway"] + "/v1/device/tasks/next?device_id=" + urllib.parse.quote(config["device_id"])
+    return http_json(url, config["token"])
+
+
+def process_device_task(config, task):
+    task_id = str(task.get("id") or "").strip()
+    action = task.get("action")
+    allowed = {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}
+    if not task_id or action not in allowed:
+        raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
+    report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
+    try:
+        result = run_task(action)
+        status = "completed" if result.get("ok") else "failed"
+    except Exception as exc:
+        result = {"ok": False, "error": redact(str(exc))}
+        status = "failed"
+    payload = {"device_id": config["device_id"], "task_id": task_id,
+               "status": status, "result": {"action": action, **result}}
+    http_json(config["gateway"] + "/v1/device/tasks/result", config["token"], "POST", payload)
+    print("Processed D1 task:", task_id, "action:", action, "status:", status)
+
+
 def process_pending(config):
+    # Prefer the authenticated D1 queue. A 404 means the Worker deployment
+    # has not caught up with this agent yet; retain the GitHub Issues fallback.
+    try:
+        queued = get_device_task(config)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        queued = None
+    if isinstance(queued, dict) and isinstance(queued.get("task"), dict):
+        process_device_task(config, queued["task"])
+        return
+
     state = load_state()
     completed = set(int(x) for x in state.get("completed_issues", []))
     issues = get_tasks()
@@ -343,7 +379,7 @@ def main():
             "and configured gateway URL, then try again."
         ) from None
     report(config, "agent_started", details={"agent_version": VERSION})
-    print("JARVIS Termux agent connected. Polling approved GitHub task issues.")
+    print("JARVIS Termux agent connected. Polling the authenticated D1 queue (GitHub Issues fallback enabled).")
     try:
         while True:
             try:
