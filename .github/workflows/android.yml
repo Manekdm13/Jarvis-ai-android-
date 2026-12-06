@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+    inputs:
+      build_signed_apk:
+        description: "Build and upload a signed installable APK artifact"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -241,7 +247,7 @@ jobs:
           NODE
 
   signed-installable-apk:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_apk == true
     needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
