@@ -93,6 +93,7 @@ class LiteRtOfflineInferenceInstrumentedTest {
         requireVerifiedModel(context)
         val provider = newProvider(context)
         var peakPssKb = 0
+        logMemorySnapshot("beforeFirstInference")
 
         val prompts = listOf(
             "Give one practical benefit of offline AI.",
@@ -113,6 +114,7 @@ class LiteRtOfflineInferenceInstrumentedTest {
                     // Explicitly release native allocations midway, then ensure
                     // the same provider can initialize and continue inference.
                     LiteRtLocalAiProvider.unload()
+                    logMemorySnapshot("afterMidpointUnload")
                 }
 
                 val startedAt = System.nanoTime()
@@ -135,15 +137,39 @@ class LiteRtOfflineInferenceInstrumentedTest {
                 peakPssKb = maxOf(peakPssKb, memoryInfo.totalPss)
                 Log.i(
                     TAG,
-                    "soakTurn=${index + 1}, elapsedMs=$elapsedMs, totalPssKb=${memoryInfo.totalPss}, peakPssKb=$peakPssKb, answerChars=${answer.length}"
+                    "soakTurn=${index + 1}, elapsedMs=$elapsedMs, ${memorySnapshotFields(memoryInfo)}, peakPssKb=$peakPssKb, answerChars=${answer.length}"
                 )
+                if (index == 0) logMemorySnapshot("afterFirstInference")
             }
             Log.i(TAG, "soakComplete turns=${prompts.size}, peakPssKb=$peakPssKb")
             // JUnit 4 test methods must compile to JVM void-returning methods.
             Unit
         } finally {
             LiteRtLocalAiProvider.unload()
+            logMemorySnapshot("afterFinalUnload")
         }
+    }
+
+    private fun logMemorySnapshot(phase: String) {
+        val memoryInfo = Debug.MemoryInfo()
+        Debug.getMemoryInfo(memoryInfo)
+        Log.i(TAG, "memoryPhase=$phase, ${memorySnapshotFields(memoryInfo)}")
+    }
+
+    private fun memorySnapshotFields(memoryInfo: Debug.MemoryInfo): String {
+        val runtime = Runtime.getRuntime()
+        val javaHeapUsedKb = (runtime.totalMemory() - runtime.freeMemory()) / 1024L
+        val javaHeapCommittedKb = runtime.totalMemory() / 1024L
+        val javaHeapMaxKb = runtime.maxMemory() / 1024L
+        val nativeHeapAllocatedKb = Debug.getNativeHeapAllocatedSize() / 1024L
+        return "totalPssKb=${memoryInfo.totalPss}, " +
+            "dalvikPssKb=${memoryInfo.dalvikPss}, " +
+            "nativePssKb=${memoryInfo.nativePss}, " +
+            "otherPssKb=${memoryInfo.otherPss}, " +
+            "nativeHeapAllocatedKb=$nativeHeapAllocatedKb, " +
+            "javaHeapUsedKb=$javaHeapUsedKb, " +
+            "javaHeapCommittedKb=$javaHeapCommittedKb, " +
+            "javaHeapMaxKb=$javaHeapMaxKb"
     }
 
     private suspend fun requireVerifiedModel(context: android.content.Context) {
@@ -175,7 +201,7 @@ class LiteRtOfflineInferenceInstrumentedTest {
         Debug.getMemoryInfo(memoryInfo)
         Log.i(
             TAG,
-            "$label, elapsedMs=$elapsedMs, totalPssKb=${memoryInfo.totalPss}, " +
+            "$label, elapsedMs=$elapsedMs, ${memorySnapshotFields(memoryInfo)}, " +
                 "answerChars=${answer.length}"
         )
     }
