@@ -218,7 +218,7 @@ def run_task(action: str):
         install = subprocess.run(["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"],
                                  cwd=worker_dir, text=True, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, timeout=900, check=False)
-        results.append({"command": "npm install --no-audit --no-fund",
+        results.append({"command": "npm install --no-package-lock --no-audit --no-fund",
                         "exit_code": install.returncode, "output": redact(install.stdout)})
         if install.returncode:
             return {"ok": False, "steps": results}
