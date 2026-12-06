@@ -59,8 +59,37 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   }
   const authorization = request.headers.get("Authorization") || "";
   const provided = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
-  if (!tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN))) {
-    return json({ error: "Unauthorized" }, 401);
+  const isAdmin = tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN));
+  const authBody = request.method === "POST" ? await readSmallJson(request.clone(), 12000) : null;
+  const isEnrollment = request.method === "POST" && url.pathname === "/v1/device/enroll";
+  const isQueueWrite = request.method === "POST" && url.pathname === "/v1/device/tasks";
+  if (isEnrollment || isQueueWrite) {
+    if (!isAdmin) return json({ error: "Unauthorized" }, 401);
+  } else {
+    const requestedDeviceId = (authBody?.device_id ?? url.searchParams.get("device_id")) || "";
+    if (!validDeviceId(requestedDeviceId) || provided.length < 32) {
+      return json({ error: "A valid device identity and credential are required." }, 401);
+    }
+    const registered = await env.DEVICE_DB.prepare(
+      "SELECT token_hash, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(requestedDeviceId).first();
+    if (!registered || registered.revoked_at || !constantTimeTextEqual(
+      String(registered.token_hash || ""), await tokenFingerprint(provided)
+    )) return json({ error: "Unauthorized" }, 401);
+  }
+
+  if (isEnrollment) {
+    const body = authBody;
+    if (!body || !validDeviceId(body.device_id) || typeof body.device_token !== "string" ||
+        body.device_token.length < 32 || body.device_token.length > 256) {
+      return json({ error: "Enrollment requires device_id and a device_token of at least 32 characters." }, 400);
+    }
+    const now = new Date().toISOString();
+    const name = cleanText(body.name, 80) || "Termux device";
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO devices (device_id, name, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name, token_hash=excluded.token_hash, last_seen_at=excluded.last_seen_at, revoked_at=NULL"
+    ).bind(body.device_id, name, await tokenFingerprint(body.device_token), now, now).run();
+    return json({ ok: true, device_id: body.device_id, enrolled_at: now });
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/heartbeat") {
@@ -199,7 +228,17 @@ function cleanSecret(value?: string): string {
 /** Short one-way fingerprint for diagnosing token mismatches without exposing the token. */
 async function tokenFingerprint(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest).slice(0, 8), byte => byte.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function constantTimeTextEqual(left: string, right: string): boolean {
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
+  let difference = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return difference === 0 && a.length > 0;
 }
 
 /** Compare bearer tokens without returning early on the first differing byte. */
