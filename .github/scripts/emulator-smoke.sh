@@ -102,8 +102,14 @@ adb shell rm -f "$MARKER_STAGING_FILE"
 run_offline_acceptance_test() {
   local method="$1"
   local output="$2"
+  local metrics_output="${output%.txt}-metrics.txt"
   local result
   local status=0
+  local expected_metric_count
+  local actual_metric_count
+
+  # Isolate each run so the uploaded metrics belong to this exact test.
+  adb logcat -c
   result="$(adb shell am instrument -w \
     -e jarvis.requireOfflineModel true \
     -e class "com.manekdm13.jarvis.LiteRtOfflineInferenceInstrumentedTest#$method" \
@@ -113,6 +119,38 @@ run_offline_acceptance_test() {
     echo "Required model-backed LiteRT acceptance test failed: $method" >&2
     return 1
   fi
+
+  # The instrumentation tests emit latency and PSS values through this tag.
+  # Preserve them in the Actions artifact instead of leaving them only in logcat.
+  adb logcat -d -v threadtime -s JARVIS_OFFLINE_ACCEPTANCE:I '*:S' | tee "$metrics_output"
+  case "$method" in
+    verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded)
+      expected_metric_count=4
+      actual_metric_count="$(grep -c 'turn=[0-9].*elapsedMs=' "$metrics_output" || true)"
+      ;;
+    repeatedEngineUnloadReloadCyclesRemainUsable)
+      expected_metric_count=6
+      actual_metric_count="$(grep -c 'reloadCycle=[0-9].*elapsedMs=' "$metrics_output" || true)"
+      ;;
+    sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns)
+      expected_metric_count=10
+      actual_metric_count="$(grep -c 'soakTurn=[0-9].*elapsedMs=.*totalPssKb=.*peakPssKb=' "$metrics_output" || true)"
+      if ! grep -q 'soakComplete turns=10, peakPssKb=' "$metrics_output"; then
+        echo "Ten-turn soak completion/memory summary was not captured." >&2
+        return 1
+      fi
+      ;;
+    *)
+      echo "No metrics validation is defined for acceptance test: $method" >&2
+      return 1
+      ;;
+  esac
+
+  if [ "$actual_metric_count" -ne "$expected_metric_count" ]; then
+    echo "Expected $expected_metric_count metric records for $method, captured $actual_metric_count." >&2
+    return 1
+  fi
+  echo "Captured $actual_metric_count/$expected_metric_count runtime metric records for $method."
 }
 
 run_offline_acceptance_test verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded artifacts/emulator/offline-inference-required.txt
