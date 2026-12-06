@@ -28,7 +28,7 @@ From the repository root:
 python scripts/jarvis_termux_agent.py --setup
 ```
 
-Paste the device bridge token only into the hidden prompt. It is stored in `~/.config/jarvis-termux-agent/config.json` with restrictive file permissions.
+Paste the one-time bootstrap token only into the hidden prompt. The agent generates a separate random credential for this device and stores both credentials in `~/.config/jarvis-termux-agent/config.json` with restrictive file permissions. Once the Worker confirms device-scoped authentication, the bootstrap token is discarded from the local config. Older Workers are detected by the missing authentication-mode response and temporarily retain the bootstrap credential for compatibility.
 
 Start a one-time connection test:
 
@@ -58,7 +58,10 @@ The agent registers and reports events through the authenticated `/v1/device/*` 
 ## Security
 
 - The agent only makes outbound HTTPS requests.
-- The bridge token is entered through a hidden prompt and is never printed.
+- The one-time bootstrap token is entered through a hidden prompt and is never printed.
+- Each enrolled device has a separate random credential; only its SHA-256 digest is stored in D1.
+- Device events, queue claims, results, and status reads require the credential registered to that exact device ID; revoked devices are rejected.
+- The bootstrap token is reserved for enrollment and trusted task enqueueing, not device polling or result reporting.
 - Task issuer is checked against the repository owner.
 - Actions are a fixed allowlist; no arbitrary shell is evaluated.
 - Build/test output is truncated and basic credential patterns are redacted.
