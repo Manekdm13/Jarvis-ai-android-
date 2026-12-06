@@ -14,7 +14,9 @@ function mockDb() {
             run: async () => { calls.push({ sql, values }); return { success: true }; },
             first: async () => {
               calls.push({ sql, values });
-              return sql.includes("UPDATE device_tasks") ? null : { device_id: "redmi-termux", name: "Redmi Termux" };
+              if (sql.includes("UPDATE device_tasks SET status = 'claimed'")) return null;
+              if (sql.includes("UPDATE device_tasks SET status = ?")) return { id: values[3], status: values[0] };
+              return { device_id: "redmi-termux", name: "Redmi Termux" };
             },
             all: async () => ({ results: [{ event_type: "heartbeat" }] }),
           };
@@ -121,4 +123,32 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.equal(data.task, null);
   assert.match(db.calls[0].sql, /UPDATE device_tasks SET status = 'claimed'/);
   assert.match(db.calls[0].sql, /status = 'queued'/);
+});
+
+
+test("task result endpoint completes only a claimed task for the authenticated device", async () => {
+  const db = mockDb();
+  const unauthorized = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/result",
+    { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: "redmi-termux", task_id: "task-1", status: "completed" }) },
+  ), env({ DEVICE_DB: db }));
+  assert.equal(unauthorized.status, 401);
+  assert.equal(db.calls.length, 0);
+
+  const invalid = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-1", status: "running",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(invalid.status, 400);
+
+  const completed = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-1", status: "completed",
+    result: { ok: true, summary: "Worker tests passed" },
+  }), env({ DEVICE_DB: db }));
+  const data = await completed.json();
+  assert.equal(completed.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.status, "completed");
+  assert.match(db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?")).sql,
+    /status = 'claimed' RETURNING/);
 });
