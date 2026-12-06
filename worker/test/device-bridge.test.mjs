@@ -79,3 +79,43 @@ test("device status returns device and recent audit events only to authenticated
   assert.equal(data.device.device_id, "redmi-termux");
   assert.equal(data.events[0].event_type, "heartbeat");
 });
+
+test("task queue rejects non-allowlisted actions and queues safe tasks for a device", async () => {
+  const db = mockDb();
+  const denied = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "arbitrary_shell", payload: { command: "id" },
+  }), env({ DEVICE_DB: db }));
+  assert.equal(denied.status, 400);
+  assert.equal(db.calls.length, 0);
+
+  const accepted = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "worker_tests", payload: { suite: "worker" },
+  }), env({ DEVICE_DB: db }));
+  const data = await accepted.json();
+  assert.equal(accepted.status, 201);
+  assert.equal(data.ok, true);
+  assert.equal(data.status, "queued");
+  assert.ok(data.task_id);
+  assert.match(db.calls[0].sql, /INSERT INTO device_tasks/);
+  assert.equal(db.calls[0].values[1], "redmi-termux");
+  assert.equal(db.calls[0].values[2], "worker_tests");
+});
+
+test("task claim is authenticated and uses a single atomic queued-to-claimed update", async () => {
+  const db = mockDb();
+  const unauthorized = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux"
+  ), env({ DEVICE_DB: db }));
+  assert.equal(unauthorized.status, 401);
+
+  const claimed = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
+    { headers: { Authorization: "Bearer " + deviceToken } },
+  ), env({ DEVICE_DB: db }));
+  const data = await claimed.json();
+  assert.equal(claimed.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.task, null);
+  assert.match(db.calls[0].sql, /UPDATE device_tasks SET status = 'claimed'/);
+  assert.match(db.calls[0].sql, /status = 'queued'/);
+});
