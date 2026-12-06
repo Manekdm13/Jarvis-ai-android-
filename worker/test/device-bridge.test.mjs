@@ -12,7 +12,10 @@ function mockDb() {
         bind(...values) {
           return {
             run: async () => { calls.push({ sql, values }); return { success: true }; },
-            first: async () => ({ device_id: "redmi-termux", name: "Redmi Termux" }),
+            first: async () => {
+              calls.push({ sql, values });
+              return sql.includes("UPDATE device_tasks") ? null : { device_id: "redmi-termux", name: "Redmi Termux" };
+            },
             all: async () => ({ results: [{ event_type: "heartbeat" }] }),
           };
         },
