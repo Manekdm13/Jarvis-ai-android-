@@ -101,6 +101,39 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     return json({ ok: true, received_at: now });
   }
 
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks") {
+    const body = await readSmallJson(request, 12000);
+    const allowedActions = new Set(["termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"]);
+    if (!body || !validDeviceId(body.device_id) || typeof body.action !== "string" ||
+        !allowedActions.has(body.action)) {
+      return json({ error: "Invalid task. Provide a valid device_id and an allowlisted action." }, 400);
+    }
+    const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+      ? JSON.stringify(body.payload).slice(0, 8000) : "{}";
+    const now = new Date().toISOString();
+    const taskId = crypto.randomUUID();
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO device_tasks (id, device_id, action, payload_json, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)"
+    ).bind(taskId, body.device_id, body.action, payload, now).run();
+    return json({ ok: true, task_id: taskId, status: "queued", created_at: now }, 201);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/device/tasks/next") {
+    const deviceId = url.searchParams.get("device_id") || "";
+    if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
+    const now = new Date().toISOString();
+    // Claim in one SQLite statement so two polling clients cannot take the same task.
+    const task = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET status = 'claimed', claimed_at = ? WHERE id = (" +
+      "SELECT id FROM device_tasks WHERE device_id = ? AND status = 'queued' ORDER BY created_at, id LIMIT 1" +
+      ") AND status = 'queued' RETURNING id, action, payload_json, created_at"
+    ).bind(now, deviceId).first();
+    if (!task) return json({ ok: true, task: null });
+    let payload = {};
+    try { payload = JSON.parse(String(task.payload_json || "{}")); } catch { payload = {}; }
+    return json({ ok: true, task: { id: task.id, action: task.action, payload, created_at: task.created_at } });
+  }
+
   if (request.method === "GET" && url.pathname === "/v1/device/status") {
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
