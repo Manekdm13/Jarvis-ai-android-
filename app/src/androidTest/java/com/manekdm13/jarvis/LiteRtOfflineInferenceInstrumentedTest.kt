@@ -87,6 +87,63 @@ class LiteRtOfflineInferenceInstrumentedTest {
         }
     }
 
+    @Test
+    fun sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        requireVerifiedModel(context)
+        val provider = newProvider(context)
+        var peakPssKb = 0
+
+        val prompts = listOf(
+            "Give one practical benefit of offline AI.",
+            "What is 17 multiplied by 19? Reply with the number.",
+            "Name one basic food hygiene practice.",
+            "Explain what a checksum verifies in one sentence.",
+            "Give one example of a renewable energy source.",
+            "What is 144 divided by 12? Reply with the number.",
+            "Explain why clean water matters in food preparation.",
+            "Name one way to reduce household food waste.",
+            "What is 25 multiplied by 4? Reply with the number.",
+            "Summarize the importance of food safety in one sentence."
+        )
+
+        try {
+            prompts.forEachIndexed { index, prompt ->
+                if (index == 5) {
+                    // Explicitly release native allocations midway, then ensure
+                    // the same provider can initialize and continue inference.
+                    LiteRtLocalAiProvider.unload()
+                }
+
+                val startedAt = System.nanoTime()
+                val answer = provider.generate(prompt)
+                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+                assertTrue("Sustained offline turn ${index + 1} returned an empty answer.", answer.isNotBlank())
+
+                if (index == 1) {
+                    assertTrue("Turn 2 arithmetic result was incorrect: $answer", Regex("\\\\b323\\\\b").containsMatchIn(answer))
+                }
+                if (index == 5) {
+                    assertTrue("Turn 6 arithmetic result was incorrect after runtime reload: $answer", Regex("\\\\b12\\\\b").containsMatchIn(answer))
+                }
+                if (index == 8) {
+                    assertTrue("Turn 9 arithmetic result was incorrect: $answer", Regex("\\\\b100\\\\b").containsMatchIn(answer))
+                }
+
+                val memoryInfo = Debug.MemoryInfo()
+                Debug.getMemoryInfo(memoryInfo)
+                peakPssKb = maxOf(peakPssKb, memoryInfo.totalPss)
+                Log.i(
+                    TAG,
+                    "soakTurn=${index + 1}, elapsedMs=$elapsedMs, totalPssKb=${memoryInfo.totalPss}, peakPssKb=$peakPssKb, answerChars=${answer.length}"
+                )
+            }
+            Log.i(TAG, "soakComplete turns=${prompts.size}, peakPssKb=$peakPssKb")
+        } finally {
+            LiteRtLocalAiProvider.unload()
+        }
+    }
+
     private suspend fun requireVerifiedModel(context: android.content.Context) {
         val modelInstalled = JarvisLocalModelManager.verifyInstalled(context)
         val requireModel = InstrumentationRegistry.getArguments()
