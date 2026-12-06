@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import socket
 import ssl
 import subprocess
@@ -128,7 +129,18 @@ def load_config():
     if not CONFIG_FILE.exists():
         raise SystemExit("Agent is not configured. Run: python scripts/jarvis_termux_agent.py --setup")
     config = json.loads(CONFIG_FILE.read_text())
-    if not config.get("token") or not config.get("device_id"):
+    if not config.get("device_id"):
+        raise SystemExit("Agent config is incomplete. Run --setup again.")
+    # One-time migration from the former shared-token config. The bootstrap
+    # credential is removed after the Worker confirms device enrollment.
+    if not config.get("device_token"):
+        legacy_token = config.pop("token", None)
+        if not legacy_token:
+            raise SystemExit("Agent config has no device credential. Run --setup again.")
+        config["bootstrap_token"] = legacy_token
+        config["device_token"] = secrets.token_urlsafe(48)
+        save_private(CONFIG_FILE, config)
+    if not config.get("device_token"):
         raise SystemExit("Agent config is incomplete. Run --setup again.")
     return config
 
@@ -151,7 +163,12 @@ def setup():
     gateway = input("Gateway URL [press Enter for configured default]: ").strip() or GATEWAY
     if not gateway.startswith("https://"):
         raise SystemExit("Gateway URL must use HTTPS.")
-    save_private(CONFIG_FILE, {"gateway": gateway.rstrip("/"), "token": token, "device_id": device_id})
+    save_private(CONFIG_FILE, {
+        "gateway": gateway.rstrip("/"),
+        "bootstrap_token": token,
+        "device_token": secrets.token_urlsafe(48),
+        "device_id": device_id,
+    })
     save_private(STATE_FILE, {"completed_issues": []})
     print("Saved private configuration:", CONFIG_FILE)
     print("Device ID:", device_id)
@@ -221,26 +238,39 @@ def report(config, event_type, task_id=None, details=None):
     payload = {"device_id": config["device_id"], "event_type": event_type,
                "task_id": task_id, "details": details or {}}
     try:
-        return http_json(config["gateway"] + "/v1/device/event", config["token"], "POST", payload)
+        return http_json(config["gateway"] + "/v1/device/event", config["device_token"], "POST", payload)
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
         # Compatibility with the currently deployed legacy Worker bridge.
         legacy = {"deviceId": config["device_id"], "eventType": event_type,
                   "taskId": task_id, "details": details or {}}
-        return http_json(config["gateway"] + "/bridge/event", config["token"], "POST", legacy)
+        legacy_token = config.get("bootstrap_token") or config["device_token"]
+        return http_json(config["gateway"] + "/bridge/event", legacy_token, "POST", legacy)
 
 def heartbeat(config):
     payload = {"device_id": config["device_id"], "name": "Android Termux",
                "agent_version": VERSION, "platform": platform.platform()}
+    bootstrap_token = config.get("bootstrap_token")
+    if bootstrap_token:
+        payload["device_token"] = config["device_token"]
+        auth_token = bootstrap_token
+    else:
+        auth_token = config["device_token"]
     try:
-        return http_json(config["gateway"] + "/v1/device/heartbeat", config["token"], "POST", payload)
+        result = http_json(config["gateway"] + "/v1/device/heartbeat", auth_token, "POST", payload)
+        if bootstrap_token:
+            config.pop("bootstrap_token", None)
+            save_private(CONFIG_FILE, config)
+            print("Device enrolled with its own private credential; bootstrap token discarded.")
+        return result
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
         # Legacy heartbeat both registers the device and refreshes last_seen_at.
         legacy = {"deviceId": config["device_id"], "name": "Android Termux"}
-        return http_json(config["gateway"] + "/bridge/heartbeat", config["token"], "POST", legacy)
+        legacy_token = bootstrap_token or config["device_token"]
+        return http_json(config["gateway"] + "/bridge/heartbeat", legacy_token, "POST", legacy)
 
 def get_tasks():
     url = "https://api.github.com/repos/" + REPO + "/issues?state=open&per_page=100"
@@ -275,7 +305,7 @@ def load_state():
 
 def get_device_task(config):
     url = config["gateway"] + "/v1/device/tasks/next?device_id=" + urllib.parse.quote(config["device_id"])
-    return http_json(url, config["token"])
+    return http_json(url, config["device_token"])
 
 
 def process_device_task(config, task):
@@ -293,7 +323,7 @@ def process_device_task(config, task):
         status = "failed"
     payload = {"device_id": config["device_id"], "task_id": task_id,
                "status": status, "result": {"action": action, **result}}
-    http_json(config["gateway"] + "/v1/device/tasks/result", config["token"], "POST", payload)
+    http_json(config["gateway"] + "/v1/device/tasks/result", config["device_token"], "POST", payload)
     print("Processed D1 task:", task_id, "action:", action, "status:", status)
 
 
