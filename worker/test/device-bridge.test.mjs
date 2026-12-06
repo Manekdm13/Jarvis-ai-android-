@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import worker from "../src/index.ts";
 
 const deviceToken = "device-bridge-test-token-".padEnd(48, "x");
+const deviceFingerprint = createHash("sha256").update(deviceToken).digest("hex");
+const otherFingerprint = createHash("sha256").update("other-device-secret".padEnd(48, "x")).digest("hex");
 function mockDb() {
   const calls = [];
   return {
@@ -14,6 +17,11 @@ function mockDb() {
             run: async () => { calls.push({ sql, values }); return { success: true }; },
             first: async () => {
               calls.push({ sql, values });
+              if (sql.includes("SELECT token_hash, revoked_at FROM devices")) {
+                return values[0] === "redmi-termux"
+                  ? { token_hash: deviceFingerprint, revoked_at: null }
+                  : { token_hash: otherFingerprint, revoked_at: null };
+              }
               if (sql.includes("UPDATE device_tasks SET status = 'claimed'")) return null;
               if (sql.includes("UPDATE device_tasks SET status = ?")) return { id: values[3], status: values[0] };
               return { device_id: "redmi-termux", name: "Redmi Termux" };
@@ -83,6 +91,26 @@ test("device status returns device and recent audit events only to authenticated
   assert.equal(res.status, 200);
   assert.equal(data.device.device_id, "redmi-termux");
   assert.equal(data.events[0].event_type, "heartbeat");
+});
+
+test("a device credential cannot claim another device's queue by changing device_id", async () => {
+  const db = mockDb();
+  const res = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=other-device",
+    { headers: { Authorization: "Bearer " + deviceToken } },
+  ), env({ DEVICE_DB: db }));
+  assert.equal(res.status, 401);
+  assert.equal(db.calls.filter((call) => call.sql.includes("UPDATE device_tasks")).length, 0);
+});
+
+test("enrollment requires the separate admin token and stores a full credential fingerprint", async () => {
+  const db = mockDb();
+  const res = await worker.fetch(req("/v1/device/enroll", {
+    device_id: "redmi-termux", device_token: "new-device-secret".padEnd(48, "x"),
+  }), env({ DEVICE_DB: db }));
+  assert.equal(res.status, 200);
+  assert.match(db.calls[0].sql, /INSERT INTO devices/);
+  assert.equal(db.calls[0].values[2].length, 64);
 });
 
 test("task queue rejects non-allowlisted actions and queues safe tasks for a device", async () => {
