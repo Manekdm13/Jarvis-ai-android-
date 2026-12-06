@@ -121,13 +121,13 @@ class LiteRtOfflineInferenceInstrumentedTest {
                 assertTrue("Sustained offline turn ${index + 1} returned an empty answer.", answer.isNotBlank())
 
                 if (index == 1) {
-                    assertTrue("Turn 2 arithmetic result was incorrect: $answer", Regex("\\\\b323\\\\b").containsMatchIn(answer))
+                    assertTrue("Turn 2 arithmetic result was incorrect: $answer", Regex("\\b323\\b").containsMatchIn(answer))
                 }
                 if (index == 5) {
-                    assertTrue("Turn 6 arithmetic result was incorrect after runtime reload: $answer", Regex("\\\\b12\\\\b").containsMatchIn(answer))
+                    assertTrue("Turn 6 arithmetic result was incorrect after runtime reload: $answer", Regex("\\b12\\b").containsMatchIn(answer))
                 }
                 if (index == 8) {
-                    assertTrue("Turn 9 arithmetic result was incorrect: $answer", Regex("\\\\b100\\\\b").containsMatchIn(answer))
+                    assertTrue("Turn 9 arithmetic result was incorrect: $answer", Regex("\\b100\\b").containsMatchIn(answer))
                 }
 
                 val memoryInfo = Debug.MemoryInfo()
