@@ -326,8 +326,11 @@ def process_device_task(config, task):
     except Exception as exc:
         result = {"ok": False, "error": redact(str(exc))}
         status = "failed"
+    claim_token = str(task.get("claim_token") or "").strip()
+    if len(claim_token) < 32:
+        raise RuntimeError("The device queue returned a task without a valid claim token.")
     payload = {"device_id": config["device_id"], "task_id": task_id,
-               "status": status, "result": {"action": action, **result}}
+               "claim_token": claim_token, "status": status, "result": {"action": action, **result}}
     http_json(config["gateway"] + "/v1/device/tasks/result", device_auth_token(config), "POST", payload)
     print("Processed D1 task:", task_id, "action:", action, "status:", status)
 
