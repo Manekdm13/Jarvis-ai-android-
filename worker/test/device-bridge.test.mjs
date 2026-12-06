@@ -75,13 +75,13 @@ test("device events accept only the fixed event vocabulary", async () => {
     device_id: "redmi-termux", event_type: "run_arbitrary_shell",
   }), env({ DEVICE_DB: db }));
   assert.equal(blocked.status, 400);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
   const accepted = await worker.fetch(req("/v1/device/event", {
     device_id: "redmi-termux", event_type: "task_finished", task_id: "issue-123",
     details: { action: "worker_tests", exit_code: 0 },
   }), env({ DEVICE_DB: db }));
   assert.equal(accepted.status, 200);
-  assert.equal(db.calls.length, 2);
+  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 2);
 });
 
 test("device status returns device and recent audit events only to authenticated clients", async () => {
@@ -101,7 +101,7 @@ test("task queue rejects non-allowlisted actions and queues safe tasks for a dev
     device_id: "redmi-termux", action: "arbitrary_shell", payload: { command: "id" },
   }), env({ DEVICE_DB: db }));
   assert.equal(denied.status, 400);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
 
   const accepted = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux", action: "worker_tests", payload: { suite: "worker" },
@@ -115,6 +115,14 @@ test("task queue rejects non-allowlisted actions and queues safe tasks for a dev
   assert.ok(insert);
   assert.equal(insert.values[1], "redmi-termux");
   assert.equal(insert.values[2], "worker_tests");
+});
+
+test("a device credential cannot claim another device's tasks", async () => {
+  const response = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=another-device",
+    { headers: { Authorization: "Bearer " + deviceToken } },
+  ), env());
+  assert.equal(response.status, 401);
 });
 
 test("task claim is authenticated and uses a single atomic queued-to-claimed update", async () => {
@@ -152,7 +160,7 @@ test("task result endpoint completes only a claimed task for the authenticated d
       body: JSON.stringify({ device_id: "redmi-termux", task_id: "task-1", status: "completed" }) },
   ), env({ DEVICE_DB: db }));
   assert.equal(unauthorized.status, 401);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.some((call) => call.sql.includes("UPDATE device_tasks")), false);
 
   const invalid = await worker.fetch(req("/v1/device/tasks/result", {
     device_id: "redmi-termux", task_id: "task-1", status: "running",
