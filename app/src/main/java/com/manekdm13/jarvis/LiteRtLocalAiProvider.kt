@@ -41,6 +41,7 @@ internal class LiteRtLocalAiProvider(
 }
 
 private object LiteRtLocalRuntime {
+    private const val MAX_CONTEXT_TOKENS = 4_096
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jarvis-litert-engine").apply { isDaemon = true }
     }
@@ -76,6 +77,9 @@ private object LiteRtLocalRuntime {
                     EngineConfig(
                         modelPath = model.absolutePath,
                         backend = Backend.CPU(),
+                        // Bound the KV cache instead of inheriting a potentially larger model default.
+                        // 4,096 tokens still covers the app's 6,000-character prompt limit plus system context.
+                        maxNumTokens = MAX_CONTEXT_TOKENS,
                         cacheDir = context.cacheDir.absolutePath
                     )
                 )
