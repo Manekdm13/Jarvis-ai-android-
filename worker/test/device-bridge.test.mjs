@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.ts";
 
+const masterToken = "jarvis-bootstrap-test-token-".padEnd(48, "m");
 const deviceToken = "device-bridge-test-token-".padEnd(48, "x");
+const deviceTokenHash = "a34604b3c5f619a3";
 function mockDb() {
   const calls = [];
   return {
@@ -14,6 +16,10 @@ function mockDb() {
             run: async () => { calls.push({ sql, values }); return { success: true }; },
             first: async () => {
               calls.push({ sql, values });
+              if (sql.includes("SELECT token_hash, revoked_at FROM devices")) {
+                return values[0] === "redmi-termux"
+                  ? { token_hash: deviceTokenHash, revoked_at: null } : null;
+              }
               if (sql.includes("UPDATE device_tasks SET status = 'claimed'")) return null;
               if (sql.includes("UPDATE device_tasks SET status = ?")) return { id: values[3], status: values[0] };
               return { device_id: "redmi-termux", name: "Redmi Termux" };
@@ -26,7 +32,7 @@ function mockDb() {
   };
 }
 function env(extra = {}) {
-  return { JARVIS_DEVICE_TOKEN: deviceToken, DEVICE_DB: mockDb(), ...extra };
+  return { JARVIS_DEVICE_TOKEN: masterToken, DEVICE_DB: mockDb(), ...extra };
 }
 function req(path, body, token = deviceToken) {
   return new Request("https://jarvis.example" + path, {
@@ -40,15 +46,15 @@ test("device heartbeat rejects missing or incorrect credentials", async () => {
   const db = mockDb();
   const res = await worker.fetch(req("/v1/device/heartbeat", { device_id: "redmi-termux" }, "wrong"), env({ DEVICE_DB: db }));
   assert.equal(res.status, 401);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO devices")), false);
 });
 
 test("device heartbeat records device metadata without storing the bearer token", async () => {
   const db = mockDb();
   const res = await worker.fetch(req("/v1/device/heartbeat", {
     device_id: "redmi-termux", name: "Redmi Note 13", agent_version: "0.1.0",
-    branch: "feature/jarvis-3-0-21-sections", commit: "abc123",
-  }), env({ DEVICE_DB: db }));
+    branch: "feature/jarvis-3-0-21-sections", commit: "abc123", device_token: deviceToken,
+  }, masterToken), env({ DEVICE_DB: db }));
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
@@ -56,7 +62,9 @@ test("device heartbeat records device metadata without storing the bearer token"
   assert.equal(db.calls.length, 2);
   assert.match(db.calls[0].sql, /INSERT INTO devices/);
   assert.match(db.calls[1].sql, /INSERT INTO task_events/);
+  assert.equal(db.calls[0].values[2], deviceTokenHash);
   assert.equal(JSON.stringify(db.calls).includes(deviceToken), false);
+  assert.equal(JSON.stringify(db.calls).includes(masterToken), false);
 });
 
 test("device events accept only the fixed event vocabulary", async () => {
@@ -113,6 +121,12 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   ), env({ DEVICE_DB: db }));
   assert.equal(unauthorized.status, 401);
 
+  const bootstrapCannotImpersonateADevice = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
+    { headers: { Authorization: "Bearer " + masterToken } },
+  ), env({ DEVICE_DB: mockDb() }));
+  assert.equal(bootstrapCannotImpersonateADevice.status, 401);
+
   const claimed = await worker.fetch(new Request(
     "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
     { headers: { Authorization: "Bearer " + deviceToken } },
@@ -121,8 +135,9 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.equal(claimed.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.task, null);
-  assert.match(db.calls[0].sql, /UPDATE device_tasks SET status = 'claimed'/);
-  assert.match(db.calls[0].sql, /status = 'queued'/);
+  const claimCall = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = 'claimed'"));
+  assert.ok(claimCall);
+  assert.match(claimCall.sql, /status = 'queued'/);
 });
 
 
