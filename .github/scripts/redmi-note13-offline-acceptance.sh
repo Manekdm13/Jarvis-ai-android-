@@ -57,7 +57,10 @@ capture_snapshot() {
 run_acceptance() {
   local method="$1"
   local output="$2"
+  local expected_metrics="$3"
+  local metric_pattern="$4"
   local status=0
+  local metrics_file="$OUT/${output%.txt}-metrics.txt"
   adb logcat -c
   adb shell am instrument -w \
     -e jarvis.requireOfflineModel true \
@@ -67,15 +70,28 @@ run_acceptance() {
     echo "Acceptance test failed: $method" >&2
     return 1
   fi
-  adb logcat -d -v threadtime -s JARVIS_OFFLINE_ACCEPTANCE:I '*:S' > "$OUT/${output%.txt}-metrics.txt"
+
+  adb logcat -d -v threadtime -s JARVIS_OFFLINE_ACCEPTANCE:I '*:S' > "$metrics_file"
+  local actual_metrics
+  actual_metrics="$(grep -c "$metric_pattern" "$metrics_file" || true)"
+  if [[ "$actual_metrics" -ne "$expected_metrics" ]]; then
+    echo "Expected $expected_metrics runtime metric records for $method; captured $actual_metrics." >&2
+    return 1
+  fi
+  if [[ "$method" == "sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns" ]] &&
+      ! grep -q 'soakComplete turns=10, peakPssKb=' "$metrics_file"; then
+    echo "Ten-turn soak completion and peak-memory summary were not captured." >&2
+    return 1
+  fi
+  echo "Captured $actual_metrics/$expected_metrics runtime metric records for $method."
 }
 
 capture_snapshot before-tests
-run_acceptance verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded baseline.txt
+run_acceptance verifiedModelRunsSeveralOfflineTurnsAndCanBeUnloaded baseline.txt 3 'turn=[0-9].*elapsedMs='
 capture_snapshot after-baseline
-run_acceptance repeatedEngineUnloadReloadCyclesRemainUsable reload-cycles.txt
+run_acceptance repeatedEngineUnloadReloadCyclesRemainUsable reload-cycles.txt 6 'reloadCycle=[0-9].*elapsedMs='
 capture_snapshot after-reload-cycles
-run_acceptance sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns ten-turn-soak.txt
+run_acceptance sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns ten-turn-soak.txt 10 'soakTurn=[0-9].*elapsedMs=.*totalPssKb=.*peakPssKb='
 capture_snapshot after-soak
 
 echo "Physical-device offline acceptance completed. Review $OUT for device, thermal, memory, and latency evidence."
