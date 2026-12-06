@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS device_tasks (
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'claimed', 'completed', 'failed')),
   created_at TEXT NOT NULL,
   claimed_at TEXT,
+  claim_token TEXT,
   completed_at TEXT,
   result_json TEXT,
   FOREIGN KEY (device_id) REFERENCES devices(device_id)
