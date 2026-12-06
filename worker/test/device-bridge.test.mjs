@@ -111,9 +111,10 @@ test("task queue rejects non-allowlisted actions and queues safe tasks for a dev
   assert.equal(data.ok, true);
   assert.equal(data.status, "queued");
   assert.ok(data.task_id);
-  assert.match(db.calls[0].sql, /INSERT INTO device_tasks/);
-  assert.equal(db.calls[0].values[1], "redmi-termux");
-  assert.equal(db.calls[0].values[2], "worker_tests");
+  const insert = db.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+  assert.ok(insert);
+  assert.equal(insert.values[1], "redmi-termux");
+  assert.equal(insert.values[2], "worker_tests");
 });
 
 test("task claim is authenticated and uses a single atomic queued-to-claimed update", async () => {
