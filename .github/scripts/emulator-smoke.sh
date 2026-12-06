@@ -98,7 +98,7 @@ run_offline_acceptance_test() {
     -e jarvis.requireOfflineModel true \
     -e class "com.manekdm13.jarvis.LiteRtOfflineInferenceInstrumentedTest#$method" \
     com.manekdm13.jarvis.test/androidx.test.runner.AndroidJUnitRunner 2>&1)" || status=$?
-  printf '%s\\n' "$result" | tee "$output"
+  printf '%s\n' "$result" | tee "$output"
   if [ "$status" -ne 0 ] || ! printf '%s' "$result" | grep -q 'OK (1 test)'; then
     echo "Required model-backed LiteRT acceptance test failed: $method" >&2
     return 1
