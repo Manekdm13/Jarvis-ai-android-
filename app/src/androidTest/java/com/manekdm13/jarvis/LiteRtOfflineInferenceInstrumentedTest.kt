@@ -88,7 +88,7 @@ class LiteRtOfflineInferenceInstrumentedTest {
     }
 
     @Test
-    fun sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns() = runBlocking {
+    fun sustainedOfflineInferenceRemainsResponsiveAcrossTenTurns(): Unit = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         requireVerifiedModel(context)
         val provider = newProvider(context)
