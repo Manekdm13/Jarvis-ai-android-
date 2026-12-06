@@ -59,14 +59,48 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   }
   const authorization = request.headers.get("Authorization") || "";
   const provided = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
-  if (!tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN))) {
-    return json({ error: "Unauthorized" }, 401);
+  const isBootstrapToken = tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN));
+  let authBody: Record<string, unknown> = {};
+  if (request.method !== "GET") {
+    try {
+      const parsed: unknown = await request.clone().json();
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) authBody = parsed as Record<string, unknown>;
+    } catch { /* Route handlers return the precise malformed-body response. */ }
+  }
+  const authDeviceId = request.method === "GET"
+    ? (url.searchParams.get("device_id") || "")
+    : (typeof authBody.device_id === "string" ? authBody.device_id : "");
+  const bootstrapRoute = request.method === "POST" && url.pathname === "/v1/device/heartbeat";
+  const adminQueueRoute = request.method === "POST" && url.pathname === "/v1/device/tasks";
+  if (adminQueueRoute && !isBootstrapToken) return json({ error: "Bootstrap authorization is required to enqueue device tasks." }, 401);
+  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken)) {
+    if (!validDeviceId(authDeviceId) || provided.length < 32) return json({ error: "Unauthorized" }, 401);
+    const device = await env.DEVICE_DB.prepare(
+      "SELECT token_hash, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(authDeviceId).first();
+    const actualFingerprint = await tokenFingerprint(provided);
+    if (!device || device.revoked_at || !fingerprintMatches(actualFingerprint, String(device.token_hash || ""))) {
+      return json({ error: "Unauthorized" }, 401);
+    }
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/heartbeat") {
     const body = await readSmallJson(request, 8000);
     if (!body || !validDeviceId(body.device_id)) return json({ error: "Invalid heartbeat payload." }, 400);
     const deviceId = body.device_id;
+    const enrollingWithBootstrap = isBootstrapToken;
+    const deviceToken = cleanSecret(typeof body.device_token === "string" ? body.device_token : "");
+    if (enrollingWithBootstrap) {
+      const existingDevice = await env.DEVICE_DB.prepare(
+        "SELECT revoked_at FROM devices WHERE device_id = ?"
+      ).bind(deviceId).first();
+      if (existingDevice?.revoked_at) {
+        return json({ error: "This device has been revoked and cannot be re-enrolled." }, 403);
+      }
+      if (deviceToken.length < 32) {
+        return json({ error: "A unique device_token of at least 32 characters is required for enrollment." }, 400);
+      }
+    }
     const name = cleanText(body.name, 80) || "Termux device";
     const now = new Date().toISOString();
     const details = JSON.stringify({
@@ -76,12 +110,12 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       platform: cleanText(body.platform, 80),
     });
     await env.DEVICE_DB.prepare(
-      "INSERT INTO devices (device_id, name, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name, last_seen_at=excluded.last_seen_at"
-    ).bind(deviceId, name, await tokenFingerprint(provided), now, now).run();
+      "INSERT INTO devices (device_id, name, token_hash, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET name=excluded.name, last_seen_at=excluded.last_seen_at, token_hash=CASE WHEN ? = 1 THEN excluded.token_hash ELSE devices.token_hash END"
+    ).bind(deviceId, name, await tokenFingerprint(enrollingWithBootstrap ? deviceToken : provided), now, now, enrollingWithBootstrap ? 1 : 0).run();
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'heartbeat', NULL, ?, ?)"
     ).bind(crypto.randomUUID(), deviceId, details, now).run();
-    return json({ ok: true, device_id: deviceId, received_at: now });
+    return json({ ok: true, device_id: deviceId, received_at: now, auth_mode: "device_scoped" });
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/event") {
@@ -99,6 +133,74 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
     ).bind(now, body.device_id).run();
     return json({ ok: true, received_at: now });
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks") {
+    const body = await readSmallJson(request, 12000);
+    const allowedActions = new Set(["termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"]);
+    if (!body || !validDeviceId(body.device_id) || typeof body.action !== "string" ||
+        !allowedActions.has(body.action)) {
+      return json({ error: "Invalid task. Provide a valid device_id and an allowlisted action." }, 400);
+    }
+    const targetDevice = await env.DEVICE_DB.prepare(
+      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!targetDevice || targetDevice.revoked_at) {
+      return json({ error: "Target device is not registered or has been revoked." }, 404);
+    }
+    const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+      ? JSON.stringify(body.payload).slice(0, 8000) : "{}";
+    const now = new Date().toISOString();
+    const taskId = crypto.randomUUID();
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO device_tasks (id, device_id, action, payload_json, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)"
+    ).bind(taskId, body.device_id, body.action, payload, now).run();
+    return json({ ok: true, task_id: taskId, status: "queued", created_at: now }, 201);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/device/tasks/next") {
+    const deviceId = url.searchParams.get("device_id") || "";
+    if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
+    const now = new Date().toISOString();
+    const leaseCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const claimToken = crypto.randomUUID();
+    // Atomically claim queued work or reclaim a lease abandoned for 30 minutes.
+    // A fresh claim token prevents a late result from an expired worker being accepted.
+    const task = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET status = 'claimed', claimed_at = ?, claim_token = ? WHERE id = (" +
+      "SELECT id FROM device_tasks WHERE device_id = ? AND (status = 'queued' OR (status = 'claimed' AND claimed_at <= ?)) ORDER BY created_at, id LIMIT 1" +
+      ") AND (status = 'queued' OR (status = 'claimed' AND claimed_at <= ?)) RETURNING id, action, payload_json, created_at, claim_token"
+    ).bind(now, claimToken, deviceId, leaseCutoff, leaseCutoff).first();
+    if (!task) return json({ ok: true, task: null });
+    let payload = {};
+    try { payload = JSON.parse(String(task.payload_json || "{}")); } catch { payload = {}; }
+    return json({ ok: true, task: { id: task.id, action: task.action, payload, created_at: task.created_at, claim_token: task.claim_token } });
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks/result") {
+    const body = await readSmallJson(request, 12000);
+    if (!body || !validDeviceId(body.device_id) ||
+        typeof body.task_id !== "string" || !body.task_id.trim() || body.task_id.length > 80 ||
+        typeof body.claim_token !== "string" || body.claim_token.length < 32 || body.claim_token.length > 80 ||
+        !["completed", "failed"].includes(String(body.status))) {
+      return json({ error: "Invalid task result payload." }, 400);
+    }
+    const result = body.result && typeof body.result === "object" && !Array.isArray(body.result)
+      ? JSON.stringify(body.result).slice(0, 8000) : "{}";
+    const now = new Date().toISOString();
+    const updated = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? RETURNING id, status"
+    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token).first();
+    if (!updated) return json({ error: "Task was not found or is no longer claimed by this device." }, 409);
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), body.device_id,
+      body.status === "completed" ? "task_finished" : "task_failed",
+      body.task_id.trim(), result, now).run();
+    await env.DEVICE_DB.prepare(
+      "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
+    ).bind(now, body.device_id).run();
+    return json({ ok: true, task_id: body.task_id.trim(), status: body.status, completed_at: now });
   }
 
   if (request.method === "GET" && url.pathname === "/v1/device/status") {
@@ -138,8 +240,14 @@ function cleanSecret(value?: string): string {
   return (value || "").replace(/[\s\uFEFF]+/g, "").replace(/^(["\'])(.*)\1$/, "$2");
 }
 
-/** Short one-way fingerprint for diagnosing token mismatches without exposing the token. */
+/** Store the full SHA-256 digest; never persist a raw device credential. */
 async function tokenFingerprint(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Short display-only fingerprint for the public health response. */
+async function shortTokenFingerprint(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest).slice(0, 8), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -150,16 +258,22 @@ function geminiApiKey(env: Env): string {
   return cleanSecret(env.JARVIS_AI_KEY || env.GEMINI_API_KEY);
 }
 
-function tokenMatches(provided: string, expected: string): boolean {
+function constantTimeTextMatches(provided: string, expected: string): boolean {
   const encoder = new TextEncoder();
   const a = encoder.encode(provided);
   const b = encoder.encode(expected);
   let difference = a.length ^ b.length;
   const length = Math.max(a.length, b.length);
-  for (let i = 0; i < length; i++) {
-    difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  }
-  return difference === 0 && b.length >= 32;
+  for (let i = 0; i < length; i++) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return difference === 0;
+}
+
+function fingerprintMatches(provided: string, expected: string): boolean {
+  return expected.length === 64 && constantTimeTextMatches(provided, expected);
+}
+
+function tokenMatches(provided: string, expected: string): boolean {
+  return provided.length >= 32 && expected.length >= 32 && constantTimeTextMatches(provided, expected);
 }
 
 /** Prefer OpenRouter's free-model pool for technical tasks; Gemini for general chat. */
@@ -502,7 +616,7 @@ export default {
         providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(env.OPENROUTER_API_KEY), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
         authenticationConfigured: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32,
         appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
-          ? await tokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
+          ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
       });
     }
     const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";

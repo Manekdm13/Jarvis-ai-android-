@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.ts";
 
+const masterToken = "jarvis-bootstrap-test-token-".padEnd(48, "m");
 const deviceToken = "device-bridge-test-token-".padEnd(48, "x");
+const deviceTokenHash = "a34604b3c5f619a3f6a515cc2a0857967e7bc042fb4fa544a164963f08b735c9";
 function mockDb() {
   const calls = [];
   return {
@@ -12,7 +14,16 @@ function mockDb() {
         bind(...values) {
           return {
             run: async () => { calls.push({ sql, values }); return { success: true }; },
-            first: async () => ({ device_id: "redmi-termux", name: "Redmi Termux" }),
+            first: async () => {
+              calls.push({ sql, values });
+              if (sql.includes("SELECT token_hash, revoked_at FROM devices")) {
+                return values[0] === "redmi-termux"
+                  ? { token_hash: deviceTokenHash, revoked_at: null } : null;
+              }
+              if (sql.includes("UPDATE device_tasks SET status = 'claimed'")) return null;
+              if (sql.includes("UPDATE device_tasks SET status = ?")) return { id: values[3], status: values[0] };
+              return { device_id: "redmi-termux", name: "Redmi Termux" };
+            },
             all: async () => ({ results: [{ event_type: "heartbeat" }] }),
           };
         },
@@ -21,7 +32,7 @@ function mockDb() {
   };
 }
 function env(extra = {}) {
-  return { JARVIS_DEVICE_TOKEN: deviceToken, DEVICE_DB: mockDb(), ...extra };
+  return { JARVIS_DEVICE_TOKEN: masterToken, DEVICE_DB: mockDb(), ...extra };
 }
 function req(path, body, token = deviceToken) {
   return new Request("https://jarvis.example" + path, {
@@ -35,23 +46,52 @@ test("device heartbeat rejects missing or incorrect credentials", async () => {
   const db = mockDb();
   const res = await worker.fetch(req("/v1/device/heartbeat", { device_id: "redmi-termux" }, "wrong"), env({ DEVICE_DB: db }));
   assert.equal(res.status, 401);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO devices")), false);
 });
 
 test("device heartbeat records device metadata without storing the bearer token", async () => {
   const db = mockDb();
   const res = await worker.fetch(req("/v1/device/heartbeat", {
     device_id: "redmi-termux", name: "Redmi Note 13", agent_version: "0.1.0",
-    branch: "feature/jarvis-3-0-21-sections", commit: "abc123",
-  }), env({ DEVICE_DB: db }));
+    branch: "feature/jarvis-3-0-21-sections", commit: "abc123", device_token: deviceToken,
+  }, masterToken), env({ DEVICE_DB: db }));
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.device_id, "redmi-termux");
-  assert.equal(db.calls.length, 2);
-  assert.match(db.calls[0].sql, /INSERT INTO devices/);
-  assert.match(db.calls[1].sql, /INSERT INTO task_events/);
+  assert.equal(db.calls.length, 3);
+  assert.match(db.calls[0].sql, /SELECT revoked_at FROM devices/);
+  assert.match(db.calls[1].sql, /INSERT INTO devices/);
+  assert.match(db.calls[1].sql, /CASE WHEN \? = 1 THEN excluded\.token_hash/);
+  assert.equal(db.calls[1].values[2], deviceTokenHash);
+  assert.equal(db.calls[1].values[5], 1);
+  assert.match(db.calls[2].sql, /INSERT INTO task_events/);
   assert.equal(JSON.stringify(db.calls).includes(deviceToken), false);
+  assert.equal(JSON.stringify(db.calls).includes(masterToken), false);
+});
+
+test("bootstrap enrollment cannot reactivate a revoked device", async () => {
+  const calls = [];
+  const db = {
+    calls,
+    prepare(sql) {
+      return { bind(...values) { return {
+        run: async () => { calls.push({ sql, values }); return { success: true }; },
+        first: async () => {
+          calls.push({ sql, values });
+          if (sql.includes("SELECT revoked_at FROM devices")) {
+            return { revoked_at: "2026-12-01T00:00:00.000Z" };
+          }
+          return null;
+        },
+      }; } };
+    },
+  };
+  const response = await worker.fetch(req(" /v1/device/heartbeat".trim(), {
+    device_id: "revoked-device", device_token: deviceToken,
+  }, masterToken), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 403);
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO devices")), false);
 });
 
 test("device events accept only the fixed event vocabulary", async () => {
@@ -60,13 +100,13 @@ test("device events accept only the fixed event vocabulary", async () => {
     device_id: "redmi-termux", event_type: "run_arbitrary_shell",
   }), env({ DEVICE_DB: db }));
   assert.equal(blocked.status, 400);
-  assert.equal(db.calls.length, 0);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
   const accepted = await worker.fetch(req("/v1/device/event", {
     device_id: "redmi-termux", event_type: "task_finished", task_id: "issue-123",
     details: { action: "worker_tests", exit_code: 0 },
   }), env({ DEVICE_DB: db }));
   assert.equal(accepted.status, 200);
-  assert.equal(db.calls.length, 2);
+  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 2);
 });
 
 test("device status returns device and recent audit events only to authenticated clients", async () => {
@@ -78,4 +118,98 @@ test("device status returns device and recent audit events only to authenticated
   assert.equal(res.status, 200);
   assert.equal(data.device.device_id, "redmi-termux");
   assert.equal(data.events[0].event_type, "heartbeat");
+});
+
+test("task queue rejects non-allowlisted actions and queues safe tasks for a device", async () => {
+  const db = mockDb();
+  const denied = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "arbitrary_shell", payload: { command: "id" },
+  }, masterToken), env({ DEVICE_DB: db }));
+  assert.equal(denied.status, 400);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
+  const deviceCannotEnqueue = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "worker_tests",
+  }), env({ DEVICE_DB: mockDb() }));
+  assert.equal(deviceCannotEnqueue.status, 401);
+
+  const accepted = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "worker_tests", payload: { suite: "worker" },
+  }, masterToken), env({ DEVICE_DB: db }));
+  const data = await accepted.json();
+  assert.equal(accepted.status, 201);
+  assert.equal(data.ok, true);
+  assert.equal(data.status, "queued");
+  assert.ok(data.task_id);
+  const insert = db.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+  assert.ok(insert);
+  assert.equal(insert.values[1], "redmi-termux");
+  assert.equal(insert.values[2], "worker_tests");
+});
+
+test("a device credential cannot claim another device's tasks", async () => {
+  const response = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=another-device",
+    { headers: { Authorization: "Bearer " + deviceToken } },
+  ), env());
+  assert.equal(response.status, 401);
+});
+
+test("task claim is authenticated and uses a single atomic queued-to-claimed update", async () => {
+  const db = mockDb();
+  const unauthorized = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux"
+  ), env({ DEVICE_DB: db }));
+  assert.equal(unauthorized.status, 401);
+
+  const bootstrapCannotImpersonateADevice = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
+    { headers: { Authorization: "Bearer " + masterToken } },
+  ), env({ DEVICE_DB: mockDb() }));
+  assert.equal(bootstrapCannotImpersonateADevice.status, 401);
+
+  const claimed = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
+    { headers: { Authorization: "Bearer " + deviceToken } },
+  ), env({ DEVICE_DB: db }));
+  const data = await claimed.json();
+  assert.equal(claimed.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.task, null);
+  const claimCall = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = 'claimed'"));
+  assert.ok(claimCall);
+  assert.match(claimCall.sql, /status = 'queued'/);
+  assert.ok(claimCall.sql.includes("status = 'claimed' AND claimed_at <= ?"));
+  assert.equal(claimCall.values[1].length, 36);
+  assert.ok(claimCall.sql.includes("claim_token = ?"));
+});
+
+
+test("task result endpoint completes only the current claim for the authenticated device", async () => {
+  const db = mockDb();
+  const claimToken = "claim-token-123456789012345678901234";
+  const unauthorized = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/result",
+    { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: "redmi-termux", task_id: "task-1", claim_token: claimToken, status: "completed" }) },
+  ), env({ DEVICE_DB: db }));
+  assert.equal(unauthorized.status, 401);
+  assert.equal(db.calls.some((call) => call.sql.includes("UPDATE device_tasks")), false);
+
+  const invalid = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-1", claim_token: claimToken, status: "running",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(invalid.status, 400);
+
+  const completed = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-1", claim_token: claimToken, status: "completed",
+    result: { ok: true, summary: "Worker tests passed" },
+  }), env({ DEVICE_DB: db }));
+  const data = await completed.json();
+  assert.equal(completed.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.status, "completed");
+  const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
+  assert.ok(update.sql.includes("status = 'claimed' AND claim_token = ? RETURNING"));
+  assert.equal(update.values[5], claimToken);
 });

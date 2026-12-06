@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import socket
 import ssl
 import subprocess
@@ -128,7 +129,18 @@ def load_config():
     if not CONFIG_FILE.exists():
         raise SystemExit("Agent is not configured. Run: python scripts/jarvis_termux_agent.py --setup")
     config = json.loads(CONFIG_FILE.read_text())
-    if not config.get("token") or not config.get("device_id"):
+    if not config.get("device_id"):
+        raise SystemExit("Agent config is incomplete. Run --setup again.")
+    # One-time migration from the former shared-token config. The bootstrap
+    # credential is removed after the Worker confirms device enrollment.
+    if not config.get("device_token"):
+        legacy_token = config.pop("token", None)
+        if not legacy_token:
+            raise SystemExit("Agent config has no device credential. Run --setup again.")
+        config["bootstrap_token"] = legacy_token
+        config["device_token"] = secrets.token_urlsafe(48)
+        save_private(CONFIG_FILE, config)
+    if not config.get("device_token"):
         raise SystemExit("Agent config is incomplete. Run --setup again.")
     return config
 
@@ -141,6 +153,11 @@ def save_private(path: Path, data):
     except OSError:
         pass
 
+def device_auth_token(config):
+    # Keep using the bootstrap credential with older Workers until they
+    # explicitly confirm that per-device credentials are active.
+    return config.get("bootstrap_token") or config["device_token"]
+
 def setup():
     print("JARVIS Termux Agent setup")
     print("Enter the one-time device bridge token supplied in your private ChatGPT conversation.")
@@ -151,7 +168,12 @@ def setup():
     gateway = input("Gateway URL [press Enter for configured default]: ").strip() or GATEWAY
     if not gateway.startswith("https://"):
         raise SystemExit("Gateway URL must use HTTPS.")
-    save_private(CONFIG_FILE, {"gateway": gateway.rstrip("/"), "token": token, "device_id": device_id})
+    save_private(CONFIG_FILE, {
+        "gateway": gateway.rstrip("/"),
+        "bootstrap_token": token,
+        "device_token": secrets.token_urlsafe(48),
+        "device_id": device_id,
+    })
     save_private(STATE_FILE, {"completed_issues": []})
     print("Saved private configuration:", CONFIG_FILE)
     print("Device ID:", device_id)
@@ -221,26 +243,39 @@ def report(config, event_type, task_id=None, details=None):
     payload = {"device_id": config["device_id"], "event_type": event_type,
                "task_id": task_id, "details": details or {}}
     try:
-        return http_json(config["gateway"] + "/v1/device/event", config["token"], "POST", payload)
+        return http_json(config["gateway"] + "/v1/device/event", device_auth_token(config), "POST", payload)
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
         # Compatibility with the currently deployed legacy Worker bridge.
         legacy = {"deviceId": config["device_id"], "eventType": event_type,
                   "taskId": task_id, "details": details or {}}
-        return http_json(config["gateway"] + "/bridge/event", config["token"], "POST", legacy)
+        legacy_token = config.get("bootstrap_token") or config["device_token"]
+        return http_json(config["gateway"] + "/bridge/event", legacy_token, "POST", legacy)
 
 def heartbeat(config):
     payload = {"device_id": config["device_id"], "name": "Android Termux",
                "agent_version": VERSION, "platform": platform.platform()}
+    bootstrap_token = config.get("bootstrap_token")
+    if bootstrap_token:
+        payload["device_token"] = config["device_token"]
+        auth_token = bootstrap_token
+    else:
+        auth_token = config["device_token"]
     try:
-        return http_json(config["gateway"] + "/v1/device/heartbeat", config["token"], "POST", payload)
+        result = http_json(config["gateway"] + "/v1/device/heartbeat", auth_token, "POST", payload)
+        if bootstrap_token and result.get("auth_mode") == "device_scoped":
+            config.pop("bootstrap_token", None)
+            save_private(CONFIG_FILE, config)
+            print("Device enrolled with its own private credential; bootstrap token discarded.")
+        return result
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
         # Legacy heartbeat both registers the device and refreshes last_seen_at.
         legacy = {"deviceId": config["device_id"], "name": "Android Termux"}
-        return http_json(config["gateway"] + "/bridge/heartbeat", config["token"], "POST", legacy)
+        legacy_token = bootstrap_token or config["device_token"]
+        return http_json(config["gateway"] + "/bridge/heartbeat", legacy_token, "POST", legacy)
 
 def get_tasks():
     url = "https://api.github.com/repos/" + REPO + "/issues?state=open&per_page=100"
@@ -273,7 +308,46 @@ def load_state():
         return {"completed_issues": []}
     return json.loads(STATE_FILE.read_text())
 
+def get_device_task(config):
+    url = config["gateway"] + "/v1/device/tasks/next?device_id=" + urllib.parse.quote(config["device_id"])
+    return http_json(url, device_auth_token(config))
+
+
+def process_device_task(config, task):
+    task_id = str(task.get("id") or "").strip()
+    action = task.get("action")
+    allowed = {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}
+    if not task_id or action not in allowed:
+        raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
+    report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
+    try:
+        result = run_task(action)
+        status = "completed" if result.get("ok") else "failed"
+    except Exception as exc:
+        result = {"ok": False, "error": redact(str(exc))}
+        status = "failed"
+    claim_token = str(task.get("claim_token") or "").strip()
+    if len(claim_token) < 32:
+        raise RuntimeError("The device queue returned a task without a valid claim token.")
+    payload = {"device_id": config["device_id"], "task_id": task_id,
+               "claim_token": claim_token, "status": status, "result": {"action": action, **result}}
+    http_json(config["gateway"] + "/v1/device/tasks/result", device_auth_token(config), "POST", payload)
+    print("Processed D1 task:", task_id, "action:", action, "status:", status)
+
+
 def process_pending(config):
+    # Prefer the authenticated D1 queue. A 404 means the Worker deployment
+    # has not caught up with this agent yet; retain the GitHub Issues fallback.
+    try:
+        queued = get_device_task(config)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        queued = None
+    if isinstance(queued, dict) and isinstance(queued.get("task"), dict):
+        process_device_task(config, queued["task"])
+        return
+
     state = load_state()
     completed = set(int(x) for x in state.get("completed_issues", []))
     issues = get_tasks()
@@ -343,7 +417,7 @@ def main():
             "and configured gateway URL, then try again."
         ) from None
     report(config, "agent_started", details={"agent_version": VERSION})
-    print("JARVIS Termux agent connected. Polling approved GitHub task issues.")
+    print("JARVIS Termux agent connected. Polling the authenticated D1 queue (GitHub Issues fallback enabled).")
     try:
         while True:
             try:
