@@ -69,6 +69,30 @@ test("device heartbeat records device metadata without storing the bearer token"
   assert.equal(JSON.stringify(db.calls).includes(masterToken), false);
 });
 
+test("bootstrap enrollment cannot reactivate a revoked device", async () => {
+  const calls = [];
+  const db = {
+    calls,
+    prepare(sql) {
+      return { bind(...values) { return {
+        run: async () => { calls.push({ sql, values }); return { success: true }; },
+        first: async () => {
+          calls.push({ sql, values });
+          if (sql.includes("SELECT revoked_at FROM devices")) {
+            return { revoked_at: "2026-12-01T00:00:00.000Z" };
+          }
+          return null;
+        },
+      }; } };
+    },
+  };
+  const response = await worker.fetch(req(" /v1/device/heartbeat".trim(), {
+    device_id: "revoked-device", device_token: deviceToken,
+  }, masterToken), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 403);
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO devices")), false);
+});
+
 test("device events accept only the fixed event vocabulary", async () => {
   const db = mockDb();
   const blocked = await worker.fetch(req("/v1/device/event", {
