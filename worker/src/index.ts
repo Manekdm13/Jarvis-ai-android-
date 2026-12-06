@@ -162,22 +162,26 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
     const now = new Date().toISOString();
-    // Claim in one SQLite statement so two polling clients cannot take the same task.
+    const leaseCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const claimToken = crypto.randomUUID();
+    // Atomically claim queued work or reclaim a lease abandoned for 30 minutes.
+    // A fresh claim token prevents a late result from an expired worker being accepted.
     const task = await env.DEVICE_DB.prepare(
-      "UPDATE device_tasks SET status = 'claimed', claimed_at = ? WHERE id = (" +
-      "SELECT id FROM device_tasks WHERE device_id = ? AND status = 'queued' ORDER BY created_at, id LIMIT 1" +
-      ") AND status = 'queued' RETURNING id, action, payload_json, created_at"
-    ).bind(now, deviceId).first();
+      "UPDATE device_tasks SET status = 'claimed', claimed_at = ?, claim_token = ? WHERE id = (" +
+      "SELECT id FROM device_tasks WHERE device_id = ? AND (status = 'queued' OR (status = 'claimed' AND claimed_at <= ?)) ORDER BY created_at, id LIMIT 1" +
+      ") AND (status = 'queued' OR (status = 'claimed' AND claimed_at <= ?)) RETURNING id, action, payload_json, created_at, claim_token"
+    ).bind(now, claimToken, deviceId, leaseCutoff, leaseCutoff).first();
     if (!task) return json({ ok: true, task: null });
     let payload = {};
     try { payload = JSON.parse(String(task.payload_json || "{}")); } catch { payload = {}; }
-    return json({ ok: true, task: { id: task.id, action: task.action, payload, created_at: task.created_at } });
+    return json({ ok: true, task: { id: task.id, action: task.action, payload, created_at: task.created_at, claim_token: task.claim_token } });
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/result") {
     const body = await readSmallJson(request, 12000);
     if (!body || !validDeviceId(body.device_id) ||
         typeof body.task_id !== "string" || !body.task_id.trim() || body.task_id.length > 80 ||
+        typeof body.claim_token !== "string" || body.claim_token.length < 32 || body.claim_token.length > 80 ||
         !["completed", "failed"].includes(String(body.status))) {
       return json({ error: "Invalid task result payload." }, 400);
     }
@@ -185,8 +189,8 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       ? JSON.stringify(body.result).slice(0, 8000) : "{}";
     const now = new Date().toISOString();
     const updated = await env.DEVICE_DB.prepare(
-      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ? WHERE id = ? AND device_id = ? AND status = 'claimed' RETURNING id, status"
-    ).bind(body.status, now, result, body.task_id.trim(), body.device_id).first();
+      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? RETURNING id, status"
+    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token).first();
     if (!updated) return json({ error: "Task was not found or is no longer claimed by this device." }, 409);
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
