@@ -67,6 +67,7 @@ internal class LocalWakeWordDetector(
                     tokens = model.tokens.absolutePath,
                     numThreads = 1,
                     provider = "cpu",
+                    modelType = "zipformer2",
                     modelingUnit = "bpe",
                     bpeVocab = model.bpeModel.absolutePath
                 ),
