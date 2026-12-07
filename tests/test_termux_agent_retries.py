@@ -100,5 +100,29 @@ class DeviceQueueIdleTests(unittest.TestCase):
         get_tasks.assert_not_called()
 
 
+class WorkerTaskInstallTests(unittest.TestCase):
+    @mock.patch.object(agent.subprocess, "run")
+    def test_worker_tests_install_without_creating_package_lock(self, run):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        run.return_value = mock.Mock(returncode=0, stdout="ok")
+        with TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            (project / "worker").mkdir()
+            with mock.patch.object(agent, "PROJECT", project):
+                result = agent.run_task("worker_tests")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(run.call_count, 3)
+        install_command = run.call_args_list[0].args[0]
+        self.assertEqual(
+            install_command,
+            ["npm", "install", "--no-package-lock", "--no-audit", "--no-fund"],
+        )
+        self.assertEqual(run.call_args_list[1].args[0], ["npm", "test"])
+        self.assertEqual(run.call_args_list[2].args[0], ["npm", "run", "typecheck"])
+
+
 if __name__ == "__main__":
     unittest.main()
