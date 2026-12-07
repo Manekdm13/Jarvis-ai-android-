@@ -205,6 +205,7 @@ class MainActivity : ComponentActivity() {
             JarvisApp(
                 onSpeak = { speak(it) },
                 onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
+                onStartWakeWord = { callback, onPartial -> startWakeWordSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
                 onVoiceStateConsumerChanged = { consumer -> voiceStateConsumer = consumer },
                 onTaskEventConsumerChanged = { consumer ->
@@ -423,6 +424,7 @@ class MainActivity : ComponentActivity() {
 private fun JarvisApp(
     onSpeak: (String) -> Unit,
     onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
+    onStartWakeWord: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
     onVoiceStateConsumerChanged: (((String) -> Unit)?) -> Unit,
     onTaskEventConsumerChanged: (((TaskConversationEventStore.Event) -> Unit)?) -> Unit
@@ -453,6 +455,11 @@ private fun JarvisApp(
         mutableStateOf(initialVoice)
     }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
+    var wakeModelInstalled by remember {
+        mutableStateOf(WakeWordModelLayout(File(context.filesDir, WakeWordModelInstaller.MODEL_DIRECTORY)).missingFiles().isEmpty())
+    }
+    var wakeModelInstalling by remember { mutableStateOf(false) }
+    var wakeModelStatus by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf("") }
@@ -1137,6 +1144,52 @@ private fun JarvisApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text("Preview voice") }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("LOCAL WAKE WORD", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Download the English offline detector once (about 17.6 MB). Wake audio stays on this phone; JARVIS only starts listening after you explicitly start this session. A visible notification always provides Stop.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                enabled = !wakeModelInstalling && !wakeModelInstalled,
+                                onClick = {
+                                    wakeModelInstalling = true
+                                    wakeModelStatus = "Downloading and verifying the official model…"
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching { WakeWordModelInstaller(context).install() }
+                                        }
+                                        wakeModelInstalling = false
+                                        result.onSuccess {
+                                            wakeModelInstalled = true
+                                            wakeModelStatus = "Offline wake-word model installed and checksum verified."
+                                        }.onFailure { error ->
+                                            wakeModelStatus = "Model installation failed: " + (error.message ?: "unknown error")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(if (wakeModelInstalling) "Installing offline model…" else if (wakeModelInstalled) "Offline model installed ✓" else "Download offline wake-word model")
+                            }
+                            OutlinedButton(
+                                enabled = wakeModelInstalled && !voiceSessionActive && !wakeModelInstalling,
+                                onClick = {
+                                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        voiceSessionActive = true
+                                        onStartWakeWord(voiceTranscriptHandler) { partial -> voicePartialText = partial }
+                                    } else {
+                                        wakeModelStatus = "Grant microphone permission first by starting a normal voice call, then stop it and start wake-word mode."
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text("Start listening for “Jarvis”") }
+                            if (wakeModelStatus.isNotBlank()) {
+                                Text(wakeModelStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            }
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             OutlinedTextField(
                                 value = gatewayUrl,
