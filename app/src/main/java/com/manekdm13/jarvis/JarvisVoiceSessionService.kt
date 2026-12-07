@@ -421,6 +421,14 @@ class JarvisVoiceSessionService : Service() {
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_LANGUAGE_TAG, languageTag)
 
+        fun startWakeWordIntent(context: android.content.Context, languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
+            Intent(context, JarvisVoiceSessionService::class.java)
+                .setAction(ACTION_START_WAKE_WORD)
+                .putExtra(EXTRA_LANGUAGE_TAG, languageTag)
+
+        fun resumeWakeWordIntent(context: android.content.Context): Intent =
+            Intent(context, JarvisVoiceSessionService::class.java).setAction(ACTION_RESUME_WAKE_WORD)
+
         fun stopIntent(context: android.content.Context): Intent =
             Intent(context, JarvisVoiceSessionService::class.java).setAction(ACTION_STOP)
     }
