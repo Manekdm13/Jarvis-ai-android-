@@ -187,9 +187,9 @@ internal class LocalWakeWordDetector(
 
 /** Files from the official sherpa-onnx English Zipformer KWS model archive. */
 internal class WakeWordModelLayout(private val directory: File) {
-    val encoder = File(directory, "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx")
+    val encoder = File(directory, "encoder-epoch-12-avg-2-chunk-16-left-64.onnx")
     val decoder = File(directory, "decoder-epoch-12-avg-2-chunk-16-left-64.onnx")
-    val joiner = File(directory, "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx")
+    val joiner = File(directory, "joiner-epoch-12-avg-2-chunk-16-left-64.onnx")
     val tokens = File(directory, "tokens.txt")
     val bpeModel = File(directory, "bpe.model")
     val keywords = File(directory, "keywords.txt")
