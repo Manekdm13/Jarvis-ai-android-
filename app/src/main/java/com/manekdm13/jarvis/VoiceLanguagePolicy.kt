@@ -21,7 +21,7 @@ internal object VoiceLanguagePolicy {
         "kal", "kya", "kyun", "mein", "mujhe", "mjy", "mera", "meri", "mere",
         "nahi", "nai", "nahin", "kaise", "kab", "kahan", "kar", "kardo",
         "karen", "karo", "krdo", "krna", "hai", "hain", "tha", "thi",
-        "tum", "tumhara", "please", "shukriya", "madad", "mujhy", "bta",
+        "tum", "tumhara", "shukriya", "madad", "mujhy", "bta",
         "mujhay", "mujhe"
     )
 
