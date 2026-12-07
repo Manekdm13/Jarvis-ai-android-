@@ -43,4 +43,16 @@ class VoiceLanguagePolicyTest {
         assertEquals(VoiceLanguagePolicy.ENGLISH_TAG, VoiceLanguagePolicy.normalizeLanguageTag("fr-FR"))
         assertFalse(VoiceLanguagePolicy.containsUrduScript("This is English"))
     }
+    @Test
+    fun followsLanguageChangesOnEveryTurnWithoutPersistingPreviousTurn() {
+        assertEquals(VoiceLanguagePolicy.URDU_TAG, VoiceLanguagePolicy.replyLanguageTag("mujhe madad chahiye"))
+        assertEquals(VoiceLanguagePolicy.ENGLISH_TAG, VoiceLanguagePolicy.replyLanguageTag("Please check the report"))
+        assertEquals(VoiceLanguagePolicy.URDU_TAG, VoiceLanguagePolicy.replyLanguageTag("مجھے جواب دیں"))
+    }
+
+    @Test
+    fun doesNotTreatCommonEnglishWordsAsRomanUrdu() {
+        assertEquals(VoiceLanguagePolicy.ENGLISH_TAG, VoiceLanguagePolicy.replyLanguageTag("Please check my scholarship deadline"))
+    }
+
 }
