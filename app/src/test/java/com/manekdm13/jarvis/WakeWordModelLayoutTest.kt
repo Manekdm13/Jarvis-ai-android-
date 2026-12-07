@@ -4,11 +4,8 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 
 class WakeWordModelLayoutTest {
-    private val temporary = TemporaryFolder()
-
     @Test
     fun reportsEveryMissingModelFileWithoutStartingCapture() {
         val layout = WakeWordModelLayout(File("missing-wake-model"))
@@ -27,7 +24,7 @@ class WakeWordModelLayoutTest {
 
     @Test
     fun acceptsOnlyCompleteNonEmptyModelBundle() {
-        val directory = createTempDir(prefix = "jarvis-kws-test")
+        val directory = java.nio.file.Files.createTempDirectory("jarvis-kws-test").toFile()
         try {
             val layout = WakeWordModelLayout(directory)
             listOf(layout.encoder, layout.decoder, layout.joiner, layout.tokens, layout.bpeModel, layout.keywords)
