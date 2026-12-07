@@ -229,11 +229,9 @@ class JarvisVoiceSessionService : Service() {
         }
         if (recognizer == null) {
             recognizer = runCatching {
-                if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                } else {
-                    SpeechRecognizer.createSpeechRecognizer(this)
-                }
+                // Use Android's configured recognition provider so its available Urdu
+                // language packs and API 34+ language switching can be used. Offline
+                // preference remains a request, not a guarantee.
             }.getOrElse {
                 publishError("Could not initialize speech recognition: " + (it.message ?: "unknown error"))
                 stopSession()
