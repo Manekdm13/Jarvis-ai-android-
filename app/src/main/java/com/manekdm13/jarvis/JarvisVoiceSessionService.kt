@@ -54,6 +54,8 @@ class JarvisVoiceSessionService : Service() {
             val state = when {
                 !restartGate.isActive -> "stopped"
                 !audioFocusHeld -> "interrupted"
+                awaitingAssistantResponse -> "awaiting_response"
+                wakeWordMode && wakeWordDetector != null -> "waiting_for_wake_word"
                 listening -> "listening"
                 else -> "processing"
             }
@@ -185,6 +187,10 @@ class JarvisVoiceSessionService : Service() {
         if (!wakeWordMode || !restartGate.isActive || !audioFocusHeld ||
             awaitingAssistantResponse || wakeWordDetector != null
         ) return
+        // SpeechRecognizer must relinquish the input device before AudioRecord starts.
+        recognizer?.destroy()
+        recognizer = null
+        listening = false
         val detector = LocalWakeWordDetector(
             context = applicationContext,
             modelDirectory = File(filesDir, "wakeword-model"),
