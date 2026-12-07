@@ -45,7 +45,7 @@ class JarvisVoiceSessionService : Service() {
     private var awaitingResponseTimeout: Runnable? = null
     private var wakeWordDetector: LocalWakeWordDetector? = null
     private val restartGate = VoiceRecognitionRestartGate()
-    private var languageTag: String = Locale.getDefault().toLanguageTag()
+    private var languageTag: String = VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())
 
     // The Activity can reattach after rotation/process recreation and ask for the
     // current session state without restarting microphone capture.
@@ -125,7 +125,7 @@ class JarvisVoiceSessionService : Service() {
             }
             ACTION_START, ACTION_START_WAKE_WORD -> {
                 languageTag = intent.getStringExtra(EXTRA_LANGUAGE_TAG)
-                    ?.takeIf { it.isNotBlank() } ?: Locale.getDefault().toLanguageTag()
+                    ?.takeIf { it.isNotBlank() } ?: VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())
                 wakeWordMode = intent.action == ACTION_START_WAKE_WORD
                 awaitingAssistantResponse = false
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -314,6 +314,20 @@ class JarvisVoiceSessionService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // API 34+ recognizers may detect and switch between Urdu and English
+            // within an utterance. Providers may ignore these extras or require
+            // their own language packs to be installed.
+            if (Build.VERSION.SDK_INT >= 34) {
+                putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", "balanced")
+                putStringArrayListExtra(
+                    "android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES",
+                    ArrayList(VoiceLanguagePolicy.supportedRecognitionTags)
+                )
+                putStringArrayListExtra(
+                    "android.speech.extra.LANGUAGE_DETECTION_ALLOWED_LANGUAGES",
+                    ArrayList(VoiceLanguagePolicy.supportedRecognitionTags)
+                )
+            }
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         listening = true
@@ -450,12 +464,12 @@ class JarvisVoiceSessionService : Service() {
         private const val MAX_PARTIAL_CHARS = 240
         private const val AWAITING_RESPONSE_TIMEOUT_MS = 120_000L
 
-        fun startIntent(context: android.content.Context, languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
+        fun startIntent(context: android.content.Context, languageTag: String = VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())): Intent =
             Intent(context, JarvisVoiceSessionService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_LANGUAGE_TAG, languageTag)
 
-        fun startWakeWordIntent(context: android.content.Context, languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
+        fun startWakeWordIntent(context: android.content.Context, languageTag: String = VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())): Intent =
             Intent(context, JarvisVoiceSessionService::class.java)
                 .setAction(ACTION_START_WAKE_WORD)
                 .putExtra(EXTRA_LANGUAGE_TAG, languageTag)
