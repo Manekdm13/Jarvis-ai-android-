@@ -99,12 +99,17 @@ internal class LocalWakeWordDetector(
             }
             spotter = localSpotter
             stream = localStream
-            recorder = localRecorder
-            localRecorder.startRecording()
-            worker = Thread({ readAudioLoop(localRecorder, localSpotter, localStream) }, "JarvisLocalWakeWord").apply {
-                isDaemon = true
-                start()
+            synchronized(resourceLock) {
+                recorder = localRecorder
+                stream = localStream
+                spotter = localSpotter
+                worker = Thread(
+                    { readAudioLoop(localRecorder, localSpotter, localStream) },
+                    "JarvisLocalWakeWord"
+                ).apply { isDaemon = true }
             }
+            localRecorder.startRecording()
+            synchronized(resourceLock) { worker }?.start()
             return true
         } catch (error: Exception) {
             running.set(false)
@@ -154,12 +159,20 @@ internal class LocalWakeWordDetector(
 
     fun stop() {
         running.set(false)
-        runCatching { recorder?.stop() }
-        worker?.interrupt()
-        if (Thread.currentThread() !== worker) {
-            runCatching { worker?.join(STOP_JOIN_MS) }
+        val (activeRecorder, activeWorker) = synchronized(resourceLock) {
+            recorder to worker
         }
-        releaseResources()
+        // AudioRecord.stop() unblocks a blocking read. The capture thread remains
+        // the sole owner responsible for releasing native handles in its finally.
+        runCatching { activeRecorder?.stop() }
+        activeWorker?.interrupt()
+        if (activeWorker == null) {
+            releaseResources()
+        } else if (Thread.currentThread() !== activeWorker) {
+            runCatching { activeWorker.join(STOP_JOIN_MS) }
+            // If join times out, do not free native objects under a live read().
+            // The worker's finally block will release them when it exits.
+        }
     }
 
     /**
@@ -167,7 +180,7 @@ internal class LocalWakeWordDetector(
      * handles exactly once under the monitor, then release the detached handles.
      */
     private fun releaseResources() {
-        val resources = synchronized(this) {
+        val resources = synchronized(resourceLock) {
             val detached = Triple(recorder, stream, spotter)
             recorder = null
             stream = null
@@ -184,6 +197,8 @@ internal class LocalWakeWordDetector(
     private fun onFailureOnMain(message: String) {
         mainHandler.post { onFailure(message) }
     }
+
+    private val resourceLock = Any()
 
     companion object {
         const val WAKE_PHRASE = "JARVIS"
