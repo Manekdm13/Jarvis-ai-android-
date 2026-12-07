@@ -70,6 +70,7 @@ dependencies {
 
     // Local, offline keyword spotting; no wake audio is sent to a cloud provider.
     implementation("com.github.k2-fsa:sherpa-onnx:v2.0.3")
+    implementation("org.apache.commons:commons-compress:1.27.1")
 
     testImplementation("junit:junit:4.13.2")
 
