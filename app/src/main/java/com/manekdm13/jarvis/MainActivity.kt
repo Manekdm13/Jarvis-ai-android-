@@ -180,12 +180,22 @@ class MainActivity : ComponentActivity() {
                     override fun onDone(utteranceId: String?) {
                         if (!isCurrentPlaybackUtterance(utteranceId)) return
                         localTtsPlaybackActive = false
-                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        mainHandler.post {
+                            if (voiceSessionActive) {
+                                beginVoiceListening()
+                                resumeWakeWordAfterAssistantSpeech()
+                            }
+                        }
                     }
                     override fun onError(utteranceId: String?) {
                         if (!isCurrentPlaybackUtterance(utteranceId)) return
                         localTtsPlaybackActive = false
-                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        mainHandler.post {
+                            if (voiceSessionActive) {
+                                beginVoiceListening()
+                                resumeWakeWordAfterAssistantSpeech()
+                            }
+                        }
                     }
                 })
             }
@@ -271,7 +281,12 @@ class MainActivity : ComponentActivity() {
                     if (cloudAudioTrack === track) cloudAudioTrack = null
                     if (playbackGenerationGate.isCurrent(playbackToken)) {
                         cloudPlaybackActive = false
-                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        mainHandler.post {
+                            if (voiceSessionActive) {
+                                beginVoiceListening()
+                                resumeWakeWordAfterAssistantSpeech()
+                            }
+                        }
                     }
                     return@Thread
                 }
@@ -314,6 +329,14 @@ class MainActivity : ComponentActivity() {
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
     private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
+
+    /** Return the mic to local keyword spotting only after assistant audio has ended. */
+    private fun resumeWakeWordAfterAssistantSpeech() {
+        if (!voiceSessionActive) return
+        runCatching {
+            startService(JarvisVoiceSessionService.resumeWakeWordIntent(this))
+        }
+    }
     private fun stopVoiceSession() { voiceSessionActive = false; voiceTranscript = null; voicePartialTranscript?.invoke(""); voicePartialTranscript = null; runCatching { startService(JarvisVoiceSessionService.stopIntent(this)) }; stopCurrentSpeech() }
     private val voiceEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
