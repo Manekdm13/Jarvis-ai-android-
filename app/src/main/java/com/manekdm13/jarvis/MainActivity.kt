@@ -299,8 +299,11 @@ class MainActivity : ComponentActivity() {
                 cloudPlaybackActive = false
                 localTtsPlaybackActive = true
                 val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                if (result == TextToSpeech.ERROR && playbackGenerationGate.isCurrent(playbackToken)) {
+                if (result != TextToSpeech.SUCCESS && playbackGenerationGate.isCurrent(playbackToken)) {
                     localTtsPlaybackActive = false
+                    // If no playback can start, do not strand an opt-in wake-word session
+                    // in its assistant-response wait state.
+                    if (voiceSessionActive) resumeWakeWordAfterAssistantSpeech()
                 }
             }
         }.start()
