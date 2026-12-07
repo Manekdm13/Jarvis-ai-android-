@@ -92,6 +92,8 @@ class JarvisVoiceSessionService : Service() {
                     audioFocusHeld = false
                     listening = false
                     runCatching { recognizer?.cancel() }
+                    wakeWordDetector?.stop()
+                    wakeWordDetector = null
                     sendEvent(ACTION_STATE, "interrupted")
                 }
                 AudioManager.AUDIOFOCUS_LOSS -> {
@@ -259,20 +261,23 @@ class JarvisVoiceSessionService : Service() {
                     val transcript = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()?.trim().orEmpty()
+                    var transcriptQueued = false
                     sendEvent(ACTION_PARTIAL, "")
                     if (transcript.isNotBlank()) {
                         // Persist first so detached UI/process recreation cannot drop the utterance.
                         runCatching { VoiceEventInbox(applicationContext).enqueueTranscript(transcript) }
                             .onSuccess { event ->
-                                if (event != null) sendTranscriptAvailable(event.id)
-                                else publishError("Voice transcript was not queued: inbox is full or unavailable.")
+                                if (event != null) {
+                                    transcriptQueued = true
+                                    sendTranscriptAvailable(event.id)
+                                } else publishError("Voice transcript was not queued: inbox is full or unavailable.")
                             }
                             .onFailure { error ->
                                 publishError("Voice transcript could not be saved safely: " + (error.message ?: "storage error"))
                             }
                     }
                     if (wakeWordMode) {
-                        if (transcript.isNotBlank()) {
+                        if (transcriptQueued) {
                             awaitingAssistantResponse = true
                             sendEvent(ACTION_STATE, "awaiting_response")
                         } else {
@@ -306,7 +311,10 @@ class JarvisVoiceSessionService : Service() {
         runCatching { recognizer?.startListening(request) }
             .onFailure {
                 listening = false
-                if (audioFocusHeld) scheduleRecognitionRestart(900)
+                if (audioFocusHeld) {
+                    if (wakeWordMode) startWakeWordDetection()
+                    else scheduleRecognitionRestart(900)
+                }
             }
     }
 
@@ -364,6 +372,7 @@ class JarvisVoiceSessionService : Service() {
     private fun stopSession() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        wakeWordMode = false
         awaitingAssistantResponse = false
         wakeWordDetector?.stop()
         wakeWordDetector = null
