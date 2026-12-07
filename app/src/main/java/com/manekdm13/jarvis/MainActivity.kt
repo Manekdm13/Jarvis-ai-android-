@@ -172,13 +172,16 @@ class MainActivity : ComponentActivity() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
-                engine.language = Locale.US
-                // Prefer the best installed English voice; the online natural voice is used when available.
+                // Do not lock the device TTS engine to English at startup. The
+                // correct installed voice is selected separately for each reply.
+                engine.language = Locale.getDefault()
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                 val savedVoice = preferences.getString("device_tts_voice", null)
-                val englishVoices = engine.voices.orEmpty().filter { it.locale?.language == "en" }
-                val selected = englishVoices.firstOrNull { it.name == savedVoice }
-                    ?: englishVoices.maxByOrNull { voice ->
+                val deviceLanguageVoices = engine.voices.orEmpty().filter {
+                    it.locale?.language == Locale.getDefault().language
+                }
+                val selected = deviceLanguageVoices.firstOrNull { it.name == savedVoice }
+                    ?: deviceLanguageVoices.maxByOrNull { voice ->
                         voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
                             (if (voice.isNetworkConnectionRequired) 100 else 0)
                     }
@@ -308,8 +311,18 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
+                val engine = tts
+                if (engine == null || !configureLocalTtsForReply(engine, text)) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No installed Urdu voice is available. The reply remains available as text.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    if (voiceSessionActive) resumeWakeWordAfterAssistantSpeech()
+                    return@post
+                }
                 localTtsPlaybackActive = true
-                val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
                 if (result != TextToSpeech.SUCCESS && playbackGenerationGate.isCurrent(playbackToken)) {
                     localTtsPlaybackActive = false
                     // If no playback can start, do not strand an opt-in wake-word session
@@ -318,6 +331,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }.start()
+    }
+
+    /** Select a matching installed local voice; never silently read Urdu text in English. */
+    private fun configureLocalTtsForReply(engine: TextToSpeech, text: String): Boolean {
+        val languageTag = VoiceLanguagePolicy.replyLanguageTag(text)
+        val language = languageTag.substringBefore('-')
+        val matchingVoices = engine.voices.orEmpty().filter { it.locale?.language == language }
+        val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+        val savedVoice = preferences.getString("device_tts_voice", null)
+        val selected = matchingVoices.firstOrNull { it.name == savedVoice }
+            ?: matchingVoices.maxByOrNull { voice ->
+                voice.quality * 100 +
+                    (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
+                    (if (voice.isNetworkConnectionRequired) 100 else 0)
+            }
+        if (selected != null) {
+            engine.voice = selected
+            return true
+        }
+        val locale = Locale.forLanguageTag(languageTag)
+        val availability = engine.setLanguage(locale)
+        return availability >= TextToSpeech.LANG_AVAILABLE
     }
 
     private fun isCurrentPlaybackUtterance(utteranceId: String?): Boolean {
