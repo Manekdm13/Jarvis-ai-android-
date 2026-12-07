@@ -162,15 +162,23 @@ internal class LocalWakeWordDetector(
         releaseResources()
     }
 
+    /**
+     * stop() and the capture thread's finally block can race. Detach native
+     * handles exactly once under the monitor, then release the detached handles.
+     */
     private fun releaseResources() {
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
-        recorder = null
-        runCatching { stream?.release() }
-        stream = null
-        runCatching { spotter?.release() }
-        spotter = null
-        worker = null
+        val resources = synchronized(this) {
+            val detached = Triple(recorder, stream, spotter)
+            recorder = null
+            stream = null
+            spotter = null
+            worker = null
+            detached
+        }
+        runCatching { resources.first?.stop() }
+        runCatching { resources.first?.release() }
+        runCatching { resources.second?.release() }
+        runCatching { resources.third?.release() }
     }
 
     private fun onFailureOnMain(message: String) {
