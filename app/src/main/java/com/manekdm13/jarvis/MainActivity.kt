@@ -83,6 +83,17 @@ internal data class PendingPhoneAction(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingVoiceStart: (() -> Unit)? = null
+    private val microphonePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val pending = pendingVoiceStart
+            pendingVoiceStart = null
+            if (granted) {
+                pending?.invoke()
+            } else {
+                Toast.makeText(this, "Microphone permission is required for voice features.", Toast.LENGTH_LONG).show()
+            }
+        }
     private var tts: TextToSpeech? = null
     private var cloudAudioTrack: android.media.AudioTrack? = null
     @Volatile private var voiceSessionActive = false
@@ -324,7 +335,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startVoiceSession(callback: (String) -> Unit, onPartial: (String) -> Unit) {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show(); return }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVoiceStart = { startVoiceSession(callback, onPartial) }
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
         voiceTranscript = callback
         voicePartialTranscript = onPartial
         // Recover any utterances persisted while the UI or process was detached.
@@ -335,7 +350,8 @@ class MainActivity : ComponentActivity() {
     }
     private fun startWakeWordSession(callback: (String) -> Unit, onPartial: (String) -> Unit) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show()
+            pendingVoiceStart = { startWakeWordSession(callback, onPartial) }
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
         val missing = WakeWordModelLayout(File(filesDir, WakeWordModelInstaller.MODEL_DIRECTORY)).missingFiles()
