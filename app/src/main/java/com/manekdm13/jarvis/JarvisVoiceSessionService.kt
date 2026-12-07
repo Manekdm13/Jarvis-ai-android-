@@ -42,6 +42,7 @@ class JarvisVoiceSessionService : Service() {
     private var listening = false
     private var wakeWordMode = false
     private var awaitingAssistantResponse = false
+    private var awaitingResponseTimeout: Runnable? = null
     private var wakeWordDetector: LocalWakeWordDetector? = null
     private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = Locale.getDefault().toLanguageTag()
@@ -117,6 +118,7 @@ class JarvisVoiceSessionService : Service() {
             }
             ACTION_RESUME_WAKE_WORD -> {
                 if (wakeWordMode && restartGate.isActive && audioFocusHeld && awaitingAssistantResponse) {
+                    cancelAwaitingResponseTimeout()
                     awaitingAssistantResponse = false
                     startWakeWordDetection()
                 }
@@ -286,6 +288,7 @@ class JarvisVoiceSessionService : Service() {
                         if (transcriptQueued) {
                             awaitingAssistantResponse = true
                             sendEvent(ACTION_STATE, "awaiting_response")
+                            scheduleAwaitingResponseRecovery()
                         } else {
                             startWakeWordDetection()
                         }
@@ -322,6 +325,29 @@ class JarvisVoiceSessionService : Service() {
                     else scheduleRecognitionRestart(900)
                 }
             }
+    }
+
+    /**
+     * A failed/empty assistant playback must not leave the wake-word session paused forever.
+     * Normal playback completion resumes sooner through ACTION_RESUME_WAKE_WORD.
+     */
+    private fun scheduleAwaitingResponseRecovery() {
+        cancelAwaitingResponseTimeout()
+        val timeout = Runnable {
+            awaitingResponseTimeout = null
+            if (wakeWordMode && restartGate.isActive && audioFocusHeld && awaitingAssistantResponse) {
+                awaitingAssistantResponse = false
+                sendEvent(ACTION_STATE, "response_timeout_resuming_wake_word")
+                startWakeWordDetection()
+            }
+        }
+        awaitingResponseTimeout = timeout
+        handler.postDelayed(timeout, AWAITING_RESPONSE_TIMEOUT_MS)
+    }
+
+    private fun cancelAwaitingResponseTimeout() {
+        awaitingResponseTimeout?.let(handler::removeCallbacks)
+        awaitingResponseTimeout = null
     }
 
     private fun scheduleRecognitionRestart(delayMs: Long) {
@@ -380,6 +406,7 @@ class JarvisVoiceSessionService : Service() {
         handler.removeCallbacksAndMessages(null)
         wakeWordMode = false
         awaitingAssistantResponse = false
+        cancelAwaitingResponseTimeout()
         wakeWordDetector?.stop()
         wakeWordDetector = null
         listening = false
@@ -421,6 +448,7 @@ class JarvisVoiceSessionService : Service() {
         private const val CHANNEL_ID = "jarvis_voice_session"
         private const val NOTIFICATION_ID = 7301
         private const val MAX_PARTIAL_CHARS = 240
+        private const val AWAITING_RESPONSE_TIMEOUT_MS = 120_000L
 
         fun startIntent(context: android.content.Context, languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
             Intent(context, JarvisVoiceSessionService::class.java)
