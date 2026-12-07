@@ -22,7 +22,7 @@ internal object VoiceLanguagePolicy {
         "nahi", "nai", "nahin", "kaise", "kab", "kahan", "kar", "kardo",
         "karen", "karo", "krdo", "krna", "hai", "hain", "tha", "thi",
         "tum", "tumhara", "shukriya", "madad", "mujhy", "bta",
-        "mujhay", "mujhe"
+        "mujhay"
     )
 
     fun initialRecognitionTag(deviceLocale: Locale): String =
@@ -38,7 +38,7 @@ internal object VoiceLanguagePolicy {
     }
 
     fun containsUrduScript(text: String): Boolean =
-        text.any { it in '\\u0600'..'\\u06FF' || it in '\\u0750'..'\\u077F' }
+        text.any { it.code in 0x0600..0x06FF || it.code in 0x0750..0x077F }
 
     fun normalizeLanguageTag(tag: String?): String =
         if (tag?.substringBefore('-').equals("ur", ignoreCase = true)) URDU_TAG else ENGLISH_TAG
