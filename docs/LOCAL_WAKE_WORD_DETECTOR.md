@@ -14,9 +14,9 @@ Use the official English model archive:
 
 Extract it into the app-private directory `files/wakeword-model/`. The detector requires these files:
 
-- `encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx`
+- `encoder-epoch-12-avg-2-chunk-16-left-64.onnx`
 - `decoder-epoch-12-avg-2-chunk-16-left-64.onnx`
-- `joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx`
+- `joiner-epoch-12-avg-2-chunk-16-left-64.onnx`
 - `tokens.txt`
 - `bpe.model`
 - `keywords.txt`
