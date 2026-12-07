@@ -341,7 +341,6 @@ class JarvisVoiceSessionService : Service() {
                     ArrayList(VoiceLanguagePolicy.supportedRecognitionTags)
                 )
             }
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         listening = true
         runCatching { recognizer?.startListening(request) }
