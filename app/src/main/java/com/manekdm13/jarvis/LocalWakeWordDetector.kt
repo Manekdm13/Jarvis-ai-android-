@@ -77,7 +77,9 @@ internal class LocalWakeWordDetector(
                 numTrailingBlanks = 2
             )
             val localSpotter = KeywordSpotter(config = config)
+            synchronized(resourceLock) { spotter = localSpotter }
             val localStream = localSpotter.createStream(WAKE_PHRASE)
+            synchronized(resourceLock) { stream = localStream }
             val minBytes = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -91,24 +93,20 @@ internal class LocalWakeWordDetector(
                 AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(minBytes * 2, SAMPLE_RATE * 2 / 5)
             )
+            synchronized(resourceLock) { recorder = localRecorder }
             if (localRecorder.state != AudioRecord.STATE_INITIALIZED) {
-                localRecorder.release()
-                localStream.release()
-                localSpotter.release()
                 error("Android could not initialize the wake-word microphone.")
             }
-            spotter = localSpotter
-            stream = localStream
             synchronized(resourceLock) {
-                recorder = localRecorder
-                stream = localStream
-                spotter = localSpotter
                 worker = Thread(
                     { readAudioLoop(localRecorder, localSpotter, localStream) },
                     "JarvisLocalWakeWord"
                 ).apply { isDaemon = true }
             }
             localRecorder.startRecording()
+            if (localRecorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                error("Android did not start microphone capture.")
+            }
             synchronized(resourceLock) { worker }?.start()
             return true
         } catch (error: Exception) {
