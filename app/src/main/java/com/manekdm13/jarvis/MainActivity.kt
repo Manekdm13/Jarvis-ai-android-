@@ -437,6 +437,11 @@ class MainActivity : ComponentActivity() {
                 JarvisVoiceSessionService.ACTION_STATE -> {
                     voiceStateConsumer?.invoke(value)
                     when (value) {
+                    "language_fallback_english" -> Toast.makeText(
+                        this@MainActivity,
+                        "This speech service does not have the required Urdu language model. JARVIS has switched to English recognition; install the Urdu language pack to try Urdu again.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     "interrupted" -> {
                         // The service lost audio focus to another call/session.
                         // Stop assistant output immediately; the service will resume
