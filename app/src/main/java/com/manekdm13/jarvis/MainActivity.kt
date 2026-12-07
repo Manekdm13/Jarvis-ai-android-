@@ -770,6 +770,7 @@ private fun JarvisApp(
                 } else {
                     isThinking = true
                     val history = buildString {
+                        append("RESPONSE LANGUAGE POLICY: Reply in the language of the user's latest message. For Urdu script, Roman Urdu, or mixed Urdu-English, answer naturally in Urdu while retaining useful English technical terms. For English messages, answer in English. Follow language changes on every turn. Do not infer Urdu merely from English words such as scholarship or deadline.\n\n")
                         if (activeUserProfile.isNotBlank()) {
                             append("USER PROFILE (saved by the user):\n")
                             append(activeUserProfile.trim())
