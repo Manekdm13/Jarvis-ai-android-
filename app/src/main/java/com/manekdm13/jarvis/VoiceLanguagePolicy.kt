@@ -22,7 +22,7 @@ internal object VoiceLanguagePolicy {
         "nahi", "nai", "nahin", "kaise", "kab", "kahan", "kar", "kardo",
         "karen", "karo", "krdo", "krna", "hai", "hain", "tha", "thi",
         "tum", "tumhara", "please", "shukriya", "madad", "mujhy", "bta",
-        "deadline", "scholarship"
+        "mujhay", "mujhe"
     )
 
     fun initialRecognitionTag(deviceLocale: Locale): String =
