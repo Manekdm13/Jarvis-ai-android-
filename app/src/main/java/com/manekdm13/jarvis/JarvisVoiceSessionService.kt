@@ -232,6 +232,7 @@ class JarvisVoiceSessionService : Service() {
                 // Use Android's configured recognition provider so its available Urdu
                 // language packs and API 34+ language switching can be used. Offline
                 // preference remains a request, not a guarantee.
+                SpeechRecognizer.createSpeechRecognizer(this)
             }.getOrElse {
                 publishError("Could not initialize speech recognition: " + (it.message ?: "unknown error"))
                 stopSession()
