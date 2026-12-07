@@ -11,9 +11,9 @@ class WakeWordModelLayoutTest {
         val layout = WakeWordModelLayout(File("missing-wake-model"))
         assertEquals(
             listOf(
-                "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+                "encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
                 "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
-                "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+                "joiner-epoch-12-avg-2-chunk-16-left-64.onnx",
                 "tokens.txt",
                 "bpe.model",
                 "keywords.txt"
