@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
+import java.io.File
 import java.util.Date
 import java.util.Locale
 
@@ -328,6 +329,29 @@ class MainActivity : ComponentActivity() {
         try { val intent = JarvisVoiceSessionService.startIntent(this); if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent) }
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
+    private fun startWakeWordSession(callback: (String) -> Unit, onPartial: (String) -> Unit) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val missing = WakeWordModelLayout(File(filesDir, WakeWordModelInstaller.MODEL_DIRECTORY)).missingFiles()
+        if (missing.isNotEmpty()) {
+            Toast.makeText(this, "Download the offline wake-word model in Settings first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        voiceTranscript = callback
+        voicePartialTranscript = onPartial
+        dispatchPendingVoiceEvents()
+        voiceSessionActive = true
+        try {
+            val intent = JarvisVoiceSessionService.startWakeWordIntent(this)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        } catch (error: Exception) {
+            voiceSessionActive = false
+            Toast.makeText(this, "Could not start wake-word session: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
 
     /** Return the mic to local keyword spotting only after assistant audio has ended. */
