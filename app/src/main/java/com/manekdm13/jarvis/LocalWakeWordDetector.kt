@@ -125,6 +125,7 @@ internal class LocalWakeWordDetector(
         onlineStream: com.k2fsa.sherpa.onnx.OnlineStream
     ) {
         val pcm = ShortArray(SAMPLES_PER_READ)
+        var wakeDetected = false
         try {
             while (running.get()) {
                 val count = audioRecord.read(pcm, 0, pcm.size, AudioRecord.READ_BLOCKING)
@@ -141,9 +142,7 @@ internal class LocalWakeWordDetector(
                         .trim()
                         .replace('_', ' ')
                     if (detected.equals(WAKE_PHRASE, ignoreCase = true)) {
-                        if (running.compareAndSet(true, false)) {
-                            mainHandler.post(onWakePhrase)
-                        }
+                        if (running.compareAndSet(true, false)) wakeDetected = true
                         break
                     }
                 }
@@ -153,7 +152,9 @@ internal class LocalWakeWordDetector(
                 onFailureOnMain(error.message ?: "Offline wake-word detection stopped unexpectedly.")
             }
         } finally {
+            // Release AudioRecord before handing the microphone to SpeechRecognizer.
             releaseResources()
+            if (wakeDetected) mainHandler.post(onWakePhrase)
         }
     }
 
