@@ -92,5 +92,13 @@ class HttpErrorDiagnosticsTests(unittest.TestCase):
         self.assertIn("[REDACTED]", diagnostic)
 
 
+class DeviceQueueIdleTests(unittest.TestCase):
+    @mock.patch.object(agent, "get_tasks")
+    @mock.patch.object(agent, "get_device_task", return_value={"ok": True, "task": None})
+    def test_empty_d1_queue_does_not_fall_back_to_github_issues(self, _get_device_task, get_tasks):
+        agent.process_pending({"device_id": "termux-test", "gateway": "https://gateway.test"})
+        get_tasks.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

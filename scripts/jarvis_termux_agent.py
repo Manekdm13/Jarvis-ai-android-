@@ -344,8 +344,12 @@ def process_pending(config):
         if exc.code != 404:
             raise
         queued = None
-    if isinstance(queued, dict) and isinstance(queued.get("task"), dict):
-        process_device_task(config, queued["task"])
+    if isinstance(queued, dict) and queued.get("ok") is True:
+        # A successful D1 response means the authenticated queue is active.
+        # An empty queue is a normal idle state, not a reason to fall back to
+        # unauthenticated GitHub Issues polling (which is rate-limited to 60/hour).
+        if isinstance(queued.get("task"), dict):
+            process_device_task(config, queued["task"])
         return
 
     state = load_state()
