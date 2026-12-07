@@ -1,16 +1,20 @@
 name: Deploy JARVIS Cloudflare gateway
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: "Confirm production Cloudflare Worker deployment"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
