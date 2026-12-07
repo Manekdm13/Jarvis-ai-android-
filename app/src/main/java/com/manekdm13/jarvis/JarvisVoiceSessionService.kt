@@ -46,6 +46,7 @@ class JarvisVoiceSessionService : Service() {
     private var wakeWordDetector: LocalWakeWordDetector? = null
     private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())
+    private var languageSwitchDisabled = false
 
     // The Activity can reattach after rotation/process recreation and ask for the
     // current session state without restarting microphone capture.
@@ -124,6 +125,7 @@ class JarvisVoiceSessionService : Service() {
                 }
             }
             ACTION_START, ACTION_START_WAKE_WORD -> {
+                languageSwitchDisabled = false
                 languageTag = intent.getStringExtra(EXTRA_LANGUAGE_TAG)
                     ?.takeIf { it.isNotBlank() } ?: VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())
                 wakeWordMode = intent.action == ACTION_START_WAKE_WORD
@@ -302,6 +304,18 @@ class JarvisVoiceSessionService : Service() {
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         publishError("Microphone permission was revoked.")
                         stopSession()
+                    } else if (Build.VERSION.SDK_INT >= 31 &&
+                        (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) &&
+                        !languageSwitchDisabled
+                    ) {
+                        // Some recognition providers do not have Urdu or mixed-language
+                        // packs installed. Retry in English and tell the UI why language
+                        // switching was disabled rather than looping on the same error.
+                        languageSwitchDisabled = true
+                        languageTag = VoiceLanguagePolicy.ENGLISH_TAG
+                        sendEvent(ACTION_STATE, "language_fallback_english")
+                        if (audioFocusHeld) scheduleRecognitionRestart(500)
                     } else if (audioFocusHeld) {
                         if (wakeWordMode) startWakeWordDetection()
                         else scheduleRecognitionRestart(650)
@@ -316,7 +330,7 @@ class JarvisVoiceSessionService : Service() {
             // API 34+ recognizers may detect and switch between Urdu and English
             // within an utterance. Providers may ignore these extras or require
             // their own language packs to be installed.
-            if (Build.VERSION.SDK_INT >= 34) {
+            if (Build.VERSION.SDK_INT >= 34 && !languageSwitchDisabled) {
                 putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", "balanced")
                 putStringArrayListExtra(
                     "android.speech.extra.LANGUAGE_SWITCH_ALLOWED_LANGUAGES",
