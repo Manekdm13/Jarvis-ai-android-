@@ -68,6 +68,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
+    // Local, offline keyword spotting; no wake audio is sent to a cloud provider.
+    implementation("com.github.k2-fsa:sherpa-onnx:v2.0.3")
+
     testImplementation("junit:junit:4.13.2")
 
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.10.00"))
