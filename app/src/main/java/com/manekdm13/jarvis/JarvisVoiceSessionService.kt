@@ -23,6 +23,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
 import java.util.Locale
+import java.io.File
 
 /**
  * User-started microphone session owner. Start only from a visible Activity after
@@ -39,6 +40,9 @@ class JarvisVoiceSessionService : Service() {
     @Volatile private var audioFocusHeld = false
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var wakeWordMode = false
+    private var awaitingAssistantResponse = false
+    private var wakeWordDetector: LocalWakeWordDetector? = null
     private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = Locale.getDefault().toLanguageTag()
 
@@ -75,7 +79,13 @@ class JarvisVoiceSessionService : Service() {
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     audioFocusHeld = true
                     sendEvent(ACTION_STATE, "resuming")
-                    scheduleRecognitionRestart(180)
+                    if (wakeWordMode) {
+                        if (!awaitingAssistantResponse && !listening && wakeWordDetector == null) {
+                            startWakeWordDetection()
+                        }
+                    } else {
+                        scheduleRecognitionRestart(180)
+                    }
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -101,9 +111,17 @@ class JarvisVoiceSessionService : Service() {
                 stopSession()
                 return START_NOT_STICKY
             }
-            ACTION_START -> {
+            ACTION_RESUME_WAKE_WORD -> {
+                if (wakeWordMode && restartGate.isActive && audioFocusHeld && awaitingAssistantResponse) {
+                    awaitingAssistantResponse = false
+                    startWakeWordDetection()
+                }
+            }
+            ACTION_START, ACTION_START_WAKE_WORD -> {
                 languageTag = intent.getStringExtra(EXTRA_LANGUAGE_TAG)
                     ?.takeIf { it.isNotBlank() } ?: Locale.getDefault().toLanguageTag()
+                wakeWordMode = intent.action == ACTION_START_WAKE_WORD
+                awaitingAssistantResponse = false
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     publishError("Microphone permission is required.")
                     stopSelf()
@@ -128,7 +146,7 @@ class JarvisVoiceSessionService : Service() {
                     return START_NOT_STICKY
                 }
                 restartGate.activate()
-                startRecognition()
+                if (wakeWordMode) startWakeWordDetection() else startRecognition()
             }
             else -> return START_NOT_STICKY
         }
@@ -161,8 +179,39 @@ class JarvisVoiceSessionService : Service() {
         audioFocusRequest = null
     }
 
+    private fun startWakeWordDetection() {
+        if (!wakeWordMode || !restartGate.isActive || !audioFocusHeld ||
+            awaitingAssistantResponse || wakeWordDetector != null
+        ) return
+        val detector = LocalWakeWordDetector(
+            context = applicationContext,
+            modelDirectory = File(filesDir, "wakeword-model"),
+            onWakePhrase = {
+                wakeWordDetector = null
+                if (wakeWordMode && restartGate.isActive && audioFocusHeld) {
+                    sendEvent(ACTION_STATE, "wake_detected")
+                    startRecognition()
+                }
+            },
+            onFailure = { message ->
+                wakeWordDetector = null
+                publishError("Offline wake-word detector: $message")
+                stopSession()
+            }
+        )
+        wakeWordDetector = detector
+        if (!detector.start()) {
+            // start() reports a specific failure on the main thread.
+            wakeWordDetector = null
+        } else {
+            sendEvent(ACTION_STATE, "waiting_for_wake_word")
+        }
+    }
+
     private fun startRecognition() {
         if (!restartGate.isActive || !audioFocusHeld || listening) return
+        wakeWordDetector?.stop()
+        wakeWordDetector = null
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             publishError("Speech recognition is unavailable on this device.")
             stopSession()
@@ -222,7 +271,16 @@ class JarvisVoiceSessionService : Service() {
                                 publishError("Voice transcript could not be saved safely: " + (error.message ?: "storage error"))
                             }
                     }
-                    scheduleRecognitionRestart(250)
+                    if (wakeWordMode) {
+                        if (transcript.isNotBlank()) {
+                            awaitingAssistantResponse = true
+                            sendEvent(ACTION_STATE, "awaiting_response")
+                        } else {
+                            startWakeWordDetection()
+                        }
+                    } else {
+                        scheduleRecognitionRestart(250)
+                    }
                 }
 
                 override fun onError(error: Int) {
@@ -232,7 +290,8 @@ class JarvisVoiceSessionService : Service() {
                         publishError("Microphone permission was revoked.")
                         stopSession()
                     } else if (audioFocusHeld) {
-                        scheduleRecognitionRestart(650)
+                        if (wakeWordMode) startWakeWordDetection()
+                        else scheduleRecognitionRestart(650)
                     }
                 }
             })
@@ -305,6 +364,9 @@ class JarvisVoiceSessionService : Service() {
     private fun stopSession() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        awaitingAssistantResponse = false
+        wakeWordDetector?.stop()
+        wakeWordDetector = null
         listening = false
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
@@ -318,6 +380,8 @@ class JarvisVoiceSessionService : Service() {
     override fun onDestroy() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        wakeWordDetector?.stop()
+        wakeWordDetector = null
         runCatching { unregisterReceiver(stateQueryReceiver) }
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
@@ -328,6 +392,8 @@ class JarvisVoiceSessionService : Service() {
 
     companion object {
         const val ACTION_START = "com.manekdm13.jarvis.voice.START"
+        const val ACTION_START_WAKE_WORD = "com.manekdm13.jarvis.voice.START_WAKE_WORD"
+        const val ACTION_RESUME_WAKE_WORD = "com.manekdm13.jarvis.voice.RESUME_WAKE_WORD"
         const val ACTION_STOP = "com.manekdm13.jarvis.voice.STOP"
         const val ACTION_TRANSCRIPT = "com.manekdm13.jarvis.voice.TRANSCRIPT"
         const val ACTION_PARTIAL = "com.manekdm13.jarvis.voice.PARTIAL"
