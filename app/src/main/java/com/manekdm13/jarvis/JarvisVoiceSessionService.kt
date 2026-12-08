@@ -42,6 +42,8 @@ class JarvisVoiceSessionService : Service() {
     private var listening = false
     private var wakeWordMode = false
     private var awaitingAssistantResponse = false
+    private var pendingWakeBargeIn = false
+    private var bargeInTimeout: Runnable? = null
     private var awaitingResponseTimeout: Runnable? = null
     private var wakeWordDetector: LocalWakeWordDetector? = null
     private val restartGate = VoiceRecognitionRestartGate()
@@ -122,6 +124,13 @@ class JarvisVoiceSessionService : Service() {
                     cancelAwaitingResponseTimeout()
                     awaitingAssistantResponse = false
                     startWakeWordDetection()
+                }
+            }
+            ACTION_BARGE_IN_READY -> {
+                if (pendingWakeBargeIn && wakeWordMode && restartGate.isActive && audioFocusHeld) {
+                    cancelBargeInTimeout()
+                    pendingWakeBargeIn = false
+                    startRecognition()
                 }
             }
             ACTION_START, ACTION_START_WAKE_WORD -> {
@@ -207,8 +216,11 @@ class JarvisVoiceSessionService : Service() {
                         cancelAwaitingResponseTimeout()
                         awaitingAssistantResponse = false
                     }
+                    pendingWakeBargeIn = true
                     sendEvent(ACTION_STATE, "wake_detected")
-                    startRecognition()
+                    // Let the Activity stop cloud PCM/local TTS before SpeechRecognizer
+                    // starts, preventing the assistant's final audio from leaking into ASR.
+                    scheduleBargeInFallback()
                 }
             },
             onFailure = { message ->
@@ -363,6 +375,24 @@ class JarvisVoiceSessionService : Service() {
             }
     }
 
+    private fun scheduleBargeInFallback() {
+        cancelBargeInTimeout()
+        val timeout = Runnable {
+            bargeInTimeout = null
+            if (pendingWakeBargeIn && wakeWordMode && restartGate.isActive && audioFocusHeld) {
+                pendingWakeBargeIn = false
+                startRecognition()
+            }
+        }
+        bargeInTimeout = timeout
+        handler.postDelayed(timeout, BARGE_IN_ACK_TIMEOUT_MS)
+    }
+
+    private fun cancelBargeInTimeout() {
+        bargeInTimeout?.let(handler::removeCallbacks)
+        bargeInTimeout = null
+    }
+
     /**
      * A failed/empty assistant playback must not leave the wake-word session paused forever.
      * Normal playback completion resumes sooner through ACTION_RESUME_WAKE_WORD.
@@ -442,6 +472,8 @@ class JarvisVoiceSessionService : Service() {
         handler.removeCallbacksAndMessages(null)
         wakeWordMode = false
         awaitingAssistantResponse = false
+        pendingWakeBargeIn = false
+        cancelBargeInTimeout()
         cancelAwaitingResponseTimeout()
         wakeWordDetector?.stop()
         wakeWordDetector = null
@@ -472,6 +504,7 @@ class JarvisVoiceSessionService : Service() {
         const val ACTION_START = "com.manekdm13.jarvis.voice.START"
         const val ACTION_START_WAKE_WORD = "com.manekdm13.jarvis.voice.START_WAKE_WORD"
         const val ACTION_RESUME_WAKE_WORD = "com.manekdm13.jarvis.voice.RESUME_WAKE_WORD"
+        const val ACTION_BARGE_IN_READY = "com.manekdm13.jarvis.voice.BARGE_IN_READY"
         const val ACTION_STOP = "com.manekdm13.jarvis.voice.STOP"
         const val ACTION_TRANSCRIPT = "com.manekdm13.jarvis.voice.TRANSCRIPT"
         const val ACTION_PARTIAL = "com.manekdm13.jarvis.voice.PARTIAL"
@@ -485,6 +518,7 @@ class JarvisVoiceSessionService : Service() {
         private const val NOTIFICATION_ID = 7301
         private const val MAX_PARTIAL_CHARS = 240
         private const val AWAITING_RESPONSE_TIMEOUT_MS = 120_000L
+        private const val BARGE_IN_ACK_TIMEOUT_MS = 500L
 
         fun startIntent(context: android.content.Context, languageTag: String = VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())): Intent =
             Intent(context, JarvisVoiceSessionService::class.java)
@@ -498,6 +532,9 @@ class JarvisVoiceSessionService : Service() {
 
         fun resumeWakeWordIntent(context: android.content.Context): Intent =
             Intent(context, JarvisVoiceSessionService::class.java).setAction(ACTION_RESUME_WAKE_WORD)
+
+        fun bargeInReadyIntent(context: android.content.Context): Intent =
+            Intent(context, JarvisVoiceSessionService::class.java).setAction(ACTION_BARGE_IN_READY)
 
         fun stopIntent(context: android.content.Context): Intent =
             Intent(context, JarvisVoiceSessionService::class.java).setAction(ACTION_STOP)
