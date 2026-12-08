@@ -48,6 +48,14 @@ class JarvisSelfImprovementEngineTest {
         )
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun findingOutsideApprovedDomainCannotStart() {
+        val limited = mission.copy(allowedDomains = setOf(JarvisSelfImprovementDomain.VOICE))
+        JarvisSelfImprovementEngine.start(
+            limited, finding("f", JarvisImprovementSeverity.HIGH, 4, 2, 1), listOf(step())
+        )
+    }
+
     @Test
     fun runRequiresChecksBeforeValidationAndRegressionEvidenceBeforeReview() {
         val initial = JarvisSelfImprovementEngine.start(
@@ -82,10 +90,11 @@ class JarvisSelfImprovementEngineTest {
             100.0, 80.0, "Regression suite failed", false
         )
         assertEquals(JarvisImprovementState.ITERATING, result.state)
+        assertEquals(1, result.iteration)
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun measuredRegressionCannotBeMarkedReadyForReview() {
+    @Test
+    fun measuredMetricRegressionReturnsRunToIterationEvenIfChecksWereReportedPassing() {
         val started = JarvisSelfImprovementEngine.start(
             mission, finding("f", JarvisImprovementSeverity.MEDIUM, 3, 2, 2), listOf(step())
         )
@@ -93,10 +102,12 @@ class JarvisSelfImprovementEngineTest {
             JarvisSelfImprovementEngine.beginImplementation(started), "step-1",
             setOf("unit", "build", "regression")
         )
-        JarvisSelfImprovementEngine.recordValidation(
+        val result = JarvisSelfImprovementEngine.recordValidation(
             JarvisSelfImprovementEngine.beginValidation(checked),
-            100.0, 99.0, "Benchmark", true
+            100.0, 99.0, "Measured benchmark regression", true
         )
+        assertEquals(JarvisImprovementState.ITERATING, result.state)
+        assertEquals(1, result.iteration)
     }
 
     @Test
