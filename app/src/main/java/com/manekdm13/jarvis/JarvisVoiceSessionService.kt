@@ -488,6 +488,7 @@ class JarvisVoiceSessionService : Service() {
     private fun stopSession() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        recognitionRestartRunnable = null
         wakeWordMode = false
         awaitingAssistantResponse = false
         pendingWakeBargeIn = false
@@ -508,6 +509,7 @@ class JarvisVoiceSessionService : Service() {
     override fun onDestroy() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        recognitionRestartRunnable = null
         wakeWordDetector?.stop()
         wakeWordDetector = null
         runCatching { unregisterReceiver(stateQueryReceiver) }
