@@ -24,6 +24,31 @@ class VoiceRecognitionRestartGateTest {
     }
 
     @Test
+    fun audioFocusLossCanCancelPendingRestartAndScheduleAgainOnGain() {
+        val gate = VoiceRecognitionRestartGate()
+        gate.activate()
+
+        assertTrue(gate.requestRestart())
+        assertTrue(gate.cancelRestart())
+        assertFalse(gate.consumeRestart())
+
+        // Audio focus is granted again; a fresh restart must be accepted.
+        assertTrue(gate.requestRestart())
+        assertTrue(gate.consumeRestart())
+        assertFalse(gate.consumeRestart())
+    }
+
+    @Test
+    fun cancellingWithoutPendingRestartIsSafeAndIdempotent() {
+        val gate = VoiceRecognitionRestartGate()
+        gate.activate()
+
+        assertFalse(gate.cancelRestart())
+        assertFalse(gate.cancelRestart())
+        assertTrue(gate.requestRestart())
+    }
+
+    @Test
     fun stoppingSessionInvalidatesPendingRestart() {
         val gate = VoiceRecognitionRestartGate()
         gate.activate()
