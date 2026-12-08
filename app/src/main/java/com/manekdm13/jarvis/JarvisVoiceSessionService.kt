@@ -187,9 +187,9 @@ class JarvisVoiceSessionService : Service() {
         audioFocusRequest = null
     }
 
-    private fun startWakeWordDetection() {
+    private fun startWakeWordDetection(allowDuringAssistantResponse: Boolean = false) {
         if (!wakeWordMode || !restartGate.isActive || !audioFocusHeld ||
-            awaitingAssistantResponse || wakeWordDetector != null
+            (awaitingAssistantResponse && !allowDuringAssistantResponse) || wakeWordDetector != null
         ) return
         // SpeechRecognizer must relinquish the input device before AudioRecord starts.
         recognizer?.destroy()
@@ -201,6 +201,12 @@ class JarvisVoiceSessionService : Service() {
             onWakePhrase = {
                 wakeWordDetector = null
                 if (wakeWordMode && restartGate.isActive && audioFocusHeld) {
+                    // A wake phrase during assistant playback is a barge-in request.
+                    // Clear the response wait before handing the microphone to SpeechRecognizer.
+                    if (awaitingAssistantResponse) {
+                        cancelAwaitingResponseTimeout()
+                        awaitingAssistantResponse = false
+                    }
                     sendEvent(ACTION_STATE, "wake_detected")
                     startRecognition()
                 }
@@ -290,6 +296,10 @@ class JarvisVoiceSessionService : Service() {
                             awaitingAssistantResponse = true
                             sendEvent(ACTION_STATE, "awaiting_response")
                             scheduleAwaitingResponseRecovery()
+                            // Keep the local detector active during assistant playback.
+                            // It owns AudioRecord; SpeechRecognizer starts only after a wake
+                            // phrase has caused the detector to release the microphone.
+                            startWakeWordDetection(allowDuringAssistantResponse = true)
                         } else {
                             startWakeWordDetection()
                         }
