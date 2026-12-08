@@ -40,6 +40,7 @@ class JarvisVoiceSessionService : Service() {
     @Volatile private var audioFocusHeld = false
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var recognitionRestartRunnable: Runnable? = null
     private var wakeWordMode = false
     private var awaitingAssistantResponse = false
     private var pendingWakeBargeIn = false
@@ -96,6 +97,9 @@ class JarvisVoiceSessionService : Service() {
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    // Cancel a delayed restart while focus is unavailable. Otherwise its
+                    // callback can consume the pending restart without restarting capture.
+                    cancelRecognitionRestart()
                     audioFocusHeld = false
                     listening = false
                     runCatching { recognizer?.cancel() }
@@ -418,11 +422,23 @@ class JarvisVoiceSessionService : Service() {
         awaitingResponseTimeout = null
     }
 
+    private fun cancelRecognitionRestart() {
+        recognitionRestartRunnable?.let(handler::removeCallbacks)
+        recognitionRestartRunnable = null
+        restartGate.cancelRestart()
+    }
+
     private fun scheduleRecognitionRestart(delayMs: Long) {
         if (!restartGate.requestRestart()) return
-        handler.postDelayed({
+        lateinit var restart: Runnable
+        restart = Runnable {
+            // A cancelled callback must never consume a newer focus-restoration retry.
+            if (recognitionRestartRunnable !== restart) return@Runnable
+            recognitionRestartRunnable = null
             if (restartGate.consumeRestart() && !listening && audioFocusHeld) startRecognition()
-        }, delayMs)
+        }
+        recognitionRestartRunnable = restart
+        handler.postDelayed(restart, delayMs)
     }
 
     private fun sendEvent(action: String, value: String) {
