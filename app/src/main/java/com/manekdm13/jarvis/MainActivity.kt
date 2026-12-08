@@ -438,9 +438,10 @@ class MainActivity : ComponentActivity() {
                     voiceStateConsumer?.invoke(value)
                     when (value) {
                     "wake_detected" -> {
-                        // The local wake detector also runs during assistant playback.
-                        // Stop cloud PCM or local TTS immediately before command capture.
-                        if (cloudPlaybackActive || localTtsPlaybackActive) stopCurrentSpeech()
+                        // Stop cloud PCM/local TTS first, then acknowledge to the service
+                        // so SpeechRecognizer cannot capture the tail of JARVIS playback.
+                        stopCurrentSpeech()
+                        startService(JarvisVoiceSessionService.bargeInReadyIntent(this@MainActivity))
                     }
                     "language_fallback_english" -> Toast.makeText(
                         this@MainActivity,
