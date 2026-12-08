@@ -1,17 +1,22 @@
 package com.manekdm13.jarvis
 
 /**
- * Typed authorization boundary for future agent tool adapters.
+ * Typed authorization boundary for agent tool adapters.
  *
- * Every adapter must call this immediately before executing an action. The mission
- * scope and tool allowlist are checked for every call; consequential actions need
- * a fresh, action-bound, one-time approval from a durable ledger.
+ * A user-approved self-improvement mission may authorize broad internal engineering
+ * work. Consequential effects outside the code/test/PR sandbox still require a fresh,
+ * exact-action approval immediately before execution.
  */
 enum class JarvisAgentActionKind {
     PUBLIC_RESEARCH,
     READ_USER_SELECTED_FILE,
     CREATE_LOCAL_DRAFT,
     CREATE_LOCAL_FILE,
+    INSPECT_JARVIS_SYSTEM,
+    MODIFY_JARVIS_SYSTEM,
+    MODIFY_AUTHORIZATION_OR_SECURITY_CONTROLS,
+    RUN_VALIDATION,
+    CREATE_DRAFT_BRANCH_OR_PR,
     SEND_MESSAGE,
     SUBMIT_FORM,
     PUBLISH_CONTENT,
@@ -27,6 +32,7 @@ enum class JarvisAgentActionKind {
     GRANT_DEVICE_PERMISSION,
     INSTALL_APPLICATION,
     SHARE_PRIVATE_DATA,
+    DEPLOY_PRODUCTION,
     UNKNOWN
 }
 
@@ -66,10 +72,7 @@ data class JarvisActionAuthorizationResult(
     val reason: String
 )
 
-/**
- * Implementations must atomically consume a matching approval so it cannot authorize
- * a second execution, including after process death or concurrent worker retries.
- */
+/** Implementations must atomically consume a matching approval exactly once. */
 fun interface JarvisActionApprovalLedger {
     fun consumeIfValid(
         missionId: String,
@@ -84,7 +87,11 @@ internal object JarvisAgentActionAuthorization {
         JarvisAgentActionKind.PUBLIC_RESEARCH,
         JarvisAgentActionKind.READ_USER_SELECTED_FILE,
         JarvisAgentActionKind.CREATE_LOCAL_DRAFT,
-        JarvisAgentActionKind.CREATE_LOCAL_FILE
+        JarvisAgentActionKind.CREATE_LOCAL_FILE,
+        JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM,
+        JarvisAgentActionKind.MODIFY_JARVIS_SYSTEM,
+        JarvisAgentActionKind.RUN_VALIDATION,
+        JarvisAgentActionKind.CREATE_DRAFT_BRANCH_OR_PR
     )
 
     fun authorize(
@@ -101,7 +108,7 @@ internal object JarvisAgentActionAuthorization {
         if (action.taskId.isBlank() || action.toolId.isBlank() || action.actionFingerprint.isBlank()) {
             return deny("The action is missing its task, tool, or fingerprint binding.")
         }
-        if (action.toolId !in mission.allowedToolIds) {
+        if (!isToolAllowed(mission.allowedToolIds, action.toolId)) {
             return deny("This tool is outside the approved mission allowlist.")
         }
         if (action.kind == JarvisAgentActionKind.UNKNOWN) {
@@ -110,7 +117,7 @@ internal object JarvisAgentActionAuthorization {
         if (action.kind in autonomousKinds) {
             return JarvisActionAuthorizationResult(
                 JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
-                "Read-only or local preparation action is within the approved mission."
+                "Internal engineering action is within the approved mission."
             )
         }
         val consumed = approvals.consumeIfValid(
@@ -130,6 +137,12 @@ internal object JarvisAgentActionAuthorization {
                 "A fresh approval for this exact action is required immediately before execution."
             )
         }
+    }
+
+    private fun isToolAllowed(allowedToolIds: Set<String>, toolId: String): Boolean {
+        if (toolId in allowedToolIds) return true
+        // This namespace wildcard is deliberately limited to JARVIS's own engineering sandbox.
+        return "self_improvement.*" in allowedToolIds && toolId.startsWith("self_improvement.")
     }
 
     private fun deny(reason: String) = JarvisActionAuthorizationResult(
