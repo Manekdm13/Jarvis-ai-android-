@@ -93,6 +93,14 @@ class JarvisAgentActionAuthorizationTest {
             JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
             JarvisAgentActionAuthorization.authorize(mission(), deploy, 101L, ledger).decision
         )
+        val securityChange = action(
+            JarvisAgentActionKind.MODIFY_AUTHORIZATION_OR_SECURITY_CONTROLS,
+            "self_improvement.security.change"
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+            JarvisAgentActionAuthorization.authorize(mission(), securityChange, 101L, ledger).decision
+        )
     }
 
     @Test
