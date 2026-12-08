@@ -35,6 +35,14 @@ internal class VoiceRecognitionRestartGate {
         return true
     }
 
+    /** Clears a delayed restart when the microphone cannot currently be used. */
+    @Synchronized
+    fun cancelRestart(): Boolean {
+        val wasPending = restartPending
+        restartPending = false
+        return wasPending
+    }
+
     @Synchronized
     fun deactivate() {
         active = false
