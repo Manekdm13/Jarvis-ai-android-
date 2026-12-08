@@ -73,7 +73,10 @@ internal object WakeWordStateReducer {
                 state.microphonePermissionGranted && state.consentGranted
             ) state.copy(mode = WakeWordMode.LISTENING_FOR_WAKE, error = null) else state
         WakeWordEvent.WakePhraseDetected ->
-            if (state.mode == WakeWordMode.LISTENING_FOR_WAKE) {
+            if (state.mode == WakeWordMode.LISTENING_FOR_WAKE ||
+                state.mode == WakeWordMode.SPEAKING
+            ) {
+                // A wake phrase while speaking is an explicit barge-in transition.
                 state.copy(mode = WakeWordMode.CAPTURING_COMMAND)
             } else state
         WakeWordEvent.CommandCaptured ->
