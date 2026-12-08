@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
+import java.io.File
 import java.util.Date
 import java.util.Locale
 
@@ -82,6 +83,17 @@ internal data class PendingPhoneAction(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingVoiceStart: (() -> Unit)? = null
+    private val microphonePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val pending = pendingVoiceStart
+            pendingVoiceStart = null
+            if (granted) {
+                pending?.invoke()
+            } else {
+                Toast.makeText(this, "Microphone permission is required for voice features.", Toast.LENGTH_LONG).show()
+            }
+        }
     private var tts: TextToSpeech? = null
     private var cloudAudioTrack: android.media.AudioTrack? = null
     @Volatile private var voiceSessionActive = false
@@ -160,13 +172,16 @@ class MainActivity : ComponentActivity() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
-                engine.language = Locale.US
-                // Prefer the best installed English voice; the online natural voice is used when available.
+                // Do not lock the device TTS engine to English at startup. The
+                // correct installed voice is selected separately for each reply.
+                engine.language = Locale.getDefault()
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                 val savedVoice = preferences.getString("device_tts_voice", null)
-                val englishVoices = engine.voices.orEmpty().filter { it.locale?.language == "en" }
-                val selected = englishVoices.firstOrNull { it.name == savedVoice }
-                    ?: englishVoices.maxByOrNull { voice ->
+                val deviceLanguageVoices = engine.voices.orEmpty().filter {
+                    it.locale?.language == Locale.getDefault().language
+                }
+                val selected = deviceLanguageVoices.firstOrNull { it.name == savedVoice }
+                    ?: deviceLanguageVoices.maxByOrNull { voice ->
                         voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
                             (if (voice.isNetworkConnectionRequired) 100 else 0)
                     }
@@ -180,12 +195,22 @@ class MainActivity : ComponentActivity() {
                     override fun onDone(utteranceId: String?) {
                         if (!isCurrentPlaybackUtterance(utteranceId)) return
                         localTtsPlaybackActive = false
-                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        mainHandler.post {
+                            if (voiceSessionActive) {
+                                beginVoiceListening()
+                                resumeWakeWordAfterAssistantSpeech()
+                            }
+                        }
                     }
                     override fun onError(utteranceId: String?) {
                         if (!isCurrentPlaybackUtterance(utteranceId)) return
                         localTtsPlaybackActive = false
-                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        mainHandler.post {
+                            if (voiceSessionActive) {
+                                beginVoiceListening()
+                                resumeWakeWordAfterAssistantSpeech()
+                            }
+                        }
                     }
                 })
             }
@@ -194,6 +219,7 @@ class MainActivity : ComponentActivity() {
             JarvisApp(
                 onSpeak = { speak(it) },
                 onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
+                onStartWakeWord = { callback, onPartial -> startWakeWordSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
                 onVoiceStateConsumerChanged = { consumer -> voiceStateConsumer = consumer },
                 onTaskEventConsumerChanged = { consumer ->
@@ -271,7 +297,12 @@ class MainActivity : ComponentActivity() {
                     if (cloudAudioTrack === track) cloudAudioTrack = null
                     if (playbackGenerationGate.isCurrent(playbackToken)) {
                         cloudPlaybackActive = false
-                        mainHandler.post { if (voiceSessionActive) beginVoiceListening() }
+                        mainHandler.post {
+                            if (voiceSessionActive) {
+                                beginVoiceListening()
+                                resumeWakeWordAfterAssistantSpeech()
+                            }
+                        }
                     }
                     return@Thread
                 }
@@ -280,13 +311,48 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
+                val engine = tts
+                if (engine == null || !configureLocalTtsForReply(engine, text)) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No installed Urdu voice is available. The reply remains available as text.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    if (voiceSessionActive) resumeWakeWordAfterAssistantSpeech()
+                    return@post
+                }
                 localTtsPlaybackActive = true
-                val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                if (result == TextToSpeech.ERROR && playbackGenerationGate.isCurrent(playbackToken)) {
+                val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                if (result != TextToSpeech.SUCCESS && playbackGenerationGate.isCurrent(playbackToken)) {
                     localTtsPlaybackActive = false
+                    // If no playback can start, do not strand an opt-in wake-word session
+                    // in its assistant-response wait state.
+                    if (voiceSessionActive) resumeWakeWordAfterAssistantSpeech()
                 }
             }
         }.start()
+    }
+
+    /** Select a matching installed local voice; never silently read Urdu text in English. */
+    private fun configureLocalTtsForReply(engine: TextToSpeech, text: String): Boolean {
+        val languageTag = VoiceLanguagePolicy.replyLanguageTag(text)
+        val language = languageTag.substringBefore('-')
+        val matchingVoices = engine.voices.orEmpty().filter { it.locale?.language == language }
+        val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+        val savedVoice = preferences.getString("device_tts_voice", null)
+        val selected = matchingVoices.firstOrNull { it.name == savedVoice }
+            ?: matchingVoices.maxByOrNull { voice ->
+                voice.quality * 100 +
+                    (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
+                    (if (voice.isNetworkConnectionRequired) 100 else 0)
+            }
+        if (selected != null) {
+            engine.voice = selected
+            return true
+        }
+        val locale = Locale.forLanguageTag(languageTag)
+        val availability = engine.setLanguage(locale)
+        return availability >= TextToSpeech.LANG_AVAILABLE
     }
 
     private fun isCurrentPlaybackUtterance(utteranceId: String?): Boolean {
@@ -304,7 +370,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startVoiceSession(callback: (String) -> Unit, onPartial: (String) -> Unit) {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { Toast.makeText(this, "Microphone permission is required.", Toast.LENGTH_LONG).show(); return }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVoiceStart = { startVoiceSession(callback, onPartial) }
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
         voiceTranscript = callback
         voicePartialTranscript = onPartial
         // Recover any utterances persisted while the UI or process was detached.
@@ -313,7 +383,39 @@ class MainActivity : ComponentActivity() {
         try { val intent = JarvisVoiceSessionService.startIntent(this); if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent) }
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
+    private fun startWakeWordSession(callback: (String) -> Unit, onPartial: (String) -> Unit) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingVoiceStart = { startWakeWordSession(callback, onPartial) }
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        val missing = WakeWordModelLayout(File(filesDir, WakeWordModelInstaller.MODEL_DIRECTORY)).missingFiles()
+        if (missing.isNotEmpty()) {
+            Toast.makeText(this, "Download the offline wake-word model in Settings first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        voiceTranscript = callback
+        voicePartialTranscript = onPartial
+        dispatchPendingVoiceEvents()
+        voiceSessionActive = true
+        try {
+            val intent = JarvisVoiceSessionService.startWakeWordIntent(this)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        } catch (error: Exception) {
+            voiceSessionActive = false
+            Toast.makeText(this, "Could not start wake-word session: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
+
+    /** Return the mic to local keyword spotting only after assistant audio has ended. */
+    private fun resumeWakeWordAfterAssistantSpeech() {
+        if (!voiceSessionActive) return
+        runCatching {
+            startService(JarvisVoiceSessionService.resumeWakeWordIntent(this))
+        }
+    }
     private fun stopVoiceSession() { voiceSessionActive = false; voiceTranscript = null; voicePartialTranscript?.invoke(""); voicePartialTranscript = null; runCatching { startService(JarvisVoiceSessionService.stopIntent(this)) }; stopCurrentSpeech() }
     private val voiceEventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -335,6 +437,17 @@ class MainActivity : ComponentActivity() {
                 JarvisVoiceSessionService.ACTION_STATE -> {
                     voiceStateConsumer?.invoke(value)
                     when (value) {
+                    "wake_detected" -> {
+                        // Stop cloud PCM/local TTS first, then acknowledge to the service
+                        // so SpeechRecognizer cannot capture the tail of JARVIS playback.
+                        stopCurrentSpeech()
+                        startService(JarvisVoiceSessionService.bargeInReadyIntent(this@MainActivity))
+                    }
+                    "language_fallback_english" -> Toast.makeText(
+                        this@MainActivity,
+                        "This speech service does not have the required Urdu language model. JARVIS has switched to English recognition; install the Urdu language pack to try Urdu again.",
+                        Toast.LENGTH_LONG
+                    ).show()
                     "interrupted" -> {
                         // The service lost audio focus to another call/session.
                         // Stop assistant output immediately; the service will resume
@@ -376,6 +489,7 @@ class MainActivity : ComponentActivity() {
 private fun JarvisApp(
     onSpeak: (String) -> Unit,
     onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
+    onStartWakeWord: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
     onVoiceStateConsumerChanged: (((String) -> Unit)?) -> Unit,
     onTaskEventConsumerChanged: (((TaskConversationEventStore.Event) -> Unit)?) -> Unit
@@ -406,6 +520,11 @@ private fun JarvisApp(
         mutableStateOf(initialVoice)
     }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
+    var wakeModelInstalled by remember {
+        mutableStateOf(WakeWordModelLayout(File(context.filesDir, WakeWordModelInstaller.MODEL_DIRECTORY)).missingFiles().isEmpty())
+    }
+    var wakeModelInstalling by remember { mutableStateOf(false) }
+    var wakeModelStatus by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf("") }
@@ -662,6 +781,7 @@ private fun JarvisApp(
                 } else {
                     isThinking = true
                     val history = buildString {
+                        append("RESPONSE LANGUAGE POLICY: Reply in the language of the user's latest message. For Urdu script, Roman Urdu, or mixed Urdu-English, answer naturally in Urdu while retaining useful English technical terms. For English messages, answer in English. Follow language changes on every turn. Do not infer Urdu merely from English words such as scholarship or deadline.\n\n")
                         if (activeUserProfile.isNotBlank()) {
                             append("USER PROFILE (saved by the user):\n")
                             append(activeUserProfile.trim())
@@ -1090,6 +1210,52 @@ private fun JarvisApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text("Preview voice") }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("LOCAL WAKE WORD", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Download the English offline detector once (about 17.6 MB). Wake audio stays on this phone; JARVIS only starts listening after you explicitly start this session. A visible notification always provides Stop.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                enabled = !wakeModelInstalling && !wakeModelInstalled,
+                                onClick = {
+                                    wakeModelInstalling = true
+                                    wakeModelStatus = "Downloading and verifying the official model…"
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching { WakeWordModelInstaller(context).install() }
+                                        }
+                                        wakeModelInstalling = false
+                                        result.onSuccess {
+                                            wakeModelInstalled = true
+                                            wakeModelStatus = "Offline wake-word model installed and checksum verified."
+                                        }.onFailure { error ->
+                                            wakeModelStatus = "Model installation failed: " + (error.message ?: "unknown error")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(if (wakeModelInstalling) "Installing offline model…" else if (wakeModelInstalled) "Offline model installed ✓" else "Download offline wake-word model")
+                            }
+                            OutlinedButton(
+                                enabled = wakeModelInstalled && !voiceSessionActive && !wakeModelInstalling,
+                                onClick = {
+                                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        voiceSessionActive = true
+                                        onStartWakeWord(voiceTranscriptHandler) { partial -> voicePartialText = partial }
+                                    } else {
+                                        wakeModelStatus = "Grant microphone permission first by starting a normal voice call, then stop it and start wake-word mode."
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text("Start listening for “Jarvis”") }
+                            if (wakeModelStatus.isNotBlank()) {
+                                Text(wakeModelStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            }
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             OutlinedTextField(
                                 value = gatewayUrl,
