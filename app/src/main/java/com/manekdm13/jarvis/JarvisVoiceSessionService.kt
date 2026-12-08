@@ -47,6 +47,7 @@ class JarvisVoiceSessionService : Service() {
     private var awaitingResponseTimeout: Runnable? = null
     private var wakeWordDetector: LocalWakeWordDetector? = null
     private val restartGate = VoiceRecognitionRestartGate()
+    private val recognitionRetryPolicy = VoiceRecognitionRetryPolicy()
     private var languageTag: String = VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())
     private var languageSwitchDisabled = false
 
@@ -260,6 +261,7 @@ class JarvisVoiceSessionService : Service() {
             }
             recognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    recognitionRetryPolicy.reset()
                     sendEvent(ACTION_STATE, "listening")
                 }
                 override fun onBeginningOfSpeech() {
@@ -337,10 +339,10 @@ class JarvisVoiceSessionService : Service() {
                         languageSwitchDisabled = true
                         languageTag = VoiceLanguagePolicy.ENGLISH_TAG
                         sendEvent(ACTION_STATE, "language_fallback_english")
-                        if (audioFocusHeld) scheduleRecognitionRestart(500)
+                        if (audioFocusHeld) scheduleRecognitionRestart(recognitionRetryPolicy.nextDelayMs())
                     } else if (audioFocusHeld) {
                         if (wakeWordMode) startWakeWordDetection()
-                        else scheduleRecognitionRestart(650)
+                        else scheduleRecognitionRestart(recognitionRetryPolicy.nextDelayMs())
                     }
                 }
             })
@@ -370,7 +372,7 @@ class JarvisVoiceSessionService : Service() {
                 listening = false
                 if (audioFocusHeld) {
                     if (wakeWordMode) startWakeWordDetection()
-                    else scheduleRecognitionRestart(900)
+                    else scheduleRecognitionRestart(recognitionRetryPolicy.nextDelayMs())
                 }
             }
     }
