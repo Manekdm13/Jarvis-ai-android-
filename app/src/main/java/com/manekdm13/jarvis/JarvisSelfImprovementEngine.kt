@@ -133,16 +133,15 @@ internal object JarvisSelfImprovementEngine {
         require(run.state == JarvisImprovementState.VALIDATING)
         require(baselineMetric.isFinite() && resultingMetric.isFinite())
         require(evidence.isNotBlank())
-        if (!allRegressionChecksPassed) {
+        val regressed = resultingMetric < baselineMetric
+        if (!allRegressionChecksPassed || regressed) {
             return run.copy(
                 state = JarvisImprovementState.ITERATING,
                 baselineMetric = baselineMetric,
                 resultingMetric = resultingMetric,
-                validationEvidence = evidence
+                validationEvidence = evidence,
+                iteration = run.iteration + 1
             )
-        }
-        require(resultingMetric >= baselineMetric) {
-            "A measured regression cannot be marked ready for review."
         }
         return run.copy(
             state = JarvisImprovementState.READY_FOR_REVIEW,
