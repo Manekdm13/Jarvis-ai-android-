@@ -40,6 +40,19 @@ class WakeWordStateReducerTest {
     }
 
     @Test
+    fun wakePhraseDuringAssistantSpeechInterruptsAndCapturesNextCommand() {
+        val speaking = WakeWordState(
+            mode = WakeWordMode.SPEAKING,
+            microphonePermissionGranted = true,
+            consentGranted = true
+        )
+        val interrupted = WakeWordStateReducer.reduce(
+            speaking, WakeWordEvent.WakePhraseDetected
+        )
+        assertEquals(WakeWordMode.CAPTURING_COMMAND, interrupted.mode)
+    }
+
+    @Test
     fun detectorEventsCannotSkipForegroundServiceStartup() {
         val ready = WakeWordStateReducer.reduce(
             WakeWordState(), WakeWordEvent.EnableRequested(true, true)
