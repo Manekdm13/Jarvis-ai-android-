@@ -9,7 +9,7 @@ package com.manekdm13.jarvis
  */
 internal object JarvisTaskApprovalPolicy {
     private val sensitiveIntent = Regex(
-        """\\b(send|submit|publish|post|delete|remove|purchase|buy|pay|transfer|withdraw|deposit|order|book|reserve|subscribe|sign|accept terms|grant|revoke|install|upload|share|export|call|message|email|whatsapp|modify|change password|change security|change permissions|enable accessibility|disable security)\\b""",
+        """\b(send|submit|publish|post|delete|remove|purchase|buy|pay|transfer|withdraw|deposit|order|book|reserve|subscribe|sign|accept terms|grant|revoke|install|upload|share|export|call|message|email|whatsapp|modify|change password|change security|change permissions|enable accessibility|disable security)\b""",
         RegexOption.IGNORE_CASE
     )
 
