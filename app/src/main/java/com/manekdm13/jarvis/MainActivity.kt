@@ -437,6 +437,11 @@ class MainActivity : ComponentActivity() {
                 JarvisVoiceSessionService.ACTION_STATE -> {
                     voiceStateConsumer?.invoke(value)
                     when (value) {
+                    "wake_detected" -> {
+                        // The local wake detector also runs during assistant playback.
+                        // Stop cloud PCM or local TTS immediately before command capture.
+                        if (cloudPlaybackActive || localTtsPlaybackActive) stopCurrentSpeech()
+                    }
                     "language_fallback_english" -> Toast.makeText(
                         this@MainActivity,
                         "This speech service does not have the required Urdu language model. JARVIS has switched to English recognition; install the Urdu language pack to try Urdu again.",
