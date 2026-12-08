@@ -55,12 +55,19 @@ class JarvisTaskApprovalPolicyTest {
             "Compare scholarship eligibility requirements",
             "Prepare a study plan",
             "Draft an email without sending it",
+            "Compose a WhatsApp reply for review",
             "Summarize public documentation",
             "Calculate a monthly budget"
         ).forEach { task ->
             assertFalse("Routine preparation should remain autonomous: $task",
                 JarvisTaskApprovalPolicy.requiresApproval(task))
         }
+    }
+
+    @Test
+    fun explicitSendStillRequiresApprovalEvenWhenDrafting() {
+        assertTrue(JarvisTaskApprovalPolicy.requiresApproval("Draft and send an email"))
+        assertTrue(JarvisTaskApprovalPolicy.requiresApproval("Compose and publish a post"))
     }
 
     @Test
