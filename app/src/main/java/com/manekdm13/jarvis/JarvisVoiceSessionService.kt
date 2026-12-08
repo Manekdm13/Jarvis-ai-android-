@@ -129,7 +129,9 @@ class JarvisVoiceSessionService : Service() {
             ACTION_BARGE_IN_READY -> {
                 if (pendingWakeBargeIn && wakeWordMode && restartGate.isActive && audioFocusHeld) {
                     cancelBargeInTimeout()
+                    cancelAwaitingResponseTimeout()
                     pendingWakeBargeIn = false
+                    awaitingAssistantResponse = false
                     startRecognition()
                 }
             }
@@ -212,14 +214,14 @@ class JarvisVoiceSessionService : Service() {
                 if (wakeWordMode && restartGate.isActive && audioFocusHeld) {
                     // A wake phrase during assistant playback is a barge-in request.
                     // Clear the response wait before handing the microphone to SpeechRecognizer.
-                    if (awaitingAssistantResponse) {
-                        cancelAwaitingResponseTimeout()
-                        awaitingAssistantResponse = false
-                    }
+                    // Keep the response wait active until the Activity confirms that
+                    // cloud PCM/local TTS has stopped. This prevents ASR from opening
+                    // against the tail of assistant playback if the UI is detached.
+                    cancelAwaitingResponseTimeout()
+                    awaitingAssistantResponse = true
+                    scheduleAwaitingResponseRecovery()
                     pendingWakeBargeIn = true
                     sendEvent(ACTION_STATE, "wake_detected")
-                    // Let the Activity stop cloud PCM/local TTS before SpeechRecognizer
-                    // starts, preventing the assistant's final audio from leaking into ASR.
                     scheduleBargeInFallback()
                 }
             },
@@ -380,8 +382,14 @@ class JarvisVoiceSessionService : Service() {
         val timeout = Runnable {
             bargeInTimeout = null
             if (pendingWakeBargeIn && wakeWordMode && restartGate.isActive && audioFocusHeld) {
+                // Fail closed: without the Activity acknowledgement, playback may
+                // still be audible. Do not start SpeechRecognizer over assistant audio.
+                // Keep the response recovery timer armed; normal playback completion
+                // can still resume wake-word listening through ACTION_RESUME_WAKE_WORD.
                 pendingWakeBargeIn = false
-                startRecognition()
+                awaitingAssistantResponse = true
+                sendEvent(ACTION_STATE, "barge_in_deferred")
+                scheduleAwaitingResponseRecovery()
             }
         }
         bargeInTimeout = timeout
