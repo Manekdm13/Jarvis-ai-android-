@@ -42,7 +42,7 @@ class JarvisVoiceSessionService : Service() {
     private var listening = false
     private var wakeWordMode = false
     private var awaitingAssistantResponse = false
-    private var pendingWakeBargeIn = false
+    private val bargeInHandshake = VoiceBargeInHandshake()
     private var bargeInTimeout: Runnable? = null
     private var awaitingResponseTimeout: Runnable? = null
     private var wakeWordDetector: LocalWakeWordDetector? = null
@@ -127,10 +127,9 @@ class JarvisVoiceSessionService : Service() {
                 }
             }
             ACTION_BARGE_IN_READY -> {
-                if (pendingWakeBargeIn && wakeWordMode && restartGate.isActive && audioFocusHeld) {
+                if (bargeInHandshake.acknowledgePlaybackStopped() && wakeWordMode && restartGate.isActive && audioFocusHeld) {
                     cancelBargeInTimeout()
                     cancelAwaitingResponseTimeout()
-                    pendingWakeBargeIn = false
                     awaitingAssistantResponse = false
                     startRecognition()
                 }
@@ -220,7 +219,7 @@ class JarvisVoiceSessionService : Service() {
                     cancelAwaitingResponseTimeout()
                     awaitingAssistantResponse = true
                     scheduleAwaitingResponseRecovery()
-                    pendingWakeBargeIn = true
+                    bargeInHandshake.request()
                     sendEvent(ACTION_STATE, "wake_detected")
                     scheduleBargeInFallback()
                 }
@@ -381,12 +380,11 @@ class JarvisVoiceSessionService : Service() {
         cancelBargeInTimeout()
         val timeout = Runnable {
             bargeInTimeout = null
-            if (pendingWakeBargeIn && wakeWordMode && restartGate.isActive && audioFocusHeld) {
+            if (bargeInHandshake.deferAfterTimeout() && wakeWordMode && restartGate.isActive && audioFocusHeld) {
                 // Fail closed: without the Activity acknowledgement, playback may
                 // still be audible. Do not start SpeechRecognizer over assistant audio.
                 // Keep the response recovery timer armed; normal playback completion
                 // can still resume wake-word listening through ACTION_RESUME_WAKE_WORD.
-                pendingWakeBargeIn = false
                 awaitingAssistantResponse = true
                 sendEvent(ACTION_STATE, "barge_in_deferred")
                 scheduleAwaitingResponseRecovery()
@@ -480,7 +478,7 @@ class JarvisVoiceSessionService : Service() {
         handler.removeCallbacksAndMessages(null)
         wakeWordMode = false
         awaitingAssistantResponse = false
-        pendingWakeBargeIn = false
+        bargeInHandshake.cancel()
         cancelBargeInTimeout()
         cancelAwaitingResponseTimeout()
         wakeWordDetector?.stop()
