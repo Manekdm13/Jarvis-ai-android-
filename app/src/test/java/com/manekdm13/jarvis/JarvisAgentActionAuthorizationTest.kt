@@ -1,7 +1,6 @@
 package com.manekdm13.jarvis
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,7 +18,7 @@ class JarvisAgentActionAuthorizationTest {
 
     private fun mission(
         approved: Boolean = true,
-        tools: Set<String> = setOf("browser.read", "files.create", "messaging.send"),
+        tools: Set<String> = setOf("browser.read", "files.create", "messaging.send", "self_improvement.*"),
         expiresAt: Long = 10_000L
     ) = JarvisAgentMissionScope("mission-1", approved, tools, expiresAt)
 
@@ -40,25 +39,60 @@ class JarvisAgentActionAuthorizationTest {
             JarvisAgentActionKind.CREATE_LOCAL_DRAFT,
             JarvisAgentActionKind.CREATE_LOCAL_FILE
         ).forEach { kind ->
-            val result = JarvisAgentActionAuthorization.authorize(
-                mission(), action(kind), 100L, ledger
+            assertEquals(
+                kind.name,
+                JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
+                JarvisAgentActionAuthorization.authorize(mission(), action(kind), 100L, ledger).decision
             )
-            assertEquals(kind.name, JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION, result.decision)
         }
     }
 
     @Test
-    fun consequentialActionRequiresFreshApprovalBoundToExactAction() {
-        val ledger = FakeApprovalLedger(mutableSetOf("mission-1|task-1|sha256:action-a"))
+    fun approvedSelfImprovementMissionCanInspectModifyAndTestItsOwnSystem() {
+        val ledger = FakeApprovalLedger()
+        val actions = listOf(
+            action(JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM, "self_improvement.repo.read"),
+            action(JarvisAgentActionKind.MODIFY_JARVIS_SYSTEM, "self_improvement.code.edit"),
+            action(JarvisAgentActionKind.RUN_VALIDATION, "self_improvement.tests.run"),
+            action(JarvisAgentActionKind.CREATE_DRAFT_BRANCH_OR_PR, "self_improvement.git.create")
+        )
+        actions.forEach { item ->
+            assertEquals(
+                item.toolId,
+                JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
+                JarvisAgentActionAuthorization.authorize(mission(), item, 100L, ledger).decision
+            )
+        }
+    }
+
+    @Test
+    fun selfImprovementWildcardCannotAuthorizeToolsOutsideItsNamespace() {
         val result = JarvisAgentActionAuthorization.authorize(
-            mission(), action(JarvisAgentActionKind.SEND_MESSAGE, "messaging.send"), 100L, ledger
+            mission(tools = setOf("self_improvement.*")),
+            action(JarvisAgentActionKind.MODIFY_JARVIS_SYSTEM, "payments.transfer"),
+            100L,
+            FakeApprovalLedger()
         )
-        assertEquals(JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION, result.decision)
-        assertTrue(result.reason.contains("consumed"))
-        val replay = JarvisAgentActionAuthorization.authorize(
-            mission(), action(JarvisAgentActionKind.SEND_MESSAGE, "messaging.send"), 101L, ledger
+        assertEquals(JarvisActionAuthorizationDecision.DENY, result.decision)
+    }
+
+    @Test
+    fun consequentialActionsStillRequireFreshApprovalAndRejectReplay() {
+        val ledger = FakeApprovalLedger(mutableSetOf("mission-1|task-1|sha256:action-a"))
+        val send = action(JarvisAgentActionKind.SEND_MESSAGE, "messaging.send")
+        assertEquals(
+            JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
+            JarvisAgentActionAuthorization.authorize(mission(), send, 100L, ledger).decision
         )
-        assertEquals(JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL, replay.decision)
+        assertEquals(
+            JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+            JarvisAgentActionAuthorization.authorize(mission(), send, 101L, ledger).decision
+        )
+        val deploy = action(JarvisAgentActionKind.DEPLOY_PRODUCTION, "self_improvement.deploy")
+        assertEquals(
+            JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+            JarvisAgentActionAuthorization.authorize(mission(), deploy, 101L, ledger).decision
+        )
     }
 
     @Test
@@ -83,9 +117,7 @@ class JarvisAgentActionAuthorizationTest {
             JarvisActionAuthorizationDecision.DENY,
             JarvisAgentActionAuthorization.authorize(
                 mission(tools = setOf("files.create")),
-                action(JarvisAgentActionKind.PUBLIC_RESEARCH),
-                100L,
-                ledger
+                action(JarvisAgentActionKind.PUBLIC_RESEARCH), 100L, ledger
             ).decision
         )
         assertEquals(
@@ -120,20 +152,25 @@ class JarvisAgentActionAuthorizationTest {
     }
 
     @Test
-    fun allConsequentialKindsRequireApproval() {
+    fun allExternalConsequentialKindsRequireApproval() {
         val ledger = FakeApprovalLedger()
         val consequential = JarvisAgentActionKind.entries - setOf(
             JarvisAgentActionKind.PUBLIC_RESEARCH,
             JarvisAgentActionKind.READ_USER_SELECTED_FILE,
             JarvisAgentActionKind.CREATE_LOCAL_DRAFT,
             JarvisAgentActionKind.CREATE_LOCAL_FILE,
+            JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM,
+            JarvisAgentActionKind.MODIFY_JARVIS_SYSTEM,
+            JarvisAgentActionKind.RUN_VALIDATION,
+            JarvisAgentActionKind.CREATE_DRAFT_BRANCH_OR_PR,
             JarvisAgentActionKind.UNKNOWN
         )
         consequential.forEach { kind ->
-            val result = JarvisAgentActionAuthorization.authorize(
-                mission(), action(kind), 100L, ledger
+            assertEquals(
+                kind.name,
+                JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+                JarvisAgentActionAuthorization.authorize(mission(), action(kind), 100L, ledger).decision
             )
-            assertEquals(kind.name, JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL, result.decision)
         }
     }
 }
