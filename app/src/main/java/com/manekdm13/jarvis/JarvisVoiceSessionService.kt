@@ -40,6 +40,7 @@ class JarvisVoiceSessionService : Service() {
     @Volatile private var audioFocusHeld = false
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var recognitionRestartRunnable: Runnable? = null
     private var wakeWordMode = false
     private var awaitingAssistantResponse = false
     private var pendingWakeBargeIn = false
@@ -47,6 +48,7 @@ class JarvisVoiceSessionService : Service() {
     private var awaitingResponseTimeout: Runnable? = null
     private var wakeWordDetector: LocalWakeWordDetector? = null
     private val restartGate = VoiceRecognitionRestartGate()
+    private val recognitionRetryPolicy = VoiceRecognitionRetryPolicy()
     private var languageTag: String = VoiceLanguagePolicy.initialRecognitionTag(Locale.getDefault())
     private var languageSwitchDisabled = false
 
@@ -95,6 +97,9 @@ class JarvisVoiceSessionService : Service() {
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    // Cancel a delayed restart while focus is unavailable. Otherwise its
+                    // callback can consume the pending restart without restarting capture.
+                    cancelRecognitionRestart()
                     audioFocusHeld = false
                     listening = false
                     runCatching { recognizer?.cancel() }
@@ -260,6 +265,7 @@ class JarvisVoiceSessionService : Service() {
             }
             recognizer?.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    recognitionRetryPolicy.reset()
                     sendEvent(ACTION_STATE, "listening")
                 }
                 override fun onBeginningOfSpeech() {
@@ -337,10 +343,10 @@ class JarvisVoiceSessionService : Service() {
                         languageSwitchDisabled = true
                         languageTag = VoiceLanguagePolicy.ENGLISH_TAG
                         sendEvent(ACTION_STATE, "language_fallback_english")
-                        if (audioFocusHeld) scheduleRecognitionRestart(500)
+                        if (audioFocusHeld) scheduleRecognitionRestart(recognitionRetryPolicy.nextDelayMs())
                     } else if (audioFocusHeld) {
                         if (wakeWordMode) startWakeWordDetection()
-                        else scheduleRecognitionRestart(650)
+                        else scheduleRecognitionRestart(recognitionRetryPolicy.nextDelayMs())
                     }
                 }
             })
@@ -370,7 +376,7 @@ class JarvisVoiceSessionService : Service() {
                 listening = false
                 if (audioFocusHeld) {
                     if (wakeWordMode) startWakeWordDetection()
-                    else scheduleRecognitionRestart(900)
+                    else scheduleRecognitionRestart(recognitionRetryPolicy.nextDelayMs())
                 }
             }
     }
@@ -416,11 +422,23 @@ class JarvisVoiceSessionService : Service() {
         awaitingResponseTimeout = null
     }
 
+    private fun cancelRecognitionRestart() {
+        recognitionRestartRunnable?.let(handler::removeCallbacks)
+        recognitionRestartRunnable = null
+        restartGate.cancelRestart()
+    }
+
     private fun scheduleRecognitionRestart(delayMs: Long) {
         if (!restartGate.requestRestart()) return
-        handler.postDelayed({
+        lateinit var restart: Runnable
+        restart = Runnable {
+            // A cancelled callback must never consume a newer focus-restoration retry.
+            if (recognitionRestartRunnable !== restart) return@Runnable
+            recognitionRestartRunnable = null
             if (restartGate.consumeRestart() && !listening && audioFocusHeld) startRecognition()
-        }, delayMs)
+        }
+        recognitionRestartRunnable = restart
+        handler.postDelayed(restart, delayMs)
     }
 
     private fun sendEvent(action: String, value: String) {
@@ -470,6 +488,7 @@ class JarvisVoiceSessionService : Service() {
     private fun stopSession() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        recognitionRestartRunnable = null
         wakeWordMode = false
         awaitingAssistantResponse = false
         pendingWakeBargeIn = false
@@ -490,6 +509,7 @@ class JarvisVoiceSessionService : Service() {
     override fun onDestroy() {
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
+        recognitionRestartRunnable = null
         wakeWordDetector?.stop()
         wakeWordDetector = null
         runCatching { unregisterReceiver(stateQueryReceiver) }
