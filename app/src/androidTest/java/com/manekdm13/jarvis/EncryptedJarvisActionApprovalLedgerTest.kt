@@ -1,7 +1,7 @@
 package com.manekdm13.jarvis
 
-import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,8 +49,16 @@ class EncryptedJarvisActionApprovalLedgerTest {
         )
 
         assertFalse(ledger.consumeIfValid("mission-1", "task-1", "sha256:changed-payload", 1_100L))
-        assertFalse(ledger.consumeIfValid("mission-1", "task-1", "sha256:approved-payload", 1_500L))
-        assertTrue(ledger.consumeIfValid("mission-1", "task-1", "sha256:approved-payload", 1_499L).not())
+        assertTrue(ledger.consumeIfValid("mission-1", "task-1", "sha256:approved-payload", 1_499L))
+
+        ledger.grantAfterExplicitConfirmation(
+            missionId = "mission-1",
+            taskId = "task-1",
+            actionFingerprint = "sha256:expires-now",
+            nowMillis = 2_000L,
+            ttlMillis = 500L
+        )
+        assertFalse(ledger.consumeIfValid("mission-1", "task-1", "sha256:expires-now", 2_500L))
     }
 
     @Test(expected = IllegalArgumentException::class)
