@@ -30,6 +30,10 @@ class VoiceLanguagePolicyTest {
             VoiceLanguagePolicy.URDU_TAG,
             VoiceLanguagePolicy.replyLanguageTag("Jarvis mujhe kal scholarship deadlines check karke batao")
         )
+        assertEquals(
+            VoiceLanguagePolicy.URDU_TAG,
+            VoiceLanguagePolicy.replyLanguageTag("Please mera report check karo")
+        )
     }
 
     @Test
@@ -38,11 +42,18 @@ class VoiceLanguagePolicyTest {
     }
 
     @Test
+    fun doesNotMisclassifyOneAmbiguousRomanUrduTokenAsUrdu() {
+        assertEquals(VoiceLanguagePolicy.ENGLISH_TAG, VoiceLanguagePolicy.replyLanguageTag("I will check kal"))
+        assertEquals(VoiceLanguagePolicy.ENGLISH_TAG, VoiceLanguagePolicy.replyLanguageTag("The status hai ready"))
+    }
+
+    @Test
     fun normalizesUrduFallbackAndDefaultsUnknownFallbackToEnglish() {
         assertEquals(VoiceLanguagePolicy.URDU_TAG, VoiceLanguagePolicy.normalizeLanguageTag("ur"))
         assertEquals(VoiceLanguagePolicy.ENGLISH_TAG, VoiceLanguagePolicy.normalizeLanguageTag("fr-FR"))
         assertFalse(VoiceLanguagePolicy.containsUrduScript("This is English"))
     }
+
     @Test
     fun followsLanguageChangesOnEveryTurnWithoutPersistingPreviousTurn() {
         assertEquals(VoiceLanguagePolicy.URDU_TAG, VoiceLanguagePolicy.replyLanguageTag("mujhe madad chahiye"))
@@ -55,4 +66,11 @@ class VoiceLanguagePolicyTest {
         assertEquals(VoiceLanguagePolicy.ENGLISH_TAG, VoiceLanguagePolicy.replyLanguageTag("Please check my scholarship deadline"))
     }
 
+    @Test
+    fun honorsExplicitFallbackForTranscriptsWithoutUrduSignals() {
+        assertEquals(
+            VoiceLanguagePolicy.URDU_TAG,
+            VoiceLanguagePolicy.replyLanguageTag("Check the report", fallbackTag = "ur-PK")
+        )
+    }
 }

@@ -25,6 +25,13 @@ internal object VoiceLanguagePolicy {
         "mujhay"
     )
 
+    // These first-person/request words are much less likely to appear in an
+    // otherwise-English sentence than short tokens such as "ka", "hai" or "kal".
+    private val strongRomanUrduMarkers = setOf(
+        "aap", "ap", "batao", "btao", "batayein", "chahiye", "chahye",
+        "mujhe", "mjy", "mujhy", "mujhay", "shukriya"
+    )
+
     fun initialRecognitionTag(deviceLocale: Locale): String =
         if (deviceLocale.language.equals("ur", ignoreCase = true)) URDU_TAG else ENGLISH_TAG
 
@@ -34,7 +41,12 @@ internal object VoiceLanguagePolicy {
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter(String::isNotBlank)
         val romanUrduCount = tokens.count { it in romanUrduWords }
-        return if (romanUrduCount >= 1) URDU_TAG else normalizeLanguageTag(fallbackTag)
+        val hasStrongRomanUrduMarker = tokens.any { it in strongRomanUrduMarkers }
+        return if (hasStrongRomanUrduMarker || romanUrduCount >= 2) {
+            URDU_TAG
+        } else {
+            normalizeLanguageTag(fallbackTag)
+        }
     }
 
     fun containsUrduScript(text: String): Boolean =
