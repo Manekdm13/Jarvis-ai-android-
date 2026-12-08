@@ -39,4 +39,47 @@ class VoicePlaybackGenerationGateTest {
         assertTrue(accepted)
         assertTrue(playbackStarted)
     }
+
+    @Test
+    fun rapidRepeatedBargeInsKeepEveryOlderPlaybackInvalidated() {
+        val gate = VoicePlaybackGenerationGate()
+        val cloudReply = gate.begin()
+        gate.invalidate()
+        val localFallbackReply = gate.begin()
+        gate.invalidate()
+        gate.invalidate()
+
+        assertFalse(gate.isCurrent(cloudReply))
+        assertFalse(gate.isCurrent(localFallbackReply))
+    }
+
+    @Test
+    fun latePlaybackCompletionCannotReclaimAudioAfterBargeIn() {
+        val gate = VoicePlaybackGenerationGate()
+        val speakingReply = gate.begin()
+        gate.invalidate()
+        var completionResumedListening = false
+
+        val accepted = gate.runIfCurrent(speakingReply) {
+            completionResumedListening = true
+        }
+
+        assertFalse(accepted)
+        assertFalse(completionResumedListening)
+    }
+
+    @Test
+    fun invalidationPreventsDelayedCloudSynthesisFromStartingPlayback() {
+        val gate = VoicePlaybackGenerationGate()
+        val synthesisRequest = gate.begin()
+        gate.invalidate()
+        var cloudAudioTrackClaimed = false
+
+        val claimed = gate.runIfCurrent(synthesisRequest) {
+            cloudAudioTrackClaimed = true
+        }
+
+        assertFalse(claimed)
+        assertFalse(cloudAudioTrackClaimed)
+    }
 }
