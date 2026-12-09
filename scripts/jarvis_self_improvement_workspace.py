@@ -384,6 +384,7 @@ def autonomous_improve(request, mission):
                          "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
         if result.get("ok"):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
+            record_validation_evidence(target, mission, summary, result.get("results", []), commit_revision, base)
             return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
                     "workspace": str(target), "branch": branch, "base_revision": base,
                     "revision": commit_revision, "summary": summary,
@@ -397,9 +398,100 @@ def autonomous_improve(request, mission):
             "evidence": "Nothing was pushed, merged or deployed."}
 
 
+
+def validation_report_path(mission):
+    return WORKSPACES / (mission["id"] + ".validation.json")
+
+
+def record_validation_evidence(target, mission, summary, results, revision, base_revision):
+    report = {
+        "mission_id": mission["id"], "base_revision": base_revision,
+        "revision": revision, "summary": summary[:500],
+        "checks": ["worker_tests", "android_unit", "android_build"],
+        "results": results, "validated_at_ms": int(time.time() * 1000),
+    }
+    path = validation_report_path(mission)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(report, separators=(",", ":")), encoding="utf-8")
+    temporary.replace(path)
+    return path
+
+
+def publish_draft_pr(request, mission):
+    now_ms = int(time.time() * 1000)
+    if mission.get("publish_draft_pr_approved_by_user") is not True:
+        raise WorkspaceError("Publishing requires a separate explicit user approval.")
+    approved_at = mission.get("publish_draft_pr_approved_at_ms")
+    expires_at = mission.get("publish_draft_pr_expires_at_ms")
+    if (not isinstance(approved_at, int) or not isinstance(expires_at, int)
+            or approved_at > now_ms or expires_at <= now_ms
+            or expires_at <= approved_at or expires_at - approved_at > 60 * 60 * 1000):
+        raise WorkspaceError("Draft PR approval is missing, expired, or exceeds the one-hour approval window.")
+    target = workspace_for(mission)
+    if not target.is_dir():
+        raise WorkspaceError("Mission workspace does not exist.")
+    branch = git(target, "branch", "--show-current")
+    if branch != "jarvis/self-improve/" + mission["id"]:
+        raise WorkspaceError("Workspace branch does not match the mission's fixed branch identity.")
+    if git(target, "status", "--porcelain"):
+        raise WorkspaceError("Draft PR delivery requires a clean, committed workspace.")
+    head = git(target, "rev-parse", "HEAD")
+    base = request.get("base_revision")
+    if not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise WorkspaceError("A full verified base_revision is required for draft PR delivery.")
+    ancestor = run(["git", "merge-base", "--is-ancestor", base, head], target, 30)
+    if ancestor.returncode:
+        raise WorkspaceError("The approved base revision is not an ancestor of the improvement commit.")
+    report_path = validation_report_path(mission)
+    if not report_path.is_file():
+        raise WorkspaceError("No successful autonomous validation report exists for this mission.")
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raise WorkspaceError("The validation evidence report is unreadable.")
+    if (report.get("mission_id") != mission["id"] or report.get("revision") != head
+            or report.get("base_revision") != base
+            or report.get("checks") != ["worker_tests", "android_unit", "android_build"]
+            or not isinstance(report.get("results"), list) or not report["results"]
+            or any(item.get("exit_code") != 0 for item in report["results"])):
+        raise WorkspaceError("Validation evidence does not match the exact committed revision.")
+    changed = git(target, "diff", "--name-only", base + ".." + head).splitlines()
+    if not changed or any(not allowed_path(path, mission["allowed_paths"]) for path in changed):
+        raise WorkspaceError("Committed changes are empty or outside the approved mission scope.")
+    remote = git(target, "remote", "get-url", "origin")
+    if not re.search(r"(?:github\.com[:/])Manekdm13/Jarvis-ai-android-(?:\.git)?$", remote, re.IGNORECASE):
+        raise WorkspaceError("Origin is not the exact approved JARVIS GitHub repository.")
+    auth = run(["gh", "auth", "status", "--hostname", "github.com"], target, 30)
+    if auth.returncode:
+        raise WorkspaceError("GitHub CLI authentication is unavailable; no branch was pushed.")
+    pushed = run(["git", "push", "--set-upstream", "origin", branch], target, 180)
+    if pushed.returncode:
+        raise WorkspaceError("Branch push failed: " + redact_model_context(pushed.stdout[-1200:]))
+    summary = str(report.get("summary") or "Autonomous JARVIS improvement")[:180]
+    title = "feat(self-improvement): " + re.sub(r"[^a-zA-Z0-9 .:_-]", "", summary)[:100]
+    body = (
+        "## JARVIS autonomous improvement\n\n"
+        + str(report.get("summary") or "Validated improvement")[:500]
+        + "\n\n## Validation evidence\n"
+        + "- Worker tests: passed\n- Android unit tests: passed\n- Android build: passed"
+        + "\n\nMission: " + mission["id"]
+        + "\nBase: " + base + "\nCommit: " + head
+        + "\n\nThis is a draft for human review. It has not been merged or deployed."
+    )
+    created = run(["gh", "pr", "create", "--draft", "--base", "main", "--head", branch,
+                   "--title", title, "--body", body], target, 120)
+    if created.returncode:
+        raise WorkspaceError("Branch was pushed, but draft PR creation failed: " + redact_model_context(created.stdout[-1200:]))
+    match = re.search(r"https://github\.com/Manekdm13/Jarvis-ai-android-/pull/[0-9]+", created.stdout)
+    return {"ok": True, "operation": "publish_draft_pr", "mission_id": mission["id"],
+            "branch": branch, "revision": head, "draft_pr_url": match.group(0) if match else None,
+            "evidence": "Exact validated commit was pushed and a draft PR was created. No merge, deployment, or release was performed."}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -407,7 +499,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
