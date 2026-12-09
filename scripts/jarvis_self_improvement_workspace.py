@@ -226,17 +226,28 @@ def model_context(target, mission, extra=""):
         if path.is_symlink() or not path.is_file():
             continue
         try:
-            if path.stat().st_size > 12000: continue
+            if path.stat().st_size > 100000: continue
             source = redact_model_context(path.read_text(encoding="utf-8"))
+            if len(source) > 2200:
+                source = source[:1500] + "\n[Middle of file omitted for bounded AI context]\n" + source[-700:]
         except (OSError, UnicodeDecodeError):
             continue
-        score = 5 if relative.startswith(("worker/src/", "scripts/")) else 4 if relative.startswith(("worker/test/", "app/src/test/", "tests/")) else 3 if relative.startswith("app/src/main/") else 1
+        score = (
+            12 if relative == "worker/src/index.ts" else
+            11 if relative == "scripts/jarvis_self_improvement_workspace.py" else
+            10 if relative == "scripts/jarvis_termux_agent.py" else
+            9 if relative.endswith("/MainActivity.kt") else
+            8 if relative.endswith("/JarvisDevicePairingClient.kt") else
+            7 if relative.startswith(("worker/test/", "app/src/test/", "tests/")) else
+            5 if relative.startswith(("worker/src/", "scripts/")) else
+            3 if relative.startswith("app/src/main/") else 1
+        )
         files.append((score, relative, source))
     files.sort(key=lambda item: (-item[0], item[1]))
     chunks, used = [], 0
     for _, name, source in files:
         part = "\n--- " + name + " ---\n" + source
-        if used + len(part) <= 9500:
+        if used + len(part) <= 9300:
             chunks.append(part)
             used += len(part)
         if len(chunks) == 12: break
