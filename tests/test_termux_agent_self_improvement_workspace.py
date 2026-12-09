@@ -255,5 +255,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.base, report["base_revision"])
 
 
+    def test_worker_validation_targets_the_actual_worker_package(self):
+        self.assertEqual(
+            [["npm", "--prefix", "worker", "test"],
+             ["npm", "--prefix", "worker", "run", "typecheck"]],
+            workspace.CHECKS["worker_tests"]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
