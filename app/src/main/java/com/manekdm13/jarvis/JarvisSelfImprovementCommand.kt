@@ -16,7 +16,8 @@ internal object JarvisSelfImprovementCommand {
 
     fun isDirectApproval(instruction: String): Boolean {
         val normalized = instruction.trim().lowercase(Locale.ROOT)
-        return normalized.length in 4..500 && directIntent.containsMatchIn(normalized)
+        return normalized in setOf("improve", "jarvis improve", "jarvis, improve") ||
+            (normalized.length in 4..500 && directIntent.containsMatchIn(normalized))
     }
 
     fun createApprovedMission(
