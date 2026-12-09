@@ -144,6 +144,40 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
     }
 
+    /** Reconcile every non-terminal durable dispatch after app restart or foreground resume. */
+    fun reconcilePendingDispatches(baseUrl: String): List<JSONObject> {
+        val pending = preferences.all.entries
+            .filter { it.key.startsWith("dispatch_task_") }
+            .mapNotNull { entry ->
+                val dispatchId = entry.key.removePrefix("dispatch_task_")
+                val taskId = entry.value as? String ?: return@mapNotNull null
+                val state = preferences.getString("dispatch_state_$dispatchId", "").orEmpty()
+                if (state in setOf("completed", "failed", "cancelled")) null
+                else Triple(dispatchId, taskId, state)
+            }
+        return pending.mapNotNull { (dispatchId, taskId, _) ->
+            runCatching {
+                val response = taskStatus(baseUrl, taskId)
+                val task = response.optJSONObject("task") ?: return@runCatching null
+                val state = task.optString("status")
+                if (state.isNotBlank()) {
+                    check(preferences.edit().putString("dispatch_state_$dispatchId", state).commit()) {
+                        "Could not persist reconciled dispatch state."
+                    }
+                }
+                val payload = runCatching {
+                    JSONObject(preferences.getString("dispatch_payload_$dispatchId", "{}").orEmpty())
+                }.getOrDefault(JSONObject())
+                JSONObject()
+                    .put("dispatch_id", dispatchId)
+                    .put("task_id", taskId)
+                    .put("title", payload.optJSONObject("mission")?.optString("goal").orEmpty().ifBlank { "JARVIS self-improvement" })
+                    .put("task", task)
+                    .put("events", response.optJSONArray("events") ?: JSONArray())
+            }.getOrNull()
+        }
+    }
+
     private fun getOrCreateKeyPair(deviceId: String): java.security.KeyPair {
         val alias = aliasFor(deviceId)
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
