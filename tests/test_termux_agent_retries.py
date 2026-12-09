@@ -139,5 +139,81 @@ class RepositoryInspectionTests(unittest.TestCase):
 
 
 
+
+class RepositorySourceReadTests(unittest.TestCase):
+    def make_repository(self, project):
+        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        subprocess.run(["git", "config", "user.email", "jarvis-test@example.invalid"], cwd=project, check=True)
+        subprocess.run(["git", "config", "user.name", "JARVIS Test"], cwd=project, check=True)
+        source = project / "app" / "src" / "Main.kt"
+        source.parent.mkdir(parents=True)
+        source.write_text("package example\\nfun main() = Unit\\n", encoding="utf-8")
+        secret = project / ".env"
+        secret.write_text("API_KEY=should-never-be-read\\n", encoding="utf-8")
+        subprocess.run(["git", "add", "app/src/Main.kt", ".env"], cwd=project, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=project, check=True)
+        return source, secret
+
+    def test_reads_only_tracked_source_and_returns_revision_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            source, _ = self.make_repository(project)
+            with mock.patch.object(agent, "PROJECT", project):
+                result = agent.run_task("repo_read_file", {"path": "app/src/Main.kt"})
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["read_only"])
+            self.assertEqual(result["path"], "app/src/Main.kt")
+            self.assertEqual(result["content"], source.read_text(encoding="utf-8"))
+            self.assertRegex(result["revision"], r"^[0-9a-f]{40}$")
+
+    def test_secret_files_are_never_read_even_when_tracked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            self.make_repository(project)
+            with mock.patch.object(agent, "PROJECT", project):
+                result = agent.run_task("repo_read_file", {"path": ".env"})
+            self.assertFalse(result["ok"])
+            self.assertIn("excluded", result["error"].lower())
+
+    def test_path_traversal_and_untracked_files_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            self.make_repository(project)
+            (project / "untracked.txt").write_text("private local data", encoding="utf-8")
+            with mock.patch.object(agent, "PROJECT", project):
+                traversal = agent.run_task("repo_read_file", {"path": "../outside.txt"})
+                untracked = agent.run_task("repo_read_file", {"path": "untracked.txt"})
+            self.assertFalse(traversal["ok"])
+            self.assertFalse(untracked["ok"])
+            self.assertIn("tracked", untracked["error"].lower())
+
+    def test_symlink_cannot_escape_repository(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "repo"
+            project.mkdir()
+            outside = Path(directory) / "outside.txt"
+            outside.write_text("outside secret", encoding="utf-8")
+            self.make_repository(project)
+            (project / "escape.txt").symlink_to(outside)
+            subprocess.run(["git", "add", "escape.txt"], cwd=project, check=True)
+            subprocess.run(["git", "commit", "-qm", "add symlink"], cwd=project, check=True)
+            with mock.patch.object(agent, "PROJECT", project):
+                result = agent.run_task("repo_read_file", {"path": "escape.txt"})
+            self.assertFalse(result["ok"])
+            self.assertIn("escapes", result["error"].lower())
+
+    def test_oversized_source_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            self.make_repository(project)
+            large = project / "large.txt"
+            large.write_text("x" * 32_769, encoding="utf-8")
+            subprocess.run(["git", "add", "large.txt"], cwd=project, check=True)
+            subprocess.run(["git", "commit", "-qm", "large fixture"], cwd=project, check=True)
+            with mock.patch.object(agent, "PROJECT", project):
+                result = agent.run_task("repo_read_file", {"path": "large.txt"})
+            self.assertFalse(result["ok"])
+            self.assertIn("32 KiB", result["error"])
+
 if __name__ == "__main__":
     unittest.main()
