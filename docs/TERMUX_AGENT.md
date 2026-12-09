@@ -67,6 +67,6 @@ The agent registers and reports events through the authenticated `/v1/device/*` 
 - Task issuer is checked against the repository owner.
 - Actions are a fixed allowlist; no arbitrary shell is evaluated.
 - `repo_inspect` reads only Git metadata and tracked path names; it does not read file contents, ignored files, or secrets and does not modify the working tree.
-- `repo_read_file` accepts only repository-relative tracked paths, blocks credential/key files and generated directories, rejects symlink escapes, and caps reads at 32 KiB. It does not modify the working tree.
+- `repo_read_file` accepts only repository-relative tracked paths, blocks credential/config/key files and generated directories, rejects symlink escapes, and caps reads at 32 KiB. It does not modify the working tree.
 - Build/test output is truncated and basic credential patterns are redacted.
 - Keep the token private. Revoke/rotate it if the phone is lost.
