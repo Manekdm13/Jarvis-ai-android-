@@ -18,6 +18,9 @@ class JarvisSelfImprovementExecutionBridgeTest {
             .edit().clear().commit()
     }
 
+    private fun approvedMissions(): JarvisSelfImprovementMissionStore =
+        JarvisSelfImprovementMissionStore(context).also { it.save(mission()) }
+
     private fun mission() = JarvisSelfImprovementMission(
         id = "bridge-mission",
         goal = "Improve repository quality",
@@ -71,7 +74,7 @@ class JarvisSelfImprovementExecutionBridgeTest {
         }
 
         val bridge = JarvisSelfImprovementExecutionBridge(
-            JarvisSelfImprovementMissionStore(context),
+            approvedMissions(),
             JarvisSelfImprovementCoordinator(context)
         )
         val result = bridge.execute(
@@ -120,7 +123,7 @@ class JarvisSelfImprovementExecutionBridgeTest {
         }
 
         val bridge = JarvisSelfImprovementExecutionBridge(
-            JarvisSelfImprovementMissionStore(context),
+            approvedMissions(),
             JarvisSelfImprovementCoordinator(context)
         )
         val result = bridge.execute(
@@ -157,7 +160,7 @@ class JarvisSelfImprovementExecutionBridgeTest {
         }
 
         val bridge = JarvisSelfImprovementExecutionBridge(
-            JarvisSelfImprovementMissionStore(context),
+            approvedMissions(),
             JarvisSelfImprovementCoordinator(context)
         )
         val result = bridge.execute(
@@ -192,8 +195,65 @@ class JarvisSelfImprovementExecutionBridgeTest {
         }
 
         JarvisSelfImprovementExecutionBridge(
+            approvedMissions(),
+            JarvisSelfImprovementCoordinator(context)
+        ).execute(mission(), "finding-1", steps(), workspace, noExternalApprovals, nowMillis = 10L)
+    }
+    @Test(expected = IllegalStateException::class)
+    fun callerSuppliedApprovalCannotCreateAnAuthorizationGrant() {
+        val workspace = object : JarvisSelfImprovementWorkspace {
+            override fun inspect(mission: JarvisSelfImprovementMission) =
+                error("Repository inspection must not run without persisted approval.")
+
+            override fun implementStep(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                step: JarvisImprovementStep,
+                baseRevision: String,
+                iteration: Int
+            ) = error("Implementation must not run without persisted approval.")
+
+            override fun validate(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                baseRevision: String,
+                iteration: Int
+            ) = error("Validation must not run without persisted approval.")
+        }
+
+        JarvisSelfImprovementExecutionBridge(
             JarvisSelfImprovementMissionStore(context),
             JarvisSelfImprovementCoordinator(context)
         ).execute(mission(), "finding-1", steps(), workspace, noExternalApprovals, nowMillis = 10L)
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun changedMissionEnvelopeCannotReuseAnExistingApproval() {
+        val store = approvedMissions()
+        val altered = mission().copy(goal = "Different goal")
+        val workspace = object : JarvisSelfImprovementWorkspace {
+            override fun inspect(mission: JarvisSelfImprovementMission) =
+                error("Repository inspection must not run for a changed mission envelope.")
+
+            override fun implementStep(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                step: JarvisImprovementStep,
+                baseRevision: String,
+                iteration: Int
+            ) = error("Implementation must not run for a changed mission envelope.")
+
+            override fun validate(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                baseRevision: String,
+                iteration: Int
+            ) = error("Validation must not run for a changed mission envelope.")
+        }
+
+        JarvisSelfImprovementExecutionBridge(
+            store, JarvisSelfImprovementCoordinator(context)
+        ).execute(altered, "finding-1", steps(), workspace, noExternalApprovals, nowMillis = 10L)
+    }
+
 }
