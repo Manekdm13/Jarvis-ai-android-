@@ -34,7 +34,7 @@ class DeviceTaskCancellationTests(unittest.TestCase):
         child.returncode = 0
         child.communicate.side_effect = [
             subprocess.TimeoutExpired("task-child", 5),
-            ('{"ok":true,"result":"done"}\\n', None),
+            ('{"ok":true,"result":"done"}' + chr(10), None),
         ]
         missing = __import__("urllib.error", fromlist=["HTTPError"]).HTTPError(
             "https://gateway.test/v1/device/tasks/cancel-status", 404, "Not Found", {}, None
