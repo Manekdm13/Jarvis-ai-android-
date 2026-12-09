@@ -16,7 +16,7 @@ class SpecialistRoadmapTests(unittest.TestCase):
         self.assertEqual(22, len({task["id"] for task in plan["tasks"]}))
         self.assertEqual("repo_intelligence", plan["tasks"][0]["id"])
         self.assertEqual(
-            {"command", "brain", "voice", "memory", "agent", "phone",
+            {"repo_intelligence", "command", "brain", "voice", "memory", "agent", "phone",
              "communication", "research", "knowledge", "finance", "health",
              "fitness", "food", "education", "scholarships", "library",
              "productivity", "security", "developer", "tools", "improvement"},
