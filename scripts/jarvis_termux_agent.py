@@ -317,6 +317,13 @@ def run_task(action: str, payload=None):
         operation = payload.get("operation")
         if operation not in ("inspect", "apply", "validate"):
             return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
+        payload = dict(payload)
+        if operation == "inspect" and not payload.get("base_revision"):
+            # Resolve the base on the enrolled device; Android never guesses a repository SHA.
+            revision = git("rev-parse", "HEAD")
+            if revision.returncode:
+                return {"ok": False, "error": "Could not resolve the local repository HEAD: " + redact(revision.stdout)}
+            payload["base_revision"] = revision.stdout.strip()
         adapter = PROJECT / "scripts" / "jarvis_self_improvement_workspace.py"
         if not adapter.is_file():
             return {"ok": False, "error": "Self-improvement workspace adapter is not installed."}
