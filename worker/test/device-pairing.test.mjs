@@ -1,0 +1,144 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../src/index.ts";
+
+const digest = async value => {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+};
+const b64url = bytes => Buffer.from(bytes).toString("base64url");
+
+class PairingDb {
+  constructor(deviceId, tokenHash) {
+    this.devices = new Map([[deviceId, { device_id: deviceId, token_hash: tokenHash, revoked_at: null }]]);
+    this.challenges = new Map();
+    this.keys = new Map();
+    this.nonces = new Set();
+    this.tasks = [];
+  }
+  prepare(sql) {
+    const db = this;
+    let values = [];
+    return {
+      bind(...args) { values = args; return this; },
+      async first() {
+        if (sql.includes("SELECT token_hash, revoked_at FROM devices")) return db.devices.get(values[0]) || null;
+        if (sql.includes("SELECT device_id, revoked_at FROM devices")) return db.devices.get(values[0]) || null;
+        if (sql.includes("SELECT challenge_hash, expires_at, attempts")) return db.challenges.get(values[0]) || null;
+        if (sql.includes("DELETE FROM device_pairing_challenges")) {
+          const [id, hash, now] = values;
+          const row = db.challenges.get(id);
+          if (!row || row.challenge_hash !== hash || row.expires_at <= now) return null;
+          db.challenges.delete(id);
+          return { device_id: id };
+        }
+        if (sql.includes("SELECT public_key_jwk FROM device_app_keys")) return db.keys.get(values[0]) || null;
+        return null;
+      },
+      async run() {
+        if (sql.includes("INSERT INTO device_pairing_challenges")) {
+          const [id, hash, expires, created] = values;
+          db.challenges.set(id, { challenge_hash: hash, expires_at: expires, attempts: 0, created_at: created });
+        } else if (sql.includes("UPDATE device_pairing_challenges SET attempts")) {
+          const row = db.challenges.get(values[0]);
+          if (row) row.attempts++;
+        } else if (sql.includes("INSERT INTO device_app_keys")) {
+          const [id, public_key_jwk] = values;
+          db.keys.set(id, { public_key_jwk, revoked_at: null });
+        } else if (sql.includes("INSERT INTO device_dispatch_nonces")) {
+          const nonceKey = values[0] + ":" + values[1];
+          if (db.nonces.has(nonceKey)) throw new Error("unique nonce constraint");
+          db.nonces.add(nonceKey);
+        } else if (sql.includes("INSERT INTO device_tasks")) {
+          db.tasks.push(values);
+        }
+        return { success: true };
+      },
+    };
+  }
+}
+
+const responseJson = async response => ({ status: response.status, body: await response.json() });
+const makeRequest = (path, body, bearer) => new Request("https://jarvis.example" + path, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: "Bearer " + bearer } : {}) },
+  body: JSON.stringify(body),
+});
+
+test("pairing challenge is device-authenticated, one-time, and signed dispatch rejects replay", async () => {
+  const deviceId = "termux-test-device";
+  const deviceToken = "device-token-" + "d".repeat(48);
+  const bootstrap = "bootstrap-" + "b".repeat(48);
+  const db = new PairingDb(deviceId, await digest(deviceToken));
+  const env = { DEVICE_DB: db, JARVIS_DEVICE_TOKEN: bootstrap, CHAT_LIMITER: { limit: async () => ({ success: true }) } };
+
+  const challengeResult = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/pairing/challenge", { device_id: deviceId }, deviceToken), env,
+  ));
+  assert.equal(challengeResult.status, 200);
+  assert.equal(challengeResult.body.ok, true);
+  assert.equal(challengeResult.body.pairing_code.length >= 40, true);
+
+  const pairKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pairKeys.publicKey);
+  const completed = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/pairing/complete", {
+      device_id: deviceId, pairing_code: challengeResult.body.pairing_code, public_key: publicJwk,
+    }), env,
+  ));
+  assert.equal(completed.status, 200);
+  assert.equal(completed.body.paired, true);
+
+  const now = Date.now();
+  const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const payload = {
+    operation: "inspect",
+    mission: {
+      id: "mission-123", goal: "Improve JARVIS", approved_by_user: true,
+      created_at_ms: now - 1000, expires_at_ms: now + 60_000,
+      max_changed_files: 10, max_build_minutes: 10,
+      allowed_paths: ["app/src/main", "worker/src"],
+    },
+  };
+  const signedObject = { device_id: deviceId, action: "self_improvement_workspace", payload };
+  const canonical = String(now) + "." + nonce + "." + JSON.stringify(signedObject);
+  const signature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(canonical),
+  ));
+  const envelope = { ...signedObject, timestamp: now, nonce, signature };
+  const first = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", envelope), env,
+  ));
+  assert.equal(first.status, 201);
+  assert.equal(first.body.status, "queued");
+  assert.equal(db.tasks.length, 1);
+
+  const replay = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", envelope), env,
+  ));
+  assert.equal(replay.status, 409);
+  assert.match(replay.body.error, /nonce/);
+  assert.equal(db.tasks.length, 1);
+});
+
+test("pairing completion rejects a wrong code and never accepts private JWK material", async () => {
+  const deviceId = "termux-test-device";
+  const deviceToken = "device-token-" + "d".repeat(48);
+  const db = new PairingDb(deviceId, await digest(deviceToken));
+  const env = { DEVICE_DB: db, JARVIS_DEVICE_TOKEN: "bootstrap-" + "b".repeat(48), CHAT_LIMITER: { limit: async () => ({ success: true }) } };
+  const challenge = await worker.fetch(makeRequest("/v1/device/pairing/challenge", { device_id: deviceId }, deviceToken), env);
+  const challengeBody = await challenge.json();
+  assert.equal(challenge.status, 200);
+
+  const wrong = await worker.fetch(makeRequest("/v1/device/pairing/complete", {
+    device_id: deviceId, pairing_code: "x".repeat(43),
+    public_key: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+  }), env);
+  assert.equal(wrong.status, 401);
+
+  const withPrivateKey = await worker.fetch(makeRequest("/v1/device/pairing/complete", {
+    device_id: deviceId, pairing_code: challengeBody.pairing_code,
+    public_key: { kty: "EC", crv: "P-256", x: "x", y: "y", d: "private-material" },
+  }), env);
+  assert.equal(withPrivateKey.status, 400);
+});
