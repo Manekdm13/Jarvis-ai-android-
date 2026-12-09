@@ -249,6 +249,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/signed") {
     const body = await readSmallJson(request, 10000);
     if (!body || !validDeviceId(body.device_id) || body.action !== "self_improvement_workspace" ||
+        typeof body.dispatch_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.dispatch_id) ||
         typeof body.timestamp !== "number" || !Number.isSafeInteger(body.timestamp) ||
         Math.abs(Date.now() - body.timestamp) > 60_000 ||
         typeof body.nonce !== "string" || !/^[A-Za-z0-9_-]{16,96}$/.test(body.nonce) ||
@@ -268,7 +269,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     if (!payload) return json({ error: "A mission payload is required." }, 400);
     const validationError = validateSelfImprovementPayload(payload);
     if (validationError) return json({ error: validationError }, 400);
-    const signedObject = { device_id: body.device_id, action: body.action, payload };
+    const signedObject = { device_id: body.device_id, action: body.action, dispatch_id: body.dispatch_id, payload };
     const canonical = String(body.timestamp) + "." + body.nonce + "." + JSON.stringify(signedObject);
     try {
       const jwk = JSON.parse(String(keyRow.public_key_jwk)) as JsonWebKey;
@@ -283,41 +284,54 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     } catch {
       return json({ error: "Signed dispatch signature was invalid." }, 401);
     }
-    const taskId = crypto.randomUUID();
     const now = new Date().toISOString();
+    const payloadJson = JSON.stringify(payload);
+    const payloadHash = await sha256Hex(payloadJson);
+    // A stable task identifier makes a retry after a lost HTTP response converge
+    // on the same queue row. The dispatch table binds that identifier to the
+    // exact approved payload; a changed payload under the same ID is rejected.
+    const taskId = "dispatch-" + (await sha256Hex(body.device_id + ":" + body.dispatch_id)).slice(0, 40);
+    const existingDispatch = await env.DEVICE_DB.prepare(
+      "SELECT payload_hash, task_id FROM device_mission_dispatches WHERE device_id = ? AND dispatch_id = ?"
+    ).bind(body.device_id, body.dispatch_id).first();
+    if (existingDispatch && String(existingDispatch.payload_hash) !== payloadHash) {
+      return json({ error: "This dispatch ID is already bound to a different mission payload." }, 409);
+    }
     try {
-      // D1 batch executes these statements in one transaction. If task creation
-      // fails, the nonce insert rolls back too, so a safe retry cannot lose a mission.
+      // All three writes are atomic: nonce replay protection, stable dispatch
+      // binding, and task creation. INSERT OR IGNORE makes identical retries safe.
       await env.DEVICE_DB.batch([
         env.DEVICE_DB.prepare(
           "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
         ).bind(body.device_id, body.nonce, now),
         env.DEVICE_DB.prepare(
-          "INSERT INTO device_tasks (id, device_id, action, payload_json, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)"
-        ).bind(taskId, body.device_id, body.action, JSON.stringify(payload), now),
+          "INSERT OR IGNORE INTO device_mission_dispatches (device_id, dispatch_id, payload_hash, task_id, created_at) VALUES (?, ?, ?, ?, ?)"
+        ).bind(body.device_id, body.dispatch_id, payloadHash, taskId, now),
+        env.DEVICE_DB.prepare(
+          "INSERT OR IGNORE INTO device_tasks (id, device_id, action, payload_json, status, created_at) SELECT ?, ?, ?, ?, 'queued', ? WHERE EXISTS (SELECT 1 FROM device_mission_dispatches WHERE device_id = ? AND dispatch_id = ? AND payload_hash = ? AND task_id = ?)"
+        ).bind(taskId, body.device_id, body.action, payloadJson, now, body.device_id, body.dispatch_id, payloadHash, taskId),
       ]);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      // D1 may wrap SQLite constraint details in a platform error whose public
-      // message does not include the violated table/constraint. Confirm replay
-      // by reading the nonce row after the atomic batch has rolled back.
       try {
         const existingNonce = await env.DEVICE_DB.prepare(
           "SELECT nonce FROM device_dispatch_nonces WHERE device_id = ? AND nonce = ?"
         ).bind(body.device_id, body.nonce).first();
-        if (existingNonce) {
-          return json({ error: "This signed dispatch nonce has already been used." }, 409);
-        }
-      } catch {
-        // Preserve the original failure classification if the diagnostic read fails.
-      }
+        if (existingNonce) return json({ error: "This signed dispatch nonce has already been used." }, 409);
+      } catch { /* Preserve the original failure classification. */ }
       if (/device_dispatch_nonces|unique constraint/i.test(message)) {
         return json({ error: "This signed dispatch nonce has already been used." }, 409);
       }
-      // The batch is atomic: return a retryable failure without consuming the nonce.
       return json({ error: "The approved mission could not be queued; it is safe to retry with this signed dispatch." }, 503);
     }
-    return json({ ok: true, task_id: taskId, status: "queued", created_at: now }, 201);
+    const savedDispatch = await env.DEVICE_DB.prepare(
+      "SELECT payload_hash, task_id FROM device_mission_dispatches WHERE device_id = ? AND dispatch_id = ?"
+    ).bind(body.device_id, body.dispatch_id).first();
+    if (!savedDispatch || String(savedDispatch.payload_hash) !== payloadHash ||
+        String(savedDispatch.task_id) !== taskId) {
+      return json({ error: "Dispatch ID conflict: the stored mission differs from this request." }, 409);
+    }
+    return json({ ok: true, task_id: taskId, dispatch_id: body.dispatch_id, status: "queued", created_at: now }, 201);
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/heartbeat") {
@@ -442,6 +456,30 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
     ).bind(now, body.device_id).run();
     return json({ ok: true, task_id: body.task_id.trim(), status: body.status, completed_at: now });
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/device/tasks/status") {
+    const taskId = url.searchParams.get("task_id") || "";
+    if (!taskId || taskId.length > 80) return json({ error: "A valid task_id is required." }, 400);
+    const task = await env.DEVICE_DB.prepare(
+      "SELECT id, action, status, created_at, claimed_at, completed_at, result_json FROM device_tasks WHERE id = ? AND device_id = ?"
+    ).bind(taskId, authDeviceId).first();
+    if (!task) return json({ error: "Task was not found for this paired device." }, 404);
+    let result: unknown = null;
+    try { result = task.result_json ? JSON.parse(String(task.result_json)) : null; } catch { result = null; }
+    const events = await env.DEVICE_DB.prepare(
+      "SELECT event_type, details_json, created_at FROM task_events WHERE device_id = ? AND task_id = ? ORDER BY created_at ASC LIMIT 100"
+    ).bind(authDeviceId, taskId).all();
+    return json({
+      ok: true,
+      task: { id: task.id, action: task.action, status: task.status, created_at: task.created_at,
+        claimed_at: task.claimed_at || null, completed_at: task.completed_at || null, result },
+      events: events.results.map(event => {
+        let details: unknown = {};
+        try { details = JSON.parse(String(event.details_json || "{}")); } catch { details = {}; }
+        return { type: event.event_type, details, created_at: event.created_at };
+      }),
+    });
   }
 
   if (request.method === "GET" && url.pathname === "/v1/device/status") {
