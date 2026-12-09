@@ -32,6 +32,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.patches = [
             patch.object(workspace, "ROOT", self.root),
             patch.object(workspace, "WORKSPACES", self.workspaces),
+            patch.object(workspace, "MISSION_LEDGER_ROOT", self.workspaces / "ledger"),
         ]
         for item in self.patches:
             item.start()
@@ -202,6 +203,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertIn("JARVIS self-improvement", subprocess.check_output(
             ["git", "log", "-1", "--format=%s"], cwd=result["workspace"], text=True
         ))
+        ledger = workspace._LEDGER.load_mission("test-mission", workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", ledger["tasks"][0]["status"])
+        self.assertEqual("committed_and_validated", ledger["tasks"][0]["checkpoint"]["phase"])
+        self.assertTrue(ledger["tasks"][0]["evidence"][-1]["passed"])
 
 
     def test_draft_pr_requires_separate_explicit_approval(self):
@@ -333,6 +338,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.base, subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=self.root, text=True
         ).strip())  # the primary checkout remains untouched
+        ledger = workspace._LEDGER.load_mission("test-mission", workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("failed", ledger["tasks"][0]["status"])
+        self.assertFalse(ledger["tasks"][0]["evidence"][-1]["passed"])
 
 
 if __name__ == "__main__":
