@@ -9,6 +9,7 @@ import os
 import platform
 import re
 import secrets
+import signal
 import socket
 import ssl
 import subprocess
@@ -439,6 +440,58 @@ def get_device_task(config):
     return http_json(url, device_auth_token(config))
 
 
+def task_cancel_status(config, task_id):
+    url = (config["gateway"] + "/v1/device/tasks/cancel-status?device_id="
+           + urllib.parse.quote(config["device_id"]) + "&task_id=" + urllib.parse.quote(task_id))
+    return http_json(url, device_auth_token(config))
+
+
+def run_task_cancellable(config, task_id, action, payload):
+    """Run task work in a child process so a durable Worker cancellation can stop it."""
+    request = json.dumps({"action": action, "payload": payload if isinstance(payload, dict) else {}},
+                         separators=(",", ":"))
+    child = subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "--execute-task-json", request],
+        cwd=PROJECT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    output = ""
+    while True:
+        try:
+            output, _ = child.communicate(timeout=5)
+            break
+        except subprocess.TimeoutExpired:
+            try:
+                state = task_cancel_status(config, task_id)
+                if state.get("cancelled") is True or state.get("status") == "cancelled":
+                    try:
+                        os.killpg(child.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        child.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(child.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        child.communicate()
+                    return {"cancelled": True, "ok": False, "reason": "user_requested"}
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    print("Cancellation status check failed:", describe_http_error(exc), file=sys.stderr)
+            except Exception as exc:
+                print("Cancellation status check failed:", redact(str(exc)), file=sys.stderr)
+    try:
+        result = json.loads(output.splitlines()[-1]) if output.strip() else {}
+    except (json.JSONDecodeError, IndexError):
+        result = {"ok": False, "error": "Task child returned no valid JSON result: " + redact(output[-2000:])}
+    if child.returncode != 0:
+        result["ok"] = False
+        result.setdefault("error", "Task child exited with code " + str(child.returncode))
+    return result
+
+
 def process_device_task(config, task):
     task_id = str(task.get("id") or "").strip()
     action = task.get("action")
@@ -446,18 +499,24 @@ def process_device_task(config, task):
     if not task_id or action not in allowed:
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
-    try:
-        result = run_task(action, task.get("payload"))
-        status = "completed" if result.get("ok") else "failed"
-    except Exception as exc:
-        result = {"ok": False, "error": redact(str(exc))}
-        status = "failed"
+    result = run_task_cancellable(config, task_id, action, task.get("payload"))
+    if result.get("cancelled"):
+        print("Cancelled D1 task:", task_id, "action:", action)
+        return
+    status = "completed" if result.get("ok") else "failed"
     claim_token = str(task.get("claim_token") or "").strip()
     if len(claim_token) < 32:
         raise RuntimeError("The device queue returned a task without a valid claim token.")
     payload = {"device_id": config["device_id"], "task_id": task_id,
                "claim_token": claim_token, "status": status, "result": {"action": action, **result}}
-    http_json(config["gateway"] + "/v1/device/tasks/result", device_auth_token(config), "POST", payload)
+    try:
+        http_json(config["gateway"] + "/v1/device/tasks/result", device_auth_token(config), "POST", payload)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 409:
+            raise
+        # Cancellation wins the race. Never retry or publish a stale result.
+        print("D1 task is already terminal; late result discarded:", task_id)
+        return
     print("Processed D1 task:", task_id, "action:", action, "status:", status)
 
 
@@ -522,8 +581,23 @@ def main():
     parser.add_argument("--setup", action="store_true", help="securely configure the device token")
     parser.add_argument("--once", action="store_true", help="poll once and exit")
     parser.add_argument("--pairing-code", action="store_true", help="create a one-time Android pairing code and exit")
+    parser.add_argument("--execute-task-json", help=argparse.SUPPRESS)
     parser.add_argument("--interval", type=int, default=300, help="poll interval in seconds (default 5 minutes to stay below GitHub unauthenticated API limits)")
     args = parser.parse_args()
+    if args.execute_task_json is not None:
+        try:
+            request = json.loads(args.execute_task_json)
+            if not isinstance(request, dict) or request.get("action") not in {
+                "termux_diagnostics", "git_status", "repo_inspect", "repo_read_file",
+                "git_fetch", "worker_tests", "gradle_debug_build", "self_improvement_workspace"
+            }:
+                raise ValueError("Invalid child task request.")
+            result = run_task(request["action"], request.get("payload"))
+            print(json.dumps(result, separators=(",", ":")))
+            raise SystemExit(0 if result.get("ok") else 1)
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": redact(str(exc))}, separators=(",", ":")))
+            raise SystemExit(1)
     if args.setup:
         setup()
         return
