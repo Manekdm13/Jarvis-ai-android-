@@ -204,5 +204,37 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         ))
 
 
+    def test_inspect_resumes_existing_mission_worktree_without_losing_edits(self):
+        first = workspace.inspect({"base_revision": self.base}, self.mission)
+        target = Path(first["workspace"])
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n-export const answer = 1;\\n+export const answer = 42;\\n"
+        )
+        workspace.apply_patch({"patch": patch_text}, self.mission)
+
+        resumed = workspace.inspect({"base_revision": self.base}, self.mission)
+        self.assertEqual(first["workspace"], resumed["workspace"])
+        self.assertEqual(first["branch"], resumed["branch"])
+        self.assertEqual(self.base, resumed["revision"])
+        self.assertFalse(resumed["working_tree_clean"])
+        self.assertIn("42", (target / "worker/src/sample.ts").read_text())
+
+    def test_inspect_refuses_to_resume_workspace_with_out_of_scope_files(self):
+        first = workspace.inspect({"base_revision": self.base}, self.mission)
+        target = Path(first["workspace"])
+        (target / "README.md").write_text("outside approved paths\\n")
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.inspect({"base_revision": self.base}, self.mission)
+
+    def test_inspect_refuses_to_resume_workspace_on_an_unexpected_branch(self):
+        first = workspace.inspect({"base_revision": self.base}, self.mission)
+        target = Path(first["workspace"])
+        subprocess.run(["git", "branch", "-m", "unexpected-branch"], cwd=target, check=True)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.inspect({"base_revision": self.base}, self.mission)
+
+
 if __name__ == "__main__":
     unittest.main()
