@@ -88,6 +88,47 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   return null;
 }
 
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+function decodeBase64Url(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Convert Android's ASN.1 DER ECDSA signature into WebCrypto's 64-byte P-256 form. */
+function derEcdsaToRaw(der: Uint8Array): Uint8Array | null {
+  if (der.length < 8 || der[0] !== 0x30) return null;
+  let offset = 2;
+  if (der[1] & 0x80) {
+    const count = der[1] & 0x7f;
+    if (count !== 1 || der.length < 3) return null;
+    offset = 3;
+  }
+  if (der[offset++] !== 0x02) return null;
+  const rLength = der[offset++];
+  const r = der.slice(offset, offset + rLength);
+  offset += rLength;
+  if (der[offset++] !== 0x02) return null;
+  const sLength = der[offset++];
+  const sigS = der.slice(offset, offset + sLength);
+  if (r.length > 33 || sigS.length > 33) return null;
+  const raw = new Uint8Array(64);
+  raw.set(r.slice(Math.max(0, r.length - 32)), 32 - Math.min(32, r.length));
+  raw.set(sigS.slice(Math.max(0, sigS.length - 32)), 64 - Math.min(32, sigS.length));
+  return raw;
+}
+
 async function readSmallJson(request: Request, maxBytes = 12000): Promise<Record<string, unknown> | null> {
   const raw = await request.text();
   if (new TextEncoder().encode(raw).byteLength > maxBytes) return null;
@@ -118,10 +159,11 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   const authDeviceId = request.method === "GET"
     ? (url.searchParams.get("device_id") || "")
     : (typeof authBody.device_id === "string" ? authBody.device_id : "");
-  const bootstrapRoute = request.method === "POST" && url.pathname === "/v1/device/heartbeat";
+  const bootstrapRoute = request.method === "POST" && ["/v1/device/heartbeat", "/v1/device/pairing/challenge"].includes(url.pathname);
   const adminQueueRoute = request.method === "POST" && url.pathname === "/v1/device/tasks";
+  const publicPairingCompletion = request.method === "POST" && url.pathname === "/v1/device/pairing/complete";
   if (adminQueueRoute && !isBootstrapToken) return json({ error: "Bootstrap authorization is required to enqueue device tasks." }, 401);
-  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken)) {
+  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken) && !publicPairingCompletion) {
     if (!validDeviceId(authDeviceId) || provided.length < 32) return json({ error: "Unauthorized" }, 401);
     const device = await env.DEVICE_DB.prepare(
       "SELECT token_hash, revoked_at FROM devices WHERE device_id = ?"
@@ -130,6 +172,118 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     if (!device || device.revoked_at || !fingerprintMatches(actualFingerprint, String(device.token_hash || ""))) {
       return json({ error: "Unauthorized" }, 401);
     }
+  }
+
+
+  // Termux initiates pairing locally with its bootstrap credential. The
+  // one-time high-entropy code is displayed only in the local Termux terminal.
+  if (request.method === "POST" && url.pathname === "/v1/device/pairing/challenge") {
+    const body = await readSmallJson(request, 4000);
+    if (!isBootstrapToken || !body || !validDeviceId(body.device_id)) return json({ error: "Bootstrap authorization and a valid device_id are required." }, 401);
+    const device = await env.DEVICE_DB.prepare(
+      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!device || device.revoked_at) return json({ error: "Device is not enrolled or has been revoked." }, 404);
+    const code = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO device_pairing_challenges (device_id, challenge_hash, expires_at, attempts, created_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT(device_id) DO UPDATE SET challenge_hash=excluded.challenge_hash, expires_at=excluded.expires_at, attempts=0, created_at=excluded.created_at"
+    ).bind(body.device_id, await sha256Hex(code), expiresAt, new Date().toISOString()).run();
+    return json({ ok: true, device_id: body.device_id, pairing_code: code, expires_at: expiresAt });
+  }
+
+  // Android submits the local code plus its Android-Keystore public key.
+  if (request.method === "POST" && url.pathname === "/v1/device/pairing/complete") {
+    const body = await readSmallJson(request, 6000);
+    if (!body || !validDeviceId(body.device_id) || typeof body.pairing_code !== "string" ||
+        body.pairing_code.length < 40 || body.pairing_code.length > 100 ||
+        !body.public_key || typeof body.public_key !== "object" || Array.isArray(body.public_key)) {
+      return json({ error: "Invalid pairing completion payload." }, 400);
+    }
+    const device = await env.DEVICE_DB.prepare(
+      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!device || device.revoked_at) return json({ error: "Device is not enrolled or has been revoked." }, 404);
+    const challenge = await env.DEVICE_DB.prepare(
+      "SELECT challenge_hash, expires_at, attempts FROM device_pairing_challenges WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!challenge || Number(challenge.attempts || 0) >= 5 ||
+        Date.parse(String(challenge.expires_at)) <= Date.now()) {
+      return json({ error: "Pairing code is expired, missing, or locked. Generate a new code in Termux." }, 410);
+    }
+    const suppliedHash = await sha256Hex(body.pairing_code);
+    if (!fingerprintMatches(suppliedHash, String(challenge.challenge_hash || ""))) {
+      await env.DEVICE_DB.prepare(
+        "UPDATE device_pairing_challenges SET attempts = attempts + 1 WHERE device_id = ?"
+      ).bind(body.device_id).run();
+      return json({ error: "Pairing code was not accepted." }, 401);
+    }
+    const jwk = body.public_key as JsonWebKey;
+    if (jwk.kty !== "EC" || jwk.crv !== "P-256" || typeof jwk.x !== "string" ||
+        typeof jwk.y !== "string" || jwk.d !== undefined) {
+      return json({ error: "Only a public P-256 EC key is accepted." }, 400);
+    }
+    try {
+      await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    } catch {
+      return json({ error: "The supplied public key is invalid." }, 400);
+    }
+    const consumed = await env.DEVICE_DB.prepare(
+      "DELETE FROM device_pairing_challenges WHERE device_id = ? AND challenge_hash = ? AND expires_at > ? RETURNING device_id"
+    ).bind(body.device_id, suppliedHash, new Date().toISOString()).first();
+    if (!consumed) return json({ error: "Pairing code was already used or expired." }, 409);
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO device_app_keys (device_id, public_key_jwk, paired_at, revoked_at) VALUES (?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET public_key_jwk=excluded.public_key_jwk, paired_at=excluded.paired_at, revoked_at=NULL"
+    ).bind(body.device_id, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, ext: true, key_ops: ["verify"] }), new Date().toISOString()).run();
+    return json({ ok: true, device_id: body.device_id, paired: true });
+  }
+
+  // Signed Android dispatch: no bootstrap or Termux credential is present in
+  // the APK. Canonical bytes are timestamp.nonce.JSON({device_id,action,payload}).
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks/signed") {
+    const body = await readSmallJson(request, 10000);
+    if (!body || !validDeviceId(body.device_id) || body.action !== "self_improvement_workspace" ||
+        typeof body.timestamp !== "number" || !Number.isSafeInteger(body.timestamp) ||
+        Math.abs(Date.now() - body.timestamp) > 60_000 ||
+        typeof body.nonce !== "string" || !/^[A-Za-z0-9_-]{16,96}$/.test(body.nonce) ||
+        typeof body.signature !== "string" || body.signature.length > 200) {
+      return json({ error: "Invalid or stale signed dispatch envelope." }, 400);
+    }
+    const keyRow = await env.DEVICE_DB.prepare(
+      "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
+    ).bind(body.device_id).first();
+    if (!keyRow) return json({ error: "This Android app is not paired with the device." }, 403);
+    const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+      ? body.payload as Record<string, unknown> : null;
+    if (!payload) return json({ error: "A mission payload is required." }, 400);
+    const validationError = validateSelfImprovementPayload(payload);
+    if (validationError) return json({ error: validationError }, 400);
+    const signedObject = { device_id: body.device_id, action: body.action, payload };
+    const canonical = String(body.timestamp) + "." + body.nonce + "." + JSON.stringify(signedObject);
+    try {
+      const jwk = JSON.parse(String(keyRow.public_key_jwk)) as JsonWebKey;
+      const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      const signature = decodeBase64Url(body.signature);
+      const rawSignature = signature.length === 64 ? signature : derEcdsaToRaw(signature);
+      if (!rawSignature || !await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" }, publicKey, rawSignature, new TextEncoder().encode(canonical)
+      )) return json({ error: "Signed dispatch signature was rejected." }, 401);
+    } catch {
+      return json({ error: "Signed dispatch signature was invalid." }, 401);
+    }
+    try {
+      await env.DEVICE_DB.prepare(
+        "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
+      ).bind(body.device_id, body.nonce, new Date().toISOString()).run();
+    } catch {
+      return json({ error: "This signed dispatch nonce has already been used." }, 409);
+    }
+    const taskId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO device_tasks (id, device_id, action, payload_json, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)"
+    ).bind(taskId, body.device_id, body.action, JSON.stringify(payload), now).run();
+    return json({ ok: true, task_id: taskId, status: "queued", created_at: now }, 201);
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/heartbeat") {
