@@ -82,7 +82,10 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 maxChangedFiles = item.getInt("maxChangedFiles"),
                 maxBuildMinutes = item.getInt("maxBuildMinutes"),
                 maxNetworkMegabytes = item.getInt("maxNetworkMegabytes"),
-                allowedDomains = parsedDomains
+                allowedDomains = parsedDomains,
+                allowedPaths = item.optJSONArray("allowedPaths")?.let { paths ->
+                    (0 until paths.length()).map { paths.getString(it) }.toSet()
+                } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS
             )
         }
         require(missions.map { it.id }.distinct().size == missions.size) { "Mission ledger contains duplicate IDs." }
@@ -103,6 +106,9 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 put("maxNetworkMegabytes", mission.maxNetworkMegabytes)
                 put("allowedDomains", JSONArray().apply {
                     mission.allowedDomains.sortedBy { it.name }.forEach { put(it.name) }
+                })
+                put("allowedPaths", JSONArray().apply {
+                    mission.allowedPaths.sorted().forEach { put(it) }
                 })
             })
         }
