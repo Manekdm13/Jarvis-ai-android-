@@ -182,3 +182,43 @@ test("pairing completion rejects a wrong code and never accepts private JWK mate
   }), env);
   assert.equal(withPrivateKey.status, 400);
 });
+
+
+test("pairing challenge locks after five failures and rejects expired codes", async () => {
+  const deviceId = "termux-lockout-device";
+  const deviceToken = "device-token-" + "l".repeat(48);
+  const db = new PairingDb(deviceId, await digest(deviceToken));
+  const env = { DEVICE_DB: db, JARVIS_DEVICE_TOKEN: "bootstrap-" + "b".repeat(48), CHAT_LIMITER: { limit: async () => ({ success: true }) } };
+  const challengeResponse = await worker.fetch(makeRequest(
+    "/v1/device/pairing/challenge", { device_id: deviceId }, deviceToken,
+  ), env);
+  const challenge = await challengeResponse.json();
+  assert.equal(challengeResponse.status, 200);
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const wrong = await worker.fetch(makeRequest("/v1/device/pairing/complete", {
+      device_id: deviceId,
+      pairing_code: "wrong-code-" + String(attempt).padStart(2, "0") + "x".repeat(40),
+      public_key: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+    }), env);
+    assert.equal(wrong.status, 401);
+  }
+  const locked = await worker.fetch(makeRequest("/v1/device/pairing/complete", {
+    device_id: deviceId,
+    pairing_code: challenge.pairing_code,
+    public_key: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+  }), env);
+  assert.equal(locked.status, 410);
+
+  const freshResponse = await worker.fetch(makeRequest(
+    "/v1/device/pairing/challenge", { device_id: deviceId }, deviceToken,
+  ), env);
+  const fresh = await freshResponse.json();
+  db.challenges.get(deviceId).expires_at = new Date(Date.now() - 1000).toISOString();
+  const expired = await worker.fetch(makeRequest("/v1/device/pairing/complete", {
+    device_id: deviceId,
+    pairing_code: fresh.pairing_code,
+    public_key: { kty: "EC", crv: "P-256", x: "x", y: "y" },
+  }), env);
+  assert.equal(expired.status, 410);
+});
