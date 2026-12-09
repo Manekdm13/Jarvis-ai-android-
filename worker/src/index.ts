@@ -61,15 +61,17 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   }
   const maxFiles = envelope.max_changed_files ?? 1;
   const maxMinutes = envelope.max_build_minutes ?? 10;
+  const maxNetworkMegabytes = envelope.max_network_megabytes ?? 512;
   if (!Number.isInteger(maxFiles) || Number(maxFiles) < 1 || Number(maxFiles) > 500 ||
-      !Number.isInteger(maxMinutes) || Number(maxMinutes) < 1 || Number(maxMinutes) > 240) {
+      !Number.isInteger(maxMinutes) || Number(maxMinutes) < 1 || Number(maxMinutes) > 240 ||
+      !Number.isInteger(maxNetworkMegabytes) || Number(maxNetworkMegabytes) < 1 || Number(maxNetworkMegabytes) > 10240) {
     return "Mission resource budgets are outside the allowed range.";
   }
   const paths = envelope.allowed_paths;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 32 ||
       !paths.every(path => typeof path === "string" && path.length > 0 &&
-        path.length <= 180 && !path.startsWith("/") &&
-        !path.split("/").some(part => part === ".." || part === ""))) {
+        path.length <= 180 && !path.startsWith("/") && !path.includes("\\\\") &&
+        !path.split("/").some(part => part === ".." || part === "." || part === ""))) {
     return "Mission must declare safe repository-relative allowed_paths.";
   }
   if (operation === "inspect" && payload.base_revision !== undefined &&
@@ -249,6 +251,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
         typeof body.signature !== "string" || body.signature.length > 200) {
       return json({ error: "Invalid or stale signed dispatch envelope." }, 400);
     }
+    const activeDevice = await env.DEVICE_DB.prepare(
+      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired Termux device is not registered or has been revoked." }, 403);
     const keyRow = await env.DEVICE_DB.prepare(
       "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
     ).bind(body.device_id).first();
