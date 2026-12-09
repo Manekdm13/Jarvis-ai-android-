@@ -52,6 +52,10 @@ class PairingDb {
     return {
       bind(...args) { values = args; return this; },
       async first() {
+        if (sql.includes("SELECT id, action, status, created_at, claimed_at, completed_at, result_json FROM device_tasks")) {
+          const row = db.tasks.find(task => task[0] === values[0] && task[1] === values[1]);
+          return row ? { id: row[0], action: row[2], status: "queued", created_at: row[4], claimed_at: null, completed_at: null, result_json: null } : null;
+        }
         if (sql.includes("SELECT payload_hash, task_id FROM device_mission_dispatches")) {
           return db.dispatches.get(values[0] + ":" + values[1]) || null;
         }
@@ -72,6 +76,7 @@ class PairingDb {
         if (sql.includes("SELECT public_key_jwk FROM device_app_keys")) return db.keys.get(values[0]) || null;
         return null;
       },
+      async all() { return { results: [] }; },
       async run() {
         if (sql.includes("INSERT INTO device_pairing_challenges")) {
           const [id, hash, expires, created] = values;
@@ -173,6 +178,28 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.equal(sameDispatchRetry.status, 201);
   assert.equal(sameDispatchRetry.body.task_id, first.body.task_id);
   assert.equal(db.tasks.length, 1);
+
+  const statusTimestamp = Date.now();
+  const statusNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const statusCanonical = String(statusTimestamp) + "." + statusNonce + "." +
+    JSON.stringify({ device_id: deviceId, task_id: first.body.task_id });
+  const statusSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(statusCanonical),
+  ));
+  const statusUrl = new URL("https://jarvis.example/v1/device/tasks/status");
+  statusUrl.searchParams.set("device_id", deviceId);
+  statusUrl.searchParams.set("task_id", first.body.task_id);
+  statusUrl.searchParams.set("timestamp", String(statusTimestamp));
+  statusUrl.searchParams.set("nonce", statusNonce);
+  statusUrl.searchParams.set("signature", statusSignature);
+  const taskStatus = await worker.fetch(new Request(statusUrl, { method: "GET" }), env);
+  const taskStatusBody = await taskStatus.json();
+  assert.equal(taskStatus.status, 200);
+  assert.equal(taskStatusBody.task.id, first.body.task_id);
+  assert.equal(taskStatusBody.task.status, "queued");
+
+  const statusReplay = await worker.fetch(new Request(statusUrl, { method: "GET" }), env);
+  assert.equal(statusReplay.status, 409);
 
   const replay = await responseJson(await worker.fetch(
     makeRequest("/v1/device/tasks/signed", envelope), env,
