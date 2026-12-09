@@ -146,6 +146,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertIn("END_OF_CORE_FILE", context)
         self.assertIn("Middle of file omitted", context)
 
+    def test_local_commit_includes_new_files_in_the_approved_workspace(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        new_file = target / "worker" / "src" / "generated-improvement.ts"
+        new_file.write_text("export const generated = true;\\n")
+        changed, revision = workspace.commit_isolated_changes(target, self.mission, "Add generated improvement")
+        self.assertEqual(["worker/src/generated-improvement.ts"], changed)
+        self.assertNotEqual(self.base, revision)
+        self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=target, text=True))
+
     def test_ai_gateway_retries_transient_mobile_dns_failure(self):
         import json
         import socket
