@@ -414,6 +414,44 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     return json({ ok: true, task_id: taskId, status: "queued", created_at: now }, 201);
   }
 
+  // Cancellation is terminal and fenced: it clears the claim token so a late
+  // result from the previously claimed worker cannot overwrite this state.
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks/cancel") {
+    const body = await readSmallJson(request, 4000);
+    if (!body || !validDeviceId(body.device_id) || typeof body.task_id !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(body.task_id)) {
+      return json({ error: "A valid device_id and task_id are required." }, 400);
+    }
+    const now = new Date().toISOString();
+    const cancelled = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET status = 'cancelled', completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status IN ('queued', 'claimed') RETURNING id, status"
+    ).bind(now, JSON.stringify({ cancelled: true, reason: "user_requested" }), body.task_id, body.device_id).first();
+    if (cancelled) {
+      await env.DEVICE_DB.prepare(
+        "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'task_cancelled', ?, ?, ?)"
+      ).bind(crypto.randomUUID(), body.device_id, body.task_id, JSON.stringify({ reason: "user_requested" }), now).run();
+      return json({ ok: true, task_id: body.task_id, status: "cancelled", changed: true });
+    }
+    const current = await env.DEVICE_DB.prepare(
+      "SELECT status FROM device_tasks WHERE id = ? AND device_id = ?"
+    ).bind(body.task_id, body.device_id).first();
+    if (!current) return json({ error: "Task was not found for this device." }, 404);
+    return json({ ok: true, task_id: body.task_id, status: String(current.status), changed: false });
+  }
+
+  // The agent polls this small authenticated endpoint while a task child process
+  // runs. A terminal cancellation is visible even if the original claim is stale.
+  if (request.method === "GET" && url.pathname === "/v1/device/tasks/cancel-status") {
+    if (!validDeviceId(authDeviceId)) return json({ error: "A valid device_id is required." }, 400);
+    const taskId = url.searchParams.get("task_id") || "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(taskId)) return json({ error: "A valid task_id is required." }, 400);
+    const task = await env.DEVICE_DB.prepare(
+      "SELECT status FROM device_tasks WHERE id = ? AND device_id = ?"
+    ).bind(taskId, authDeviceId).first();
+    if (!task) return json({ error: "Task was not found for this device." }, 404);
+    return json({ ok: true, task_id: taskId, status: String(task.status), cancelled: String(task.status) === "cancelled" });
+  }
+
   if (request.method === "GET" && url.pathname === "/v1/device/tasks/next") {
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
