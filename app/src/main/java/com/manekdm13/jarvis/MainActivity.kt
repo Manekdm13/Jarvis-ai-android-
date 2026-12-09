@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
                 val outbox = TaskConversationEventStore(applicationContext)
                 updates.forEach { update ->
                     val taskId = update.optString("task_id")
+                    val dispatchId = update.optString("dispatch_id")
                     val title = update.optString("title").ifBlank { "JARVIS self-improvement" }
                     val events = update.optJSONArray("events") ?: org.json.JSONArray()
                     for (index in 0 until events.length()) {
@@ -205,6 +206,9 @@ class MainActivity : ComponentActivity() {
                             }
                             outbox.appendOnce("$taskId|terminal|$status|$result", taskId, title, kind, message)
                         }
+                        // appendOnce commits the encrypted event and dedupe fingerprint.
+                        // Only then may recovery stop polling this terminal dispatch.
+                        client.markDispatchTerminal(dispatchId, status)
                     }
                 }
             } catch (error: Exception) {
