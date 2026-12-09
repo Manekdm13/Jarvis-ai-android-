@@ -280,18 +280,27 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     } catch {
       return json({ error: "Signed dispatch signature was invalid." }, 401);
     }
-    try {
-      await env.DEVICE_DB.prepare(
-        "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
-      ).bind(body.device_id, body.nonce, new Date().toISOString()).run();
-    } catch {
-      return json({ error: "This signed dispatch nonce has already been used." }, 409);
-    }
     const taskId = crypto.randomUUID();
     const now = new Date().toISOString();
-    await env.DEVICE_DB.prepare(
-      "INSERT INTO device_tasks (id, device_id, action, payload_json, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)"
-    ).bind(taskId, body.device_id, body.action, JSON.stringify(payload), now).run();
+    try {
+      // D1 batch executes these statements in one transaction. If task creation
+      // fails, the nonce insert rolls back too, so a safe retry cannot lose a mission.
+      await env.DEVICE_DB.batch([
+        env.DEVICE_DB.prepare(
+          "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
+        ).bind(body.device_id, body.nonce, now),
+        env.DEVICE_DB.prepare(
+          "INSERT INTO device_tasks (id, device_id, action, payload_json, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)"
+        ).bind(taskId, body.device_id, body.action, JSON.stringify(payload), now),
+      ]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/device_dispatch_nonces|unique constraint/i.test(message)) {
+        return json({ error: "This signed dispatch nonce has already been used." }, 409);
+      }
+      // The batch is atomic: return a retryable failure without consuming the nonce.
+      return json({ error: "The approved mission could not be queued; it is safe to retry with this signed dispatch." }, 503);
+    }
     return json({ ok: true, task_id: taskId, status: "queued", created_at: now }, 201);
   }
 
