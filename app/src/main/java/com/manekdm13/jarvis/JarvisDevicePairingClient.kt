@@ -97,6 +97,28 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Self-improvement mission queued securely. Task ID: $taskId. Dispatch ID: $dispatchId."
     }
 
+    /** Cancel a queued or running Termux task using only the paired Keystore signing identity. */
+    fun cancelTask(baseUrl: String, taskId: String): JSONObject {
+        require(taskId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,79}"))) { "Invalid task ID." }
+        val deviceId = preferences.getString(KEY_DEVICE_ID, null)
+            ?: throw IllegalStateException("No Termux device is paired.")
+        val timestamp = System.currentTimeMillis()
+        val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
+        val canonical = "$timestamp.$nonce." + JSONObject()
+            .put("device_id", deviceId)
+            .put("task_id", taskId)
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(getOrCreateKeyPair(deviceId).private)
+        signer.update(canonical.toByteArray(Charsets.UTF_8))
+        val envelope = JSONObject()
+            .put("device_id", deviceId)
+            .put("task_id", taskId)
+            .put("timestamp", timestamp)
+            .put("nonce", nonce)
+            .put("signature", base64Url(signer.sign()))
+        return post(baseUrl, "/v1/device/tasks/cancel/signed", envelope)
+    }
+
     /** Read durable queue state using the paired Android signing key, never a Termux token. */
     fun taskStatus(baseUrl: String, taskId: String): JSONObject {
         require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
