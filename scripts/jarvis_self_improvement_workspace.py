@@ -154,6 +154,14 @@ def apply_patch(request: dict, mission: dict) -> dict:
             raise WorkspaceError("Patch is empty or exceeds the mission changed-file budget.")
         if any(not allowed_path(path, mission["allowed_paths"]) for path in paths):
             raise WorkspaceError("Patch touches a path outside the approved mission scope.")
+        root = target.resolve()
+        for path in paths:
+            candidate = target / path
+            if candidate.is_symlink():
+                raise WorkspaceError("Patch cannot replace or follow a symbolic link.")
+            resolved_parent = candidate.parent.resolve()
+            if root not in (resolved_parent, *resolved_parent.parents):
+                raise WorkspaceError("Patch path resolves outside the isolated worktree.")
         dry_run = run(["git", "apply", "--check", str(patch_path)], target, 30)
         if dry_run.returncode:
             raise WorkspaceError("Patch does not apply cleanly: " + dry_run.stdout[-2000:])
