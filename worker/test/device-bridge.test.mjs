@@ -21,6 +21,7 @@ function mockDb() {
                   ? { token_hash: deviceTokenHash, revoked_at: null } : null;
               }
               if (sql.includes("UPDATE device_tasks SET status = 'claimed'")) return null;
+              if (sql.includes("UPDATE device_tasks SET status = 'cancelled'")) return { id: values[2], status: "cancelled" };
               if (sql.includes("UPDATE device_tasks SET status = ?")) return { id: values[3], status: values[0] };
               return { device_id: "redmi-termux", name: "Redmi Termux" };
             },
