@@ -456,6 +456,10 @@ def autonomous_improve(request, mission):
                     "changed_files": [], "attempts": attempts,
                     "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
         applied = apply_patch({"patch": patch}, mission)
+        ledger_checkpoint(mission["id"],
+                          {"phase": "patch_applied", "attempt": number,
+                           "changed_files": applied.get("paths", []),
+                           "workspace_revision": git(target, "rev-parse", "HEAD")})
         minutes = max(1, int((deadline - time.monotonic()) / 60))
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
