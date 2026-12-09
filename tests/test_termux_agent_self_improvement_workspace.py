@@ -22,6 +22,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=self.root, check=True)
         (self.root / "worker" / "src").mkdir(parents=True)
         (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n")
+        self.outside = Path(self.temp.name) / "outside.txt"
+        self.outside.write_text("do not modify\n")
+        (self.root / "worker" / "src" / "linked.ts").symlink_to(self.outside)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "fixture"], cwd=self.root, check=True)
         self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
@@ -96,6 +99,17 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         )
         with self.assertRaises(workspace.WorkspaceError):
             workspace.apply_patch({"patch": patch_text}, self.mission)
+
+    def test_patch_cannot_write_through_repository_symlink(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/linked.ts b/worker/src/linked.ts\n"
+            "--- a/worker/src/linked.ts\n+++ b/worker/src/linked.ts\n"
+            "@@ -1 +1 @@\n-do not modify\n+modified\n"
+        )
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual("do not modify\n", self.outside.read_text())
 
     def test_validation_rejects_arbitrary_commands(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
