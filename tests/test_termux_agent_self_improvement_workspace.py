@@ -134,12 +134,17 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         secret = "ghp_" + "A" * 32
         (self.root / "worker" / "src" / "config.ts").write_text('const API_TOKEN = "' + secret + '";\n')
         (self.root / "worker" / "src" / "credentials.json").write_text('{"token":"' + secret + '"}\n')
+        large_source = "const START_OF_CORE_FILE = true;\n" + ("// bounded context fixture\n" * 1500) + "const END_OF_CORE_FILE = true;\n"
+        (self.root / "worker" / "src" / "index.ts").write_text(large_source)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "add test fixtures"], cwd=self.root, check=True)
         context = workspace.model_context(self.root, self.mission)
         self.assertNotIn(secret, context)
         self.assertIn("[REDACTED]", context)
         self.assertNotIn("credentials.json", context)
+        self.assertIn("START_OF_CORE_FILE", context)
+        self.assertIn("END_OF_CORE_FILE", context)
+        self.assertIn("Middle of file omitted", context)
 
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
         patch_text = (
