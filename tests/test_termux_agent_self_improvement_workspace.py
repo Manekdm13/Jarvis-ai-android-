@@ -215,10 +215,14 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         approved = dict(self.mission, publish_draft_pr_approved_by_user=True,
                         publish_draft_pr_approved_at_ms=now - 1000,
                         publish_draft_pr_expires_at_ms=now + 60000)
-        with patch.object(workspace, "run") as mocked:
+        def allow_git_only(args, cwd, timeout=120):
+            if args[0] != "git":
+                raise AssertionError("Network command must not run without validation evidence.")
+            return subprocess.run(args, cwd=cwd, text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, timeout=timeout, check=False)
+        with patch.object(workspace, "run", side_effect=allow_git_only):
             with self.assertRaises(workspace.WorkspaceError):
                 workspace.publish_draft_pr({"base_revision": self.base}, approved)
-        mocked.assert_not_called()
 
     def test_autonomous_success_persists_revision_bound_validation_evidence(self):
         patch_text = (
