@@ -278,6 +278,47 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
 });
 
 
+test("paired Android can cancel a task with a one-time Keystore signature", async () => {
+  const keys = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]
+  );
+  const jwk = await crypto.subtle.exportKey("jwk", keys.publicKey);
+  const timestamp = Date.now();
+  const nonce = "signed-cancel-nonce-1234567890";
+  const body = { device_id: "redmi-termux", task_id: "task-signed-cancel",
+    timestamp, nonce, signature: "" };
+  const canonical = String(timestamp) + "." + nonce + "." +
+    JSON.stringify({ device_id: body.device_id, task_id: body.task_id });
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, keys.privateKey,
+    new TextEncoder().encode(canonical)
+  );
+  body.signature = Buffer.from(signature).toString("base64url");
+  const calls = [];
+  const db = {
+    calls,
+    prepare(sql) {
+      return { bind(...values) { return {
+        run: async () => { calls.push({ sql, values }); return { success: true }; },
+        first: async () => {
+          calls.push({ sql, values });
+          if (sql.includes("SELECT device_id, revoked_at FROM devices")) return { device_id: "redmi-termux", revoked_at: null };
+          if (sql.includes("SELECT public_key_jwk FROM device_app_keys")) return { public_key_jwk: JSON.stringify(jwk) };
+          if (sql.includes("UPDATE device_tasks SET status = 'cancelled'")) return { id: body.task_id, status: "cancelled" };
+          return null;
+        },
+        all: async () => ({ results: [] }),
+      }; } };
+    },
+  };
+  const response = await worker.fetch(req("/v1/device/tasks/cancel/signed", body, null), env({ DEVICE_DB: db }));
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.status, "cancelled");
+  assert.equal(data.changed, true);
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO device_dispatch_nonces")));
+});
+
 test("task cancellation is authenticated, terminal, and invalidates the active claim", async () => {
   const db = mockDb();
   const unauthorized = await worker.fetch(req("/v1/device/tasks/cancel", {
