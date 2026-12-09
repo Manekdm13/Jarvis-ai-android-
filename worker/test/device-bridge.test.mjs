@@ -145,6 +145,16 @@ test("task queue rejects non-allowlisted actions and queues safe tasks for a dev
   assert.ok(insert);
   assert.equal(insert.values[1], "redmi-termux");
   assert.equal(insert.values[2], "worker_tests");
+
+  const inspectDb = mockDb();
+  const inspect = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "repo_inspect",
+  }, masterToken), env({ DEVICE_DB: inspectDb }));
+  const inspectData = await inspect.json();
+  assert.equal(inspect.status, 201);
+  assert.equal(inspectData.status, "queued");
+  const inspectInsert = inspectDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+  assert.equal(inspectInsert.values[2], "repo_inspect");
 });
 
 test("a device credential cannot claim another device's tasks", async () => {
