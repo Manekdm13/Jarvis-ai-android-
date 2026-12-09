@@ -298,7 +298,7 @@ def ask_model(prompt, context, deadline=None):
         remaining = None if deadline is None else deadline - time.monotonic()
         if remaining is not None and remaining <= 0:
             raise WorkspaceError("Mission time budget exhausted before the AI request.")
-        timeout = 150 if remaining is None else max(1, min(150, remaining))
+        timeout = 150 if remaining is None else max(0.1, min(150, remaining))
         try:
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
