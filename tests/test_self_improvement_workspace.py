@@ -84,7 +84,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertTrue(result["ok"])
         self.assertEqual(["worker/src/sample.ts"], result["paths"])
-        text = (Path(result["revision"]) if False else workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
+        text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
         self.assertIn("42", text)
 
     def test_patch_outside_scope_is_rejected(self):
