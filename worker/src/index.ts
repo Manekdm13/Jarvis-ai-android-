@@ -40,6 +40,54 @@ function validDeviceId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(value);
 }
 
+/** Validate the complete bounded mission envelope before it enters the device queue. */
+function validateSelfImprovementPayload(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "A self-improvement payload object is required.";
+  const payload = value as Record<string, unknown>;
+  const operation = payload.operation;
+  if (!["inspect", "apply", "validate"].includes(String(operation))) return "Unsupported self-improvement operation.";
+  const mission = payload.mission;
+  if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "An approved mission envelope is required.";
+  const envelope = mission as Record<string, unknown>;
+  if (envelope.approved_by_user !== true) return "The mission must carry explicit user approval.";
+  if (typeof envelope.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(envelope.id)) return "Invalid mission ID.";
+  const created = envelope.created_at_ms;
+  const expires = envelope.expires_at_ms;
+  const now = Date.now();
+  if (!Number.isSafeInteger(created) || !Number.isSafeInteger(expires) ||
+      Number(created) > now || Number(expires) <= now || Number(expires) <= Number(created) ||
+      Number(expires) - Number(created) > 7 * 24 * 60 * 60 * 1000) {
+    return "Mission approval timestamps are invalid or expired.";
+  }
+  const maxFiles = envelope.max_changed_files ?? 1;
+  const maxMinutes = envelope.max_build_minutes ?? 10;
+  if (!Number.isInteger(maxFiles) || Number(maxFiles) < 1 || Number(maxFiles) > 500 ||
+      !Number.isInteger(maxMinutes) || Number(maxMinutes) < 1 || Number(maxMinutes) > 240) {
+    return "Mission resource budgets are outside the allowed range.";
+  }
+  const paths = envelope.allowed_paths;
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 32 ||
+      !paths.every(path => typeof path === "string" && path.length > 0 &&
+        path.length <= 180 && !path.startsWith("/") &&
+        !path.split("/").some(part => part === ".." || part === ""))) {
+    return "Mission must declare safe repository-relative allowed_paths.";
+  }
+  if (operation === "inspect" && (typeof payload.base_revision !== "string" ||
+      !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
+    return "Inspect requires a full verified base commit SHA.";
+  }
+  if (operation === "apply" && (typeof payload.patch !== "string" ||
+      payload.patch.trim().length === 0 || new TextEncoder().encode(payload.patch).byteLength > 6000)) {
+    return "Apply requires a non-empty patch no larger than 6 KiB.";
+  }
+  const allowedChecks = new Set(["worker_tests", "android_unit", "android_build"]);
+  if (operation === "validate" && (!Array.isArray(payload.checks) || payload.checks.length < 1 ||
+      !payload.checks.every(check => typeof check === "string" && allowedChecks.has(check)))) {
+    return "Validate requires one or more fixed allowlisted check groups.";
+  }
+  return null;
+}
+
 async function readSmallJson(request: Request, maxBytes = 12000): Promise<Record<string, unknown> | null> {
   const raw = await request.text();
   if (new TextEncoder().encode(raw).byteLength > maxBytes) return null;
@@ -148,8 +196,13 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     if (!targetDevice || targetDevice.revoked_at) {
       return json({ error: "Target device is not registered or has been revoked." }, 404);
     }
-    const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
-      ? JSON.stringify(body.payload).slice(0, 8000) : "{}";
+    const rawPayload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+      ? body.payload : {};
+    if (body.action === "self_improvement_workspace") {
+      const validationError = validateSelfImprovementPayload(rawPayload);
+      if (validationError) return json({ error: validationError }, 400);
+    }
+    const payload = JSON.stringify(rawPayload).slice(0, 8000);
     const now = new Date().toISOString();
     const taskId = crypto.randomUUID();
     await env.DEVICE_DB.prepare(
