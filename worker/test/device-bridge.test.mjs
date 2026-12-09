@@ -106,7 +106,12 @@ test("device events accept only the fixed event vocabulary", async () => {
     details: { action: "worker_tests", exit_code: 0 },
   }), env({ DEVICE_DB: db }));
   assert.equal(accepted.status, 200);
-  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 2);
+  const cancelled = await worker.fetch(req("/v1/device/event", {
+    device_id: "redmi-termux", event_type: "task_cancelled", task_id: "issue-124",
+    details: { reason: "user_requested" },
+  }), env({ DEVICE_DB: db }));
+  assert.equal(cancelled.status, 200);
+  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 4);
 });
 
 test("device status returns device and recent audit events only to authenticated clients", async () => {
