@@ -176,14 +176,16 @@ class MainActivity : ComponentActivity() {
                             "task_started" -> TaskConversationEventStore.Kind.STARTED
                             "task_finished" -> TaskConversationEventStore.Kind.COMPLETED
                             "task_failed" -> TaskConversationEventStore.Kind.FAILED
+                            "task_cancelled" -> TaskConversationEventStore.Kind.CANCELLED
                             else -> TaskConversationEventStore.Kind.PROGRESS
                         }
-                        if (type !in setOf("task_started", "task_finished", "task_failed")) continue
+                        if (type !in setOf("task_started", "task_finished", "task_failed", "task_cancelled")) continue
                         val details = remote.optJSONObject("details")?.toString().orEmpty()
                         val createdAt = remote.optString("created_at")
                         val message = when (type) {
                             "task_started" -> "The paired Termux agent has started this mission."
                             "task_finished" -> "The paired Termux agent completed the mission. Result: $details"
+                            "task_cancelled" -> "The paired Termux agent cancelled the mission. Details: $details"
                             else -> "The paired Termux agent reported a mission failure: $details"
                         }
                         val stableId = "$taskId|$type|$createdAt|$details"
