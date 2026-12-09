@@ -345,7 +345,7 @@ def get_device_task(config):
 def process_device_task(config, task):
     task_id = str(task.get("id") or "").strip()
     action = task.get("action")
-    allowed = {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}
+    allowed = {"termux_diagnostics", "git_status", "repo_inspect", "git_fetch", "worker_tests", "gradle_debug_build"}
     if not task_id or action not in allowed:
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
@@ -404,7 +404,7 @@ def process_pending(config):
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
             continue
         action = task.get("action") if isinstance(task, dict) else None
-        if action not in {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}:
+        if action not in {"termux_diagnostics", "git_status", "repo_inspect", "git_fetch", "worker_tests", "gradle_debug_build"}:
             report(config, "task_failed", str(number), {"error": "Task action is not allowlisted."})
             completed.add(number)
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
