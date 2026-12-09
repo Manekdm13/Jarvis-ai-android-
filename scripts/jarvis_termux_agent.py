@@ -183,7 +183,8 @@ def git(*args, timeout=90):
     return subprocess.run(["git", *args], cwd=PROJECT, text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=timeout, check=False)
 
-def run_task(action: str):
+def run_task(action: str, payload=None):
+    payload = payload if isinstance(payload, dict) else {}
     if action == "termux_diagnostics":
         tools = {}
         for name in ("python", "node", "npm", "git", "java", "gradle", "adb"):
@@ -200,6 +201,87 @@ def run_task(action: str):
         branch = git("branch", "--show-current")
         return {"ok": status.returncode == 0, "branch": branch.stdout.strip(),
                 "head": head.stdout.strip(), "status": redact(status.stdout)}
+    if action == "repo_inspect":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        revision = git("rev-parse", "HEAD")
+        branch_name = git("branch", "--show-current")
+        status = git("status", "--porcelain=v1", "--untracked-files=no")
+        tracked = git("ls-files")
+        if any(result.returncode != 0 for result in (revision, branch_name, status, tracked)):
+            return {"ok": False, "error": "Git repository inspection failed; no repository changes were made."}
+        paths = [line for line in tracked.stdout.splitlines() if line.strip()]
+        extensions = {}
+        top_level = {}
+        for item in paths:
+            suffix = Path(item).suffix.lower() or "[no extension]"
+            extensions[suffix] = extensions.get(suffix, 0) + 1
+            root = item.split("/", 1)[0]
+            top_level[root] = top_level.get(root, 0) + 1
+        return {
+            "ok": True,
+            "read_only": True,
+            "revision": revision.stdout.strip(),
+            "branch": branch_name.stdout.strip(),
+            "working_tree_clean": not bool(status.stdout.strip()),
+            "tracked_file_count": len(paths),
+            "extension_counts": dict(sorted(extensions.items(), key=lambda pair: (-pair[1], pair[0]))[:20]),
+            "top_level_counts": dict(sorted(top_level.items())),
+            "tracked_path_sample": paths[:80],
+            "note": "Read-only Git metadata inspection only; file contents, ignored files, and secrets were not read.",
+        }
+    if action == "repo_read_file":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        relative = payload.get("path")
+        if not isinstance(relative, str) or not relative.strip() or len(relative) > 240:
+            return {"ok": False, "error": "A valid repository-relative path is required."}
+        candidate = Path(relative)
+        if candidate.is_absolute() or any(part in ("..", "") for part in candidate.parts):
+            return {"ok": False, "error": "Path must stay inside the repository."}
+        blocked = re.compile(
+            r"(^|/)(\.env([^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|secrets?([^/]*)?|credentials?([^/]*)?|"
+            r"local\.properties|gradle\.properties|google-services\.json|[^/]+\.(pem|key|p12|pfx|keystore|jks|mobileprovision))$|"
+            r"(^|/)(id_rsa|id_ed25519|authorized_keys)$",
+            re.IGNORECASE,
+        )
+        normalized = candidate.as_posix()
+        # Resolve symlink targets before applying filename-based exclusions.
+        # This lets us report the real reason for a credential alias while
+        # still refusing to read either the alias or its protected target.
+        is_symlink = (PROJECT / candidate).is_symlink()
+        if (blocked.search(normalized) and not is_symlink) or any(
+            part.lower() in (".git", ".gradle", "build", "node_modules")
+            for part in candidate.parts
+        ):
+            return {"ok": False, "error": "This path is excluded from source inspection."}
+        resolved_root = PROJECT.resolve()
+        resolved_file = (PROJECT / candidate).resolve()
+        if resolved_root not in resolved_file.parents:
+            return {"ok": False, "error": "Resolved path escapes the repository."}
+        resolved_relative = resolved_file.relative_to(resolved_root).as_posix()
+        if blocked.search(resolved_relative):
+            return {"ok": False, "error": "Resolved target is an excluded credential/configuration file."}
+        tracked = git("ls-files", "--error-unmatch", "--", normalized)
+        if tracked.returncode != 0:
+            return {"ok": False, "error": "Only tracked repository files can be inspected."}
+        if not resolved_file.is_file():
+            return {"ok": False, "error": "Tracked path is not a regular file."}
+        if resolved_file.stat().st_size > 32_768:
+            return {"ok": False, "error": "File exceeds the 32 KiB inspection limit."}
+        try:
+            source = resolved_file.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            return {"ok": False, "error": "File is not readable UTF-8 source text."}
+        return {
+            "ok": True,
+            "read_only": True,
+            "path": normalized,
+            "revision": git("rev-parse", "HEAD").stdout.strip(),
+            "content": redact(source)[:32_768],
+            "truncated": len(source) > 32_768,
+            "note": "Read-only tracked source inspection; excluded credential files and generated directories are not readable.",
+        }
     if action == "git_fetch":
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
@@ -229,6 +311,32 @@ def run_task(action: str):
             if p.returncode:
                 break
         return {"ok": all(x["exit_code"] == 0 for x in results), "steps": results}
+    if action == "self_improvement_workspace":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        operation = payload.get("operation")
+        if operation not in ("inspect", "apply", "validate"):
+            return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
+        payload = dict(payload)
+        if operation == "inspect" and not payload.get("base_revision"):
+            # Resolve the base on the enrolled device; Android never guesses a repository SHA.
+            revision = git("rev-parse", "HEAD")
+            if revision.returncode:
+                return {"ok": False, "error": "Could not resolve the local repository HEAD: " + redact(revision.stdout)}
+            payload["base_revision"] = revision.stdout.strip()
+        adapter = PROJECT / "scripts" / "jarvis_self_improvement_workspace.py"
+        if not adapter.is_file():
+            return {"ok": False, "error": "Self-improvement workspace adapter is not installed."}
+        request = json.dumps(payload, separators=(",", ":"))
+        p = subprocess.run([sys.executable, str(adapter), operation, "--request", request],
+                           cwd=PROJECT, text=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=1800, check=False)
+        try:
+            result = json.loads(p.stdout.splitlines()[-1]) if p.stdout.strip() else {}
+        except (json.JSONDecodeError, IndexError):
+            result = {"ok": False, "error": redact(p.stdout)}
+        result["exit_code"] = p.returncode
+        return result
     if action == "gradle_debug_build":
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
@@ -308,6 +416,24 @@ def load_state():
         return {"completed_issues": []}
     return json.loads(STATE_FILE.read_text())
 
+def create_pairing_code(config):
+    """Create a short-lived one-time code for the owner to enter in the Android app."""
+    payload = {"device_id": config["device_id"]}
+    result = http_json(
+        config["gateway"] + "/v1/device/pairing/challenge",
+        config["device_token"],
+        "POST",
+        payload,
+    )
+    code = str(result.get("pairing_code") or "")
+    if not result.get("ok") or len(code) < 40:
+        raise RuntimeError("Worker did not return a valid one-time pairing code.")
+    print("Android pairing code (valid for five minutes):")
+    print(code)
+    print("Enter this code in JARVIS Android settings. It can be used only once.")
+    print("Device ID:", config["device_id"])
+
+
 def get_device_task(config):
     url = config["gateway"] + "/v1/device/tasks/next?device_id=" + urllib.parse.quote(config["device_id"])
     return http_json(url, device_auth_token(config))
@@ -316,12 +442,12 @@ def get_device_task(config):
 def process_device_task(config, task):
     task_id = str(task.get("id") or "").strip()
     action = task.get("action")
-    allowed = {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}
+    allowed = {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build", "self_improvement_workspace"}
     if not task_id or action not in allowed:
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
     try:
-        result = run_task(action)
+        result = run_task(action, task.get("payload"))
         status = "completed" if result.get("ok") else "failed"
     except Exception as exc:
         result = {"ok": False, "error": redact(str(exc))}
@@ -375,7 +501,7 @@ def process_pending(config):
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
             continue
         action = task.get("action") if isinstance(task, dict) else None
-        if action not in {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}:
+        if action not in {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build"}:
             report(config, "task_failed", str(number), {"error": "Task action is not allowlisted."})
             completed.add(number)
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
@@ -395,6 +521,7 @@ def main():
     parser = argparse.ArgumentParser(description="JARVIS safe Termux task agent")
     parser.add_argument("--setup", action="store_true", help="securely configure the device token")
     parser.add_argument("--once", action="store_true", help="poll once and exit")
+    parser.add_argument("--pairing-code", action="store_true", help="create a one-time Android pairing code and exit")
     parser.add_argument("--interval", type=int, default=300, help="poll interval in seconds (default 5 minutes to stay below GitHub unauthenticated API limits)")
     args = parser.parse_args()
     if args.setup:
@@ -420,6 +547,12 @@ def main():
             "JARVIS could not reach the device gateway. Check your internet connection "
             "and configured gateway URL, then try again."
         ) from None
+    if args.pairing_code:
+        try:
+            create_pairing_code(config)
+        except Exception as exc:
+            raise SystemExit("Could not create Android pairing code: " + redact(str(exc))) from None
+        return
     report(config, "agent_started", details={"agent_version": VERSION})
     print("JARVIS Termux agent connected. Polling the authenticated D1 queue (GitHub Issues fallback enabled).")
     try:

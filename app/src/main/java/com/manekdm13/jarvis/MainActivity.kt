@@ -568,6 +568,64 @@ private fun JarvisApp(
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
         when {
+            normalizedCommand.startsWith("pair device ") -> {
+                val parts = question.trim().split(Regex("\\s+"), limit = 4)
+                if (parts.size != 4) {
+                    record(question, "Use: pair device <Termux device ID> <one-time pairing code>. Generate the code locally with the Termux agent's --pairing-code command.")
+                } else {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                JarvisDevicePairingClient(context).pair(gatewayUrl, parts[2], parts[3])
+                            }
+                        }
+                        record(question, result.getOrElse { "Secure pairing failed: ${it.message ?: "unknown error"}. No device was paired." })
+                    }
+                }
+                return
+            }
+            JarvisSelfImprovementCommand.isDirectApproval(question) -> {
+                try {
+                    val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
+                    JarvisSelfImprovementMissionStore(context).save(mission)
+                    val pairingClient = JarvisDevicePairingClient(context)
+                    val missionPayload = org.json.JSONObject()
+                        .put("operation", "inspect")
+                        .put("mission", org.json.JSONObject()
+                            .put("id", mission.id)
+                            .put("goal", mission.goal)
+                            .put("approved_by_user", true)
+                            .put("created_at_ms", mission.createdAtMillis)
+                            .put("expires_at_ms", mission.expiresAtMillis)
+                            .put("max_changed_files", mission.maxChangedFiles)
+                            .put("max_build_minutes", mission.maxBuildMinutes)
+                            .put("max_network_megabytes", mission.maxNetworkMegabytes)
+                            .put("allowed_paths", org.json.JSONArray(mission.allowedPaths.sorted())))
+                    val approvalLedger = EncryptedJarvisActionApprovalLedger(context)
+                    val taskId = "self-improvement-${mission.id}"
+                    val fingerprint = "sha256:${mission.id}:self_improvement_workspace"
+                    approvalLedger.grantAfterExplicitConfirmation(mission.id, taskId, fingerprint)
+                    check(approvalLedger.consumeIfValid(mission.id, taskId, fingerprint, System.currentTimeMillis())) {
+                        "The one-time self-improvement approval could not be consumed safely."
+                    }
+                    scope.launch {
+                        val dispatch = runCatching {
+                            withContext(Dispatchers.IO) {
+                                pairingClient.dispatch(gatewayUrl, missionPayload)
+                            }
+                        }
+                        record(
+                            question,
+                            dispatch.getOrElse { error ->
+                                "Your self-improvement approval is saved securely, but execution was not queued: ${error.message ?: "unknown error"}. Pair the Termux device with 'pair device <device ID> <code>' if it is not paired, then give JARVIS the improvement instruction again."
+                            }
+                        )
+                    }
+                } catch (error: Exception) {
+                    record(question, "I could not safely prepare the self-improvement mission: ${error.message ?: "unknown storage error"}. No task was dispatched.")
+                }
+                return
+            }
             normalizedCommand in setOf("scan gallery", "search gallery", "index gallery") -> {
                 val granted = if (Build.VERSION.SDK_INT >= 34) {
                     context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
