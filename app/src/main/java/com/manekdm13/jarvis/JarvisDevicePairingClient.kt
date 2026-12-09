@@ -57,8 +57,10 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
         // Persist the exact approved payload before network I/O. A retry can use
         // the same dispatch ID and payload; the Worker maps it to one durable task.
+        val stableTaskId = "dispatch-" + sha256Hex("$deviceId:$dispatchId").take(40)
         check(preferences.edit()
             .putString("dispatch_payload_$dispatchId", payload.toString())
+            .putString("dispatch_task_$dispatchId", stableTaskId)
             .putString("dispatch_state_$dispatchId", "dispatching")
             .commit()) { "Could not persist the approved dispatch before sending it." }
         val keyPair = getOrCreateKeyPair(deviceId)
@@ -88,11 +90,10 @@ internal class JarvisDevicePairingClient(context: Context) {
             response.optString("error", "Worker did not queue the approved mission.")
         }
         val taskId = response.optString("task_id")
-        check(taskId.isNotBlank()) { "Worker returned an empty task ID." }
+        check(taskId == stableTaskId) { "Worker returned a task ID that does not match the persisted dispatch." }
         check(preferences.edit()
-            .putString("dispatch_task_$dispatchId", taskId)
             .putString("dispatch_state_$dispatchId", "queued")
-            .commit()) { "Task was queued but its recovery record could not be saved." }
+            .commit()) { "Task was queued but its recovery state could not be saved." }
         return "Self-improvement mission queued securely. Task ID: $taskId. Dispatch ID: $dispatchId."
     }
 
@@ -192,6 +193,11 @@ internal class JarvisDevicePairingClient(context: Context) {
             connection.disconnect()
         }
     }
+
+    private fun sha256Hex(value: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(Locale.ROOT, it) }
 
     private fun aliasFor(deviceId: String): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
