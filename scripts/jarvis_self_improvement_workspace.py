@@ -410,6 +410,7 @@ def autonomous_improve(request, mission):
     base = request.get("base_revision")
     if not isinstance(base, str): raise WorkspaceError("Verified base_revision is required.")
     target, branch = ensure_worktree(mission, base)
+    ledger_start(mission, base, branch)
     deadline = time.monotonic() + mission["max_build_minutes"] * 60
     goal = str(mission.get("goal") or "Find and implement the highest-value safe JARVIS improvement.")
     checks = ["worker_tests", "android_unit", "android_build"]
@@ -433,6 +434,9 @@ def autonomous_improve(request, mission):
         )
         summary, patch = parse_ai_patch(ask_model(prompt, context))
         if not patch:
+            ledger_finish(mission["id"], "completed",
+                          {"phase": "no_change", "base_revision": base},
+                          {"passed": True, "reason": "model found no safe evidence-backed change"})
             return {"ok": True, "operation": "autonomous", "status": "no_change",
                     "mission_id": mission["id"], "workspace": str(target), "branch": branch,
                     "base_revision": base, "revision": base, "summary": summary,
@@ -443,15 +447,26 @@ def autonomous_improve(request, mission):
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
                          "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
+        ledger_checkpoint(mission["id"],
+                          {"phase": "validation_complete", "attempt": number,
+                           "workspace_revision": git(target, "rev-parse", "HEAD")},
+                          {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
             record_validation_evidence(target, mission, summary, result.get("results", []), commit_revision, base)
+            ledger_finish(mission["id"], "completed",
+                          {"phase": "committed_and_validated", "revision": commit_revision,
+                           "base_revision": base},
+                          {"passed": True, "checks": result.get("results", [])})
             return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
                     "workspace": str(target), "branch": branch, "base_revision": base,
                     "revision": commit_revision, "summary": summary,
                     "changed_files": changed_files, "attempts": attempts,
                     "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build, then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
+    ledger_finish(mission["id"], "failed",
+                  {"phase": "repair_budget_exhausted", "workspace_revision": git(target, "rev-parse", "HEAD")},
+                  {"passed": False, "attempts": attempts, "failure": failure[:2000]})
     return {"ok": False, "operation": "autonomous", "mission_id": mission["id"],
             "workspace": str(target), "branch": branch,
             "changed_files": git(target, "diff", "--name-only").splitlines(), "attempts": attempts,
