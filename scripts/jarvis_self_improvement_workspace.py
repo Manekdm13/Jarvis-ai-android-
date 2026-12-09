@@ -135,8 +135,8 @@ def apply_patch(request: dict, mission: dict) -> dict:
     if not target.is_dir():
         raise WorkspaceError("Mission workspace does not exist; inspect must run first.")
     patch = request.get("patch")
-    if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 256_000:
-        raise WorkspaceError("A non-empty patch up to 256 KiB is required.")
+    if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
+        raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
