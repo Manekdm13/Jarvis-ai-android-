@@ -409,6 +409,24 @@ def load_state():
         return {"completed_issues": []}
     return json.loads(STATE_FILE.read_text())
 
+def create_pairing_code(config):
+    """Create a short-lived one-time code for the owner to enter in the Android app."""
+    payload = {"device_id": config["device_id"]}
+    result = http_json(
+        config["gateway"] + "/v1/device/pairing/challenge",
+        config["device_token"],
+        "POST",
+        payload,
+    )
+    code = str(result.get("pairing_code") or "")
+    if not result.get("ok") or len(code) < 40:
+        raise RuntimeError("Worker did not return a valid one-time pairing code.")
+    print("Android pairing code (valid for five minutes):")
+    print(code)
+    print("Enter this code in JARVIS Android settings. It can be used only once.")
+    print("Device ID:", config["device_id"])
+
+
 def get_device_task(config):
     url = config["gateway"] + "/v1/device/tasks/next?device_id=" + urllib.parse.quote(config["device_id"])
     return http_json(url, device_auth_token(config))
@@ -496,6 +514,7 @@ def main():
     parser = argparse.ArgumentParser(description="JARVIS safe Termux task agent")
     parser.add_argument("--setup", action="store_true", help="securely configure the device token")
     parser.add_argument("--once", action="store_true", help="poll once and exit")
+    parser.add_argument("--pairing-code", action="store_true", help="create a one-time Android pairing code and exit")
     parser.add_argument("--interval", type=int, default=300, help="poll interval in seconds (default 5 minutes to stay below GitHub unauthenticated API limits)")
     args = parser.parse_args()
     if args.setup:
@@ -521,6 +540,12 @@ def main():
             "JARVIS could not reach the device gateway. Check your internet connection "
             "and configured gateway URL, then try again."
         ) from None
+    if args.pairing_code:
+        try:
+            create_pairing_code(config)
+        except Exception as exc:
+            raise SystemExit("Could not create Android pairing code: " + redact(str(exc))) from None
+        return
     report(config, "agent_started", details={"agent_version": VERSION})
     print("JARVIS Termux agent connected. Polling the authenticated D1 queue (GitHub Issues fallback enabled).")
     try:
