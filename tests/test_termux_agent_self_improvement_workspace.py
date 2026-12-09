@@ -91,6 +91,41 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                          second["tasks"][0]["checkpoint"]["resume_reason"])
         self.assertTrue(retained.is_file())
 
+    def test_executor_completes_repository_intelligence_and_persists_index(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("repo_intelligence", result["task_id"])
+        self.assertEqual("completed", result["status"])
+        self.assertEqual("tools", result["next_task"]["id"])
+        index_path = workspace.MISSION_LEDGER_ROOT / (self.mission["id"] + ".repository-index.json")
+        self.assertTrue(index_path.is_file())
+        self.assertEqual(0o600, index_path.stat().st_mode & 0o777)
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", record["tasks"][0]["status"])
+        self.assertEqual("pending", record["tasks"][1]["status"])
+
+    def test_executor_recovers_an_interrupted_running_task(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        workspace._LEDGER.transition_task(
+            self.mission["id"], "repo_intelligence", "running",
+            expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+        )
+        result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("repo_intelligence", result["task_id"])
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", record["tasks"][0]["status"])
+        self.assertEqual(2, record["tasks"][0]["attempts"])
+
     def test_patch_applies_only_inside_approved_path(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
