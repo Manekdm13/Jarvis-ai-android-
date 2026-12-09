@@ -61,7 +61,7 @@ class PairingDb {
           db.keys.set(id, { public_key_jwk, revoked_at: null });
         } else if (sql.includes("INSERT INTO device_dispatch_nonces")) {
           const nonceKey = values[0] + ":" + values[1];
-          if (db.nonces.has(nonceKey)) throw new Error("unique nonce constraint");
+          if (db.nonces.has(nonceKey)) throw new Error("UNIQUE constraint failed: device_dispatch_nonces.device_id, device_dispatch_nonces.nonce");
           db.nonces.add(nonceKey);
         } else if (sql.includes("INSERT INTO device_tasks")) {
           if (db.failTaskInsert) throw new Error("simulated device_tasks insert failure");
