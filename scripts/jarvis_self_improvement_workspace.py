@@ -103,10 +103,36 @@ def ensure_worktree(mission: dict, base_revision: str) -> tuple[Path, str]:
     if actual != base_revision:
         raise WorkspaceError("Base revision could not be verified.")
     target = workspace_for(mission)
-    if target.exists():
-        raise WorkspaceError("A workspace already exists for this mission; refusing to reuse it.")
-    target.parent.mkdir(parents=True, exist_ok=True)
     branch = "jarvis/self-improve/" + mission["id"]
+    if target.exists() or target.is_symlink():
+        # A restarted agent must recover the same isolated worktree, never create
+        # a second branch or discard edits left by an interrupted mission.
+        if target.is_symlink() or target.resolve().parent != WORKSPACES.resolve():
+            raise WorkspaceError("Existing mission workspace path is unsafe.")
+        if not (target / ".git").exists():
+            raise WorkspaceError("Existing mission workspace is not a registered Git worktree.")
+        top_level = Path(git(target, "rev-parse", "--show-toplevel")).resolve()
+        if top_level != target.resolve():
+            raise WorkspaceError("Existing mission workspace resolves to a different checkout.")
+        if git(target, "branch", "--show-current") != branch:
+            raise WorkspaceError("Existing mission workspace belongs to a different branch.")
+        ancestor = run(["git", "merge-base", "--is-ancestor", base_revision, "HEAD"], target, 30)
+        if ancestor.returncode:
+            raise WorkspaceError("Existing mission workspace does not descend from the approved base.")
+        tracked = git(target, "diff", base_revision, "--name-only").splitlines()
+        untracked = git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+        changed = sorted(set(tracked + untracked))
+        if len(changed) > mission["max_changed_files"] or any(
+            not allowed_path(path, mission["allowed_paths"]) for path in changed
+        ):
+            raise WorkspaceError("Existing mission workspace contains changes outside its approved scope.")
+        root = target.resolve()
+        for relative in changed:
+            candidate = target / relative
+            if candidate.is_symlink() or root not in (candidate.parent.resolve(), *candidate.parent.resolve().parents):
+                raise WorkspaceError("Existing mission workspace contains an unsafe symbolic-link path.")
+        return target, branch
+    target.parent.mkdir(parents=True, exist_ok=True)
     result = run(["git", "worktree", "add", "-b", branch, str(target), base_revision], ROOT, 180)
     if result.returncode:
         raise WorkspaceError("Could not create isolated worktree: " + result.stdout[-3000:])
