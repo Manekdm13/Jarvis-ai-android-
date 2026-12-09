@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACES = Path(tempfile.gettempdir()) / "jarvis-self-improvement-workspaces"
+WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
 MISSION_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 PROTECTED = re.compile(
     r"(^|/)(\.git|\.env([^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|"
@@ -45,7 +45,7 @@ class WorkspaceError(RuntimeError):
     pass
 
 
-MISSION_LEDGER_ROOT = Path(tempfile.gettempdir()) / "jarvis-self-improvement-missions"
+MISSION_LEDGER_ROOT = Path(os.environ.get("JARVIS_MISSION_STORE", str(Path.home() / ".jarvis" / "missions"))).expanduser()
 _LEDGER_SPEC = importlib.util.spec_from_file_location(
     "jarvis_engineering_mission_ledger", Path(__file__).with_name("jarvis_engineering_mission_ledger.py")
 )
