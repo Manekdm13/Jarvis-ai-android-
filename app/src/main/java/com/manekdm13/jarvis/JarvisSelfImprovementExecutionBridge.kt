@@ -93,9 +93,14 @@ internal class JarvisSelfImprovementExecutionBridge(
             "The self-improvement mission is not currently valid."
         }
 
-        missions.save(mission)
+        // Approval is a trust boundary: execution may consume only a mission that was
+        // persisted by the explicit approval flow before this worker was started.
+        // Never turn a caller-supplied approvedByUser flag into a new authorization grant.
         val persisted = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
-            ?: error("The approved mission could not be recovered from encrypted storage.")
+            ?: error("An explicitly approved, persisted mission is required before execution.")
+        require(persisted == mission) {
+            "The requested mission does not exactly match its persisted approved authorization envelope."
+        }
 
         authorize(persisted, "self_improvement.repository.inspect", JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM, approvals, nowMillis)
         val inspection = workspace.inspect(persisted)
