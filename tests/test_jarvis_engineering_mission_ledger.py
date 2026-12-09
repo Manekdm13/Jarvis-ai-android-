@@ -1,10 +1,21 @@
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-from jarvis_engineering_mission_ledger import (
-    LedgerError, create_mission, load_mission, next_ready_task, transition_task,
-)
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_engineering_mission_ledger.py"
+SPEC = importlib.util.spec_from_file_location("jarvis_engineering_mission_ledger", MODULE_PATH)
+ledger = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ledger)
+
+from types import SimpleNamespace
+LedgerError = ledger.LedgerError
+create_mission = ledger.create_mission
+load_mission = ledger.load_mission
+next_ready_task = ledger.next_ready_task
+transition_task = ledger.transition_task
+
+# from jarvis_engineering_mission_ledger import (
 
 
 class EngineeringMissionLedgerTests(unittest.TestCase):
