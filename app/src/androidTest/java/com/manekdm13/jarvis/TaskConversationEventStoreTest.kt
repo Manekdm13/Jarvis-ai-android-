@@ -110,4 +110,26 @@ class TaskConversationEventStoreTest {
         }
     }
 
+    @Test
+    fun remoteCancellationMilestonePersistsAndDeduplicatesAfterRestart() {
+        val taskId = "remote-cancel-${System.nanoTime()}"
+        val stableId = "${taskId}|task_cancelled|2026-12-09T19:00:00Z|user-requested"
+        val firstStore = TaskConversationEventStore(context)
+        val first = firstStore.appendOnce(
+            stableId, taskId, "Self-improvement mission",
+            TaskConversationEventStore.Kind.CANCELLED, "Mission cancelled by the user."
+        )
+        assertTrue("Cancellation event should be durably persisted", first != null)
+
+        val afterRestart = TaskConversationEventStore(context)
+        val recovered = afterRestart.pending().single { it.taskId == taskId }
+        assertEquals(TaskConversationEventStore.Kind.CANCELLED, recovered.kind)
+        assertEquals("Mission cancelled by the user.", recovered.message)
+        assertEquals(null, afterRestart.appendOnce(
+            stableId, taskId, "Self-improvement mission",
+            TaskConversationEventStore.Kind.CANCELLED, "Mission cancelled by the user."
+        ))
+        assertTrue(afterRestart.acknowledge(recovered.id))
+    }
+
 }
