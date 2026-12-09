@@ -1,4 +1,7 @@
 import io
+import subprocess
+import tempfile
+from pathlib import Path
 import socket
 import ssl
 import unittest
@@ -98,6 +101,42 @@ class DeviceQueueIdleTests(unittest.TestCase):
     def test_empty_d1_queue_does_not_fall_back_to_github_issues(self, _get_device_task, get_tasks):
         agent.process_pending({"device_id": "termux-test", "gateway": "https://gateway.test"})
         get_tasks.assert_not_called()
+
+
+
+class RepositoryInspectionTests(unittest.TestCase):
+    def test_repo_inspect_returns_read_only_git_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+            subprocess.run(["git", "config", "user.email", "jarvis-test@example.invalid"], cwd=project, check=True)
+            subprocess.run(["git", "config", "user.name", "JARVIS Test"], cwd=project, check=True)
+            tracked = project / "README.md"
+            tracked.write_text("repository inspection fixture\\n")
+            subprocess.run(["git", "add", "README.md"], cwd=project, check=True)
+            subprocess.run(["git", "commit", "-qm", "fixture"], cwd=project, check=True)
+
+            with mock.patch.object(agent, "PROJECT", project):
+                result = agent.run_task("repo_inspect")
+
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["read_only"])
+            self.assertEqual(result["tracked_file_count"], 1)
+            self.assertEqual(result["tracked_path_sample"], ["README.md"])
+            self.assertTrue(result["working_tree_clean"])
+            self.assertEqual(tracked.read_text(), "repository inspection fixture\\n")
+            self.assertEqual(
+                subprocess.run(["git", "status", "--porcelain"], cwd=project,
+                               text=True, capture_output=True, check=True).stdout,
+                "",
+            )
+
+    def test_repo_inspect_rejects_missing_repository(self):
+        with mock.patch.object(agent, "PROJECT", Path("/path/that/does/not/exist")):
+            result = agent.run_task("repo_inspect")
+        self.assertFalse(result["ok"])
+        self.assertIn("not found", result["error"].lower())
+
 
 
 if __name__ == "__main__":
