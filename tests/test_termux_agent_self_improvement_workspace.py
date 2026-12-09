@@ -307,7 +307,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             patches.append(
                 "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
                 "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
-                "@@ -1 +1 @@\\n"
+                "@@ -1 +1 @@\n"
                 f"-export const answer = {before};\n"
                 f"+export const answer = {after};\n"
             )
