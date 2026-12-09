@@ -305,11 +305,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         patches = []
         for before, after in ((1, 2), (2, 3), (3, 4)):
             patches.append(
-                "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-                "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
+                "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+                "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
                 "@@ -1 +1 @@\\n"
-                f"-export const answer = {before};\\n"
-                f"+export const answer = {after};\\n"
+                f"-export const answer = {before};\n"
+                f"+export const answer = {after};\n"
             )
         replies = [
             json.dumps({"summary": f"Attempt {index}", "patch": patch_text})
