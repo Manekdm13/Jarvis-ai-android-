@@ -208,9 +208,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         first = workspace.inspect({"base_revision": self.base}, self.mission)
         target = Path(first["workspace"])
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n-export const answer = 1;\\n+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
         )
         workspace.apply_patch({"patch": patch_text}, self.mission)
 
@@ -224,7 +224,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
     def test_inspect_refuses_to_resume_workspace_with_out_of_scope_files(self):
         first = workspace.inspect({"base_revision": self.base}, self.mission)
         target = Path(first["workspace"])
-        (target / "README.md").write_text("outside approved paths\\n")
+        (target / "README.md").write_text("outside approved paths\n")
         with self.assertRaises(workspace.WorkspaceError):
             workspace.inspect({"base_revision": self.base}, self.mission)
 
