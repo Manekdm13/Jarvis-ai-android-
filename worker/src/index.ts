@@ -29,7 +29,10 @@ type D1StatementLike = {
   first<T = Record<string, unknown>>(columnName?: string): Promise<T | null>;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
 };
-type D1Like = { prepare(query: string): D1StatementLike };
+type D1Like = {
+  prepare(query: string): D1StatementLike;
+  batch(statements: any[]): Promise<any[]>;
+};
 
 const DEVICE_EVENTS = new Set([
   "agent_started", "agent_stopped", "heartbeat", "task_started",
