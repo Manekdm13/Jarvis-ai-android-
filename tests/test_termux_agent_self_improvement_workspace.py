@@ -117,5 +117,45 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             workspace.validate({"checks": ["rm -rf /"]}, self.mission)
 
 
+    def test_ai_patch_parser_accepts_only_unified_patch(self):
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 7;\n"
+        )
+        import json
+        summary, parsed = workspace.parse_ai_patch(json.dumps({"summary": "Fix sample", "patch": patch_text}))
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual(patch_text, parsed)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
+
+    def test_model_context_redacts_credentials_and_omits_protected_files(self):
+        secret = "ghp_" + "A" * 32
+        (self.root / "worker" / "src" / "config.ts").write_text('const API_TOKEN = "' + secret + '";\n')
+        (self.root / "worker" / "src" / "credentials.json").write_text('{"token":"' + secret + '"}\n')
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "add test fixtures"], cwd=self.root, check=True)
+        context = workspace.model_context(self.root, self.mission)
+        self.assertNotIn(secret, context)
+        self.assertIn("[REDACTED_CREDENTIAL]", context)
+        self.assertNotIn("credentials.json", context)
+
+    def test_autonomous_loop_generates_applies_and_validates_patch(self):
+        workspace.ensure_worktree({"id": self.mission["id"]}, self.base) if False else None
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 99;\n"
+        )
+        with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
+             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}):
+            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
+        self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+        self.assertIn("not pushed", result["evidence"])
+
+
 if __name__ == "__main__":
     unittest.main()
