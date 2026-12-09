@@ -246,7 +246,14 @@ def run_task(action: str, payload=None):
             re.IGNORECASE,
         )
         normalized = candidate.as_posix()
-        if blocked.search(normalized) or any(part.lower() in (".git", ".gradle", "build", "node_modules") for part in candidate.parts):
+        # Resolve symlink targets before applying filename-based exclusions.
+        # This lets us report the real reason for a credential alias while
+        # still refusing to read either the alias or its protected target.
+        is_symlink = (PROJECT / candidate).is_symlink()
+        if (blocked.search(normalized) and not is_symlink) or any(
+            part.lower() in (".git", ".gradle", "build", "node_modules")
+            for part in candidate.parts
+        ):
             return {"ok": False, "error": "This path is excluded from source inspection."}
         resolved_root = PROJECT.resolve()
         resolved_file = (PROJECT / candidate).resolve()
