@@ -23,7 +23,7 @@ class SpecialistRoadmapTests(unittest.TestCase):
         )
 
     def test_tasks_are_topologically_ordered(self):
-        tasks = roadmap.build_specialist_tasks()
+        tasks = roadmap.build_mission_plan()["tasks"]
         completed = set()
         for task in tasks:
             self.assertTrue(set(task["depends_on"]).issubset(completed), task["id"])
