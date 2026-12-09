@@ -568,6 +568,21 @@ private fun JarvisApp(
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
         when {
+            JarvisSelfImprovementCommand.isDirectApproval(question) -> {
+                try {
+                    val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
+                    JarvisSelfImprovementMissionStore(context).save(mission)
+                    record(
+                        question,
+                        "I accept that voice or message as your approval for a broad JARVIS self-improvement mission. " +
+                            "The approval is saved securely on this device. The secure handoff to the isolated repository executor " +
+                            "is still being connected, so I have not claimed to start code changes or tests yet."
+                    )
+                } catch (error: Exception) {
+                    record(question, "I could not safely save the self-improvement approval: ${error.message ?: "unknown storage error"}. No mission was started.")
+                }
+                return
+            }
             normalizedCommand in setOf("scan gallery", "search gallery", "index gallery") -> {
                 val granted = if (Build.VERSION.SDK_INT >= 34) {
                     context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
