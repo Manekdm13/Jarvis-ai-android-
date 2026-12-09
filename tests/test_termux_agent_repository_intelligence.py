@@ -18,10 +18,10 @@ class RepositoryIntelligenceTests(unittest.TestCase):
         (self.root / "app/src/main/java/demo").mkdir(parents=True)
         (self.root / "app/src/test/java/demo").mkdir(parents=True)
         (self.root / "app/src/main/java/demo/Main.kt").write_text(
-            "package demo.app\\nimport kotlin.collections.List\\nclass Main", encoding="utf-8"
+            "package demo.app\nimport kotlin.collections.List\nclass Main", encoding="utf-8"
         )
         (self.root / "app/src/test/java/demo/MainTest.kt").write_text(
-            "package demo.app\\nclass MainTest", encoding="utf-8"
+            "package demo.app\nclass MainTest", encoding="utf-8"
         )
         (self.root / ".env").write_text("PRIVATE=do-not-read", encoding="utf-8")
         (self.root / "service-token.json").write_text('{"token":"secret"}', encoding="utf-8")
