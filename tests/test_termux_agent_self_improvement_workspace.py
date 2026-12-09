@@ -142,7 +142,6 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertNotIn("credentials.json", context)
 
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
-        workspace.ensure_worktree({"id": self.mission["id"]}, self.base) if False else None
         patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
