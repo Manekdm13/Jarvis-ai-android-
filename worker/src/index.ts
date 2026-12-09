@@ -137,7 +137,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
 
   if (request.method === "POST" && url.pathname === "/v1/device/tasks") {
     const body = await readSmallJson(request, 12000);
-    const allowedActions = new Set(["termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"]);
+    const allowedActions = new Set(["termux_diagnostics", "git_status", "repo_inspect", "git_fetch", "worker_tests", "gradle_debug_build"]);
     if (!body || !validDeviceId(body.device_id) || typeof body.action !== "string" ||
         !allowedActions.has(body.action)) {
       return json({ error: "Invalid task. Provide a valid device_id and an allowlisted action." }, 400);
