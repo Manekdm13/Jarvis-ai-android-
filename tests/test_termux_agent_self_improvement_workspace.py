@@ -244,5 +244,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         )
 
 
+    def test_ai_gateway_does_not_start_after_mission_deadline(self):
+        with patch.object(workspace.time, "monotonic", return_value=10.0), \\
+             patch.object(workspace.urllib.request, "urlopen") as urlopen:
+            with self.assertRaisesRegex(workspace.WorkspaceError, "time budget exhausted"):
+                workspace.ask_model("make a safe improvement", "context", deadline=9.0)
+        urlopen.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
