@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -206,10 +208,127 @@ def validate(request: dict, mission: dict) -> dict:
             "revision": git(target, "rev-parse", "HEAD"), "results": results,
             "evidence": "Every requested allowlisted validation command exited successfully."}
 
+def redact_model_context(value):
+    value = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}", r"\1[REDACTED]", value)
+    value = re.sub(r"(?i)((?:api[_-]?key|token|password|secret)\s*[:=]\s*)['\"]?[^'\"\s,;]{8,}", r"\1[REDACTED]", value)
+    value = re.sub(r"(?i)AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}", "[REDACTED_CREDENTIAL]", value)
+    return value
+
+
+def model_context(target, mission, extra=""):
+    files = []
+    for relative in git(target, "ls-files").splitlines():
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            continue
+        if any(part in (".git", ".gradle", "build", "node_modules") for part in Path(relative).parts):
+            continue
+        path = target / relative
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if path.stat().st_size > 12000: continue
+            source = redact_model_context(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        score = 5 if relative.startswith(("worker/src/", "scripts/")) else 4 if relative.startswith(("worker/test/", "app/src/test/", "tests/")) else 3 if relative.startswith("app/src/main/") else 1
+        files.append((score, relative, source))
+    files.sort(key=lambda item: (-item[0], item[1]))
+    chunks, used = [], 0
+    for _, name, source in files:
+        part = "\n--- " + name + " ---\n" + source
+        if used + len(part) <= 9500:
+            chunks.append(part)
+            used += len(part)
+        if len(chunks) == 12: break
+    tree = "\n".join(item[1] for item in files[:80])
+    return ("Base: " + git(target, "rev-parse", "HEAD") + "\nApproved tracked paths:\n" + tree[:1800]
+            + "\nStatus:\n" + git(target, "status", "--short")[:500] + "\n"
+            + "\n".join(chunks) + "\n" + extra[:3500])[:11800]
+
+
+def ask_model(prompt, context):
+    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
+    if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
+    endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
+    body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
+    req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=150) as response:
+            data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        raise WorkspaceError("AI gateway HTTP " + str(exc.code) + ": " + redact_model_context(exc.read(1000).decode("utf-8", errors="replace"))[:500])
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
+    reply = data.get("reply") if isinstance(data, dict) else None
+    if not isinstance(reply, str) or not reply.strip(): raise WorkspaceError("AI provider returned no patch proposal.")
+    return reply.strip()
+
+
+def parse_ai_patch(reply):
+    summary, patch = "AI-generated improvement", ""
+    try:
+        data = json.loads(reply)
+        if isinstance(data, dict):
+            summary = str(data.get("summary") or summary)[:500]
+            patch = data.get("patch") if isinstance(data.get("patch"), str) else ""
+    except json.JSONDecodeError:
+        pass
+    if not patch and "diff --git " in reply:
+        patch = reply[reply.index("diff --git "):].strip()
+    if not patch.startswith("diff --git ") or len(patch.encode()) > 6000:
+        raise WorkspaceError("AI did not return a valid unified Git patch within 6 KiB.")
+    return summary, patch
+
+
+def autonomous_improve(request, mission):
+    base = request.get("base_revision")
+    if not isinstance(base, str): raise WorkspaceError("Verified base_revision is required.")
+    target, branch = ensure_worktree(mission, base)
+    deadline = time.monotonic() + mission["max_build_minutes"] * 60
+    goal = str(mission.get("goal") or "Find and implement the highest-value safe JARVIS improvement.")
+    checks = ["worker_tests", "android_unit", "android_build"]
+    attempts, failure, summary = [], "", ""
+    for number in range(1, 4):
+        if time.monotonic() >= deadline: break
+        extra = ""
+        if failure:
+            extra = "\nPrevious changes:\n" + git(target, "diff", "--", *mission["allowed_paths"])[:2500]
+            extra += "\nTest failure evidence:\n" + failure[:2500]
+        context = model_context(target, mission, extra)
+        prompt = (
+            "You are JARVIS's autonomous software engineering core. The user explicitly approved this internal improvement.\n"
+            "Goal: " + goal + "\n"
+            "Analyse the supplied real repository files and implement one concrete, evidence-backed improvement. Return a minimal production-quality unified Git patch. "
+            "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
+            "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
+            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, fix the supplied test failure. "
+            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
+            + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
+        )
+        summary, patch = parse_ai_patch(ask_model(prompt, context))
+        applied = apply_patch({"patch": patch}, mission)
+        minutes = max(1, int((deadline - time.monotonic()) / 60))
+        result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
+        attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
+                         "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
+        if result.get("ok"):
+            return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
+                    "workspace": str(target), "branch": branch, "base_revision": base,
+                    "revision": git(target, "rev-parse", "HEAD"), "summary": summary,
+                    "changed_files": git(target, "diff", "--name-only").splitlines(),
+                    "attempts": attempts,
+                    "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build. Changes remain isolated; not pushed, merged or deployed."}
+        failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
+    return {"ok": False, "operation": "autonomous", "mission_id": mission["id"],
+            "workspace": str(target), "branch": branch,
+            "changed_files": git(target, "diff", "--name-only").splitlines(), "attempts": attempts,
+            "error": "No fully green result within the bounded repair/time budget; isolated changes retained for diagnosis.",
+            "evidence": "Nothing was pushed, merged or deployed."}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -217,7 +336,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
