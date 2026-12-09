@@ -200,6 +200,35 @@ def run_task(action: str):
         branch = git("branch", "--show-current")
         return {"ok": status.returncode == 0, "branch": branch.stdout.strip(),
                 "head": head.stdout.strip(), "status": redact(status.stdout)}
+    if action == "repo_inspect":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        revision = git("rev-parse", "HEAD")
+        branch_name = git("branch", "--show-current")
+        status = git("status", "--porcelain=v1", "--untracked-files=no")
+        tracked = git("ls-files")
+        if any(result.returncode != 0 for result in (revision, branch_name, status, tracked)):
+            return {"ok": False, "error": "Git repository inspection failed; no repository changes were made."}
+        paths = [line for line in tracked.stdout.splitlines() if line.strip()]
+        extensions = {}
+        top_level = {}
+        for item in paths:
+            suffix = Path(item).suffix.lower() or "[no extension]"
+            extensions[suffix] = extensions.get(suffix, 0) + 1
+            root = item.split("/", 1)[0]
+            top_level[root] = top_level.get(root, 0) + 1
+        return {
+            "ok": True,
+            "read_only": True,
+            "revision": revision.stdout.strip(),
+            "branch": branch_name.stdout.strip(),
+            "working_tree_clean": not bool(status.stdout.strip()),
+            "tracked_file_count": len(paths),
+            "extension_counts": dict(sorted(extensions.items(), key=lambda pair: (-pair[1], pair[0]))[:20]),
+            "top_level_counts": dict(sorted(top_level.items())),
+            "tracked_path_sample": paths[:80],
+            "note": "Read-only Git metadata inspection only; file contents, ignored files, and secrets were not read.",
+        }
     if action == "git_fetch":
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
