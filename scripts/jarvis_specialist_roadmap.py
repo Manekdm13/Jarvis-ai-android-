@@ -162,13 +162,27 @@ def build_specialist_tasks() -> list[dict]:
 
 
 def build_mission_plan() -> dict:
+    # Repository intelligence is a hard prerequisite: no specialist task may start
+    # until JARVIS has safely indexed the codebase and mapped its architecture.
+    tasks = [{
+        "id": "repo_intelligence",
+        "title": "Safely index repository architecture, modules, source files, and tests",
+        "depends_on": [],
+    }]
+    for specialist in build_specialist_tasks():
+        tasks.append({
+            **specialist,
+            "depends_on": list(dict.fromkeys(
+                ["repo_intelligence", *specialist.get("depends_on", [])]
+            )),
+        })
     return {
         "goal": (
             "Build and continuously improve JARVIS as an autonomous personal AI system. "
             "Understand this roadmap, implement all 21 specialists as real tested capabilities, "
             "maintain them, and continue identifying and safely improving weaknesses afterward."
         ),
-        "tasks": build_specialist_tasks(),
+        "tasks": tasks,
         "specialist_count": 21,
         "completion_rule": (
             "A task is complete only when its real workflow, integrations, safety checks, "
