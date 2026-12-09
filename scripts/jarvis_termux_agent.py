@@ -183,7 +183,8 @@ def git(*args, timeout=90):
     return subprocess.run(["git", *args], cwd=PROJECT, text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=timeout, check=False)
 
-def run_task(action: str):
+def run_task(action: str, payload=None):
+    payload = payload if isinstance(payload, dict) else {}
     if action == "termux_diagnostics":
         tools = {}
         for name in ("python", "node", "npm", "git", "java", "gradle", "adb"):
@@ -228,6 +229,48 @@ def run_task(action: str):
             "top_level_counts": dict(sorted(top_level.items())),
             "tracked_path_sample": paths[:80],
             "note": "Read-only Git metadata inspection only; file contents, ignored files, and secrets were not read.",
+        }
+    if action == "repo_read_file":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        relative = payload.get("path")
+        if not isinstance(relative, str) or not relative.strip() or len(relative) > 240:
+            return {"ok": False, "error": "A valid repository-relative path is required."}
+        candidate = Path(relative)
+        if candidate.is_absolute() or any(part in ("..", "") for part in candidate.parts):
+            return {"ok": False, "error": "Path must stay inside the repository."}
+        blocked = re.compile(
+            r"(^|/)(\.env([^/]*)?|secrets?([^/]*)?|credentials?([^/]*)?|"
+            r"[^/]+\.(pem|key|p12|pfx|keystore|jks))$|"
+            r"(^|/)(id_rsa|id_ed25519|authorized_keys)$",
+            re.IGNORECASE,
+        )
+        normalized = candidate.as_posix()
+        if blocked.search(normalized) or any(part.lower() in (".git", ".gradle", "build", "node_modules") for part in candidate.parts):
+            return {"ok": False, "error": "This path is excluded from source inspection."}
+        resolved_root = PROJECT.resolve()
+        resolved_file = (PROJECT / candidate).resolve()
+        if resolved_root not in resolved_file.parents:
+            return {"ok": False, "error": "Resolved path escapes the repository."}
+        tracked = git("ls-files", "--error-unmatch", "--", normalized)
+        if tracked.returncode != 0:
+            return {"ok": False, "error": "Only tracked repository files can be inspected."}
+        if not resolved_file.is_file():
+            return {"ok": False, "error": "Tracked path is not a regular file."}
+        if resolved_file.stat().st_size > 32_768:
+            return {"ok": False, "error": "File exceeds the 32 KiB inspection limit."}
+        try:
+            source = resolved_file.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            return {"ok": False, "error": "File is not readable UTF-8 source text."}
+        return {
+            "ok": True,
+            "read_only": True,
+            "path": normalized,
+            "revision": git("rev-parse", "HEAD").stdout.strip(),
+            "content": redact(source)[:32_768],
+            "truncated": len(source) > 32_768,
+            "note": "Read-only tracked source inspection; excluded credential files and generated directories are not readable.",
         }
     if action == "git_fetch":
         if not PROJECT.is_dir():
@@ -345,12 +388,12 @@ def get_device_task(config):
 def process_device_task(config, task):
     task_id = str(task.get("id") or "").strip()
     action = task.get("action")
-    allowed = {"termux_diagnostics", "git_status", "repo_inspect", "git_fetch", "worker_tests", "gradle_debug_build"}
+    allowed = {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build"}
     if not task_id or action not in allowed:
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
     try:
-        result = run_task(action)
+        result = run_task(action, task.get("payload"))
         status = "completed" if result.get("ok") else "failed"
     except Exception as exc:
         result = {"ok": False, "error": redact(str(exc))}
@@ -404,7 +447,7 @@ def process_pending(config):
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
             continue
         action = task.get("action") if isinstance(task, dict) else None
-        if action not in {"termux_diagnostics", "git_status", "repo_inspect", "git_fetch", "worker_tests", "gradle_debug_build"}:
+        if action not in {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build"}:
             report(config, "task_failed", str(number), {"error": "Task action is not allowlisted."})
             completed.add(number)
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
