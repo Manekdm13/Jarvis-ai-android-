@@ -149,7 +149,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
     def test_local_commit_includes_new_files_in_the_approved_workspace(self):
         target, _branch = workspace.ensure_worktree(self.mission, self.base)
         new_file = target / "worker" / "src" / "generated-improvement.ts"
-        new_file.write_text("export const generated = true;\\n")
+        new_file.write_text("export const generated = true;\n")
         changed, revision = workspace.commit_isolated_changes(target, self.mission, "Add generated improvement")
         self.assertEqual(["worker/src/generated-improvement.ts"], changed)
         self.assertNotEqual(self.base, revision)
@@ -265,14 +265,14 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
 
     def test_autonomous_loop_repairs_failed_validation_and_revalidates(self):
         first_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n-export const answer = 1;\\n+export const answer = 2;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
         )
         repair_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n-export const answer = 2;\\n+export const answer = 3;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 2;\n+export const answer = 3;\n"
         )
         import json
         replies = [
@@ -288,7 +288,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                 {"check": "android_build", "exit_code": 0},
             ]},
         ]
-        with patch.object(workspace, "ask_model", side_effect=replies) as model, \\
+        with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", side_effect=validations) as validator:
             result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
         self.assertTrue(result["ok"])
