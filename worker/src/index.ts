@@ -169,8 +169,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   const publicPairingCompletion = request.method === "POST" && url.pathname === "/v1/device/pairing/complete";
   const signedDispatchRoute = request.method === "POST" && url.pathname === "/v1/device/tasks/signed";
   const signedTaskStatusRoute = request.method === "GET" && url.pathname === "/v1/device/tasks/status";
+  const signedTaskCancelRoute = request.method === "POST" && url.pathname === "/v1/device/tasks/cancel/signed";
   if (adminQueueRoute && !isBootstrapToken) return json({ error: "Bootstrap authorization is required to enqueue device tasks." }, 401);
-  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken) && !publicPairingCompletion && !signedDispatchRoute && !signedTaskStatusRoute) {
+  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken) && !publicPairingCompletion && !signedDispatchRoute && !signedTaskStatusRoute && !signedTaskCancelRoute) {
     if (!validDeviceId(authDeviceId) || provided.length < 32) return json({ error: "Unauthorized" }, 401);
     const device = await env.DEVICE_DB.prepare(
       "SELECT token_hash, revoked_at FROM devices WHERE device_id = ?"
@@ -257,10 +258,6 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
         typeof body.signature !== "string" || body.signature.length > 200) {
       return json({ error: "Invalid or stale signed dispatch envelope." }, 400);
     }
-    const activeDevice = await env.DEVICE_DB.prepare(
-      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
-    ).bind(body.device_id).first();
-    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired Termux device is not registered or has been revoked." }, 403);
     const keyRow = await env.DEVICE_DB.prepare(
       "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
     ).bind(body.device_id).first();
@@ -414,6 +411,44 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     return json({ ok: true, task_id: taskId, status: "queued", created_at: now }, 201);
   }
 
+  // Cancellation is terminal and fenced: it clears the claim token so a late
+  // result from the previously claimed worker cannot overwrite this state.
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks/cancel") {
+    const body = await readSmallJson(request, 4000);
+    if (!body || !validDeviceId(body.device_id) || typeof body.task_id !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(body.task_id)) {
+      return json({ error: "A valid device_id and task_id are required." }, 400);
+    }
+    const now = new Date().toISOString();
+    const cancelled = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET status = 'cancelled', completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status IN ('queued', 'claimed') RETURNING id, status"
+    ).bind(now, JSON.stringify({ cancelled: true, reason: "user_requested" }), body.task_id, body.device_id).first();
+    if (cancelled) {
+      await env.DEVICE_DB.prepare(
+        "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'task_cancelled', ?, ?, ?)"
+      ).bind(crypto.randomUUID(), body.device_id, body.task_id, JSON.stringify({ reason: "user_requested" }), now).run();
+      return json({ ok: true, task_id: body.task_id, status: "cancelled", changed: true });
+    }
+    const current = await env.DEVICE_DB.prepare(
+      "SELECT status FROM device_tasks WHERE id = ? AND device_id = ?"
+    ).bind(body.task_id, body.device_id).first();
+    if (!current) return json({ error: "Task was not found for this device." }, 404);
+    return json({ ok: true, task_id: body.task_id, status: String(current.status), changed: false });
+  }
+
+  // The agent polls this small authenticated endpoint while a task child process
+  // runs. A terminal cancellation is visible even if the original claim is stale.
+  if (request.method === "GET" && url.pathname === "/v1/device/tasks/cancel-status") {
+    if (!validDeviceId(authDeviceId)) return json({ error: "A valid device_id is required." }, 400);
+    const taskId = url.searchParams.get("task_id") || "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(taskId)) return json({ error: "A valid task_id is required." }, 400);
+    const task = await env.DEVICE_DB.prepare(
+      "SELECT status FROM device_tasks WHERE id = ? AND device_id = ?"
+    ).bind(taskId, authDeviceId).first();
+    if (!task) return json({ error: "Task was not found for this device." }, 404);
+    return json({ ok: true, task_id: taskId, status: String(task.status), cancelled: String(task.status) === "cancelled" });
+  }
+
   if (request.method === "GET" && url.pathname === "/v1/device/tasks/next") {
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
@@ -457,6 +492,64 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
     ).bind(now, body.device_id).run();
     return json({ ok: true, task_id: body.task_id.trim(), status: body.status, completed_at: now });
+  }
+
+  // Android can cancel through its paired Keystore key without receiving the Termux bearer token.
+  if (signedTaskCancelRoute) {
+    const body = await readSmallJson(request, 4000);
+    if (!body || !validDeviceId(body.device_id) || typeof body.task_id !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(body.task_id) ||
+        typeof body.timestamp !== "number" || !Number.isSafeInteger(body.timestamp) ||
+        Math.abs(Date.now() - body.timestamp) > 60_000 ||
+        typeof body.nonce !== "string" || !/^[A-Za-z0-9_-]{16,96}$/.test(body.nonce) ||
+        typeof body.signature !== "string" || body.signature.length > 200) {
+      return json({ error: "Invalid or stale signed task-cancellation envelope." }, 400);
+    }
+    const activeDevice = await env.DEVICE_DB.prepare(
+      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired Termux device is not registered or has been revoked." }, 403);
+    const keyRow = await env.DEVICE_DB.prepare(
+      "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
+    ).bind(body.device_id).first();
+    if (!keyRow) return json({ error: "This Android app is not paired with the device." }, 403);
+    const canonical = String(body.timestamp) + "." + body.nonce + "." +
+      JSON.stringify({ device_id: body.device_id, task_id: body.task_id });
+    try {
+      const jwk = JSON.parse(String(keyRow.public_key_jwk)) as JsonWebKey;
+      const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      const signature = decodeBase64Url(body.signature);
+      const rawSignature = signature.length === 64 ? signature : derEcdsaToRaw(signature);
+      if (!rawSignature || !await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" }, publicKey,
+        new Uint8Array(rawSignature).buffer as ArrayBuffer,
+        new TextEncoder().encode(canonical).buffer as ArrayBuffer
+      )) return json({ error: "Signed task-cancellation signature was rejected." }, 401);
+    } catch {
+      return json({ error: "Signed task-cancellation signature was invalid." }, 401);
+    }
+    try {
+      await env.DEVICE_DB.prepare(
+        "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
+      ).bind(body.device_id, body.nonce, new Date().toISOString()).run();
+    } catch {
+      return json({ error: "This signed task-cancellation nonce has already been used." }, 409);
+    }
+    const now = new Date().toISOString();
+    const cancelled = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET status = 'cancelled', completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status IN ('queued', 'claimed') RETURNING id, status"
+    ).bind(now, JSON.stringify({ cancelled: true, reason: "user_requested" }), body.task_id, body.device_id).first();
+    if (cancelled) {
+      await env.DEVICE_DB.prepare(
+        "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, 'task_cancelled', ?, ?, ?)"
+      ).bind(crypto.randomUUID(), body.device_id, body.task_id, JSON.stringify({ reason: "user_requested" }), now).run();
+      return json({ ok: true, task_id: body.task_id, status: "cancelled", changed: true });
+    }
+    const current = await env.DEVICE_DB.prepare(
+      "SELECT status FROM device_tasks WHERE id = ? AND device_id = ?"
+    ).bind(body.task_id, body.device_id).first();
+    if (!current) return json({ error: "Task was not found for this device." }, 404);
+    return json({ ok: true, task_id: body.task_id, status: String(current.status), changed: false });
   }
 
   if (request.method === "GET" && url.pathname === "/v1/device/tasks/status") {

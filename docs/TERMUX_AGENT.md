@@ -55,7 +55,7 @@ A task issue created by the repository owner uses a title such as `[JARVIS TASK]
 {"action":"termux_diagnostics"}
 ```
 
-The agent registers and reports events through the authenticated `/v1/device/*` API, with legacy `/bridge/*` fallback for heartbeat and event reporting. It claims queued work from `/v1/device/tasks/next` and posts a bounded completion result to `/v1/device/tasks/result`; the Worker accepts completion only for a task currently claimed by that device. ChatGPT can enqueue allowlisted work through the authenticated device-task endpoint and inspect D1 task/audit records. GitHub Issues remain a compatibility fallback while the Worker deployment is being updated. This is an outbound polling bridge, not a raw SSH session.
+The agent registers and reports events through the authenticated `/v1/device/*` API, with legacy `/bridge/*` fallback for heartbeat and event reporting. It claims queued work from `/v1/device/tasks/next` and posts a bounded completion result to `/v1/device/tasks/result`. D1 cancellation is terminal: the Worker invalidates the claim token, and the Termux agent runs each task in a child process while polling the device-scoped `/v1/device/tasks/cancel-status` endpoint; on cancellation it terminates the child process group and never submits its late result. ChatGPT can enqueue allowlisted work through the authenticated device-task endpoint and inspect D1 task/audit records. GitHub Issues remain a compatibility fallback while the Worker deployment is being updated. This is an outbound polling bridge, not a raw SSH session.
 
 ## Security
 

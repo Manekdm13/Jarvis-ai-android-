@@ -668,6 +668,31 @@ private fun JarvisApp(
                 }
                 return
             }
+            normalizedCommand == "cancel self-improvement" ||
+                normalizedCommand == "cancel latest self-improvement" -> {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            JarvisDevicePairingClient(context).cancelLatestPendingDispatch(gatewayUrl)
+                        }
+                    }
+                    val response = result.getOrNull()
+                    val reply = when {
+                        result.isFailure -> "I couldn't cancel the pending self-improvement mission: ${result.exceptionOrNull()?.message ?: "unknown error"}."
+                        response?.optString("status") == "cancelled" -> "Cancellation confirmed. The Worker invalidated the task claim; Termux will stop its active task process and discard any late result."
+                        else -> "The mission is already terminal with status '${response?.optString("status")}'. No state was overwritten."
+                    }
+                    record(question, reply)
+                    if (response?.optString("status") == "cancelled") {
+                        runCatching {
+                            JarvisDevicePairingClient(context).markDispatchTerminal(
+                                response.optString("dispatch_id"), "cancelled"
+                            )
+                        }
+                    }
+                }
+                return
+            }
             JarvisSelfImprovementCommand.isDirectApproval(question) -> {
                 try {
                     val mission = JarvisSelfImprovementCommand.createApprovedMission(question)

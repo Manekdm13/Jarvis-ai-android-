@@ -97,6 +97,49 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Self-improvement mission queued securely. Task ID: $taskId. Dispatch ID: $dispatchId."
     }
 
+    /** Cancel a queued or running Termux task using only the paired Keystore signing identity. */
+    fun cancelTask(baseUrl: String, taskId: String): JSONObject {
+        require(taskId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,79}"))) { "Invalid task ID." }
+        val deviceId = preferences.getString(KEY_DEVICE_ID, null)
+            ?: throw IllegalStateException("No Termux device is paired.")
+        val timestamp = System.currentTimeMillis()
+        val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
+        val canonical = "$timestamp.$nonce." + JSONObject()
+            .put("device_id", deviceId)
+            .put("task_id", taskId)
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(getOrCreateKeyPair(deviceId).private)
+        signer.update(canonical.toByteArray(Charsets.UTF_8))
+        val envelope = JSONObject()
+            .put("device_id", deviceId)
+            .put("task_id", taskId)
+            .put("timestamp", timestamp)
+            .put("nonce", nonce)
+            .put("signature", base64Url(signer.sign()))
+        return post(baseUrl, "/v1/device/tasks/cancel/signed", envelope)
+    }
+
+    /** Cancel the newest non-terminal self-improvement dispatch using the Android Keystore identity. */
+    fun cancelLatestPendingDispatch(baseUrl: String): JSONObject {
+        val pending = preferences.all.entries
+            .filter { it.key.startsWith("dispatch_task_") }
+            .mapNotNull { entry ->
+                val dispatchId = entry.key.removePrefix("dispatch_task_")
+                val taskId = entry.value as? String ?: return@mapNotNull null
+                val state = preferences.getString("dispatch_state_$dispatchId", "").orEmpty()
+                if (state in setOf("completed", "failed", "cancelled")) return@mapNotNull null
+                val payload = runCatching {
+                    JSONObject(preferences.getString("dispatch_payload_$dispatchId", "{}").orEmpty())
+                }.getOrDefault(JSONObject())
+                val createdAt = payload.optJSONObject("mission")?.optLong("created_at_ms", 0L) ?: 0L
+                Triple(dispatchId, taskId, createdAt)
+            }
+            .maxByOrNull { it.third }
+            ?: throw IllegalStateException("There is no pending self-improvement mission to cancel.")
+        val response = cancelTask(baseUrl, pending.second)
+        return response.put("dispatch_id", pending.first)
+    }
+
     /** Read durable queue state using the paired Android signing key, never a Termux token. */
     fun taskStatus(baseUrl: String, taskId: String): JSONObject {
         require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
