@@ -202,6 +202,18 @@ class RepositorySourceReadTests(unittest.TestCase):
             self.assertFalse(result["ok"])
             self.assertIn("escapes", result["error"].lower())
 
+    def test_symlink_cannot_alias_a_credential_file_inside_repository(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            self.make_repository(project)
+            (project / "credential-alias.txt").symlink_to(project / ".env")
+            subprocess.run(["git", "add", "credential-alias.txt"], cwd=project, check=True)
+            subprocess.run(["git", "commit", "-qm", "add credential alias"], cwd=project, check=True)
+            with mock.patch.object(agent, "PROJECT", project):
+                result = agent.run_task("repo_read_file", {"path": "credential-alias.txt"})
+            self.assertFalse(result["ok"])
+            self.assertIn("credential", result["error"].lower())
+
     def test_oversized_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
