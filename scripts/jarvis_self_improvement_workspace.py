@@ -54,6 +54,14 @@ if _LEDGER_SPEC is None or _LEDGER_SPEC.loader is None:
 _LEDGER = importlib.util.module_from_spec(_LEDGER_SPEC)
 _LEDGER_SPEC.loader.exec_module(_LEDGER)
 
+_ROADMAP_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_specialist_roadmap", Path(__file__).with_name("jarvis_specialist_roadmap.py")
+)
+if _ROADMAP_SPEC is None or _ROADMAP_SPEC.loader is None:
+    raise RuntimeError("Canonical 21-specialist roadmap is unavailable.")
+_ROADMAP = importlib.util.module_from_spec(_ROADMAP_SPEC)
+_ROADMAP_SPEC.loader.exec_module(_ROADMAP)
+
 
 def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
     mission_id = mission["id"]
@@ -150,6 +158,25 @@ def validate_mission(request: dict) -> dict:
     ):
         raise WorkspaceError("Mission must declare one or more repository-relative allowed_paths.")
     return mission
+
+
+def plan_specialists(request: dict, mission: dict) -> dict:
+    """Persist the canonical 21-specialist roadmap as a durable mission DAG."""
+    plan = _ROADMAP.build_mission_plan()
+    record = _LEDGER.create_mission(
+        mission["id"], plan["goal"], plan["tasks"],
+        approved_by_user=mission.get("approved_by_user") is True,
+        root=MISSION_LEDGER_ROOT,
+    )
+    first = _LEDGER.next_ready_task(record)
+    return {
+        "ok": True, "operation": "plan_specialists",
+        "mission_id": mission["id"], "status": record["status"],
+        "revision": record["revision"], "task_count": len(record["tasks"]),
+        "specialist_count": plan["specialist_count"],
+        "next_task": first, "goal": plan["goal"],
+        "evidence": "The canonical 21-specialist plan and repository-intelligence prerequisite were persisted to the durable mission ledger. This creates the plan only; it does not claim any specialist has been implemented.",
+    }
 
 
 def workspace_for(mission: dict) -> Path:
@@ -586,7 +613,7 @@ def publish_draft_pr(request, mission):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -594,7 +621,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
