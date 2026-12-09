@@ -160,21 +160,27 @@ internal class JarvisDevicePairingClient(context: Context) {
                 val response = taskStatus(baseUrl, taskId)
                 val task = response.optJSONObject("task") ?: return@runCatching null
                 val state = task.optString("status")
-                if (state.isNotBlank()) {
-                    check(preferences.edit().putString("dispatch_state_$dispatchId", state).commit()) {
-                        "Could not persist reconciled dispatch state."
-                    }
-                }
+                // Defer terminal persistence until MainActivity durably stores the chat event.
                 val payload = runCatching {
                     JSONObject(preferences.getString("dispatch_payload_$dispatchId", "{}").orEmpty())
                 }.getOrDefault(JSONObject())
                 JSONObject()
                     .put("dispatch_id", dispatchId)
                     .put("task_id", taskId)
+                    .put("status", state)
                     .put("title", payload.optJSONObject("mission")?.optString("goal").orEmpty().ifBlank { "JARVIS self-improvement" })
                     .put("task", task)
                     .put("events", response.optJSONArray("events") ?: JSONArray())
             }.getOrNull()
+        }
+    }
+
+    /** Mark terminal only after the matching conversation event is durably persisted. */
+    fun markDispatchTerminal(dispatchId: String, status: String) {
+        require(dispatchId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")))
+        require(status in setOf("completed", "failed", "cancelled"))
+        check(preferences.edit().putString("dispatch_state_$dispatchId", status).commit()) {
+            "Could not persist terminal dispatch state."
         }
     }
 
