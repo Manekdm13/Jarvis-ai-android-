@@ -41,7 +41,7 @@ internal class TaskConversationEventStore(context: Context) {
         val current = read()
         check(current.size < MAX_EVENTS) { "Task conversation outbox is full; pending updates were preserved." }
         val event = Event("remote-$fingerprint", taskId, taskTitle.trim(), kind, message.trim(), System.currentTimeMillis())
-        val nextSeen = (seen + fingerprint).takeLast(MAX_SEEN_REMOTE_IDS).toSet()
+        val nextSeen = (seen + fingerprint).toList().takeLast(MAX_SEEN_REMOTE_IDS).toSet()
         val array = JSONArray()
         (current + event).forEach { item -> array.put(JSONObject().apply {
             put("id", item.id); put("taskId", item.taskId); put("taskTitle", item.taskTitle)
