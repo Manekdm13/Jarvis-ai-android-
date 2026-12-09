@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
     private val dispatchingVoiceEventIds = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var remoteDispatchReconciliationRunning = false
 
     /** Drain persisted transcripts only while a conversation handler is attached. */
     private fun dispatchPendingVoiceEvents() {
@@ -146,6 +147,80 @@ class MainActivity : ComponentActivity() {
                 android.util.Log.e("JARVIS", "Task update remains queued because conversation persistence failed.", error)
             }
         }
+    }
+
+    /** Recover queued Termux missions whenever the app returns to the foreground. */
+    private fun reconcileRemoteDispatches() {
+        val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+        val gateway = settings.getString("ai_gateway_url", null)
+            ?.takeIf { it.startsWith("https://") }
+            ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+        synchronized(this) {
+            if (remoteDispatchReconciliationRunning) return
+            remoteDispatchReconciliationRunning = true
+        }
+        Thread {
+            try {
+                val client = JarvisDevicePairingClient(applicationContext)
+                val updates = client.reconcilePendingDispatches(gateway)
+                val outbox = TaskConversationEventStore(applicationContext)
+                updates.forEach { update ->
+                    val taskId = update.optString("task_id")
+                    val title = update.optString("title").ifBlank { "JARVIS self-improvement" }
+                    val events = update.optJSONArray("events") ?: org.json.JSONArray()
+                    for (index in 0 until events.length()) {
+                        val remote = events.optJSONObject(index) ?: continue
+                        val type = remote.optString("type")
+                        val kind = when (type) {
+                            "task_started" -> TaskConversationEventStore.Kind.STARTED
+                            "task_finished" -> TaskConversationEventStore.Kind.COMPLETED
+                            "task_failed" -> TaskConversationEventStore.Kind.FAILED
+                            else -> TaskConversationEventStore.Kind.PROGRESS
+                        }
+                        if (type !in setOf("task_started", "task_finished", "task_failed")) continue
+                        val details = remote.optJSONObject("details")?.toString().orEmpty()
+                        val createdAt = remote.optString("created_at")
+                        val message = when (type) {
+                            "task_started" -> "The paired Termux agent has started this mission."
+                            "task_finished" -> "The paired Termux agent completed the mission. Result: $details"
+                            else -> "The paired Termux agent reported a mission failure: $details"
+                        }
+                        val stableId = "$taskId|$type|$createdAt|$details"
+                        outbox.appendOnce(stableId, taskId, title, kind, message)
+                    }
+                    val task = update.optJSONObject("task") ?: return@forEach
+                    val status = task.optString("status")
+                    if (status in setOf("completed", "failed")) {
+                        val hasTerminalEvent = (0 until events.length()).any { index ->
+                            events.optJSONObject(index)?.optString("type") in setOf("task_finished", "task_failed")
+                        }
+                        if (!hasTerminalEvent) {
+                            val result = task.optJSONObject("result")?.toString().orEmpty()
+                            val kind = if (status == "completed") TaskConversationEventStore.Kind.COMPLETED
+                                else TaskConversationEventStore.Kind.FAILED
+                            val message = if (status == "completed") {
+                                "The paired Termux mission completed. Result: $result"
+                            } else {
+                                "The paired Termux mission failed. Details: $result"
+                            }
+                            outbox.appendOnce("$taskId|terminal|$status|$result", taskId, title, kind, message)
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                android.util.Log.w("JARVIS", "Remote dispatch reconciliation will retry on the next foreground session.", error)
+            } finally {
+                mainHandler.post {
+                    remoteDispatchReconciliationRunning = false
+                    dispatchPendingTaskConversationEvents()
+                }
+            }
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reconcileRemoteDispatches()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
