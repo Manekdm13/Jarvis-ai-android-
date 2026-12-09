@@ -191,18 +191,21 @@ class MainActivity : ComponentActivity() {
                     }
                     val task = update.optJSONObject("task") ?: return@forEach
                     val status = task.optString("status")
-                    if (status in setOf("completed", "failed")) {
+                    if (status in setOf("completed", "failed", "cancelled")) {
                         val hasTerminalEvent = (0 until events.length()).any { index ->
-                            events.optJSONObject(index)?.optString("type") in setOf("task_finished", "task_failed")
+                            events.optJSONObject(index)?.optString("type") in setOf("task_finished", "task_failed", "task_cancelled")
                         }
                         if (!hasTerminalEvent) {
                             val result = task.optJSONObject("result")?.toString().orEmpty()
-                            val kind = if (status == "completed") TaskConversationEventStore.Kind.COMPLETED
-                                else TaskConversationEventStore.Kind.FAILED
-                            val message = if (status == "completed") {
-                                "The paired Termux mission completed. Result: $result"
-                            } else {
-                                "The paired Termux mission failed. Details: $result"
+                            val kind = when (status) {
+                                "completed" -> TaskConversationEventStore.Kind.COMPLETED
+                                "cancelled" -> TaskConversationEventStore.Kind.CANCELLED
+                                else -> TaskConversationEventStore.Kind.FAILED
+                            }
+                            val message = when (status) {
+                                "completed" -> "The paired Termux mission completed. Result: $result"
+                                "cancelled" -> "The paired Termux mission was cancelled. Details: $result"
+                                else -> "The paired Termux mission failed. Details: $result"
                             }
                             outbox.appendOnce("$taskId|terminal|$status|$result", taskId, title, kind, message)
                         }
