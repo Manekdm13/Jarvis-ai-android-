@@ -28,9 +28,9 @@ TEXT_SUFFIXES = {
     ".toml", ".yaml", ".yml", ".xml", ".md", ".gradle", ".properties",
     ".sql", ".sh", ".txt",
 }
-IMPORT_RE = re.compile(r"^\\s*import\\s+(?:static\\s+)?([A-Za-z_][\\w.]*)", re.M)
-PACKAGE_RE = re.compile(r"^\\s*package\\s+([A-Za-z_][\\w.]*)", re.M)
-INCLUDE_RE = re.compile(r"""include\\s*\\(([^)]*)\\)|include\\s+([^\\n]+)""", re.S)
+IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?([A-Za-z_][\w.]*)", re.M)
+PACKAGE_RE = re.compile(r"^\s*package\s+([A-Za-z_][\w.]*)", re.M)
+INCLUDE_RE = re.compile(r"""include\s*\(([^)]*)\)|include\s+([^\n]+)""", re.S)
 QUOTED_RE = re.compile(r"""["'](:?[A-Za-z0-9_.:-]+)["']""")
 
 
@@ -159,7 +159,7 @@ def main() -> int:
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             temporary = args.output.with_suffix(args.output.suffix + ".tmp")
-            temporary.write_text(rendered + "\\n", encoding="utf-8")
+            temporary.write_text(rendered + "\n", encoding="utf-8")
             temporary.replace(args.output)
         else:
             print(rendered)
