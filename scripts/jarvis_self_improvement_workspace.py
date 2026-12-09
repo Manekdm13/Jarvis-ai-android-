@@ -31,7 +31,9 @@ PROTECTED = re.compile(
     re.IGNORECASE,
 )
 CHECKS = {
-    "worker_tests": [["npm", "test"], ["npm", "run", "typecheck"]],
+    # The isolated worktree root is the Android repository; the Node project lives in worker/.
+    "worker_tests": [["npm", "--prefix", "worker", "test"],
+                     ["npm", "--prefix", "worker", "run", "typecheck"]],
     "android_unit": [["./gradlew", "testDebugUnitTest", "--no-daemon"]],
     "android_build": [["./gradlew", "assembleDebug", "--no-daemon"]],
 }
