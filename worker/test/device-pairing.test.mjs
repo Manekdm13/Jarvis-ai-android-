@@ -49,6 +49,10 @@ class PairingDb {
     return {
       bind(...args) { values = args; return this; },
       async first() {
+        if (sql.includes("SELECT nonce FROM device_dispatch_nonces")) {
+          const nonceKey = values[0] + ":" + values[1];
+          return db.nonces.has(nonceKey) ? { nonce: values[1] } : null;
+        }
         if (sql.includes("SELECT token_hash, revoked_at FROM devices")) return db.devices.get(values[0]) || null;
         if (sql.includes("SELECT device_id, revoked_at FROM devices")) return db.devices.get(values[0]) || null;
         if (sql.includes("SELECT challenge_hash, expires_at, attempts")) return db.challenges.get(values[0]) || null;
@@ -74,7 +78,7 @@ class PairingDb {
           db.keys.set(id, { public_key_jwk, revoked_at: null });
         } else if (sql.includes("INSERT INTO device_dispatch_nonces")) {
           const nonceKey = values[0] + ":" + values[1];
-          if (db.nonces.has(nonceKey)) throw new Error("UNIQUE constraint failed: device_dispatch_nonces.device_id, device_dispatch_nonces.nonce");
+          if (db.nonces.has(nonceKey)) throw new Error("D1_ERROR: constraint failed");
           db.nonces.add(nonceKey);
         } else if (sql.includes("INSERT INTO device_tasks")) {
           if (db.failTaskInsert) throw new Error("simulated device_tasks insert failure");
