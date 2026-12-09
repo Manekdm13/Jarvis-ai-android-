@@ -169,6 +169,71 @@ test("task queue rejects non-allowlisted actions and queues safe tasks for a dev
   assert.equal(readInsert.values[3], JSON.stringify({ path: "app/src/main/AndroidManifest.xml" }));
 });
 
+test("self-improvement queue requires an approved bounded mission and fixed operations", async () => {
+  const now = Date.now();
+  const mission = {
+    id: "mission-123",
+    approved_by_user: true,
+    created_at_ms: now - 1000,
+    expires_at_ms: now + 60 * 60 * 1000,
+    max_changed_files: 5,
+    max_build_minutes: 30,
+    allowed_paths: ["app/src/main", "worker/src"],
+  };
+
+  const deniedDb = mockDb();
+  const denied = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "apply", mission: { ...mission, approved_by_user: false }, patch: "diff --git ..." },
+  }, masterToken), env({ DEVICE_DB: deniedDb }));
+  assert.equal(denied.status, 400);
+  assert.equal(deniedDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
+  const traversalDb = mockDb();
+  const traversal = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: {
+      operation: "inspect",
+      mission: { ...mission, allowed_paths: ["app/../secrets"] },
+      base_revision: "a".repeat(40),
+    },
+  }, masterToken), env({ DEVICE_DB: traversalDb }));
+  assert.equal(traversal.status, 400);
+  assert.equal(traversalDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
+  const invalidCheckDb = mockDb();
+  const invalidCheck = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "validate", mission, checks: ["arbitrary_shell"] },
+  }, masterToken), env({ DEVICE_DB: invalidCheckDb }));
+  assert.equal(invalidCheck.status, 400);
+  assert.equal(invalidCheckDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
+  const acceptedDb = mockDb();
+  const accepted = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: {
+      operation: "inspect",
+      mission,
+      base_revision: "b".repeat(40),
+    },
+  }, masterToken), env({ DEVICE_DB: acceptedDb }));
+  const data = await accepted.json();
+  assert.equal(accepted.status, 201);
+  assert.equal(data.status, "queued");
+  const insert = acceptedDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+  assert.equal(insert.values[2], "self_improvement_workspace");
+  assert.deepEqual(JSON.parse(insert.values[3]), {
+    operation: "inspect",
+    mission,
+    base_revision: "b".repeat(40),
+  });
+});
+
 test("a device credential cannot claim another device's tasks", async () => {
   const response = await worker.fetch(new Request(
     "https://jarvis.example/v1/device/tasks/next?device_id=another-device",
