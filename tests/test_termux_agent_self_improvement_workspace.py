@@ -209,6 +209,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         with self.assertRaises(workspace.WorkspaceError):
             workspace.publish_draft_pr({"base_revision": self.base}, self.mission)
 
+    def test_draft_pr_rejects_expired_separate_approval(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        now = int(time.time() * 1000)
+        approved = dict(self.mission, publish_draft_pr_approved_by_user=True,
+                        publish_draft_pr_approved_at_ms=now - 120000,
+                        publish_draft_pr_expires_at_ms=now - 60000)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.publish_draft_pr({"base_revision": self.base}, approved)
+
     def test_draft_pr_rejects_missing_validation_evidence_before_network(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         now = int(time.time() * 1000)
