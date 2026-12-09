@@ -13,7 +13,8 @@ class SpecialistRoadmapTests(unittest.TestCase):
         plan = roadmap.build_mission_plan()
         self.assertEqual(21, plan["specialist_count"])
         self.assertEqual(22, len(plan["tasks"]))
-        self.assertEqual(22, len({task["id"] for task in plan["tasks"]}))\n        self.assertEqual("repo_intelligence", plan["tasks"][0]["id"])
+        self.assertEqual(22, len({task["id"] for task in plan["tasks"]}))
+        self.assertEqual("repo_intelligence", plan["tasks"][0]["id"])
         self.assertEqual(
             {"command", "brain", "voice", "memory", "agent", "phone",
              "communication", "research", "knowledge", "finance", "health",
