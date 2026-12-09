@@ -277,6 +277,85 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
 });
 
 
+test("task cancellation is authenticated, terminal, and invalidates the active claim", async () => {
+  const db = mockDb();
+  const unauthorized = await worker.fetch(req("/v1/device/tasks/cancel", {
+    device_id: "redmi-termux", task_id: "task-cancel-1",
+  }, "wrong"), env({ DEVICE_DB: db }));
+  assert.equal(unauthorized.status, 401);
+  assert.equal(db.calls.some((call) => call.sql.includes("UPDATE device_tasks SET status = 'cancelled'")), false);
+
+  const cancelled = await worker.fetch(req("/v1/device/tasks/cancel", {
+    device_id: "redmi-termux", task_id: "task-cancel-1",
+  }), env({ DEVICE_DB: db }));
+  const data = await cancelled.json();
+  assert.equal(cancelled.status, 200);
+  assert.equal(data.status, "cancelled");
+  assert.equal(data.changed, true);
+  const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = 'cancelled'"));
+  assert.ok(update);
+  assert.match(update.sql, /status IN \('queued', 'claimed'\)/);
+  assert.match(update.sql, /claim_token = NULL/);
+  assert.ok(db.calls.some((call) => call.sql.includes("'task_cancelled'")));
+});
+
+test("late task result cannot overwrite a cancellation", async () => {
+  const calls = [];
+  const db = {
+    calls,
+    prepare(sql) {
+      return { bind(...values) { return {
+        run: async () => { calls.push({ sql, values }); return { success: true }; },
+        first: async () => {
+          calls.push({ sql, values });
+          if (sql.includes("SELECT token_hash, revoked_at FROM devices")) return { token_hash: deviceTokenHash, revoked_at: null };
+          if (sql.includes("UPDATE device_tasks SET status = ?")) return null;
+          if (sql.includes("SELECT status FROM device_tasks")) return { status: "cancelled" };
+          return null;
+        },
+        all: async () => ({ results: [] }),
+      }; } };
+    },
+  };
+  const response = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-cancel-2",
+    claim_token: "claim-token-123456789012345678901234", status: "completed",
+    result: { ok: true },
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 409);
+  const update = calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
+  assert.match(update.sql, /status = 'claimed' AND claim_token = \? RETURNING/);
+  assert.equal(update.values[5], "claim-token-123456789012345678901234");
+});
+
+test("agent cancellation status is device-scoped and reports terminal cancellation", async () => {
+  const calls = [];
+  const db = {
+    calls,
+    prepare(sql) {
+      return { bind(...values) { return {
+        run: async () => ({ success: true }),
+        first: async () => {
+          calls.push({ sql, values });
+          if (sql.includes("SELECT token_hash, revoked_at FROM devices")) return { token_hash: deviceTokenHash, revoked_at: null };
+          if (sql.includes("SELECT status FROM device_tasks")) return { status: "cancelled" };
+          return null;
+        },
+        all: async () => ({ results: [] }),
+      }; } };
+    },
+  };
+  const response = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/cancel-status?device_id=redmi-termux&task_id=task-cancel-3",
+    { headers: { Authorization: "Bearer " + deviceToken } },
+  ), env({ DEVICE_DB: db }));
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.cancelled, true);
+  assert.equal(data.status, "cancelled");
+  assert.deepEqual(calls.at(-1).values, ["task-cancel-3", "redmi-termux"]);
+});
+
 test("task result endpoint completes only the current claim for the authenticated device", async () => {
   const db = mockDb();
   const claimToken = "claim-token-123456789012345678901234";
