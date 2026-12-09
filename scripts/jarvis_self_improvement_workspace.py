@@ -164,10 +164,20 @@ def ensure_worktree(mission: dict, base_revision: str) -> tuple[Path, str]:
     if actual != base_revision:
         raise WorkspaceError("Base revision could not be verified.")
     target = workspace_for(mission)
-    if target.exists():
-        raise WorkspaceError("A workspace already exists for this mission; refusing to reuse it.")
-    target.parent.mkdir(parents=True, exist_ok=True)
     branch = "jarvis/self-improve/" + mission["id"]
+    if target.exists():
+        if target.is_symlink() or not target.is_dir():
+            raise WorkspaceError("Existing mission workspace is not a safe directory.")
+        top = git(target, "rev-parse", "--show-toplevel")
+        if Path(top).resolve() != target.resolve():
+            raise WorkspaceError("Existing mission workspace resolves to a different repository path.")
+        if git(target, "branch", "--show-current") != branch:
+            raise WorkspaceError("Existing mission workspace branch does not match the mission identity.")
+        ancestor = run(["git", "merge-base", "--is-ancestor", base_revision, "HEAD"], target, 30)
+        if ancestor.returncode:
+            raise WorkspaceError("Existing mission workspace is not based on the approved base revision.")
+        return target, branch
+    target.parent.mkdir(parents=True, exist_ok=True)
     result = run(["git", "worktree", "add", "-b", branch, str(target), base_revision], ROOT, 180)
     if result.returncode:
         raise WorkspaceError("Could not create isolated worktree: " + result.stdout[-3000:])
