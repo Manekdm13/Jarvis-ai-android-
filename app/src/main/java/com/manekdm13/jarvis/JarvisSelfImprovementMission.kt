@@ -16,7 +16,8 @@ data class JarvisSelfImprovementMission(
     val maxChangedFiles: Int = DEFAULT_MAX_CHANGED_FILES,
     val maxBuildMinutes: Int = DEFAULT_MAX_BUILD_MINUTES,
     val maxNetworkMegabytes: Int = DEFAULT_MAX_NETWORK_MEGABYTES,
-    val allowedDomains: Set<JarvisSelfImprovementDomain> = JarvisSelfImprovementDomain.entries.toSet()
+    val allowedDomains: Set<JarvisSelfImprovementDomain> = JarvisSelfImprovementDomain.entries.toSet(),
+    val allowedPaths: Set<String> = DEFAULT_ALLOWED_PATHS
 ) {
     init {
         require(id.isNotBlank()) { "Mission ID cannot be blank." }
@@ -27,6 +28,11 @@ data class JarvisSelfImprovementMission(
         require(maxChangedFiles in 1..MAX_CHANGED_FILES_LIMIT)
         require(maxBuildMinutes in 1..MAX_BUILD_MINUTES_LIMIT)
         require(maxNetworkMegabytes in 1..MAX_NETWORK_MEGABYTES_LIMIT)
+        require(allowedPaths.isNotEmpty() && allowedPaths.size <= 32 &&
+            allowedPaths.all { path ->
+                path.isNotBlank() && path.length <= 180 && !path.startsWith("/") &&
+                    path.split("/").none { it.isBlank() || it == "." || it == ".." }
+            }) { "Mission repository paths must be safe relative path prefixes." }
     }
 
     fun authorizationScope(): JarvisAgentMissionScope = JarvisAgentMissionScope(
@@ -43,6 +49,16 @@ data class JarvisSelfImprovementMission(
         const val MAX_CHANGED_FILES_LIMIT = 500
         const val MAX_BUILD_MINUTES_LIMIT = 240
         const val MAX_NETWORK_MEGABYTES_LIMIT = 10_240
+        val DEFAULT_ALLOWED_PATHS = setOf(
+            "app/src/main",
+            "app/src/test",
+            "app/src/androidTest",
+            "worker/src",
+            "worker/test",
+            "scripts",
+            "tests",
+            "docs"
+        )
     }
 }
 
