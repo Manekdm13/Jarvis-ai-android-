@@ -519,6 +519,178 @@ def autonomous_improve(request, mission):
 
 
 
+
+def _task_transition(mission_id, task_id, status, checkpoint=None, evidence=None):
+    record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+    return _LEDGER.transition_task(
+        mission_id, task_id, status, expected_revision=record["revision"],
+        checkpoint=checkpoint, evidence=evidence, root=MISSION_LEDGER_ROOT,
+    )
+
+
+def _persist_repository_index(mission_id, index):
+    path = MISSION_LEDGER_ROOT / (mission_id + ".repository-index.json")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise WorkspaceError("Repository index destination is unsafe.")
+    os.chmod(path.parent, 0o700)
+    fd, temporary_name = tempfile.mkstemp(prefix=".repository-index-", suffix=".tmp", dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(index, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
+def execute_next_task(request, mission):
+    """Execute exactly one dependency-ready task and persist revision-bound evidence."""
+    mission_id = mission["id"]
+    record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+    if record.get("approved_by_user") is not True:
+        raise WorkspaceError("The durable mission has no recorded user approval.")
+    # A process may die after marking a task running. Requeue only that interrupted
+    # task; its isolated worktree and checkpoints remain available for recovery.
+    interrupted = next((item for item in record["tasks"] if item["status"] == "running"), None)
+    if interrupted:
+        record = _LEDGER.transition_task(
+            mission_id, interrupted["id"], "pending",
+            expected_revision=record["revision"],
+            checkpoint={"resume_reason": "executor restarted; retained workspace and evidence"},
+            root=MISSION_LEDGER_ROOT,
+        )
+    task = _LEDGER.next_ready_task(record)
+    if task is None:
+        completed = all(item["status"] == "completed" for item in record["tasks"])
+        return {
+            "ok": completed, "operation": "execute_next_task",
+            "mission_id": mission_id, "status": "completed" if completed else "blocked",
+            "next_task": None,
+            "evidence": "No dependency-ready pending task exists. Inspect failed, blocked, or cancelled tasks before continuing.",
+        }
+
+    base = request.get("base_revision")
+    if not isinstance(base, str):
+        base = git(ROOT, "rev-parse", "HEAD")
+    target, branch = ensure_worktree(mission, base)
+    record = _task_transition(
+        mission_id, task["id"], "running",
+        checkpoint={"phase": "task_started", "base_revision": base, "branch": branch,
+                    "title": task["title"]},
+    )
+    if task["id"] == "repo_intelligence":
+        scanner_path = Path(__file__).with_name("jarvis_repository_intelligence.py")
+        spec = importlib.util.spec_from_file_location("jarvis_repository_intelligence", scanner_path)
+        if spec is None or spec.loader is None:
+            raise WorkspaceError("Repository intelligence scanner is unavailable.")
+        scanner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scanner)
+        index = scanner.build_index(target)
+        index_path = _persist_repository_index(mission_id, index)
+        evidence = {
+            "passed": True, "kind": "repository_index",
+            "indexed_files": index["summary"]["indexed_files"],
+            "test_file_count": index["summary"]["test_file_count"],
+            "excluded_secret_path_count": index["summary"]["excluded_secret_path_count"],
+            "workspace_revision": git(target, "rev-parse", "HEAD"),
+            "index_path": str(index_path),
+        }
+        record = _task_transition(
+            mission_id, task["id"], "completed",
+            checkpoint={"phase": "repository_index_persisted", "index_path": str(index_path)},
+            evidence=evidence,
+        )
+        next_task = _LEDGER.next_ready_task(record)
+        return {
+            "ok": True, "operation": "execute_next_task", "mission_id": mission_id,
+            "task_id": task["id"], "status": "completed", "indexed_files": evidence["indexed_files"],
+            "test_file_count": evidence["test_file_count"], "next_task": next_task,
+            "evidence": "Bounded secret-aware repository index created and persisted with file mode 0600. No source files were changed.",
+        }
+
+    index_path = MISSION_LEDGER_ROOT / (mission_id + ".repository-index.json")
+    if not index_path.is_file() or index_path.is_symlink():
+        _task_transition(mission_id, task["id"], "blocked",
+                         checkpoint={"reason": "repository intelligence prerequisite has no persisted index"})
+        raise WorkspaceError("Repository intelligence must complete before specialist implementation.")
+    index_text = index_path.read_text(encoding="utf-8")
+    if len(index_text) > 1000000:
+        raise WorkspaceError("Persisted repository index exceeds the bounded executor context.")
+    acceptance = task["title"]
+    failure = ""
+    attempts = []
+    for attempt in range(1, 3):
+        extra = (
+            "\\nRepository index summary:\\n" + index_text[:5000]
+            + "\\nSpecialist task and acceptance contract:\\n" + acceptance[:1200]
+        )
+        if failure:
+            extra += "\\nPrevious validation failure:\\n" + failure[:3500]
+            extra += "\\nCurrent scoped diff:\\n" + git(target, "diff", "--", *mission["allowed_paths"])[:2500]
+        context = model_context(target, mission, extra)
+        prompt = (
+            "You are JARVIS's autonomous specialist implementation engineer. Implement exactly one roadmap task.\\n"
+            "Task: " + acceptance + "\\n"
+            "Use the repository index and actual source context. Implement real production behavior, not placeholders, labels, or documentation-only claims. "
+            "Add or update automated tests that prove the acceptance contract. "
+            "Return a minimal unified Git patch touching only these approved paths: "
+            + ", ".join(mission["allowed_paths"]) + ". Never edit credentials, protected files, signing material, production infrastructure, "
+            "or generated outputs. Do not invent APIs. Return ONLY JSON with summary and patch keys. "
+            "Patch must begin 'diff --git ' and be at most 6000 UTF-8 bytes. If safe implementation is not possible, return an empty patch."
+        )
+        summary, patch = parse_ai_patch(ask_model(prompt, context))
+        if not patch:
+            break
+        applied = apply_patch({"patch": patch}, mission)
+        result = validate({"checks": ["worker_tests", "android_unit", "android_build"]}, mission)
+        attempts.append({
+            "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
+            "validation_ok": bool(result.get("ok")), "results": result.get("results", []),
+        })
+        _task_transition(
+            mission_id, task["id"], "running",
+            checkpoint={"phase": "validation_complete", "attempt": attempt,
+                        "workspace_revision": git(target, "rev-parse", "HEAD")},
+            evidence={"passed": bool(result.get("ok")), "attempt": attempt,
+                      "results": result.get("results", [])},
+        )
+        if result.get("ok"):
+            changed, revision = commit_isolated_changes(target, mission, summary)
+            record_validation_evidence(target, mission, summary, result["results"], revision, base)
+            record = _task_transition(
+                mission_id, task["id"], "completed",
+                checkpoint={"phase": "committed_and_validated", "revision": revision,
+                            "base_revision": base},
+                evidence={"passed": True, "revision": revision, "changed_files": changed,
+                          "checks": result["results"]},
+            )
+            return {
+                "ok": True, "operation": "execute_next_task", "mission_id": mission_id,
+                "task_id": task["id"], "status": "completed", "revision": revision,
+                "changed_files": changed, "attempts": attempts,
+                "next_task": _LEDGER.next_ready_task(record),
+                "evidence": "One specialist task was implemented in an isolated worktree, passed the allowlisted validation suite, and was committed locally. Nothing was pushed, merged, or deployed.",
+            }
+        failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
+    record = _task_transition(
+        mission_id, task["id"], "failed",
+        checkpoint={"phase": "bounded_repair_exhausted", "workspace_revision": git(target, "rev-parse", "HEAD")},
+        evidence={"passed": False, "attempts": attempts, "failure": failure[:2000]},
+    )
+    return {
+        "ok": False, "operation": "execute_next_task", "mission_id": mission_id,
+        "task_id": task["id"], "status": "failed", "attempts": attempts,
+        "error": "No validated implementation was produced within the bounded repair budget. The isolated workspace was retained for diagnosis.",
+        "next_task": _LEDGER.next_ready_task(record),
+    }
+
+
 def validation_report_path(mission):
     return WORKSPACES / (mission["id"] + ".validation.json")
 
@@ -613,7 +785,7 @@ def publish_draft_pr(request, mission):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -621,7 +793,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
