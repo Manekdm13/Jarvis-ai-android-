@@ -72,9 +72,9 @@ function validateSelfImprovementPayload(value: unknown): string | null {
         !path.split("/").some(part => part === ".." || part === ""))) {
     return "Mission must declare safe repository-relative allowed_paths.";
   }
-  if (operation === "inspect" && (typeof payload.base_revision !== "string" ||
-      !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
-    return "Inspect requires a full verified base commit SHA.";
+  if (operation === "inspect" && payload.base_revision !== undefined &&
+      (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
+    return "Inspect base_revision must be a full verified commit SHA when supplied.";
   }
   if (operation === "apply" && (typeof payload.patch !== "string" ||
       payload.patch.trim().length === 0 || new TextEncoder().encode(payload.patch).byteLength > 6000)) {
