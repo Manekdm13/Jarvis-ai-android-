@@ -240,8 +240,8 @@ def run_task(action: str, payload=None):
         if candidate.is_absolute() or any(part in ("..", "") for part in candidate.parts):
             return {"ok": False, "error": "Path must stay inside the repository."}
         blocked = re.compile(
-            r"(^|/)(\.env([^/]*)?|secrets?([^/]*)?|credentials?([^/]*)?|"
-            r"[^/]+\.(pem|key|p12|pfx|keystore|jks))$|"
+            r"(^|/)(\.env([^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|secrets?([^/]*)?|credentials?([^/]*)?|"
+            r"local\.properties|gradle\.properties|google-services\.json|[^/]+\.(pem|key|p12|pfx|keystore|jks|mobileprovision))$|"
             r"(^|/)(id_rsa|id_ed25519|authorized_keys)$",
             re.IGNORECASE,
         )
