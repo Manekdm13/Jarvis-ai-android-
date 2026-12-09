@@ -30,6 +30,12 @@ class SpecialistRoadmapTests(unittest.TestCase):
             self.assertTrue(set(task["depends_on"]).issubset(completed), task["id"])
             completed.add(task["id"])
 
+    def test_every_specialist_waits_for_repository_intelligence(self):
+        tasks = roadmap.build_mission_plan()["tasks"]
+        self.assertEqual("repo_intelligence", tasks[0]["id"])
+        for task in tasks[1:]:
+            self.assertIn("repo_intelligence", task["depends_on"], task["id"])
+
     def test_every_task_contains_a_real_acceptance_contract(self):
         for item in roadmap.SPECIALIST_ROADMAP:
             self.assertGreaterEqual(len(item["acceptance"]), 3, item["id"])
