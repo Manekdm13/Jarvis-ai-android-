@@ -4,7 +4,8 @@ on:
   push:
     branches: [ "main", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery" ]
   pull_request:
-    branches: [ "main", "feat/self-improvement-autonomous-patch-loop" ]
+    # These are PR BASE branches. Include the self-improvement stack base so stacked PRs receive CI.
+    branches: [ "main", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
