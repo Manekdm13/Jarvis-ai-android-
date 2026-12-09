@@ -137,9 +137,6 @@ internal class JarvisDevicePairingClient(context: Context) {
             .maxByOrNull { it.third }
             ?: throw IllegalStateException("There is no pending self-improvement mission to cancel.")
         val response = cancelTask(baseUrl, pending.second)
-        if (response.optString("status") == "cancelled") {
-            markDispatchTerminal(pending.first, "cancelled")
-        }
         return response.put("dispatch_id", pending.first)
     }
 
