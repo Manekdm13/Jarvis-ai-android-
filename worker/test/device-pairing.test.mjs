@@ -7,6 +7,19 @@ const digest = async value => {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
 };
 const b64url = bytes => Buffer.from(bytes).toString("base64url");
+const rawEcdsaToDer = raw => {
+  const integer = bytes => {
+    let start = 0;
+    while (start < bytes.length - 1 && bytes[start] === 0) start++;
+    let value = Buffer.from(bytes.subarray(start));
+    if (value[0] & 0x80) value = Buffer.concat([Buffer.from([0]), value]);
+    return Buffer.concat([Buffer.from([0x02, value.length]), value]);
+  };
+  const r = integer(raw.subarray(0, 32));
+  const s = integer(raw.subarray(32, 64));
+  const body = Buffer.concat([r, s]);
+  return Buffer.concat([Buffer.from([0x30, body.length]), body]);
+};
 
 class PairingDb {
   constructor(deviceId, tokenHash) {
@@ -159,6 +172,25 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.equal(retriedQueue.status, 201);
   assert.equal(db.nonces.has(deviceId + ":" + retryNonce), true);
   assert.equal(db.tasks.length, 2);
+
+  // Android Keystore ECDSA signatures are ASN.1 DER encoded; verify that
+  // the Worker accepts the DER representation as well as WebCrypto's raw form.
+  const derNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const derNow = Date.now();
+  const derCanonical = String(derNow) + "." + derNonce + "." + JSON.stringify(signedObject);
+  const rawDerSignature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey,
+    new TextEncoder().encode(derCanonical),
+  );
+  const derEnvelope = {
+    ...signedObject, timestamp: derNow, nonce: derNonce,
+    signature: b64url(rawEcdsaToDer(new Uint8Array(rawDerSignature))),
+  };
+  const derDispatch = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", derEnvelope), env,
+  ));
+  assert.equal(derDispatch.status, 201);
+  assert.equal(db.tasks.length, 3);
 });
 
 test("pairing completion rejects a wrong code and never accepts private JWK material", async () => {
