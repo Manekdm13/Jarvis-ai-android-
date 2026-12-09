@@ -96,6 +96,53 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Self-improvement mission queued securely. Task ID: $taskId. Dispatch ID: $dispatchId."
     }
 
+    /** Read durable queue state using the paired Android signing key, never a Termux token. */
+    fun taskStatus(baseUrl: String, taskId: String): JSONObject {
+        require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
+        val deviceId = preferences.getString(KEY_DEVICE_ID, null)
+            ?: throw IllegalStateException("No Termux device is paired.")
+        val keyPair = getOrCreateKeyPair(deviceId)
+        val timestamp = System.currentTimeMillis()
+        val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
+        val canonical = "$timestamp.$nonce." + JSONObject()
+            .put("device_id", deviceId)
+            .put("task_id", taskId)
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(keyPair.private)
+        signer.update(canonical.toByteArray(Charsets.UTF_8))
+        val signature = base64Url(signer.sign())
+        val query = "device_id=${java.net.URLEncoder.encode(deviceId, "UTF-8")}" +
+            "&task_id=${java.net.URLEncoder.encode(taskId, "UTF-8")}" +
+            "&timestamp=$timestamp&nonce=$nonce&signature=${java.net.URLEncoder.encode(signature, "UTF-8")}"
+        val base = baseUrl.trim().trimEnd('/')
+        require(base.startsWith("https://")) { "JARVIS task status requires an HTTPS gateway URL." }
+        val connection = (URL("$base/v1/device/tasks/status?$query").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val result = runCatching { JSONObject(text) }.getOrElse {
+                throw IllegalStateException("Task status returned HTTP $status without valid JSON.")
+            }
+            if (status !in 200..299) {
+                throw IllegalStateException(result.optString("error").ifBlank { "Task status returned HTTP $status." })
+            }
+            val task = result.optJSONObject("task")
+            val state = task?.optString("status").orEmpty()
+            if (state.isNotBlank()) {
+                preferences.edit().putString("task_state_$taskId", state).commit()
+            }
+            return result
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun getOrCreateKeyPair(deviceId: String): java.security.KeyPair {
         val alias = aliasFor(deviceId)
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
