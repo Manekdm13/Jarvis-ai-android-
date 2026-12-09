@@ -8,6 +8,7 @@ The agent first polls the authenticated Cloudflare D1 device-task queue. If the 
 
 - `termux_diagnostics`
 - `git_status`
+- `repo_inspect` (read-only Git metadata and tracked-path inventory)
 - `git_fetch`
 - `worker_tests`
 - `gradle_debug_build`
@@ -64,5 +65,6 @@ The agent registers and reports events through the authenticated `/v1/device/*` 
 - The bootstrap token is reserved for enrollment and trusted task enqueueing, not device polling or result reporting.
 - Task issuer is checked against the repository owner.
 - Actions are a fixed allowlist; no arbitrary shell is evaluated.
+- `repo_inspect` reads only Git metadata and tracked path names; it does not read file contents, ignored files, or secrets and does not modify the working tree.
 - Build/test output is truncated and basic credential patterns are redacted.
 - Keep the token private. Revoke/rotate it if the phone is lost.
