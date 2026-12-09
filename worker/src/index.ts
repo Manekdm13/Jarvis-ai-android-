@@ -48,7 +48,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "A self-improvement payload object is required.";
   const payload = value as Record<string, unknown>;
   const operation = payload.operation;
-  if (!["inspect", "apply", "validate"].includes(String(operation))) return "Unsupported self-improvement operation.";
+  if (!["inspect", "apply", "validate", "autonomous"].includes(String(operation))) return "Unsupported self-improvement operation.";
   const mission = payload.mission;
   if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "An approved mission envelope is required.";
   const envelope = mission as Record<string, unknown>;
