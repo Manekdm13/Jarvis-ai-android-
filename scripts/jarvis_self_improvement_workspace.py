@@ -7,6 +7,7 @@ Requests are JSON objects supplied by the authenticated Termux task bridge.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -42,6 +43,63 @@ CHECKS = {
 
 class WorkspaceError(RuntimeError):
     pass
+
+
+MISSION_LEDGER_ROOT = Path(tempfile.gettempdir()) / "jarvis-self-improvement-missions"
+_LEDGER_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_engineering_mission_ledger", Path(__file__).with_name("jarvis_engineering_mission_ledger.py")
+)
+if _LEDGER_SPEC is None or _LEDGER_SPEC.loader is None:
+    raise RuntimeError("Durable mission ledger module is unavailable.")
+_LEDGER = importlib.util.module_from_spec(_LEDGER_SPEC)
+_LEDGER_SPEC.loader.exec_module(_LEDGER)
+
+
+def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
+    mission_id = mission["id"]
+    path = MISSION_LEDGER_ROOT / (mission_id + ".json")
+    goal = str(mission.get("goal") or "Implement one safe, evidence-backed JARVIS improvement.")
+    if path.exists():
+        record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+        if record.get("goal") != goal:
+            raise WorkspaceError("Mission ID already belongs to a different engineering goal.")
+        task = next((item for item in record["tasks"] if item["id"] == "implement"), None)
+        if task is None:
+            raise WorkspaceError("Existing mission ledger has no compatible implementation task.")
+        if task["status"] == "completed":
+            raise WorkspaceError("This mission is already completed; use a new mission ID for new work.")
+        if task["status"] in ("running", "failed", "blocked"):
+            record = _LEDGER.transition_task(
+                mission_id, "implement", "pending", expected_revision=record["revision"],
+                checkpoint={"resume_reason": "previous process ended before mission completion"},
+                root=MISSION_LEDGER_ROOT,
+            )
+    else:
+        record = _LEDGER.create_mission(
+            mission_id, goal, [{"id": "implement", "title": goal[:300]}],
+            approved_by_user=mission.get("approved_by_user") is True, root=MISSION_LEDGER_ROOT,
+        )
+    return _LEDGER.transition_task(
+        mission_id, "implement", "running", expected_revision=record["revision"],
+        checkpoint={"phase": "workspace_created", "base_revision": base_revision, "branch": branch},
+        root=MISSION_LEDGER_ROOT,
+    )
+
+
+def ledger_checkpoint(mission_id: str, checkpoint: dict, evidence: dict | None = None) -> dict:
+    record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+    return _LEDGER.transition_task(
+        mission_id, "implement", "running", expected_revision=record["revision"],
+        checkpoint=checkpoint, evidence=evidence, root=MISSION_LEDGER_ROOT,
+    )
+
+
+def ledger_finish(mission_id: str, status: str, checkpoint: dict, evidence: dict) -> dict:
+    record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+    return _LEDGER.transition_task(
+        mission_id, "implement", status, expected_revision=record["revision"],
+        checkpoint=checkpoint, evidence=evidence, root=MISSION_LEDGER_ROOT,
+    )
 
 
 def run(args: list[str], cwd: Path, timeout: int = 120) -> subprocess.CompletedProcess[str]:
