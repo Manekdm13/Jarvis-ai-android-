@@ -8,6 +8,9 @@ class JarvisSelfImprovementCommandTest {
     @Test
     fun acceptsDirectTypedAndSpokenImprovementInstructions() {
         listOf(
+            "improve",
+            "Jarvis improve",
+            "Jarvis, improve",
             "Jarvis, improve yourself",
             "improve yourself",
             "Please upgrade yourself",
