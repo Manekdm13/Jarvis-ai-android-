@@ -107,9 +107,10 @@ def _read(path: Path) -> dict:
 
 
 def _write_atomic(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.parent.is_symlink() or path.is_symlink():
         raise LedgerError("Refusing to write through a symbolic link.")
+    os.chmod(path.parent, 0o700)
     fd, temporary_name = tempfile.mkstemp(prefix=".mission-", suffix=".tmp", dir=path.parent)
     temporary = Path(temporary_name)
     try:
@@ -129,9 +130,14 @@ def create_mission(mission_id: str, goal: str, tasks: list[dict], *,
     if approved_by_user is not True:
         raise LedgerError("Creating an executable mission requires explicit user approval.")
     path = _mission_path(mission_id, root)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink():
+        raise LedgerError("Mission store cannot be a symbolic link.")
+    os.chmod(path.parent, 0o700)
     lock_path = path.with_suffix(".lock")
-    with lock_path.open("a+") as lock:
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(lock_fd, "a+") as lock:
+        os.fchmod(lock.fileno(), 0o600)
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         if path.exists():
             raise LedgerError("Mission already exists; refusing to overwrite its history.")
@@ -166,7 +172,9 @@ def transition_task(mission_id: str, task_id: str, new_status: str, *,
         raise LedgerError("Unknown task status.")
     path = _mission_path(mission_id, root)
     lock_path = path.with_suffix(".lock")
-    with lock_path.open("a+") as lock:
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(lock_fd, "a+") as lock:
+        os.fchmod(lock.fileno(), 0o600)
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         mission = _read(path)
         if mission.get("revision") != expected_revision:
