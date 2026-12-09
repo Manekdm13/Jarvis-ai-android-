@@ -16,6 +16,20 @@ class PairingDb {
     this.nonces = new Set();
     this.tasks = [];
   }
+  async batch(statements) {
+    // Model D1's transactional batch semantics for regression tests.
+    const noncesBefore = new Set(this.nonces);
+    const tasksBefore = [...this.tasks];
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
+    } catch (error) {
+      this.nonces = noncesBefore;
+      this.tasks = tasksBefore;
+      throw error;
+    }
+  }
   prepare(sql) {
     const db = this;
     let values = [];
@@ -50,6 +64,7 @@ class PairingDb {
           if (db.nonces.has(nonceKey)) throw new Error("unique nonce constraint");
           db.nonces.add(nonceKey);
         } else if (sql.includes("INSERT INTO device_tasks")) {
+          if (db.failTaskInsert) throw new Error("simulated device_tasks insert failure");
           db.tasks.push(values);
         }
         return { success: true };
@@ -119,6 +134,31 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.equal(replay.status, 409);
   assert.match(replay.body.error, /nonce/);
   assert.equal(db.tasks.length, 1);
+
+  // If task insertion fails inside the atomic batch, the nonce must roll back.
+  const retryNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const retryNow = Date.now();
+  const retryCanonical = String(retryNow) + "." + retryNonce + "." + JSON.stringify(signedObject);
+  const retrySignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(retryCanonical),
+  ));
+  const retryEnvelope = { ...signedObject, timestamp: retryNow, nonce: retryNonce, signature: retrySignature };
+  db.failTaskInsert = true;
+  const failedQueue = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", retryEnvelope), env,
+  ));
+  assert.equal(failedQueue.status, 503);
+  assert.equal(db.nonces.has(deviceId + ":" + retryNonce), false);
+  assert.equal(db.tasks.length, 1);
+
+  // Retrying the exact same signed request succeeds because the nonce was rolled back.
+  db.failTaskInsert = false;
+  const retriedQueue = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", retryEnvelope), env,
+  ));
+  assert.equal(retriedQueue.status, 201);
+  assert.equal(db.nonces.has(deviceId + ":" + retryNonce), true);
+  assert.equal(db.tasks.length, 2);
 });
 
 test("pairing completion rejects a wrong code and never accepts private JWK material", async () => {
