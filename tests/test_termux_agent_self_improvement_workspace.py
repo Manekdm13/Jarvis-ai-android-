@@ -146,6 +146,35 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertIn("END_OF_CORE_FILE", context)
         self.assertIn("Middle of file omitted", context)
 
+    def test_ai_gateway_retries_transient_mobile_dns_failure(self):
+        import json
+        import socket
+        import urllib.error
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return None
+            def read(self, _limit):
+                return json.dumps({"reply": "patch proposal"}).encode()
+
+        with patch.object(workspace.urllib.request, "urlopen",
+                          side_effect=[urllib.error.URLError(socket.gaierror("temporary DNS failure")), FakeResponse()]) as mocked:
+            with patch.object(workspace.time, "sleep"):
+                reply = workspace.ask_model("make a safe improvement", "approved source context")
+        self.assertEqual("patch proposal", reply)
+        self.assertEqual(2, mocked.call_count)
+
+    def test_ai_empty_patch_is_reported_as_no_change(self):
+        import json
+        summary, patch_text = workspace.parse_ai_patch(json.dumps({
+            "summary": "No safe improvement identified",
+            "patch": "",
+        }))
+        self.assertEqual("No safe improvement identified", summary)
+        self.assertEqual("", patch_text)
+
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
         patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
@@ -159,6 +188,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
         self.assertIn("not pushed", result["evidence"])
+        self.assertNotEqual(self.base, result["revision"])
+        self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=result["workspace"], text=True))
+        self.assertIn("JARVIS self-improvement", subprocess.check_output(
+            ["git", "log", "-1", "--format=%s"], cwd=result["workspace"], text=True
+        ))
 
 
 if __name__ == "__main__":
