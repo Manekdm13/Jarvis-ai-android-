@@ -48,7 +48,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "A self-improvement payload object is required.";
   const payload = value as Record<string, unknown>;
   const operation = payload.operation;
-  if (!["inspect", "apply", "validate", "autonomous"].includes(String(operation))) return "Unsupported self-improvement operation.";
+  if (!["inspect", "apply", "validate", "autonomous", "publish_draft_pr"].includes(String(operation))) return "Unsupported self-improvement operation.";
   const mission = payload.mission;
   if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "An approved mission envelope is required.";
   const envelope = mission as Record<string, unknown>;
@@ -80,6 +80,20 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   if (["inspect", "autonomous"].includes(String(operation)) && payload.base_revision !== undefined &&
       (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
     return "Inspect base_revision must be a full verified commit SHA when supplied.";
+  }
+  if (operation === "publish_draft_pr") {
+    const approvedAt = envelope.publish_draft_pr_approved_at_ms;
+    const expiresAt = envelope.publish_draft_pr_expires_at_ms;
+    if (envelope.publish_draft_pr_approved_by_user !== true ||
+        !Number.isSafeInteger(approvedAt) || !Number.isSafeInteger(expiresAt) ||
+        Number(approvedAt) > now || Number(expiresAt) <= now ||
+        Number(expiresAt) <= Number(approvedAt) ||
+        Number(expiresAt) - Number(approvedAt) > 60 * 60 * 1000) {
+      return "Draft PR delivery requires a separate, unexpired user approval of at most one hour.";
+    }
+    if (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision)) {
+      return "Draft PR delivery requires a full verified base_revision SHA.";
+    }
   }
   if (operation === "apply" && (typeof payload.patch !== "string" ||
       payload.patch.trim().length === 0 || new TextEncoder().encode(payload.patch).byteLength > 6000)) {
