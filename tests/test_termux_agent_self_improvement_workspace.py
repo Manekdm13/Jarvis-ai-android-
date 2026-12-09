@@ -263,5 +263,42 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         )
 
 
+    def test_autonomous_loop_repairs_failed_validation_and_revalidates(self):
+        first_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n-export const answer = 1;\\n+export const answer = 2;\\n"
+        )
+        repair_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n-export const answer = 2;\\n+export const answer = 3;\\n"
+        )
+        import json
+        replies = [
+            json.dumps({"summary": "First attempt", "patch": first_patch}),
+            json.dumps({"summary": "Repair failed validation", "patch": repair_patch}),
+        ]
+        validations = [
+            {"ok": False, "results": [{"check": "worker_tests", "exit_code": 1, "output": "assertion failed"}]},
+            {"ok": True, "results": [
+                {"check": "worker_tests", "exit_code": 0},
+                {"check": "worker_tests", "exit_code": 0},
+                {"check": "android_unit", "exit_code": 0},
+                {"check": "android_build", "exit_code": 0},
+            ]},
+        ]
+        with patch.object(workspace, "ask_model", side_effect=replies) as model, \\
+             patch.object(workspace, "validate", side_effect=validations) as validator:
+            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual(2, model.call_count)
+        self.assertEqual(2, validator.call_count)
+        self.assertEqual(2, len(result["attempts"]))
+        self.assertFalse(result["attempts"][0]["validation_ok"])
+        self.assertTrue(result["attempts"][1]["validation_ok"])
+        self.assertIn("3", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
