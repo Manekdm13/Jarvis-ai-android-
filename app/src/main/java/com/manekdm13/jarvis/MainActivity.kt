@@ -683,6 +683,13 @@ private fun JarvisApp(
                         else -> "The mission is already terminal with status '${response?.optString("status")}'. No state was overwritten."
                     }
                     record(question, reply)
+                    if (response?.optString("status") == "cancelled") {
+                        runCatching {
+                            JarvisDevicePairingClient(context).markDispatchTerminal(
+                                response.optString("dispatch_id"), "cancelled"
+                            )
+                        }
+                    }
                 }
                 return
             }
