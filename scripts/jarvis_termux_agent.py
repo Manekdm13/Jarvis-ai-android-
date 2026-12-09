@@ -252,6 +252,9 @@ def run_task(action: str, payload=None):
         resolved_file = (PROJECT / candidate).resolve()
         if resolved_root not in resolved_file.parents:
             return {"ok": False, "error": "Resolved path escapes the repository."}
+        resolved_relative = resolved_file.relative_to(resolved_root).as_posix()
+        if blocked.search(resolved_relative):
+            return {"ok": False, "error": "Resolved target is an excluded credential/configuration file."}
         tracked = git("ls-files", "--error-unmatch", "--", normalized)
         if tracked.returncode != 0:
             return {"ok": False, "error": "Only tracked repository files can be inspected."}
