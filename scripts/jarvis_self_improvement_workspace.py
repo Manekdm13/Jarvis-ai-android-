@@ -65,8 +65,10 @@ def validate_mission(request: dict) -> dict:
     now_ms = int(time.time() * 1000)
     if not isinstance(mission.get("expires_at_ms"), int) or mission["expires_at_ms"] <= now_ms:
         raise WorkspaceError("Mission approval is expired or has no valid expiry.")
-    if not isinstance(mission.get("created_at_ms"), int) or mission["created_at_ms"] > now_ms:
-        raise WorkspaceError("Mission creation timestamp is invalid.")
+    if (not isinstance(mission.get("created_at_ms"), int)
+            or mission["created_at_ms"] > now_ms
+            or mission["expires_at_ms"] <= mission["created_at_ms"]):
+        raise WorkspaceError("Mission creation or expiry timestamp is invalid.")
     max_files = mission.get("max_changed_files", 1)
     max_minutes = mission.get("max_build_minutes", 10)
     if not isinstance(max_files, int) or not 1 <= max_files <= 500:
@@ -135,9 +137,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
     patch = request.get("patch")
     if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 256_000:
         raise WorkspaceError("A non-empty patch up to 256 KiB is required.")
-    # Ask Git to parse the patch without applying it, then enforce the mission path scope.
-    check = run(["git", "apply", "--numstat"], target, 30)
-    # --numstat reads stdin, so use a temporary patch file outside the checkout.
+    # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
         patch_path = Path(handle.name)
