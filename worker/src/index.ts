@@ -460,6 +460,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   }
 
   if (request.method === "GET" && url.pathname === "/v1/device/tasks/status") {
+    if (!validDeviceId(authDeviceId)) return json({ error: "A valid paired device ID is required." }, 400);
     const taskId = url.searchParams.get("task_id") || "";
     const timestamp = Number(url.searchParams.get("timestamp"));
     const nonce = url.searchParams.get("nonce") || "";
