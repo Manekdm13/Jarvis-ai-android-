@@ -1,0 +1,121 @@
+import importlib.util
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_self_improvement_workspace.py"
+SPEC = importlib.util.spec_from_file_location("jarvis_workspace", MODULE_PATH)
+workspace = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(workspace)
+
+
+class SelfImprovementWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name) / "repo"
+        self.root.mkdir()
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "config", "user.email", "jarvis-test@example.invalid"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=self.root, check=True)
+        (self.root / "worker" / "src").mkdir(parents=True)
+        (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n")
+        self.outside = Path(self.temp.name) / "outside.txt"
+        self.outside.write_text("do not modify\n")
+        (self.root / "worker" / "src" / "linked.ts").symlink_to(self.outside)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=self.root, check=True)
+        self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        self.workspaces = Path(self.temp.name) / "workspaces"
+        self.patches = [
+            patch.object(workspace, "ROOT", self.root),
+            patch.object(workspace, "WORKSPACES", self.workspaces),
+        ]
+        for item in self.patches:
+            item.start()
+        now = int(time.time() * 1000)
+        self.mission = {
+            "id": "test-mission",
+            "approved_by_user": True,
+            "created_at_ms": now - 1000,
+            "expires_at_ms": now + 3_600_000,
+            "max_changed_files": 2,
+            "max_build_minutes": 1,
+            "allowed_paths": ["worker/src"],
+        }
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.temp.cleanup()
+
+    def test_mission_requires_explicit_approval(self):
+        request = {"mission": {**self.mission, "approved_by_user": False}}
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.validate_mission(request)
+
+    def test_mission_requires_expiry_after_creation(self):
+        request = {"mission": {**self.mission, "expires_at_ms": self.mission["created_at_ms"]}}
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.validate_mission(request)
+
+    def test_path_scope_rejects_traversal_and_credentials(self):
+        self.assertTrue(workspace.allowed_path("worker/src/sample.ts", ["worker/src"]))
+        self.assertFalse(workspace.allowed_path("../.env", ["worker"]))
+        self.assertFalse(workspace.allowed_path("worker/src/credentials.json", ["worker/src"]))
+
+    def test_inspect_creates_separate_worktree_and_branch(self):
+        result = workspace.inspect({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.base, result["revision"])
+        self.assertTrue(Path(result["workspace"]).is_dir())
+        self.assertNotEqual(self.root, Path(result["workspace"]))
+
+    def test_patch_applies_only_inside_approved_path(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "index 3b18e512..00000000 100644\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
+        self.assertIn("42", text)
+
+    def test_patch_outside_scope_is_rejected(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/README.md b/README.md\n"
+            "--- a/README.md\n+++ b/README.md\n"
+            "@@ -1 +1 @@\n-old\n+new\n"
+        )
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.apply_patch({"patch": patch_text}, self.mission)
+
+    def test_patch_cannot_write_through_repository_symlink(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/linked.ts b/worker/src/linked.ts\n"
+            "--- a/worker/src/linked.ts\n+++ b/worker/src/linked.ts\n"
+            "@@ -1 +1 @@\n-do not modify\n+modified\n"
+        )
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual("do not modify\n", self.outside.read_text())
+
+    def test_validation_rejects_arbitrary_commands(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.validate({"checks": ["rm -rf /"]}, self.mission)
+
+
+if __name__ == "__main__":
+    unittest.main()

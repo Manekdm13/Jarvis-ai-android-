@@ -311,6 +311,25 @@ def run_task(action: str, payload=None):
             if p.returncode:
                 break
         return {"ok": all(x["exit_code"] == 0 for x in results), "steps": results}
+    if action == "self_improvement_workspace":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        operation = payload.get("operation")
+        if operation not in ("inspect", "apply", "validate"):
+            return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
+        adapter = PROJECT / "scripts" / "jarvis_self_improvement_workspace.py"
+        if not adapter.is_file():
+            return {"ok": False, "error": "Self-improvement workspace adapter is not installed."}
+        request = json.dumps(payload, separators=(",", ":"))
+        p = subprocess.run([sys.executable, str(adapter), operation, "--request", request],
+                           cwd=PROJECT, text=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=1800, check=False)
+        try:
+            result = json.loads(p.stdout.splitlines()[-1]) if p.stdout.strip() else {}
+        except (json.JSONDecodeError, IndexError):
+            result = {"ok": False, "error": redact(p.stdout)}
+        result["exit_code"] = p.returncode
+        return result
     if action == "gradle_debug_build":
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
@@ -398,7 +417,7 @@ def get_device_task(config):
 def process_device_task(config, task):
     task_id = str(task.get("id") or "").strip()
     action = task.get("action")
-    allowed = {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build"}
+    allowed = {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build", "self_improvement_workspace"}
     if not task_id or action not in allowed:
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
