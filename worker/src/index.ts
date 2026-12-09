@@ -272,8 +272,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
       const signature = decodeBase64Url(body.signature);
       const rawSignature = signature.length === 64 ? signature : derEcdsaToRaw(signature);
-      if (!rawSignature || !await crypto.subtle.verify(
-        { name: "ECDSA", hash: "SHA-256" }, publicKey, rawSignature, new TextEncoder().encode(canonical)
+      const signatureBuffer = rawSignature ? new Uint8Array(rawSignature).buffer as ArrayBuffer : null;
+      const messageBuffer = new TextEncoder().encode(canonical).buffer as ArrayBuffer;
+      if (!signatureBuffer || !await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" }, publicKey, signatureBuffer, messageBuffer
       )) return json({ error: "Signed dispatch signature was rejected." }, 401);
     } catch {
       return json({ error: "Signed dispatch signature was invalid." }, 401);
