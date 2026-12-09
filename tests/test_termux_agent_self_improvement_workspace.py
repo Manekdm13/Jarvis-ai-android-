@@ -138,7 +138,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         subprocess.run(["git", "commit", "-qm", "add test fixtures"], cwd=self.root, check=True)
         context = workspace.model_context(self.root, self.mission)
         self.assertNotIn(secret, context)
-        self.assertIn("[REDACTED_CREDENTIAL]", context)
+        self.assertIn("[REDACTED]", context)
         self.assertNotIn("credentials.json", context)
 
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
