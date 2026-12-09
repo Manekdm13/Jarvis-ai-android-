@@ -204,5 +204,64 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         ))
 
 
+    def test_draft_pr_requires_separate_explicit_approval(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.publish_draft_pr({"base_revision": self.base}, self.mission)
+
+    def test_draft_pr_rejects_expired_separate_approval(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        now = int(time.time() * 1000)
+        approved = dict(self.mission, publish_draft_pr_approved_by_user=True,
+                        publish_draft_pr_approved_at_ms=now - 120000,
+                        publish_draft_pr_expires_at_ms=now - 60000)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.publish_draft_pr({"base_revision": self.base}, approved)
+
+    def test_draft_pr_rejects_missing_validation_evidence_before_network(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        now = int(time.time() * 1000)
+        approved = dict(self.mission, publish_draft_pr_approved_by_user=True,
+                        publish_draft_pr_approved_at_ms=now - 1000,
+                        publish_draft_pr_expires_at_ms=now + 60000)
+        def allow_git_only(args, cwd, timeout=120):
+            if args[0] != "git":
+                raise AssertionError("Network command must not run without validation evidence.")
+            return subprocess.run(args, cwd=cwd, text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, timeout=timeout, check=False)
+        with patch.object(workspace, "run", side_effect=allow_git_only):
+            with self.assertRaises(workspace.WorkspaceError):
+                workspace.publish_draft_pr({"base_revision": self.base}, approved)
+
+    def test_autonomous_success_persists_revision_bound_validation_evidence(self):
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 77;\n"
+        )
+        model_reply = '{"summary":"Evidence fixture","patch":' + __import__("json").dumps(patch_text) + '}'
+        with patch.object(workspace, "ask_model", return_value=model_reply), \
+             patch.object(workspace, "validate",
+                          return_value={"ok": True, "results": [
+                              {"exit_code": 0, "check": "worker_tests"},
+                              {"exit_code": 0, "check": "worker_tests"},
+                              {"exit_code": 0, "check": "android_unit"},
+                              {"exit_code": 0, "check": "android_build"},
+                          ]}):
+            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        report = __import__("json").loads(workspace.validation_report_path(self.mission).read_text())
+        self.assertEqual(result["revision"], report["revision"])
+        self.assertEqual(self.base, report["base_revision"])
+
+
+    def test_worker_validation_targets_the_actual_worker_package(self):
+        self.assertEqual(
+            [["npm", "--prefix", "worker", "test"],
+             ["npm", "--prefix", "worker", "run", "typecheck"]],
+            workspace.CHECKS["worker_tests"]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
