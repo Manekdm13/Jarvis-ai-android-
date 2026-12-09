@@ -183,7 +183,8 @@ def git(*args, timeout=90):
     return subprocess.run(["git", *args], cwd=PROJECT, text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=timeout, check=False)
 
-def run_task(action: str):
+def run_task(action: str, payload=None):
+    payload = payload if isinstance(payload, dict) else {}
     if action == "termux_diagnostics":
         tools = {}
         for name in ("python", "node", "npm", "git", "java", "gradle", "adb"):
@@ -200,6 +201,87 @@ def run_task(action: str):
         branch = git("branch", "--show-current")
         return {"ok": status.returncode == 0, "branch": branch.stdout.strip(),
                 "head": head.stdout.strip(), "status": redact(status.stdout)}
+    if action == "repo_inspect":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        revision = git("rev-parse", "HEAD")
+        branch_name = git("branch", "--show-current")
+        status = git("status", "--porcelain=v1", "--untracked-files=no")
+        tracked = git("ls-files")
+        if any(result.returncode != 0 for result in (revision, branch_name, status, tracked)):
+            return {"ok": False, "error": "Git repository inspection failed; no repository changes were made."}
+        paths = [line for line in tracked.stdout.splitlines() if line.strip()]
+        extensions = {}
+        top_level = {}
+        for item in paths:
+            suffix = Path(item).suffix.lower() or "[no extension]"
+            extensions[suffix] = extensions.get(suffix, 0) + 1
+            root = item.split("/", 1)[0]
+            top_level[root] = top_level.get(root, 0) + 1
+        return {
+            "ok": True,
+            "read_only": True,
+            "revision": revision.stdout.strip(),
+            "branch": branch_name.stdout.strip(),
+            "working_tree_clean": not bool(status.stdout.strip()),
+            "tracked_file_count": len(paths),
+            "extension_counts": dict(sorted(extensions.items(), key=lambda pair: (-pair[1], pair[0]))[:20]),
+            "top_level_counts": dict(sorted(top_level.items())),
+            "tracked_path_sample": paths[:80],
+            "note": "Read-only Git metadata inspection only; file contents, ignored files, and secrets were not read.",
+        }
+    if action == "repo_read_file":
+        if not PROJECT.is_dir():
+            return {"ok": False, "error": "Project directory not found"}
+        relative = payload.get("path")
+        if not isinstance(relative, str) or not relative.strip() or len(relative) > 240:
+            return {"ok": False, "error": "A valid repository-relative path is required."}
+        candidate = Path(relative)
+        if candidate.is_absolute() or any(part in ("..", "") for part in candidate.parts):
+            return {"ok": False, "error": "Path must stay inside the repository."}
+        blocked = re.compile(
+            r"(^|/)(\.env([^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|secrets?([^/]*)?|credentials?([^/]*)?|"
+            r"local\.properties|gradle\.properties|google-services\.json|[^/]+\.(pem|key|p12|pfx|keystore|jks|mobileprovision))$|"
+            r"(^|/)(id_rsa|id_ed25519|authorized_keys)$",
+            re.IGNORECASE,
+        )
+        normalized = candidate.as_posix()
+        # Resolve symlink targets before applying filename-based exclusions.
+        # This lets us report the real reason for a credential alias while
+        # still refusing to read either the alias or its protected target.
+        is_symlink = (PROJECT / candidate).is_symlink()
+        if (blocked.search(normalized) and not is_symlink) or any(
+            part.lower() in (".git", ".gradle", "build", "node_modules")
+            for part in candidate.parts
+        ):
+            return {"ok": False, "error": "This path is excluded from source inspection."}
+        resolved_root = PROJECT.resolve()
+        resolved_file = (PROJECT / candidate).resolve()
+        if resolved_root not in resolved_file.parents:
+            return {"ok": False, "error": "Resolved path escapes the repository."}
+        resolved_relative = resolved_file.relative_to(resolved_root).as_posix()
+        if blocked.search(resolved_relative):
+            return {"ok": False, "error": "Resolved target is an excluded credential/configuration file."}
+        tracked = git("ls-files", "--error-unmatch", "--", normalized)
+        if tracked.returncode != 0:
+            return {"ok": False, "error": "Only tracked repository files can be inspected."}
+        if not resolved_file.is_file():
+            return {"ok": False, "error": "Tracked path is not a regular file."}
+        if resolved_file.stat().st_size > 32_768:
+            return {"ok": False, "error": "File exceeds the 32 KiB inspection limit."}
+        try:
+            source = resolved_file.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            return {"ok": False, "error": "File is not readable UTF-8 source text."}
+        return {
+            "ok": True,
+            "read_only": True,
+            "path": normalized,
+            "revision": git("rev-parse", "HEAD").stdout.strip(),
+            "content": redact(source)[:32_768],
+            "truncated": len(source) > 32_768,
+            "note": "Read-only tracked source inspection; excluded credential files and generated directories are not readable.",
+        }
     if action == "git_fetch":
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
@@ -316,12 +398,12 @@ def get_device_task(config):
 def process_device_task(config, task):
     task_id = str(task.get("id") or "").strip()
     action = task.get("action")
-    allowed = {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}
+    allowed = {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build"}
     if not task_id or action not in allowed:
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
     try:
-        result = run_task(action)
+        result = run_task(action, task.get("payload"))
         status = "completed" if result.get("ok") else "failed"
     except Exception as exc:
         result = {"ok": False, "error": redact(str(exc))}
@@ -375,7 +457,7 @@ def process_pending(config):
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
             continue
         action = task.get("action") if isinstance(task, dict) else None
-        if action not in {"termux_diagnostics", "git_status", "git_fetch", "worker_tests", "gradle_debug_build"}:
+        if action not in {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build"}:
             report(config, "task_failed", str(number), {"error": "Task action is not allowlisted."})
             completed.add(number)
             save_private(STATE_FILE, {"completed_issues": sorted(completed)[-500:]})
