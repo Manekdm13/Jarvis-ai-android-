@@ -229,7 +229,12 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         model_reply = '{"summary":"Evidence fixture","patch":' + __import__("json").dumps(patch_text) + '}'
         with patch.object(workspace, "ask_model", return_value=model_reply), \
              patch.object(workspace, "validate",
-                          return_value={"ok": True, "results": [{"exit_code": 0, "check": "worker_tests"}]}):
+                          return_value={"ok": True, "results": [
+                              {"exit_code": 0, "check": "worker_tests"},
+                              {"exit_code": 0, "check": "worker_tests"},
+                              {"exit_code": 0, "check": "android_unit"},
+                              {"exit_code": 0, "check": "android_build"},
+                          ]}):
             result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
         self.assertTrue(result["ok"])
         report = __import__("json").loads(workspace.validation_report_path(self.mission).read_text())
