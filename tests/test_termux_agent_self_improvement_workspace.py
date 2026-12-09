@@ -74,6 +74,23 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertTrue(Path(result["workspace"]).is_dir())
         self.assertNotEqual(self.root, Path(result["workspace"]))
 
+    def test_interrupted_mission_resumes_existing_worktree_and_records_attempt(self):
+        target, branch = workspace.ensure_worktree(self.mission, self.base)
+        first = workspace.ledger_start(self.mission, self.base, branch)
+        self.assertEqual(1, first["tasks"][0]["attempts"])
+        retained = target / "worker" / "src" / "interrupted.ts"
+        retained.write_text("export const checkpoint = true;\\n")
+        resumed_target, resumed_branch = workspace.ensure_worktree(self.mission, self.base)
+        self.assertEqual(target, resumed_target)
+        self.assertEqual(branch, resumed_branch)
+        self.assertTrue(retained.is_file())
+        second = workspace.ledger_start(self.mission, self.base, branch)
+        self.assertEqual(2, second["tasks"][0]["attempts"])
+        self.assertEqual("running", second["tasks"][0]["status"])
+        self.assertEqual("previous process ended before mission completion",
+                         second["tasks"][0]["checkpoint"]["resume_reason"])
+        self.assertTrue(retained.is_file())
+
     def test_patch_applies_only_inside_approved_path(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
