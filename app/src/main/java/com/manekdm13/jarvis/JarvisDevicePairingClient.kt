@@ -51,6 +51,16 @@ internal class JarvisDevicePairingClient(context: Context) {
     fun dispatch(baseUrl: String, payload: JSONObject): String {
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
             ?: throw IllegalStateException("No Termux device is paired. Generate a pairing code from Termux first.")
+        val dispatchId = payload.optJSONObject("mission")?.optString("id").orEmpty()
+        require(dispatchId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}"))) {
+            "Approved mission must contain a stable dispatch ID."
+        }
+        // Persist the exact approved payload before network I/O. A retry can use
+        // the same dispatch ID and payload; the Worker maps it to one durable task.
+        check(preferences.edit()
+            .putString("dispatch_payload_$dispatchId", payload.toString())
+            .putString("dispatch_state_$dispatchId", "dispatching")
+            .commit()) { "Could not persist the approved dispatch before sending it." }
         val keyPair = getOrCreateKeyPair(deviceId)
         val timestamp = System.currentTimeMillis()
         val nonceBytes = ByteArray(24).also(SecureRandom()::nextBytes)
@@ -58,6 +68,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val signedObject = JSONObject()
             .put("device_id", deviceId)
             .put("action", "self_improvement_workspace")
+            .put("dispatch_id", dispatchId)
             .put("payload", payload)
         val canonical = "$timestamp.$nonce.${signedObject}"
         val signer = Signature.getInstance("SHA256withECDSA")
@@ -67,6 +78,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val envelope = JSONObject()
             .put("device_id", deviceId)
             .put("action", "self_improvement_workspace")
+            .put("dispatch_id", dispatchId)
             .put("payload", payload)
             .put("timestamp", timestamp)
             .put("nonce", nonce)
@@ -75,7 +87,13 @@ internal class JarvisDevicePairingClient(context: Context) {
         check(response.optString("status") == "queued") {
             response.optString("error", "Worker did not queue the approved mission.")
         }
-        return "Self-improvement mission queued securely. Task ID: ${response.optString("task_id")}."
+        val taskId = response.optString("task_id")
+        check(taskId.isNotBlank()) { "Worker returned an empty task ID." }
+        check(preferences.edit()
+            .putString("dispatch_task_$dispatchId", taskId)
+            .putString("dispatch_state_$dispatchId", "queued")
+            .commit()) { "Task was queued but its recovery record could not be saved." }
+        return "Self-improvement mission queued securely. Task ID: $taskId. Dispatch ID: $dispatchId."
     }
 
     private fun getOrCreateKeyPair(deviceId: String): java.security.KeyPair {
