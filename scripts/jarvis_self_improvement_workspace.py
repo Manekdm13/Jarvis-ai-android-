@@ -10,6 +10,8 @@ import argparse
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -263,13 +265,37 @@ def ask_model(prompt, context):
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
     body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
     req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=150) as response:
-            data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
-    except urllib.error.HTTPError as exc:
-        raise WorkspaceError("AI gateway HTTP " + str(exc.code) + ": " + redact_model_context(exc.read(1000).decode("utf-8", errors="replace"))[:500])
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
+    data = None
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=150) as response:
+                data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (408, 425, 429, 500, 502, 503, 504) or attempt == 4:
+                detail = ""
+                try: detail = exc.read(1000).decode("utf-8", errors="replace")
+                except Exception: pass
+                raise WorkspaceError("AI gateway HTTP " + str(exc.code) + ": " + redact_model_context(detail)[:500])
+            time.sleep(min(2 ** (attempt + 1), 16))
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            retryable = isinstance(reason, (socket.gaierror, TimeoutError, socket.timeout,
+                                            ConnectionResetError, ConnectionAbortedError,
+                                            BrokenPipeError, ssl.SSLEOFError))
+            if isinstance(reason, ssl.SSLError):
+                retryable = "unexpected eof" in str(reason).lower() or "eof occurred" in str(reason).lower()
+            if not retryable or attempt == 4:
+                raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
+            time.sleep(min(2 ** (attempt + 1), 16))
+        except (TimeoutError, socket.timeout, ConnectionResetError, ConnectionAbortedError,
+                BrokenPipeError, ssl.SSLError) as exc:
+            retryable = not isinstance(exc, ssl.SSLError) or "eof" in str(exc).lower()
+            if not retryable or attempt == 4:
+                raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
+            time.sleep(min(2 ** (attempt + 1), 16))
+    if data is None:
+        raise WorkspaceError("AI gateway did not return a response after bounded retries.")
     reply = data.get("reply") if isinstance(data, dict) else None
     if not isinstance(reply, str) or not reply.strip(): raise WorkspaceError("AI provider returned no patch proposal.")
     return reply.strip()
@@ -284,11 +310,34 @@ def parse_ai_patch(reply):
             patch = data.get("patch") if isinstance(data.get("patch"), str) else ""
     except json.JSONDecodeError:
         pass
-    if not patch and "diff --git " in reply:
-        patch = reply[reply.index("diff --git "):].strip()
+    if not patch:
+        return summary, ""
+    if "diff --git " in patch and not patch.startswith("diff --git "):
+        patch = patch[patch.index("diff --git "):].strip()
     if not patch.startswith("diff --git ") or len(patch.encode()) > 6000:
         raise WorkspaceError("AI did not return a valid unified Git patch within 6 KiB.")
     return summary, patch
+
+
+def commit_isolated_changes(target, mission, summary):
+    changed = git(target, "diff", "--name-only").splitlines()
+    if not changed:
+        raise WorkspaceError("No isolated changes exist to commit.")
+    git(target, "add", "--", *mission["allowed_paths"])
+    env = os.environ.copy()
+    env["GIT_AUTHOR_NAME"] = "JARVIS Self-Improvement"
+    env["GIT_AUTHOR_EMAIL"] = "jarvis-self-improvement@local.invalid"
+    env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
+    env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
+    message = "JARVIS self-improvement: " + re.sub(r"\s+", " ", summary).strip()[:100]
+    result = subprocess.run(
+        ["git", "commit", "-m", message], cwd=target, env=env,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        timeout=120, check=False
+    )
+    if result.returncode:
+        raise WorkspaceError("Could not create the local isolated improvement commit: " + result.stdout[-1800:])
+    return changed, git(target, "rev-parse", "HEAD")
 
 
 def autonomous_improve(request, mission):
@@ -317,18 +366,24 @@ def autonomous_improve(request, mission):
             + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
         )
         summary, patch = parse_ai_patch(ask_model(prompt, context))
+        if not patch:
+            return {"ok": True, "operation": "autonomous", "status": "no_change",
+                    "mission_id": mission["id"], "workspace": str(target), "branch": branch,
+                    "base_revision": base, "revision": base, "summary": summary,
+                    "changed_files": [], "attempts": attempts,
+                    "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
         applied = apply_patch({"patch": patch}, mission)
         minutes = max(1, int((deadline - time.monotonic()) / 60))
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
                          "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
         if result.get("ok"):
+            changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
             return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
                     "workspace": str(target), "branch": branch, "base_revision": base,
-                    "revision": git(target, "rev-parse", "HEAD"), "summary": summary,
-                    "changed_files": git(target, "diff", "--name-only").splitlines(),
-                    "attempts": attempts,
-                    "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build. Changes remain isolated; not pushed, merged or deployed."}
+                    "revision": commit_revision, "summary": summary,
+                    "changed_files": changed_files, "attempts": attempts,
+                    "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build, then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     return {"ok": False, "operation": "autonomous", "mission_id": mission["id"],
             "workspace": str(target), "branch": branch,
