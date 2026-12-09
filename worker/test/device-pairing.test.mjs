@@ -27,6 +27,7 @@ class PairingDb {
     this.challenges = new Map();
     this.keys = new Map();
     this.nonces = new Set();
+    this.dispatches = new Map();
     this.tasks = [];
   }
   async batch(statements) {
@@ -49,6 +50,9 @@ class PairingDb {
     return {
       bind(...args) { values = args; return this; },
       async first() {
+        if (sql.includes("SELECT payload_hash, task_id FROM device_mission_dispatches")) {
+          return db.dispatches.get(values[0] + ":" + values[1]) || null;
+        }
         if (sql.includes("SELECT nonce FROM device_dispatch_nonces")) {
           const nonceKey = values[0] + ":" + values[1];
           return db.nonces.has(nonceKey) ? { nonce: values[1] } : null;
@@ -80,9 +84,14 @@ class PairingDb {
           const nonceKey = values[0] + ":" + values[1];
           if (db.nonces.has(nonceKey)) throw new Error("D1_ERROR: constraint failed");
           db.nonces.add(nonceKey);
-        } else if (sql.includes("INSERT INTO device_tasks")) {
+        } else if (sql.includes("INSERT OR IGNORE INTO device_mission_dispatches")) {
+          const [deviceId, dispatchId, payloadHash, taskId, createdAt] = values;
+          const key = deviceId + ":" + dispatchId;
+          if (!db.dispatches.has(key)) db.dispatches.set(key, { payload_hash: payloadHash, task_id: taskId, created_at: createdAt });
+        } else if (sql.includes("INTO device_tasks")) {
           if (db.failTaskInsert) throw new Error("simulated device_tasks insert failure");
-          db.tasks.push(values);
+          const taskId = values[0];
+          if (!db.tasks.some(task => task[0] === taskId)) db.tasks.push(values);
         }
         return { success: true };
       },
@@ -132,7 +141,8 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
       allowed_paths: ["app/src/main", "worker/src"],
     },
   };
-  const signedObject = { device_id: deviceId, action: "self_improvement_workspace", payload };
+  const dispatchId = "mission-123";
+  const signedObject = { device_id: deviceId, action: "self_improvement_workspace", dispatch_id: dispatchId, payload };
   const canonical = String(now) + "." + nonce + "." + JSON.stringify(signedObject);
   const signature = b64url(await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(canonical),
@@ -143,6 +153,23 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(first.status, 201);
   assert.equal(first.body.status, "queued");
+  assert.equal(db.tasks.length, 1);
+  assert.match(first.body.task_id, /^dispatch-[a-f0-9]{40}$/);
+  assert.equal(first.body.dispatch_id, dispatchId);
+
+  // A fresh signed nonce with the same stable dispatch ID and payload must
+  // resolve to the original task rather than enqueue duplicate work.
+  const retryDispatchNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const retryDispatchNow = Date.now();
+  const retryDispatchCanonical = String(retryDispatchNow) + "." + retryDispatchNonce + "." + JSON.stringify(signedObject);
+  const retryDispatchSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(retryDispatchCanonical),
+  ));
+  const sameDispatchRetry = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", { ...signedObject, timestamp: retryDispatchNow, nonce: retryDispatchNonce, signature: retryDispatchSignature }), env,
+  ));
+  assert.equal(sameDispatchRetry.status, 201);
+  assert.equal(sameDispatchRetry.body.task_id, first.body.task_id);
   assert.equal(db.tasks.length, 1);
 
   const replay = await responseJson(await worker.fetch(
