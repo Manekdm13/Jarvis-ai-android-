@@ -77,7 +77,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
         !path.split("/").some(part => part === ".." || part === "." || part === ""))) {
     return "Mission must declare safe repository-relative allowed_paths.";
   }
-  if (operation === "inspect" && payload.base_revision !== undefined &&
+  if (["inspect", "autonomous"].includes(String(operation)) && payload.base_revision !== undefined &&
       (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
     return "Inspect base_revision must be a full verified commit SHA when supplied.";
   }
