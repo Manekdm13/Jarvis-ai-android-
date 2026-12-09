@@ -319,7 +319,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "ok": False,
             "results": [{"check": "worker_tests", "exit_code": 1, "output": "controlled failure"}],
         }
-        with patch.object(workspace, "ask_model", side_effect=replies) as model, \\
+        with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", return_value=failed_validation) as validator:
             result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
 
