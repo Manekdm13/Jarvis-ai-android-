@@ -59,6 +59,7 @@ def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
     mission_id = mission["id"]
     path = MISSION_LEDGER_ROOT / (mission_id + ".json")
     goal = str(mission.get("goal") or "Implement one safe, evidence-backed JARVIS improvement.")
+    resumed_after_interruption = False
     if path.exists():
         record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
         if record.get("goal") != goal:
@@ -69,6 +70,7 @@ def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
         if task["status"] == "completed":
             raise WorkspaceError("This mission is already completed; use a new mission ID for new work.")
         if task["status"] in ("running", "failed", "blocked"):
+            resumed_after_interruption = task["status"] == "running"
             record = _LEDGER.transition_task(
                 mission_id, "implement", "pending", expected_revision=record["revision"],
                 checkpoint={"resume_reason": "previous process ended before mission completion"},
@@ -81,7 +83,8 @@ def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
         )
     return _LEDGER.transition_task(
         mission_id, "implement", "running", expected_revision=record["revision"],
-        checkpoint={"phase": "workspace_created", "base_revision": base_revision, "branch": branch},
+        checkpoint={"phase": "workspace_created", "base_revision": base_revision, "branch": branch,
+                    "resume_reason": "previous process ended before mission completion" if resumed_after_interruption else None},
         root=MISSION_LEDGER_ROOT,
     )
 
