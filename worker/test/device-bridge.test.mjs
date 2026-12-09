@@ -155,6 +155,18 @@ test("task queue rejects non-allowlisted actions and queues safe tasks for a dev
   assert.equal(inspectData.status, "queued");
   const inspectInsert = inspectDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
   assert.equal(inspectInsert.values[2], "repo_inspect");
+
+  const readDb = mockDb();
+  const read = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "repo_read_file",
+    payload: { path: "app/src/main/AndroidManifest.xml" },
+  }, masterToken), env({ DEVICE_DB: readDb }));
+  const readData = await read.json();
+  assert.equal(read.status, 201);
+  assert.equal(readData.status, "queued");
+  const readInsert = readDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+  assert.equal(readInsert.values[2], "repo_read_file");
+  assert.equal(readInsert.values[3], JSON.stringify({ path: "app/src/main/AndroidManifest.xml" }));
 });
 
 test("a device credential cannot claim another device's tasks", async () => {
