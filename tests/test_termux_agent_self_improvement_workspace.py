@@ -300,5 +300,40 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertIn("3", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
 
 
+    def test_autonomous_loop_stops_after_two_repairs_without_false_success(self):
+        import json
+        patches = []
+        for before, after in ((1, 2), (2, 3), (3, 4)):
+            patches.append(
+                "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+                "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
+                "@@ -1 +1 @@\\n"
+                f"-export const answer = {before};\\n"
+                f"+export const answer = {after};\\n"
+            )
+        replies = [
+            json.dumps({"summary": f"Attempt {index}", "patch": patch_text})
+            for index, patch_text in enumerate(patches, start=1)
+        ]
+        failed_validation = {
+            "ok": False,
+            "results": [{"check": "worker_tests", "exit_code": 1, "output": "controlled failure"}],
+        }
+        with patch.object(workspace, "ask_model", side_effect=replies) as model, \\
+             patch.object(workspace, "validate", return_value=failed_validation) as validator:
+            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(3, model.call_count)  # initial attempt plus at most two repairs
+        self.assertEqual(3, validator.call_count)
+        self.assertEqual(3, len(result["attempts"]))
+        self.assertTrue(all(not attempt["validation_ok"] for attempt in result["attempts"]))
+        self.assertIn("No fully green result", result["error"])
+        self.assertIn("4", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+        self.assertEqual(self.base, subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=self.root, text=True
+        ).strip())  # the primary checkout remains untouched
+
+
 if __name__ == "__main__":
     unittest.main()
