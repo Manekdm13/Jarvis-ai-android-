@@ -320,9 +320,14 @@ def parse_ai_patch(reply):
 
 
 def commit_isolated_changes(target, mission, summary):
-    changed = git(target, "diff", "--name-only").splitlines()
+    tracked_changes = git(target, "diff", "--name-only").splitlines()
+    untracked_changes = git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+    changed = sorted(set(tracked_changes + untracked_changes))
     if not changed:
         raise WorkspaceError("No isolated changes exist to commit.")
+    for relative in changed:
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            raise WorkspaceError("Refusing to commit a path outside the approved self-improvement scope.")
     git(target, "add", "--", *mission["allowed_paths"])
     env = os.environ.copy()
     env["GIT_AUTHOR_NAME"] = "JARVIS Self-Improvement"
