@@ -2,7 +2,7 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    branches: [ "main", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation" ]
+    branches: [ "main", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -32,6 +32,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Test Termux agent retry policy
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
+      - name: Compile autonomous self-improvement scripts
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
