@@ -1,0 +1,198 @@
+package com.manekdm13.jarvis
+
+/**
+ * Evidence returned by a repository adapter. Findings must be grounded in the
+ * inspected revision; the bridge never invents a repository state.
+ */
+data class JarvisRepositoryInspection(
+    val revision: String,
+    val findings: List<JarvisImprovementFinding>,
+    val evidence: String
+) {
+    init {
+        require(revision.isNotBlank())
+        require(evidence.isNotBlank())
+        require(findings.map { it.id }.distinct().size == findings.size)
+    }
+}
+
+data class JarvisImprovementStepExecution(
+    val changedFiles: Int,
+    val passedChecks: Set<String>,
+    val evidence: String
+) {
+    init {
+        require(changedFiles >= 0)
+        require(evidence.isNotBlank())
+    }
+}
+
+data class JarvisImprovementValidation(
+    val baselineMetric: Double,
+    val resultingMetric: Double,
+    val regressionChecksPassed: Boolean,
+    val evidence: String
+)
+
+/**
+ * Platform boundary for repository operations. Implementations must use an isolated
+ * working tree/branch, enforce mission budgets, and return evidence from real commands.
+ * This interface deliberately has no merge, release, deployment, or production-write API.
+ */
+interface JarvisSelfImprovementWorkspace {
+    fun inspect(mission: JarvisSelfImprovementMission): JarvisRepositoryInspection
+
+    fun implementStep(
+        mission: JarvisSelfImprovementMission,
+        finding: JarvisImprovementFinding,
+        step: JarvisImprovementStep,
+        baseRevision: String,
+        iteration: Int
+    ): JarvisImprovementStepExecution
+
+    fun validate(
+        mission: JarvisSelfImprovementMission,
+        finding: JarvisImprovementFinding,
+        baseRevision: String,
+        iteration: Int
+    ): JarvisImprovementValidation
+}
+
+data class JarvisSelfImprovementExecutionResult(
+    val run: JarvisImprovementRun,
+    val repositoryRevision: String,
+    val changedFiles: Int,
+    val iterationsUsed: Int,
+    val evidence: List<String>
+)
+
+/**
+ * Drives the inspect -> implement -> verify -> repair loop.
+ *
+ * Call from a background worker on an IO dispatcher. All repository effects are
+ * delegated to a constrained workspace adapter; every phase is authorized against
+ * the persisted mission envelope. Consequential actions are intentionally absent.
+ */
+internal class JarvisSelfImprovementExecutionBridge(
+    private val missions: JarvisSelfImprovementMissionStore,
+    private val coordinator: JarvisSelfImprovementCoordinator
+) {
+    fun execute(
+        mission: JarvisSelfImprovementMission,
+        findingId: String,
+        steps: List<JarvisImprovementStep>,
+        workspace: JarvisSelfImprovementWorkspace,
+        approvals: JarvisActionApprovalLedger,
+        nowMillis: Long = System.currentTimeMillis(),
+        maxIterations: Int = DEFAULT_MAX_ITERATIONS
+    ): JarvisSelfImprovementExecutionResult {
+        require(maxIterations in 1..MAX_ITERATIONS_LIMIT)
+        require(steps.isNotEmpty())
+        require(mission.approvedByUser) { "An explicitly approved mission is required." }
+        require(mission.createdAtMillis <= nowMillis && mission.expiresAtMillis > nowMillis) {
+            "The self-improvement mission is not currently valid."
+        }
+
+        missions.save(mission)
+        val persisted = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
+            ?: error("The approved mission could not be recovered from encrypted storage.")
+
+        authorize(persisted, "self_improvement.repository.inspect", JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM, approvals, nowMillis)
+        val inspection = workspace.inspect(persisted)
+        val finding = inspection.findings.firstOrNull { it.id == findingId }
+            ?: error("The selected finding was not present in the inspected repository revision.")
+        require(finding.domain in persisted.allowedDomains) { "The finding is outside the approved mission domains." }
+
+        val run = coordinator.start(persisted, finding, steps)
+        var current = coordinator.beginImplementation(run)
+        var changedFiles = 0
+        val evidence = mutableListOf("Inspected revision ${inspection.revision}: ${inspection.evidence}")
+        var iteration = 0
+
+        while (iteration < maxIterations) {
+            for (step in current.steps) {
+                authorize(
+                    persisted,
+                    "self_improvement.repository.modify",
+                    JarvisAgentActionKind.MODIFY_JARVIS_SYSTEM,
+                    approvals,
+                    nowMillis
+                )
+                val result = workspace.implementStep(
+                    persisted, finding, step, inspection.revision, iteration
+                )
+                changedFiles += result.changedFiles
+                require(changedFiles <= persisted.maxChangedFiles) {
+                    "Mission file-change budget exceeded; execution stopped before further edits."
+                }
+                require(result.passedChecks.all { it in step.requiredChecks }) {
+                    "Workspace returned a check that was not declared by the improvement step."
+                }
+                current = coordinator.recordStepChecks(current, step.id, result.passedChecks)
+                evidence += "Iteration ${iteration + 1}, step ${step.id}: ${result.evidence}"
+                require(result.passedChecks.containsAll(step.requiredChecks)) {
+                    "Step ${step.id} did not pass every required check; refusing validation."
+                }
+            }
+
+            authorize(
+                persisted,
+                "self_improvement.repository.validate",
+                JarvisAgentActionKind.RUN_VALIDATION,
+                approvals,
+                nowMillis
+            )
+            current = coordinator.beginValidation(current)
+            val validation = workspace.validate(persisted, finding, inspection.revision, iteration)
+            evidence += "Validation iteration ${iteration + 1}: ${validation.evidence}"
+            current = coordinator.recordValidation(
+                current,
+                validation.baselineMetric,
+                validation.resultingMetric,
+                validation.evidence,
+                validation.regressionChecksPassed
+            )
+            if (current.state == JarvisImprovementState.READY_FOR_REVIEW) {
+                return JarvisSelfImprovementExecutionResult(
+                    current, inspection.revision, changedFiles, iteration + 1, evidence
+                )
+            }
+            iteration += 1
+        }
+
+        current = coordinator.block(
+            current,
+            "Validation did not pass within the mission's configured repair-iteration limit."
+        )
+        return JarvisSelfImprovementExecutionResult(
+            current, inspection.revision, changedFiles, iteration, evidence
+        )
+    }
+
+    private fun authorize(
+        mission: JarvisSelfImprovementMission,
+        toolId: String,
+        kind: JarvisAgentActionKind,
+        approvals: JarvisActionApprovalLedger,
+        nowMillis: Long
+    ) {
+        val action = JarvisAgentAction(
+            missionId = mission.id,
+            taskId = "self-improvement-${mission.id}",
+            toolId = toolId,
+            kind = kind,
+            actionFingerprint = "sha256:${mission.id}:$toolId"
+        )
+        val result = JarvisAgentActionAuthorization.authorize(
+            mission.authorizationScope(), action, nowMillis, approvals
+        )
+        check(result.decision == JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION) {
+            result.reason
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ITERATIONS = 2
+        const val MAX_ITERATIONS_LIMIT = 5
+    }
+}
