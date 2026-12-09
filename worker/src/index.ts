@@ -258,10 +258,6 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
         typeof body.signature !== "string" || body.signature.length > 200) {
       return json({ error: "Invalid or stale signed dispatch envelope." }, 400);
     }
-    const activeDevice = await env.DEVICE_DB.prepare(
-      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
-    ).bind(body.device_id).first();
-    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired Termux device is not registered or has been revoked." }, 403);
     const keyRow = await env.DEVICE_DB.prepare(
       "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
     ).bind(body.device_id).first();
@@ -513,6 +509,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
         typeof body.signature !== "string" || body.signature.length > 200) {
       return json({ error: "Invalid or stale signed task-cancellation envelope." }, 400);
     }
+    const activeDevice = await env.DEVICE_DB.prepare(
+      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+    ).bind(body.device_id).first();
+    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired Termux device is not registered or has been revoked." }, 403);
     const keyRow = await env.DEVICE_DB.prepare(
       "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
     ).bind(body.device_id).first();
