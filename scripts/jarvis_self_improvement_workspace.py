@@ -454,7 +454,9 @@ def publish_draft_pr(request, mission):
             or report.get("base_revision") != base
             or report.get("checks") != ["worker_tests", "android_unit", "android_build"]
             or not isinstance(report.get("results"), list) or not report["results"]
-            or any(item.get("exit_code") != 0 for item in report["results"])):
+            or any(item.get("exit_code") != 0 for item in report["results"])
+            or not {"worker_tests", "android_unit", "android_build"}.issubset(
+                {item.get("check") for item in report["results"]})):
         raise WorkspaceError("Validation evidence does not match the exact committed revision.")
     changed = git(target, "diff", "--name-only", base + ".." + head).splitlines()
     if not changed or any(not allowed_path(path, mission["allowed_paths"]) for path in changed):
