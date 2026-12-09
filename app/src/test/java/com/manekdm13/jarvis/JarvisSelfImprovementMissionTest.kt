@@ -65,6 +65,32 @@ class JarvisSelfImprovementMissionTest {
         )
     }
 
+    @Test
+    fun missionCarriesBoundedRepositoryPathAllowlist() {
+        val mission = JarvisSelfImprovementMission(
+            id = "mission-paths",
+            goal = "Improve repository safely",
+            approvedByUser = true,
+            createdAtMillis = 100L,
+            expiresAtMillis = 10_000L
+        )
+        assertEquals(JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS, mission.allowedPaths)
+        assertTrue(mission.allowedPaths.contains("app/src/main"))
+        assertFalse(mission.allowedPaths.any { it.startsWith("/") || ".." in it })
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsRepositoryPathTraversalInMissionScope() {
+        JarvisSelfImprovementMission(
+            id = "mission-paths-invalid",
+            goal = "Do not escape repository",
+            approvedByUser = true,
+            createdAtMillis = 100L,
+            expiresAtMillis = 10_000L,
+            allowedPaths = setOf("app/src/main", "../secrets")
+        )
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsInvalidMissionLifetime() {
         JarvisSelfImprovementMission(
