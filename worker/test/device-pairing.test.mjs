@@ -34,6 +34,7 @@ class PairingDb {
     // Model D1's transactional batch semantics for regression tests.
     const noncesBefore = new Set(this.nonces);
     const tasksBefore = [...this.tasks];
+    const dispatchesBefore = new Map(this.dispatches);
     try {
       const results = [];
       for (const statement of statements) results.push(await statement.run());
@@ -41,6 +42,7 @@ class PairingDb {
     } catch (error) {
       this.nonces = noncesBefore;
       this.tasks = tasksBefore;
+      this.dispatches = dispatchesBefore;
       throw error;
     }
   }
@@ -182,11 +184,16 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   // If task insertion fails inside the atomic batch, the nonce must roll back.
   const retryNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const retryNow = Date.now();
-  const retryCanonical = String(retryNow) + "." + retryNonce + "." + JSON.stringify(signedObject);
+  const retryObject = {
+    ...signedObject,
+    dispatch_id: "mission-124",
+    payload: { ...payload, mission: { ...payload.mission, id: "mission-124" } },
+  };
+  const retryCanonical = String(retryNow) + "." + retryNonce + "." + JSON.stringify(retryObject);
   const retrySignature = b64url(await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(retryCanonical),
   ));
-  const retryEnvelope = { ...signedObject, timestamp: retryNow, nonce: retryNonce, signature: retrySignature };
+  const retryEnvelope = { ...retryObject, timestamp: retryNow, nonce: retryNonce, signature: retrySignature };
   db.failTaskInsert = true;
   const failedQueue = await responseJson(await worker.fetch(
     makeRequest("/v1/device/tasks/signed", retryEnvelope), env,
@@ -208,13 +215,18 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   // the Worker accepts the DER representation as well as WebCrypto's raw form.
   const derNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const derNow = Date.now();
-  const derCanonical = String(derNow) + "." + derNonce + "." + JSON.stringify(signedObject);
+  const derObject = {
+    ...signedObject,
+    dispatch_id: "mission-125",
+    payload: { ...payload, mission: { ...payload.mission, id: "mission-125" } },
+  };
+  const derCanonical = String(derNow) + "." + derNonce + "." + JSON.stringify(derObject);
   const rawDerSignature = await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey,
     new TextEncoder().encode(derCanonical),
   );
   const derEnvelope = {
-    ...signedObject, timestamp: derNow, nonce: derNonce,
+    ...derObject, timestamp: derNow, nonce: derNonce,
     signature: b64url(rawEcdsaToDer(new Uint8Array(rawDerSignature))),
   };
   const derDispatch = await responseJson(await worker.fetch(
