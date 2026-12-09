@@ -168,8 +168,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   const adminQueueRoute = request.method === "POST" && url.pathname === "/v1/device/tasks";
   const publicPairingCompletion = request.method === "POST" && url.pathname === "/v1/device/pairing/complete";
   const signedDispatchRoute = request.method === "POST" && url.pathname === "/v1/device/tasks/signed";
+  const signedTaskStatusRoute = request.method === "GET" && url.pathname === "/v1/device/tasks/status";
   if (adminQueueRoute && !isBootstrapToken) return json({ error: "Bootstrap authorization is required to enqueue device tasks." }, 401);
-  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken) && !publicPairingCompletion && !signedDispatchRoute) {
+  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken) && !publicPairingCompletion && !signedDispatchRoute && !signedTaskStatusRoute) {
     if (!validDeviceId(authDeviceId) || provided.length < 32) return json({ error: "Unauthorized" }, 401);
     const device = await env.DEVICE_DB.prepare(
       "SELECT token_hash, revoked_at FROM devices WHERE device_id = ?"
@@ -460,7 +461,39 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
 
   if (request.method === "GET" && url.pathname === "/v1/device/tasks/status") {
     const taskId = url.searchParams.get("task_id") || "";
-    if (!taskId || taskId.length > 80) return json({ error: "A valid task_id is required." }, 400);
+    const timestamp = Number(url.searchParams.get("timestamp"));
+    const nonce = url.searchParams.get("nonce") || "";
+    const signatureText = url.searchParams.get("signature") || "";
+    if (!taskId || taskId.length > 80 || !Number.isSafeInteger(timestamp) ||
+        Math.abs(Date.now() - timestamp) > 60_000 || !/^[A-Za-z0-9_-]{16,96}$/.test(nonce) ||
+        !signatureText || signatureText.length > 200) {
+      return json({ error: "Invalid or stale signed task-status request." }, 400);
+    }
+    const keyRow = await env.DEVICE_DB.prepare(
+      "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
+    ).bind(authDeviceId).first();
+    if (!keyRow) return json({ error: "This Android app is not paired with the device." }, 403);
+    const canonical = String(timestamp) + "." + nonce + "." + JSON.stringify({ device_id: authDeviceId, task_id: taskId });
+    try {
+      const jwk = JSON.parse(String(keyRow.public_key_jwk)) as JsonWebKey;
+      const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      const signature = decodeBase64Url(signatureText);
+      const rawSignature = signature.length === 64 ? signature : derEcdsaToRaw(signature);
+      if (!rawSignature || !await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" }, publicKey,
+        new Uint8Array(rawSignature).buffer as ArrayBuffer,
+        new TextEncoder().encode(canonical).buffer as ArrayBuffer
+      )) return json({ error: "Signed task-status request was rejected." }, 401);
+    } catch {
+      return json({ error: "Signed task-status request was invalid." }, 401);
+    }
+    try {
+      await env.DEVICE_DB.prepare(
+        "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
+      ).bind(authDeviceId, nonce, new Date().toISOString()).run();
+    } catch {
+      return json({ error: "This signed task-status nonce has already been used." }, 409);
+    }
     const task = await env.DEVICE_DB.prepare(
       "SELECT id, action, status, created_at, claimed_at, completed_at, result_json FROM device_tasks WHERE id = ? AND device_id = ?"
     ).bind(taskId, authDeviceId).first();
