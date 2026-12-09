@@ -159,7 +159,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   const authDeviceId = request.method === "GET"
     ? (url.searchParams.get("device_id") || "")
     : (typeof authBody.device_id === "string" ? authBody.device_id : "");
-  const bootstrapRoute = request.method === "POST" && ["/v1/device/heartbeat", "/v1/device/pairing/challenge"].includes(url.pathname);
+  const bootstrapRoute = request.method === "POST" && url.pathname === "/v1/device/heartbeat";
   const adminQueueRoute = request.method === "POST" && url.pathname === "/v1/device/tasks";
   const publicPairingCompletion = request.method === "POST" && url.pathname === "/v1/device/pairing/complete";
   if (adminQueueRoute && !isBootstrapToken) return json({ error: "Bootstrap authorization is required to enqueue device tasks." }, 401);
@@ -179,7 +179,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   // one-time high-entropy code is displayed only in the local Termux terminal.
   if (request.method === "POST" && url.pathname === "/v1/device/pairing/challenge") {
     const body = await readSmallJson(request, 4000);
-    if (!isBootstrapToken || !body || !validDeviceId(body.device_id)) return json({ error: "Bootstrap authorization and a valid device_id are required." }, 401);
+    if (!body || !validDeviceId(body.device_id) || !provided || provided.length < 32) return json({ error: "An enrolled device credential and valid device_id are required." }, 401);
     const device = await env.DEVICE_DB.prepare(
       "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
     ).bind(body.device_id).first();
