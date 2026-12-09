@@ -1,6 +1,5 @@
 -- Extend the durable device queue with a terminal cancellation state.
 -- Rebuild preserves all existing rows and their claim/result metadata.
-PRAGMA foreign_keys=OFF;
 ALTER TABLE device_tasks RENAME TO device_tasks_before_cancellation;
 CREATE TABLE device_tasks (
   id TEXT PRIMARY KEY,
@@ -21,4 +20,3 @@ FROM device_tasks_before_cancellation;
 DROP TABLE device_tasks_before_cancellation;
 CREATE INDEX IF NOT EXISTS idx_device_tasks_claim
   ON device_tasks(device_id, status, created_at, id);
-PRAGMA foreign_keys=ON;
