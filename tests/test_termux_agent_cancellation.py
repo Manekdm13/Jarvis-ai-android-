@@ -31,6 +31,7 @@ class DeviceTaskCancellationTests(unittest.TestCase):
     def test_missing_cancel_route_does_not_cancel_an_active_task(self):
         child = mock.MagicMock()
         child.pid = 4322
+        child.returncode = 0
         child.communicate.side_effect = [
             subprocess.TimeoutExpired("task-child", 5),
             ('{"ok":true,"result":"done"}\\n', None),
