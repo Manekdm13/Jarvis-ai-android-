@@ -315,7 +315,7 @@ def run_task(action: str, payload=None):
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
         operation = payload.get("operation")
-        if operation not in ("inspect", "apply", "validate", "autonomous", "publish_draft_pr"):
+        if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "publish_draft_pr"):
             return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
         payload = dict(payload)
         if operation in ("inspect", "autonomous") and not payload.get("base_revision"):
