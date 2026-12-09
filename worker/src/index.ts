@@ -497,10 +497,6 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   // Android can cancel through its paired Keystore key without receiving the Termux bearer token.
   if (signedTaskCancelRoute) {
     const body = await readSmallJson(request, 4000);
-    const activeDevice = await env.DEVICE_DB.prepare(
-      "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
-    ).bind(body.device_id).first();
-    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired Termux device is not registered or has been revoked." }, 403);
     if (!body || !validDeviceId(body.device_id) || typeof body.task_id !== "string" ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(body.task_id) ||
         typeof body.timestamp !== "number" || !Number.isSafeInteger(body.timestamp) ||
