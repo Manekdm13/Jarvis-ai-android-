@@ -36,7 +36,7 @@ type D1Like = {
 
 const DEVICE_EVENTS = new Set([
   "agent_started", "agent_stopped", "heartbeat", "task_started",
-  "task_finished", "task_failed", "poll_error",
+  "task_finished", "task_failed", "task_cancelled", "poll_error",
 ]);
 
 function validDeviceId(value: unknown): value is string {
