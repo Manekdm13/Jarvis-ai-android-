@@ -19,7 +19,7 @@ TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 STATUSES = {"pending", "running", "blocked", "completed", "failed", "cancelled"}
 TRANSITIONS = {
     "pending": {"running", "blocked", "cancelled"},
-    "running": {"pending", "blocked", "completed", "failed", "cancelled"},
+    "running": {"running", "pending", "blocked", "completed", "failed", "cancelled"},
     "blocked": {"pending", "cancelled"},
     "failed": {"pending", "cancelled"},
     "completed": set(),
@@ -184,9 +184,10 @@ def transition_task(mission_id: str, task_id: str, new_status: str, *,
         if evidence is not None and not isinstance(evidence, dict):
             raise LedgerError("Evidence must be a JSON object.")
         now = int(time.time() * 1000)
+        previous_status = task["status"]
         task["status"] = new_status
         task["updated_at_ms"] = now
-        if new_status == "running":
+        if new_status == "running" and previous_status != "running":
             task["attempts"] += 1
         if checkpoint is not None:
             task["checkpoint"] = checkpoint
@@ -199,8 +200,9 @@ def transition_task(mission_id: str, task_id: str, new_status: str, *,
             else "cancelled" if all(item["status"] in {"completed", "cancelled"} for item in mission["tasks"])
             else "active"
         )
+        event = "task_checkpoint" if new_status == previous_status == "running" else "task_" + new_status
         mission["history"].append({
-            "revision": mission["revision"], "event": "task_" + new_status,
+            "revision": mission["revision"], "event": event,
             "task_id": task_id, "at_ms": now,
         })
         _write_atomic(path, mission)
