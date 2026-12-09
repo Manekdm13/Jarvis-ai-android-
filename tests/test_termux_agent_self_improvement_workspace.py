@@ -32,6 +32,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.patches = [
             patch.object(workspace, "ROOT", self.root),
             patch.object(workspace, "WORKSPACES", self.workspaces),
+            patch.object(workspace, "MISSION_LEDGER_ROOT", self.workspaces / "ledger"),
         ]
         for item in self.patches:
             item.start()
@@ -72,6 +73,58 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.base, result["revision"])
         self.assertTrue(Path(result["workspace"]).is_dir())
         self.assertNotEqual(self.root, Path(result["workspace"]))
+
+    def test_interrupted_mission_resumes_existing_worktree_and_records_attempt(self):
+        target, branch = workspace.ensure_worktree(self.mission, self.base)
+        first = workspace.ledger_start(self.mission, self.base, branch)
+        self.assertEqual(1, first["tasks"][0]["attempts"])
+        retained = target / "worker" / "src" / "interrupted.ts"
+        retained.write_text("export const checkpoint = true;\\n")
+        resumed_target, resumed_branch = workspace.ensure_worktree(self.mission, self.base)
+        self.assertEqual(target, resumed_target)
+        self.assertEqual(branch, resumed_branch)
+        self.assertTrue(retained.is_file())
+        second = workspace.ledger_start(self.mission, self.base, branch)
+        self.assertEqual(2, second["tasks"][0]["attempts"])
+        self.assertEqual("running", second["tasks"][0]["status"])
+        self.assertEqual("previous process ended before mission completion",
+                         second["tasks"][0]["checkpoint"]["resume_reason"])
+        self.assertTrue(retained.is_file())
+
+    def test_executor_completes_repository_intelligence_and_persists_index(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("repo_intelligence", result["task_id"])
+        self.assertEqual("completed", result["status"])
+        self.assertEqual("tools", result["next_task"]["id"])
+        index_path = workspace.MISSION_LEDGER_ROOT / (self.mission["id"] + ".repository-index.json")
+        self.assertTrue(index_path.is_file())
+        self.assertEqual(0o600, index_path.stat().st_mode & 0o777)
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", record["tasks"][0]["status"])
+        self.assertEqual("pending", record["tasks"][1]["status"])
+
+    def test_executor_recovers_an_interrupted_running_task(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        workspace._LEDGER.transition_task(
+            self.mission["id"], "repo_intelligence", "running",
+            expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+        )
+        result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("repo_intelligence", result["task_id"])
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", record["tasks"][0]["status"])
+        self.assertEqual(2, record["tasks"][0]["attempts"])
 
     def test_patch_applies_only_inside_approved_path(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
@@ -202,6 +255,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertIn("JARVIS self-improvement", subprocess.check_output(
             ["git", "log", "-1", "--format=%s"], cwd=result["workspace"], text=True
         ))
+        ledger = workspace._LEDGER.load_mission("test-mission", workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", ledger["tasks"][0]["status"])
+        self.assertEqual("committed_and_validated", ledger["tasks"][0]["checkpoint"]["phase"])
+        self.assertTrue(ledger["tasks"][0]["evidence"][-1]["passed"])
 
 
     def test_draft_pr_requires_separate_explicit_approval(self):
@@ -333,6 +390,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.base, subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=self.root, text=True
         ).strip())  # the primary checkout remains untouched
+        ledger = workspace._LEDGER.load_mission("test-mission", workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("failed", ledger["tasks"][0]["status"])
+        self.assertFalse(ledger["tasks"][0]["evidence"][-1]["passed"])
 
 
 if __name__ == "__main__":
