@@ -287,7 +287,7 @@ def model_context(target, mission, extra=""):
             + "\n".join(chunks) + "\n" + extra[:3500])[:11800]
 
 
-def ask_model(prompt, context):
+def ask_model(prompt, context, deadline=None):
     base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
     if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
@@ -295,8 +295,12 @@ def ask_model(prompt, context):
     req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
     data = None
     for attempt in range(5):
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
+            raise WorkspaceError("Mission time budget exhausted before the AI request.")
+        timeout = 150 if remaining is None else max(1, min(150, remaining))
         try:
-            with urllib.request.urlopen(req, timeout=150) as response:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
                 data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
             break
         except urllib.error.HTTPError as exc:
@@ -305,7 +309,13 @@ def ask_model(prompt, context):
                 try: detail = exc.read(1000).decode("utf-8", errors="replace")
                 except Exception: pass
                 raise WorkspaceError("AI gateway HTTP " + str(exc.code) + ": " + redact_model_context(detail)[:500])
-            time.sleep(min(2 ** (attempt + 1), 16))
+            delay = min(2 ** (attempt + 1), 16)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= delay:
+                    raise WorkspaceError("Mission time budget exhausted while retrying the AI gateway.")
+                delay = min(delay, remaining)
+            time.sleep(delay)
         except urllib.error.URLError as exc:
             reason = exc.reason
             retryable = isinstance(reason, (socket.gaierror, TimeoutError, socket.timeout,
@@ -315,13 +325,25 @@ def ask_model(prompt, context):
                 retryable = "unexpected eof" in str(reason).lower() or "eof occurred" in str(reason).lower()
             if not retryable or attempt == 4:
                 raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
-            time.sleep(min(2 ** (attempt + 1), 16))
+            delay = min(2 ** (attempt + 1), 16)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= delay:
+                    raise WorkspaceError("Mission time budget exhausted while retrying the AI gateway.")
+                delay = min(delay, remaining)
+            time.sleep(delay)
         except (TimeoutError, socket.timeout, ConnectionResetError, ConnectionAbortedError,
                 BrokenPipeError, ssl.SSLError) as exc:
             retryable = not isinstance(exc, ssl.SSLError) or "eof" in str(exc).lower()
             if not retryable or attempt == 4:
                 raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
-            time.sleep(min(2 ** (attempt + 1), 16))
+            delay = min(2 ** (attempt + 1), 16)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= delay:
+                    raise WorkspaceError("Mission time budget exhausted while retrying the AI gateway.")
+                delay = min(delay, remaining)
+            time.sleep(delay)
     if data is None:
         raise WorkspaceError("AI gateway did not return a response after bounded retries.")
     reply = data.get("reply") if isinstance(data, dict) else None
@@ -398,7 +420,7 @@ def autonomous_improve(request, mission):
             "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
             + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
         )
-        summary, patch = parse_ai_patch(ask_model(prompt, context))
+        summary, patch = parse_ai_patch(ask_model(prompt, context, deadline=deadline))
         if not patch:
             return {"ok": True, "operation": "autonomous", "status": "no_change",
                     "mission_id": mission["id"], "workspace": str(target), "branch": branch,
