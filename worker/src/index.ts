@@ -298,6 +298,19 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       ]);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // D1 may wrap SQLite constraint details in a platform error whose public
+      // message does not include the violated table/constraint. Confirm replay
+      // by reading the nonce row after the atomic batch has rolled back.
+      try {
+        const existingNonce = await env.DEVICE_DB.prepare(
+          "SELECT nonce FROM device_dispatch_nonces WHERE device_id = ? AND nonce = ?"
+        ).bind(body.device_id, body.nonce).first();
+        if (existingNonce) {
+          return json({ error: "This signed dispatch nonce has already been used." }, 409);
+        }
+      } catch {
+        // Preserve the original failure classification if the diagnostic read fails.
+      }
       if (/device_dispatch_nonces|unique constraint/i.test(message)) {
         return json({ error: "This signed dispatch nonce has already been used." }, 409);
       }
