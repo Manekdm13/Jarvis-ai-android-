@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS device_mission_dispatches (
   task_id TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,
   PRIMARY KEY (device_id, dispatch_id),
-  FOREIGN KEY (device_id) REFERENCES devices(device_id),
+  FOREIGN KEY (device_id) REFERENCES devices(device_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_mission_dispatches_task
