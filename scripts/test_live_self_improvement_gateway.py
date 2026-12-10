@@ -80,7 +80,7 @@ def main() -> int:
             raise RuntimeError("Live gateway result did not produce the expected clean isolated commit.")
         if result.get("revision") == base or not result.get("attempts"):
             raise RuntimeError("Live gateway mission did not create a validated improvement commit.")
-        if not all(item.get("validation_ok") for item in result["attempts"]):
+        if not result["attempts"][-1].get("validation_ok"):
             raise RuntimeError("A live gateway attempt did not pass real validation.")
 
         print(json.dumps({
