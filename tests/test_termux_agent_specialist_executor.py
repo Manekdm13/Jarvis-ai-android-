@@ -197,19 +197,19 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
 
     def test_autonomous_empty_repair_after_failed_validation_is_not_success(self):
-        (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\\n", encoding="utf-8")
+        (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "reset autonomous fixture"], cwd=self.root, check=True)
         base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
         self.mission["id"] = "autonomous-empty-repair"
         self.mission["goal"] = "Exercise failed validation followed by an empty repair response."
         candidate_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 41;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 41;\n"
         )
         replies = [
             json.dumps({"summary": "Introduce a candidate that fails the acceptance check", "patch": candidate_patch}),
