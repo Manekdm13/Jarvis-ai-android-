@@ -163,6 +163,27 @@ test("specialist identity is validated and enforced in the trusted provider syst
   } finally { globalThis.fetch = original; }
 });
 
+test("brain specialist orchestrates goals with evidence, routing, and safe execution boundaries", async () => {
+  const original = globalThis.fetch;
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-brain-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I will break this into verified steps." }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Plan a complex task", specialistId: "brain" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.specialistId, "brain");
+    assert.match(capturedSystem, /dependency-aware steps with clear completion criteria/i);
+    assert.match(capturedSystem, /most relevant specialist/i);
+    assert.match(capturedSystem, /correctness, safety, cost, latency, and reversibility/i);
+    assert.match(capturedSystem, /Distinguish reasoning, proposed plans, tool availability, attempted actions, and verified outcomes/i);
+    assert.match(capturedSystem, /never invent facts, tool calls, test results, or progress/i);
+    assert.match(capturedSystem, /consequential actions approval-gated/i);
+  } finally { globalThis.fetch = original; }
+});
+
 test("all 21 specialist IDs have distinct non-empty server-owned instructions", async () => {
   const original = globalThis.fetch;
   const expected = ["command", "brain", "voice", "memory", "agent", "phone", "communication", "research", "knowledge", "finance", "health", "fitness", "food", "education", "scholarships", "library", "productivity", "security", "developer", "tools", "improvement"];
