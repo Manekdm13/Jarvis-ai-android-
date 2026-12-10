@@ -68,7 +68,7 @@ The model names can be overridden using the corresponding non-secret variables i
 
 `GET /v1/tools` returns the versioned allowlist of tool capabilities available to the app's planner. The initial registry contains one real tool, `web_research`: it is enabled only when Cloudflare Browser Run or the TinyFish fallback is configured. The response identifies the selected provider, endpoint, read-only execution mode, input contract, and blocked consequential actions. It never returns provider credentials. If no browser provider is configured, the tool remains listed as disabled with a setup reason; callers must not attempt execution.
 
-This registry is capability discovery, not proof that a website task succeeded. Execute research through `POST /v1/web-agent` and rely on that endpoint's result/status or explicit error. Browser research remains read-only; no website action is authorized by registry discovery.
+The registry is public, read-only metadata under the gateway's tokenless access policy; it contains no user data or provider secrets.\n\nThis registry is capability discovery, not proof that a website task succeeded. Execute research through `POST /v1/web-agent` and rely on that endpoint's result/status or explicit error. Browser research remains read-only; no website action is authorized by registry discovery.
 
 ## Cloudflare Browser Run web research (default)
 
