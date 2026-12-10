@@ -212,7 +212,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n"
             "+++ b/worker/src/sample.ts\n"
-            "@@ -1 +1 @@\\n"
+            "@@\\n"
             "-export const answer = 1;\\n"
             "+export const answer = 42;\\n"
         )
