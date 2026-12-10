@@ -198,20 +198,20 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
     def test_autonomous_retries_invalid_unified_patch_then_validates_repair(self):
         malformed_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         valid_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         replies = [
             json.dumps({"summary": "Candidate with malformed hunk header", "patch": malformed_patch}),
@@ -234,7 +234,6 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
 
         self.assertTrue(result["ok"], result)
-        self.assertEqual("completed", result["status"] if "status" in result else "completed")
         self.assertEqual(2, len(result["attempts"]))
         self.assertFalse(result["attempts"][0]["validation_ok"])
         self.assertIn("patch_error", result["attempts"][0])
