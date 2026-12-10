@@ -133,6 +133,59 @@ internal object AiGatewayClient {
         }
     }
 
+    /**
+     * Fails closed unless the gateway advertises the exact read-only research capability.
+     * This keeps Android execution aligned with the server's configured tool allowlist.
+     */
+    internal fun validateWebResearchCapability(registry: JSONObject): String {
+        require(registry.optInt("version", -1) == 1) {
+            "The gateway returned an unsupported tool registry version."
+        }
+        val tools = registry.optJSONArray("tools")
+            ?: throw IllegalStateException("The gateway tool registry is missing its tools list.")
+        val tool = (0 until tools.length()).mapNotNull { tools.optJSONObject(it) }
+            .firstOrNull { it.optString("id") == "web_research" }
+            ?: throw IllegalStateException("The gateway does not advertise web research.")
+        if (!tool.optBoolean("enabled", false)) {
+            throw IllegalStateException(
+                tool.optString("unavailable_reason").takeIf { it.isNotBlank() }
+                    ?: "Read-only web research is not configured on the gateway."
+            )
+        }
+        require(tool.optString("execution_mode") == "read_only" &&
+            tool.optString("endpoint") == "/v1/web-agent" &&
+            tool.optString("method") == "POST" &&
+            tool.optString("provider") in setOf("cloudflare_browser", "tinyfish")
+        ) {
+            "The gateway returned an invalid or unsafe web research capability."
+        }
+        return tool.optString("provider")
+    }
+
+    private fun requireWebResearchCapability(baseUrl: String) {
+        val endpoint = if (baseUrl.endsWith("/v1/tools")) baseUrl else "$baseUrl/v1/tools"
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                throw AiGatewayHttpException(status, "Tool discovery returned HTTP $status.")
+            }
+            val registry = runCatching { JSONObject(body) }.getOrElse {
+                throw IllegalStateException("The gateway returned an invalid tool registry.", it)
+            }
+            validateWebResearchCapability(registry)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Runs a user-requested read-only browser task through the Worker; provider credentials stay server-side. */
     fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -141,6 +194,7 @@ internal object AiGatewayClient {
             "Enter a website address beginning with https:// or http://."
         }
         require(goal.isNotBlank()) { "Describe the browser task first." }
+        requireWebResearchCapability(cleanBase)
         val endpoint = if (cleanBase.endsWith("/v1/web-agent")) cleanBase else "$cleanBase/v1/web-agent"
         val payload = JSONObject().put("url", targetUrl.trim()).put("goal", goal.trim())
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
