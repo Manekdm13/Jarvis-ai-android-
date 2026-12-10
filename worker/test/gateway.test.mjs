@@ -121,6 +121,32 @@ test("chat is throttled by the edge-observed client IP", async () => {
   assert.equal(res.status, 429);
 });
 
+test("TinyFish research is deadline-bounded and returns explicit read-only provenance", async () => {
+  const original = globalThis.fetch;
+  let capturedInit;
+  globalThis.fetch = async (_url, init) => {
+    capturedInit = init;
+    return response({ status: "completed", url: "https://example.org/final", title: "Example" });
+  };
+  try {
+    const res = await worker.fetch(new Request("https://jarvis.example/v1/web-agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+      body: JSON.stringify({ url: "https://example.org", goal: "Read the public landing page" }),
+    }), env({ BROWSER: undefined, TINYFISH_API_KEY: "tinyfish-test-secret" }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.ok(capturedInit.signal instanceof AbortSignal);
+    assert.equal(capturedInit.signal.aborted, false);
+    assert.equal(data.mode, "read_only");
+    assert.equal(data.provenance.requested_url, "https://example.org");
+    assert.equal(data.provenance.source_url, "https://example.org/final");
+    assert.equal(data.provenance.execution_mode, "read_only");
+    assert.ok(Number.isFinite(Date.parse(data.provenance.retrieved_at)));
+    assert.equal(JSON.stringify(data).includes("tinyfish-test-secret"), false);
+  } finally { globalThis.fetch = original; }
+});
+
 test("browser research endpoint accepts no user-managed gateway token", async () => {
   const res = await worker.fetch(new Request("https://jarvis.example/v1/web-agent", {
     method: "POST",
