@@ -243,13 +243,31 @@ def apply_patch(request: dict, mission: dict) -> dict:
     if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
         raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
     # Some model responses double-escape newline separators inside an otherwise
-    # real unified diff. Normalize only escaped sequences that clearly delimit
-    # diff/hunk lines; leave ordinary source-code string literals untouched.
-    patch = re.sub(r"\\\\n(?=(?:diff --git |--- |\\+\\+\\+ |@@ |[ +\\-]))", "\\n", patch)
-    if patch.endswith("\\\\n"):
-        patch = patch[:-2] + "\\n"
-    if "\\n" not in patch and "\\\\n" in patch:
-        patch = patch.replace("\\\\n", "\\n")
+    # real unified diff. Normalize escaped sequences that clearly delimit patch
+    # lines while leaving ordinary source-code string literals untouched.
+    newline = chr(10)
+    escaped_newline = chr(92) + "n"
+    if escaped_newline in patch:
+        if newline not in patch:
+            patch = patch.replace(escaped_newline, newline)
+        else:
+            normalized = []
+            cursor = 0
+            while True:
+                position = patch.find(escaped_newline, cursor)
+                if position < 0:
+                    normalized.append(patch[cursor:])
+                    break
+                next_position = position + len(escaped_newline)
+                following = patch[next_position:]
+                if next_position == len(patch) or following.startswith(
+                    ("diff --git ", "--- ", "+++ ", "@@ ", " ", "+", "-")
+                ):
+                    normalized.extend((patch[cursor:position], newline))
+                else:
+                    normalized.append(patch[cursor:next_position])
+                cursor = next_position
+            patch = "".join(normalized)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
