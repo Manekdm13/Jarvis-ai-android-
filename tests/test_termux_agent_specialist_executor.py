@@ -197,10 +197,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
 
     def test_autonomous_empty_repair_after_failed_validation_is_not_success(self):
-        (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n", encoding="utf-8")
-        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
-        subprocess.run(["git", "commit", "-qm", "reset autonomous fixture"], cwd=self.root, check=True)
-        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        base = self.base
         self.mission["id"] = "autonomous-empty-repair"
         self.mission["goal"] = "Exercise failed validation followed by an empty repair response."
         candidate_patch = (
