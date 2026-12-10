@@ -77,9 +77,13 @@ function validateSelfImprovementPayload(value: unknown): string | null {
         !path.split("/").some(part => part === ".." || part === "." || part === ""))) {
     return "Mission must declare safe repository-relative allowed_paths.";
   }
-  if (["inspect", "autonomous", "execute_next_task"].includes(String(operation)) &&
+  if (["inspect", "autonomous"].includes(String(operation)) && payload.base_revision !== undefined &&
       (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
-    return "This workspace operation requires a full verified base_revision commit SHA.";
+    return "Inspect base_revision must be a full verified commit SHA when supplied.";
+  }
+  if (operation === "execute_next_task" &&
+      (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
+    return "Task execution requires a full verified base_revision commit SHA.";
   }
   if (operation === "publish_draft_pr") {
     const approvedAt = envelope.publish_draft_pr_approved_at_ms;
