@@ -487,11 +487,25 @@ def autonomous_improve(request, mission):
             "Analyse the supplied real repository files and implement one concrete, evidence-backed improvement. Return a minimal production-quality unified Git patch. "
             "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
-            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, fix the supplied test failure. "
-            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
+            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct the supplied patch or validation failure. "
+            "Use standard unified-diff hunk headers with line ranges such as '@@ -1,1 +1,1 @@'; never emit a bare '@@'. "
+            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <=
             + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
         )
-        summary, patch = parse_ai_patch(ask_model(prompt, context))
+        try:
+            summary, patch = parse_ai_patch(ask_model(prompt, context))
+        except WorkspaceError as exc:
+            failure = "AI patch response was rejected: " + str(exc)
+            attempts.append({"attempt": number, "summary": "Rejected AI patch response",
+                             "changed_files": [], "validation_ok": False,
+                             "validation": [], "patch_error": str(exc)})
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "patch_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "attempt": number, "patch_error": str(exc)},
+            )
+            continue
         if not patch:
             if failure:
                 # An empty response after a failed validation is a failed repair,
@@ -520,7 +534,20 @@ def autonomous_improve(request, mission):
                     "base_revision": base, "revision": base, "summary": summary,
                     "changed_files": [], "attempts": attempts,
                     "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
-        applied = apply_patch({"patch": patch}, mission)
+        try:
+            applied = apply_patch({"patch": patch}, mission)
+        except WorkspaceError as exc:
+            failure = "Patch application failed: " + str(exc)
+            attempts.append({"attempt": number, "summary": summary,
+                             "changed_files": [], "validation_ok": False,
+                             "validation": [], "patch_error": str(exc)})
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "patch_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "attempt": number, "patch_error": str(exc)},
+            )
+            continue
         ledger_checkpoint(mission["id"],
                           {"phase": "patch_applied", "attempt": number,
                            "changed_files": applied.get("paths", []),
