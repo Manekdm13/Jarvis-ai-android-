@@ -235,7 +235,7 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
-def normalize_model_patch_headers(target: Path, patch: str) -> str:
+def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""
     lines = patch.splitlines()
     output = []
@@ -250,8 +250,13 @@ def normalize_model_patch_headers(target: Path, patch: str) -> str:
         if len(paths) != 2 or paths[0] != paths[1]:
             return patch
         relative = paths[0]
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            return patch
         source_path = target / relative
-        if source_path.is_symlink() or not source_path.is_file():
+        resolved = source_path.resolve()
+        root = target.resolve()
+        if (source_path.is_symlink() or root not in (resolved, *resolved.parents)
+                or not source_path.is_file()):
             return patch
         output.append(line)
         index += 1
@@ -280,7 +285,14 @@ def normalize_model_patch_headers(target: Path, patch: str) -> str:
                 output.append(header)
                 index += 1
                 continue
-            if re.fullmatch(r"@@ -[0-9]+(?:,[0-9]+)? \\+[0-9]+(?:,[0-9]+)? @@", header):
+            header_parts = header[3:-3].split(" +", 1) if header.endswith(" @@") else []
+            valid_header = (
+                len(header_parts) == 2
+                and header_parts[0].startswith("-")
+                and header_parts[0][1:].split(",", 1)[0].isdigit()
+                and header_parts[1].split(",", 1)[0].isdigit()
+            )
+            if valid_header:
                 output.append(header)
                 index += 1
                 while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
@@ -339,7 +351,7 @@ def normalize_model_patch_headers(target: Path, patch: str) -> str:
             current_lines[position:position + len(old_lines)] = new_lines
             delta += len(new_lines) - len(old_lines)
             cursor = position + len(new_lines)
-    return "\\n".join(output) + ("\\n" if patch.endswith("\\n") else "")
+    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
 def apply_patch(request: dict, mission: dict) -> dict:
@@ -375,7 +387,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
                     normalized.append(patch[cursor:next_position])
                 cursor = next_position
             patch = "".join(normalized)
-    patch = normalize_model_patch_headers(target, patch)
+    patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
