@@ -147,6 +147,24 @@ test("TinyFish research is deadline-bounded and returns explicit read-only prove
   } finally { globalThis.fetch = original; }
 });
 
+test("TinyFish failures are not automatically retried", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    throw new Error("simulated network failure");
+  };
+  try {
+    const res = await worker.fetch(new Request("https://jarvis.example/v1/web-agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+      body: JSON.stringify({ url: "https://example.org", goal: "Read the public landing page" }),
+    }), env({ BROWSER: undefined, TINYFISH_API_KEY: "tinyfish-test-secret" }));
+    assert.equal(res.status, 502);
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
+});
+
 test("browser research endpoint accepts no user-managed gateway token", async () => {
   const res = await worker.fetch(new Request("https://jarvis.example/v1/web-agent", {
     method: "POST",
