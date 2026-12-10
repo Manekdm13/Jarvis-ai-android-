@@ -1,4 +1,8 @@
-"""Exercise real validation subprocess orchestration using controlled stub executables.\n\nThe fixture verifies command dispatch and failure propagation, not real Worker or\nAndroid test execution; those remain covered by the repository CI jobs.\n"""
+"""Exercise real validation subprocess orchestration using controlled stub executables.
+
+The fixture verifies command dispatch and failure propagation, not real Worker or
+Android test execution; those remain covered by the repository CI jobs.
+"""
 import importlib.util
 import os
 import subprocess
@@ -26,7 +30,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.target)], check=True)
         subprocess.run(["git", "config", "user.email", "runner-test@example.invalid"], cwd=self.target, check=True)
         subprocess.run(["git", "config", "user.name", "Validation runner test"], cwd=self.target, check=True)
-        (self.target / "fixture.txt").write_text("validation fixture\\n", encoding="utf-8")
+        (self.target / "fixture.txt").write_text("validation fixture\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=self.target, check=True)
         subprocess.run(["git", "commit", "-qm", "validation fixture"], cwd=self.target, check=True)
 
@@ -49,9 +53,9 @@ class RealValidationRunnerTests(unittest.TestCase):
     def _command(self, name, exit_code=0):
         path = self.bin / name
         path.write_text(
-            "#!/bin/sh\\n"
-            'printf "%s\\\\n" "$*" >> "$VALIDATION_LOG"\\n'
-            f'echo "executed {name}"\\nexit {exit_code}\\n',
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            f'echo "executed {name}"\nexit {exit_code}\n',
             encoding="utf-8",
         )
         path.chmod(0o755)
@@ -60,9 +64,9 @@ class RealValidationRunnerTests(unittest.TestCase):
         self._command("npm")
         gradle = self.target / "gradlew"
         gradle.write_text(
-            "#!/bin/sh\\n"
-            'printf "gradlew %s\\\\n" "$*" >> "$VALIDATION_LOG"\\n'
-            'echo "executed gradlew"\\nexit 0\\n',
+            "#!/bin/sh\n"
+            'printf "gradlew %s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            'echo "executed gradlew"\nexit 0\n',
             encoding="utf-8",
         )
         gradle.chmod(0o755)
@@ -86,7 +90,7 @@ class RealValidationRunnerTests(unittest.TestCase):
     def test_first_nonzero_exit_stops_the_validation_sequence(self):
         self._command("npm", exit_code=7)
         gradle = self.target / "gradlew"
-        gradle.write_text("#!/bin/sh\\necho should-not-run\\nexit 0\\n", encoding="utf-8")
+        gradle.write_text("#!/bin/sh\necho should-not-run\nexit 0\n", encoding="utf-8")
         gradle.chmod(0o755)
 
         result = workspace.validate({"checks": ["worker_tests", "android_unit"]}, self.mission)
