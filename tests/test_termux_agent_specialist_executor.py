@@ -196,5 +196,49 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue((workspace.workspace_for(self.mission) / "worker/src/new.ts").is_file())
 
 
+    def test_autonomous_empty_repair_after_failed_validation_is_not_success(self):
+        (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "reset autonomous fixture"], cwd=self.root, check=True)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        self.mission["id"] = "autonomous-empty-repair"
+        self.mission["goal"] = "Exercise failed validation followed by an empty repair response."
+        candidate_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 41;\\n"
+        )
+        replies = [
+            json.dumps({"summary": "Introduce a candidate that fails the acceptance check", "patch": candidate_patch}),
+            json.dumps({"summary": "No safe repair available", "patch": ""}),
+        ]
+        check_code = (
+            "from pathlib import Path; import sys; "
+            "sys.exit(0 if 'answer = 42' in Path('worker/src/sample.ts').read_text() else 9)"
+        )
+        real_checks = {
+            name: [[sys.executable, "-c", check_code]]
+            for name in ("worker_tests", "android_unit", "android_build")
+        }
+        with (
+            patch.object(workspace, "ask_model", side_effect=replies),
+            patch.object(workspace, "CHECKS", real_checks),
+        ):
+            result = workspace.autonomous_improve({"base_revision": base}, self.mission)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("failed", result["status"])
+        self.assertIn("no repair patch", result["error"])
+        self.assertEqual(1, len(result["attempts"]))
+        self.assertFalse(result["attempts"][0]["validation_ok"])
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        task = next(item for item in record["tasks"] if item["id"] == "implement")
+        self.assertEqual("failed", task["status"])
+        self.assertFalse(task["evidence"][-1]["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()
