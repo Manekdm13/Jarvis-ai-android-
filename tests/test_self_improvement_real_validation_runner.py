@@ -1,4 +1,4 @@
-"""Exercise the real allowlisted validation subprocess runner in an isolated fixture."""
+"""Exercise real validation subprocess orchestration using controlled stub executables.\n\nThe fixture verifies command dispatch and failure propagation, not real Worker or\nAndroid test execution; those remain covered by the repository CI jobs.\n"""
 import importlib.util
 import os
 import subprocess
