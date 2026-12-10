@@ -88,11 +88,26 @@ def main() -> int:
             }, separators=(",", ":")))
             return 1
 
+        # Verify that the runner's reported commit is the actual HEAD of the
+        # mission worktree under this temporary test root—not the default checkout.
+        target = target.resolve()
+        isolated_root = (temp / "workspaces").resolve()
+        if isolated_root not in target.parents:
+            raise RuntimeError("Mission workspace escaped the temporary integration directory.")
+        if Path(git(target, "rev-parse", "--show-toplevel")).resolve() != target:
+            raise RuntimeError("Resolved Git worktree root does not match the mission workspace.")
+        actual_revision = git(target, "rev-parse", "HEAD")
+        if actual_revision != result.get("revision"):
+            raise RuntimeError("Runner-reported revision does not match the isolated worktree HEAD.")
+        if git(target, "rev-parse", "HEAD^") != base:
+            raise RuntimeError("Validated commit is not a direct child of the temporary fixture base.")
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
         if "42" not in final_source or git(target, "status", "--porcelain"):
             raise RuntimeError("Live gateway result did not produce the expected clean isolated commit.")
         if result.get("revision") == base or not result.get("attempts"):
             raise RuntimeError("Live gateway mission did not create a validated improvement commit.")
+        if result.get("changed_files") != ["worker/src/answer.py"]:
+            raise RuntimeError("Live gateway changed-file report does not match the single-file fixture.")
         if not result["attempts"][-1].get("validation_ok"):
             raise RuntimeError("A live gateway attempt did not pass real validation.")
 
