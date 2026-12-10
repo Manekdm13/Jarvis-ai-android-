@@ -64,6 +64,12 @@ npx wrangler secret put GROK_API_KEY
 
 The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL`, and `WORKERS_AI_MODEL`. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app.
 
+## Tool capability registry
+
+`GET /v1/tools` returns the versioned allowlist of tool capabilities available to the app's planner. The initial registry contains one real tool, `web_research`: it is enabled only when Cloudflare Browser Run or the TinyFish fallback is configured. The response identifies the selected provider, endpoint, read-only execution mode, input contract, and blocked consequential actions. It never returns provider credentials. If no browser provider is configured, the tool remains listed as disabled with a setup reason; callers must not attempt execution.
+
+This registry is capability discovery, not proof that a website task succeeded. Execute research through `POST /v1/web-agent` and rely on that endpoint's result/status or explicit error. Browser research remains read-only; no website action is authorized by registry discovery.
+
 ## Cloudflare Browser Run web research (default)
 
 The authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run when the Worker has its `BROWSER` binding. This avoids a separate TinyFish API key and keeps browser execution inside the Cloudflare account. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
