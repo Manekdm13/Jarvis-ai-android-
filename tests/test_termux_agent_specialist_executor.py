@@ -196,6 +196,20 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue((workspace.workspace_for(self.mission) / "worker/src/new.ts").is_file())
 
 
+    def test_apply_patch_normalizes_double_escaped_hunk_line_breaks(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\\\n"
+            "-export const answer = 1;\\\\n"
+            "+export const answer = 42;\\\\n"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        self.assertIn("answer = 42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text())
+
     def test_autonomous_retries_invalid_unified_patch_then_validates_repair(self):
         malformed_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
