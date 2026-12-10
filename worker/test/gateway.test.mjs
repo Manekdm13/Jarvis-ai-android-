@@ -184,6 +184,27 @@ test("brain specialist orchestrates goals with evidence, routing, and safe execu
   } finally { globalThis.fetch = original; }
 });
 
+test("memory specialist enforces consent, minimization, provenance, and truthful memory controls", async () => {
+  const original = globalThis.fetch;
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-memory-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I can help review the memory item before saving it." }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Remember this preference", specialistId: "memory" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.specialistId, "memory");
+    assert.match(capturedSystem, /privacy-first personal memory librarian/i);
+    assert.match(capturedSystem, /never silently convert a one-off disclosure into a durable profile fact/i);
+    assert.match(capturedSystem, /passwords, API keys, authentication codes/i);
+    assert.match(capturedSystem, /obtain explicit user consent/i);
+    assert.match(capturedSystem, /source and time context/i);
+    assert.match(capturedSystem, /never claim that information was saved, corrected, exported, or deleted without tool-confirmed evidence/i);
+  } finally { globalThis.fetch = original; }
+});
+
 test("all 21 specialist IDs have distinct non-empty server-owned instructions", async () => {
   const original = globalThis.fetch;
   const expected = ["command", "brain", "voice", "memory", "agent", "phone", "communication", "research", "knowledge", "finance", "health", "fitness", "food", "education", "scholarships", "library", "productivity", "security", "developer", "tools", "improvement"];
