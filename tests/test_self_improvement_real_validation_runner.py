@@ -26,7 +26,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.target)], check=True)
         subprocess.run(["git", "config", "user.email", "runner-test@example.invalid"], cwd=self.target, check=True)
         subprocess.run(["git", "config", "user.name", "Validation runner test"], cwd=self.target, check=True)
-        (self.target / "fixture.txt").write_text("validation fixture\n", encoding="utf-8")
+        (self.target / "fixture.txt").write_text("validation fixture\\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=self.target, check=True)
         subprocess.run(["git", "commit", "-qm", "validation fixture"], cwd=self.target, check=True)
 
@@ -49,9 +49,9 @@ class RealValidationRunnerTests(unittest.TestCase):
     def _command(self, name, exit_code=0):
         path = self.bin / name
         path.write_text(
-            "#!/bin/sh\n"
-            'printf "%s\\n" "$*" >> "$VALIDATION_LOG"\n'
-            f'echo "executed {name}"\nexit {exit_code}\n',
+            "#!/bin/sh\\n"
+            'printf "%s\\\\n" "$*" >> "$VALIDATION_LOG"\\n'
+            f'echo "executed {name}"\\nexit {exit_code}\\n',
             encoding="utf-8",
         )
         path.chmod(0o755)
@@ -60,9 +60,9 @@ class RealValidationRunnerTests(unittest.TestCase):
         self._command("npm")
         gradle = self.target / "gradlew"
         gradle.write_text(
-            "#!/bin/sh\n"
-            'printf "gradlew %s\\n" "$*" >> "$VALIDATION_LOG"\n'
-            'echo "executed gradlew"\nexit 0\n',
+            "#!/bin/sh\\n"
+            'printf "gradlew %s\\\\n" "$*" >> "$VALIDATION_LOG"\\n'
+            'echo "executed gradlew"\\nexit 0\\n',
             encoding="utf-8",
         )
         gradle.chmod(0o755)
@@ -76,7 +76,8 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertEqual(4, len(result["results"]))
         self.assertTrue(all(item["exit_code"] == 0 for item in result["results"]))
         self.assertEqual(
-            ["test", "run typecheck", "gradlew testDebugUnitTest --no-daemon",
+            ["--prefix worker test", "--prefix worker run typecheck",
+             "gradlew testDebugUnitTest --no-daemon",
              "gradlew assembleDebug --no-daemon"],
             self.log.read_text(encoding="utf-8").splitlines(),
         )
@@ -85,7 +86,7 @@ class RealValidationRunnerTests(unittest.TestCase):
     def test_first_nonzero_exit_stops_the_validation_sequence(self):
         self._command("npm", exit_code=7)
         gradle = self.target / "gradlew"
-        gradle.write_text("#!/bin/sh\necho should-not-run\nexit 0\n", encoding="utf-8")
+        gradle.write_text("#!/bin/sh\\necho should-not-run\\nexit 0\\n", encoding="utf-8")
         gradle.chmod(0o755)
 
         result = workspace.validate({"checks": ["worker_tests", "android_unit"]}, self.mission)
@@ -93,7 +94,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(1, len(result["results"]))
         self.assertEqual(7, result["results"][0]["exit_code"])
-        self.assertEqual("test", self.log.read_text(encoding="utf-8").strip())
+        self.assertEqual("--prefix worker test", self.log.read_text(encoding="utf-8").strip())
 
 
 if __name__ == "__main__":
