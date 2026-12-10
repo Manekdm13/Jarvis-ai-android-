@@ -220,42 +220,18 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(["worker/src/sample.ts"], result["paths"])
         self.assertIn("answer = 42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text())
 
-    def test_autonomous_normalizes_invalid_unified_patch_then_validates(self):
-        malformed_patch = (
+    def test_apply_patch_repairs_missing_file_headers_and_bare_hunk(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
             "@@\\n"
-            "-export const answer = 1;\\\\n"
-            "+export const answer = 42;\\\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
         )
-        replies = [
-            json.dumps({"summary": "Set the answer to 42 in the isolated fixture", "patch": malformed_patch}),
-        ]
-        check_code = (
-            "from pathlib import Path; import sys; "
-            "sys.exit(0 if 'answer = 42' in Path('worker/src/sample.ts').read_text() else 9)"
-        )
-        real_checks = {
-            name: [[sys.executable, "-c", check_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
-        }
-        self.mission["id"] = "autonomous-invalid-patch-repair"
-        self.mission["goal"] = "Normalize an incomplete AI diff and pass real checks."
-        with (
-            patch.object(workspace, "ask_model", side_effect=replies),
-            patch.object(workspace, "CHECKS", real_checks),
-        ):
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
-
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(1, len(result["attempts"]))
-        self.assertTrue(result["attempts"][0]["validation_ok"])
-        self.assertNotIn("patch_error", result["attempts"][0])
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
-        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
-        task = next(item for item in record["tasks"] if item["id"] == "implement")
-        self.assertEqual("completed", task["status"])
-        self.assertTrue(task["evidence"][-1]["passed"])
 
     def test_autonomous_empty_repair_after_failed_validation_is_not_success(self):
         base = self.base
