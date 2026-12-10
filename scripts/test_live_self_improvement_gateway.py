@@ -64,6 +64,7 @@ def main() -> int:
             patch.object(workspace, "CHECKS", checks),
         ):
             result = workspace.autonomous_improve({"base_revision": base}, mission)
+            target = workspace.workspace_for(mission)
 
         if not result.get("ok"):
             print(json.dumps({
@@ -74,7 +75,6 @@ def main() -> int:
             }, separators=(",", ":")))
             return 1
 
-        target = workspace.workspace_for(mission)
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
         if "42" not in final_source or git(target, "status", "--porcelain"):
             raise RuntimeError("Live gateway result did not produce the expected clean isolated commit.")
