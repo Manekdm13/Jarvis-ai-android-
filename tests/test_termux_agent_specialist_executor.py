@@ -179,6 +179,16 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
 
+    def test_parse_ai_patch_rejects_malformed_response_but_accepts_explicit_noop(self):
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch("not JSON")
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(json.dumps({"summary": "Missing patch field"}))
+        self.assertEqual(
+            ("No safe change", ""),
+            workspace.parse_ai_patch(json.dumps({"summary": "No safe change", "patch": ""})),
+        )
+
     def test_apply_patch_counts_new_untracked_files(self):
         self.mission["max_changed_files"] = 1
         workspace.inspect({"base_revision": self.base}, self.mission)
@@ -227,9 +237,16 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
         )
+        missing_file_headers_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
         replies = [
             json.dumps({"summary": "Candidate with malformed hunk header", "patch": malformed_patch}),
-            json.dumps({"summary": "Repair with a valid unified diff hunk", "patch": valid_patch}),
+            json.dumps({"summary": "Candidate missing mandatory file headers", "patch": missing_file_headers_patch}),
+            json.dumps({"summary": "Repair with a complete valid unified diff", "patch": valid_patch}),
         ]
         check_code = (
             "from pathlib import Path; import sys; "
@@ -248,10 +265,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
 
         self.assertTrue(result["ok"], result)
-        self.assertEqual(2, len(result["attempts"]))
+        self.assertEqual(3, len(result["attempts"]))
         self.assertFalse(result["attempts"][0]["validation_ok"])
         self.assertIn("patch_error", result["attempts"][0])
-        self.assertTrue(result["attempts"][1]["validation_ok"])
+        self.assertFalse(result["attempts"][1]["validation_ok"])
+        self.assertIn("patch_error", result["attempts"][1])
+        self.assertTrue(result["attempts"][2]["validation_ok"])
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
         record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
