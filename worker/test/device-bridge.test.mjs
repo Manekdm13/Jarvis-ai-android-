@@ -212,6 +212,21 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   assert.equal(invalidCheck.status, 400);
   assert.equal(invalidCheckDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
 
+  for (const operation of ["plan_specialists", "execute_next_task"]) {
+    const operationDb = mockDb();
+    const response = await worker.fetch(req("/v1/device/tasks", {
+      device_id: "redmi-termux",
+      action: "self_improvement_workspace",
+      payload: { operation, mission },
+    }, masterToken), env({ DEVICE_DB: operationDb }));
+    const responseData = await response.json();
+    assert.equal(response.status, 201, operation + " should be accepted");
+    assert.equal(responseData.status, "queued");
+    const operationInsert = operationDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+    assert.equal(operationInsert.values[2], "self_improvement_workspace");
+    assert.deepEqual(JSON.parse(operationInsert.values[3]), { operation, mission });
+  }
+
   const acceptedDb = mockDb();
   const accepted = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
