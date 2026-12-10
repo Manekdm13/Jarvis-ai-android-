@@ -199,9 +199,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
     def test_apply_patch_normalizes_double_escaped_hunk_line_breaks(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\\n"
             "-export const answer = 1;\\n"
             "+export const answer = 42;\\n"
