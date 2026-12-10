@@ -14,7 +14,7 @@ The agent first polls the authenticated Cloudflare D1 device-task queue. If the 
 - `worker_tests`
 - `gradle_debug_build`
 
-No shell command, arguments, script text, release, push, delete, credential, or phone-control action is accepted from issue content. The worker records heartbeats and task results in the isolated `jarvis-device-bridge` D1 database.
+No shell command, arguments, script text, release, push, delete, credential, or phone-control action is accepted from issue content. The worker records heartbeats and task results in the isolated `jarvis-device-bridge` D1 database. Self-improvement workspace tasks use the fixed operations `inspect`, `apply`, `validate`, `autonomous`, `plan_specialists`, `execute_next_task`, and `publish_draft_pr`; `execute_next_task` is pinned to the enrolled checkout's full Git HEAD SHA before it is queued, and the Worker rejects missing or malformed revisions.
 
 ## Install on Termux
 
