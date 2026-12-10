@@ -200,6 +200,7 @@ test("memory specialist enforces consent, minimization, provenance, and truthful
     assert.match(capturedSystem, /never silently convert a one-off disclosure into a durable profile fact/i);
     assert.match(capturedSystem, /passwords, API keys, authentication codes/i);
     assert.match(capturedSystem, /obtain explicit user consent/i);
+    assert.match(capturedSystem, /offer a concise draft and state that nothing was saved/i);
     assert.match(capturedSystem, /source and time context/i);
     assert.match(capturedSystem, /never claim that information was saved, corrected, exported, or deleted without tool-confirmed evidence/i);
   } finally { globalThis.fetch = original; }
