@@ -374,7 +374,17 @@ def ask_model(prompt, context):
     if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
     body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
-    req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(
+        endpoint, data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            # Use an explicit product client identifier rather than urllib's
+            # default Python-urllib signature, which edge bot rules may reject.
+            "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
+        },
+        method="POST",
+    )
     data = None
     for attempt in range(5):
         try:
