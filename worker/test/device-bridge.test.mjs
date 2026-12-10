@@ -212,19 +212,32 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   assert.equal(invalidCheck.status, 400);
   assert.equal(invalidCheckDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
 
+  const invalidExecutionRevisionDb = mockDb();
+  const invalidExecutionRevision = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "execute_next_task", mission, base_revision: "not-a-commit" },
+  }, masterToken), env({ DEVICE_DB: invalidExecutionRevisionDb }));
+  assert.equal(invalidExecutionRevision.status, 400);
+  assert.equal(invalidExecutionRevisionDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
   for (const operation of ["plan_specialists", "execute_next_task"]) {
     const operationDb = mockDb();
+    const payload = {
+      operation, mission,
+      ...(operation === "execute_next_task" ? { base_revision: "c".repeat(40) } : {}),
+    };
     const response = await worker.fetch(req("/v1/device/tasks", {
       device_id: "redmi-termux",
       action: "self_improvement_workspace",
-      payload: { operation, mission },
+      payload,
     }, masterToken), env({ DEVICE_DB: operationDb }));
     const responseData = await response.json();
     assert.equal(response.status, 201, operation + " should be accepted");
     assert.equal(responseData.status, "queued");
     const operationInsert = operationDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
     assert.equal(operationInsert.values[2], "self_improvement_workspace");
-    assert.deepEqual(JSON.parse(operationInsert.values[3]), { operation, mission });
+    assert.deepEqual(JSON.parse(operationInsert.values[3]), payload);
   }
 
   const acceptedDb = mockDb();
