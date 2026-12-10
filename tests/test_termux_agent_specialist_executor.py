@@ -123,20 +123,20 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
     def test_real_subprocess_validation_fails_then_repairs_and_commits(self):
         first_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         repair_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 42;\\n"
-            "+export const answer = 43;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 42;\n"
+            "+export const answer = 43;\n"
         )
         replies = [
             json.dumps({"summary": "Introduce an intentionally failing candidate", "patch": first_patch}),
@@ -183,12 +183,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.mission["max_changed_files"] = 1
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
-            "diff --git a/worker/src/new.ts b/worker/src/new.ts\\n"
-            "new file mode 100644\\n"
-            "--- /dev/null\\n"
-            "+++ b/worker/src/new.ts\\n"
-            "@@ -0,0 +1 @@\\n"
-            "+export const created = true;\\n"
+            "diff --git a/worker/src/new.ts b/worker/src/new.ts\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/worker/src/new.ts\n"
+            "@@ -0,0 +1 @@\n"
+            "+export const created = true;\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertEqual(["worker/src/new.ts"], result["paths"])
