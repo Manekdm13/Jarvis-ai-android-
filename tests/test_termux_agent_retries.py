@@ -229,3 +229,50 @@ class RepositorySourceReadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelfImprovementRevisionHandoffTests(unittest.TestCase):
+    def test_execute_next_task_pins_the_local_head_before_invoking_workspace(self):
+        import json
+        from types import SimpleNamespace
+
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            adapter = project / "scripts" / "jarvis_self_improvement_workspace.py"
+            adapter.parent.mkdir()
+            adapter.write_text("# test adapter\n", encoding="utf-8")
+            completed = subprocess.CompletedProcess(
+                args=[], returncode=0,
+                stdout=json.dumps({"ok": True, "operation": "execute_next_task"}) + "\n",
+            )
+            with mock.patch.object(agent, "PROJECT", project), \
+                 mock.patch.object(agent, "git", return_value=SimpleNamespace(returncode=0, stdout=revision)), \
+                 mock.patch.object(agent.subprocess, "run", return_value=completed) as run:
+                result = agent.run_task("self_improvement_workspace", {
+                    "operation": "execute_next_task",
+                    "mission": {"id": "mission-123", "approved_by_user": True},
+                })
+
+        self.assertTrue(result["ok"])
+        request = json.loads(run.call_args.args[0][4])
+        self.assertEqual(request["base_revision"], revision)
+        self.assertEqual(request["operation"], "execute_next_task")
+
+    def test_execute_next_task_fails_closed_when_local_head_cannot_be_resolved(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            adapter = project / "scripts" / "jarvis_self_improvement_workspace.py"
+            adapter.parent.mkdir()
+            adapter.write_text("# test adapter\n", encoding="utf-8")
+            with mock.patch.object(agent, "PROJECT", project), \
+                 mock.patch.object(agent, "git", return_value=SimpleNamespace(returncode=1, stdout="git error")):
+                result = agent.run_task("self_improvement_workspace", {
+                    "operation": "execute_next_task",
+                    "mission": {"id": "mission-123", "approved_by_user": True},
+                })
+
+        self.assertFalse(result["ok"])
+        self.assertIn("Could not resolve", result["error"])
