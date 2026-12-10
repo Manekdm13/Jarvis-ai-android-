@@ -202,9 +202,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
             "--- a/worker/src/sample.ts\\n"
             "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\\\n"
-            "-export const answer = 1;\\\\n"
-            "+export const answer = 42;\\\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertEqual(["worker/src/sample.ts"], result["paths"])
