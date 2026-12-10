@@ -31,7 +31,7 @@ def main() -> int:
         subprocess.run(["git", "config", "user.email", "jarvis-live-test@example.invalid"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.name", "JARVIS live gateway test"], cwd=root, check=True)
         source = root / "worker" / "src" / "answer.py"
-        source.write_text("answer = 1\\n", encoding="utf-8")
+        source.write_text("answer = 1\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=root, check=True)
         subprocess.run(["git", "commit", "-qm", "live gateway fixture"], cwd=root, check=True)
         base = git(root, "rev-parse", "HEAD")
