@@ -57,7 +57,19 @@ def main() -> int:
             name: [[sys.executable, "-c", validation_code]]
             for name in ("worker_tests", "android_unit", "android_build")
         }
+        patch_previews = []
+        real_apply_patch = workspace.apply_patch
+
+        def capture_apply_patch(request, selected_mission):
+            try:
+                return real_apply_patch(request, selected_mission)
+            except workspace.WorkspaceError:
+                patch_text = str(request.get("patch") or "")
+                patch_previews.append(patch_text[:700].replace("\\n", "<literal-backslash-n>").replace("\n", "<newline>"))
+                raise
+
         with (
+            patch.object(workspace, "apply_patch", side_effect=capture_apply_patch),
             patch.object(workspace, "ROOT", root),
             patch.object(workspace, "WORKSPACES", temp / "workspaces"),
             patch.object(workspace, "MISSION_LEDGER_ROOT", temp / "ledger"),
@@ -72,6 +84,7 @@ def main() -> int:
                 "stage": "live_gateway_autonomous_repair",
                 "error": result.get("error", "The live mission did not complete."),
                 "attempts": result.get("attempts", []),
+                "patch_previews": patch_previews,
             }, separators=(",", ":")))
             return 1
 
