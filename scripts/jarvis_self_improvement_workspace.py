@@ -242,6 +242,14 @@ def apply_patch(request: dict, mission: dict) -> dict:
     patch = request.get("patch")
     if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
         raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
+    # Some model responses double-escape newline separators inside an otherwise
+    # real unified diff. Normalize only escaped sequences that clearly delimit
+    # diff/hunk lines; leave ordinary source-code string literals untouched.
+    patch = re.sub(r"\\\\n(?=(?:diff --git |--- |\\+\\+\\+ |@@ |[ +\\-]))", "\\n", patch)
+    if patch.endswith("\\\\n"):
+        patch = patch[:-2] + "\\n"
+    if "\\n" not in patch and "\\\\n" in patch:
+        patch = patch.replace("\\\\n", "\\n")
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
