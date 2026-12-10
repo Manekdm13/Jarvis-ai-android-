@@ -483,6 +483,25 @@ def autonomous_improve(request, mission):
         )
         summary, patch = parse_ai_patch(ask_model(prompt, context))
         if not patch:
+            if failure:
+                # An empty response after a failed validation is a failed repair,
+                # never a successful no-op. Preserve the failed workspace for diagnosis.
+                ledger_finish(
+                    mission["id"], "failed",
+                    {"phase": "repair_returned_no_patch", "base_revision": base,
+                     "workspace_revision": git(target, "rev-parse", "HEAD")},
+                    {"passed": False, "reason": "AI returned no repair patch after validation failure",
+                     "attempts": attempts, "failure": failure[:2000]},
+                )
+                return {"ok": False, "operation": "autonomous", "status": "failed",
+                        "mission_id": mission["id"], "workspace": str(target), "branch": branch,
+                        "base_revision": base, "revision": git(target, "rev-parse", "HEAD"),
+                        "summary": summary, "changed_files": sorted(set(
+                            git(target, "diff", "--name-only").splitlines()
+                            + git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+                        )), "attempts": attempts,
+                        "error": "AI returned no repair patch after validation failed; the mission remains failed for review.",
+                        "evidence": "No success was recorded. Failed isolated changes were retained for diagnosis."}
             ledger_finish(mission["id"], "completed",
                           {"phase": "no_change", "base_revision": base},
                           {"passed": True, "reason": "model found no safe evidence-backed change"})
