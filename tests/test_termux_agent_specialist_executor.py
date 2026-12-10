@@ -220,7 +220,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(["worker/src/sample.ts"], result["paths"])
         self.assertIn("answer = 42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text())
 
-    def test_autonomous_retries_invalid_unified_patch_then_validates_repair(self):
+    def test_autonomous_normalizes_invalid_unified_patch_then_validates(self):
         malformed_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n"
