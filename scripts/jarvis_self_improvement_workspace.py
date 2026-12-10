@@ -556,15 +556,19 @@ def ask_model(prompt, context):
 
 
 def parse_ai_patch(reply):
-    summary, patch = "AI-generated improvement", ""
     try:
         data = json.loads(reply)
-        if isinstance(data, dict):
-            summary = str(data.get("summary") or summary)[:500]
-            patch = data.get("patch") if isinstance(data.get("patch"), str) else ""
-    except json.JSONDecodeError:
-        pass
-    if not patch:
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
+    if not isinstance(data, dict):
+        raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
+    summary_value = data.get("summary")
+    patch = data.get("patch")
+    if not isinstance(summary_value, str) or not isinstance(patch, str):
+        raise WorkspaceError("AI response must contain string summary and patch fields.")
+    summary = summary_value.strip()[:500] or "AI-generated improvement"
+    if not patch.strip():
+        # An intentional no-op is distinct from malformed or incomplete model output.
         return summary, ""
     if "diff --git " in patch and not patch.startswith("diff --git "):
         patch = patch[patch.index("diff --git "):].strip()
@@ -621,9 +625,16 @@ def autonomous_improve(request, mission):
             "Analyse the supplied real repository files and implement one concrete, evidence-backed improvement. Return a minimal production-quality unified Git patch. "
             "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
-            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct the supplied patch or validation failure. "
-            "Use standard unified-diff hunk headers with line ranges such as '@@ -1,1 +1,1 @@'; never emit a bare '@@'. "
-            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
+            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct every reported patch-format or validation error. "
+            "For EVERY changed file, emit a complete Git unified diff with all mandatory headers in this exact order: "
+            "'diff --git a/PATH b/PATH', '--- a/PATH' (or '--- /dev/null' for a new file), "
+            "'+++ b/PATH', then one or more valid hunks. Never omit the --- or +++ file headers. "
+            "Every hunk header MUST contain valid old/new line ranges, for example '@@ -1,1 +1,1 @@'; a bare '@@' is invalid. "
+            "Do not put literal backslash-n characters between diff lines. Use actual newline separators. "
+            "Example for changing answer = 1 to answer = 42: "
+            "'diff --git a/worker/src/answer.py b/worker/src/answer.py\\n--- a/worker/src/answer.py\\n+++ b/worker/src/answer.py\\n@@ -1 +1 @@\\n-answer = 1\\n+answer = 42\\n'. "
+            "Return ONLY valid JSON with string summary and string patch keys. An intentional no-op must be valid JSON with patch set to an empty string. "
+            "Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
             + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
         )
         try:
