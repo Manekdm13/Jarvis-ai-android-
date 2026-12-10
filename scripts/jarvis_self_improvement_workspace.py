@@ -275,11 +275,20 @@ def apply_patch(request: dict, mission: dict) -> dict:
             raise WorkspaceError("Patch application failed: " + applied.stdout[-2000:])
     finally:
         patch_path.unlink(missing_ok=True)
-    changed = git(target, "diff", "--name-only").splitlines()
+    # Git diff omits newly-created files until they are staged. Include untracked
+    # paths so file budgets and scope checks account for every applied patch entry.
+    changed = sorted(set(
+        git(target, "diff", "--name-only").splitlines()
+        + git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+    ))
     if len(changed) > mission["max_changed_files"] or any(
         not allowed_path(path, mission["allowed_paths"]) for path in changed
     ):
         git(target, "reset", "--hard", "HEAD")
+        # Remove only paths introduced by this patch; the workspace is isolated.
+        for path in paths:
+            if path in changed:
+                run(["git", "clean", "-f", "--", path], target, 30)
         raise WorkspaceError("Post-apply scope or file budget check failed; workspace changes were reverted.")
     return {"ok": True, "operation": "apply", "mission_id": mission["id"],
             "changed_files": len(changed), "paths": changed,
