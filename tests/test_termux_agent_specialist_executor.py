@@ -163,8 +163,8 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(2, len(result["attempts"]))
         self.assertFalse(result["attempts"][0]["validation_ok"])
         self.assertTrue(result["attempts"][1]["validation_ok"])
-        self.assertTrue(all(item["exit_code"] != 0 for item in result["attempts"][0]["validation"]))
-        self.assertTrue(all(item["exit_code"] == 0 for item in result["attempts"][1]["validation"]))
+        self.assertTrue(all(item["exit_code"] != 0 for item in result["attempts"][0]["results"]))
+        self.assertTrue(all(item["exit_code"] == 0 for item in result["attempts"][1]["results"]))
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 43", (target / "worker/src/sample.ts").read_text())
         self.assertEqual("", subprocess.check_output(
