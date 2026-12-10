@@ -235,6 +235,113 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def normalize_model_patch_headers(target: Path, patch: str) -> str:
+    """Repair only unambiguous model diff omissions using the current file as evidence."""
+    lines = patch.splitlines()
+    output = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("diff --git a/"):
+            output.append(line)
+            index += 1
+            continue
+        paths = line[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            return patch
+        relative = paths[0]
+        source_path = target / relative
+        if source_path.is_symlink() or not source_path.is_file():
+            return patch
+        output.append(line)
+        index += 1
+        if index < len(lines) and lines[index].startswith("index "):
+            output.append(lines[index])
+            index += 1
+        if index < len(lines) and lines[index] == "--- a/" + relative:
+            output.append(lines[index])
+            index += 1
+            if index >= len(lines) or lines[index] != "+++ b/" + relative:
+                return patch
+            output.append(lines[index])
+            index += 1
+        else:
+            output.extend(("--- a/" + relative, "+++ b/" + relative))
+
+        try:
+            current_lines = source_path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            return patch
+        delta = 0
+        cursor = 0
+        while index < len(lines) and not lines[index].startswith("diff --git "):
+            header = lines[index]
+            if not header.startswith("@@"):
+                output.append(header)
+                index += 1
+                continue
+            if re.fullmatch(r"@@ -[0-9]+(?:,[0-9]+)? \\+[0-9]+(?:,[0-9]+)? @@", header):
+                output.append(header)
+                index += 1
+                while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
+                    output.append(lines[index])
+                    index += 1
+                continue
+
+            index += 1
+            body = []
+            while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
+                body.append(lines[index])
+                index += 1
+            if not body or any(
+                item and item[0] not in " +-\\"
+                for item in body
+            ):
+                return patch
+
+            def content_lines(items):
+                old = [item[1:] for item in items if item.startswith((" ", "-"))]
+                new = [item[1:] for item in items if item.startswith((" ", "+"))]
+                return old, new
+
+            old_lines, new_lines = content_lines(body)
+            if not old_lines:
+                return patch
+            matches = [
+                position for position in range(cursor, len(current_lines) - len(old_lines) + 1)
+                if current_lines[position:position + len(old_lines)] == old_lines
+            ]
+            if not matches:
+                # Some models insert one formatting space after the diff marker.
+                # Remove it only if the resulting old hunk matches the source exactly.
+                trimmed = [
+                    item[0] + item[2:] if len(item) > 1 and item[0] in " +-" and item[1] == " " else item
+                    for item in body
+                ]
+                trimmed_old, trimmed_new = content_lines(trimmed)
+                trimmed_matches = [
+                    position for position in range(cursor, len(current_lines) - len(trimmed_old) + 1)
+                    if trimmed_old and current_lines[position:position + len(trimmed_old)] == trimmed_old
+                ]
+                if len(trimmed_matches) != 1:
+                    return patch
+                body, old_lines, new_lines, matches = trimmed, trimmed_old, trimmed_new, trimmed_matches
+            if len(matches) != 1:
+                return patch
+            position = matches[0]
+            old_start = position + 1 - delta
+            new_start = position + 1
+            output.append(
+                "@@ -" + str(old_start) + "," + str(len(old_lines))
+                + " +" + str(new_start) + "," + str(len(new_lines)) + " @@"
+            )
+            output.extend(body)
+            current_lines[position:position + len(old_lines)] = new_lines
+            delta += len(new_lines) - len(old_lines)
+            cursor = position + len(new_lines)
+    return "\\n".join(output) + ("\\n" if patch.endswith("\\n") else "")
+
+
 def apply_patch(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -268,6 +375,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
                     normalized.append(patch[cursor:next_position])
                 cursor = next_position
             patch = "".join(normalized)
+    patch = normalize_model_patch_headers(target, patch)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
