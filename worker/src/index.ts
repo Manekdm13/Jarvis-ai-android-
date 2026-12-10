@@ -974,7 +974,10 @@ export default {
           ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
       });
     }
-    if (request.method === "GET" && url.pathname === "/v1/tools") {\n      return json(availableToolRegistry(env));\n    }\n        const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
+    if (request.method === "GET" && url.pathname === "/v1/tools") {
+      return json(availableToolRegistry(env));
+    }
+    const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
     if (isGatewayHealth) {
       return json({
         ok: true,
