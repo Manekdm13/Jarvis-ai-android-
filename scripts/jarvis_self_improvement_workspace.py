@@ -489,7 +489,7 @@ def autonomous_improve(request, mission):
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
             "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct the supplied patch or validation failure. "
             "Use standard unified-diff hunk headers with line ranges such as '@@ -1,1 +1,1 @@'; never emit a bare '@@'. "
-            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <=
+            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
             + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
         )
         try:
