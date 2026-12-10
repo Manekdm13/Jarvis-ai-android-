@@ -562,6 +562,30 @@ function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: cors });
 }
 
+/** Return only executable, configured tool capabilities; never expose provider credentials. */
+function availableToolRegistry(env: Env) {
+  const browserProvider = env.BROWSER ? "cloudflare_browser"
+    : cleanSecret(env.TINYFISH_API_KEY) ? "tinyfish" : null;
+  return {
+    version: 1,
+    tools: [{
+      id: "web_research",
+      name: "Read-only web research",
+      description: "Open a public website, extract its title, readable text and links, then summarize the supplied page evidence.",
+      enabled: Boolean(browserProvider),
+      provider: browserProvider,
+      method: "POST",
+      endpoint: "/v1/web-agent",
+      execution_mode: "read_only",
+      input: { url: "public HTTP(S) website URL", goal: "specific read-only research goal" },
+      capabilities: ["open_public_url", "extract_page_text", "extract_links", "summarize_page_evidence"],
+      approval: "user_initiated_read_only",
+      blocked_actions: ["sign_in", "send", "submit", "publish", "purchase", "delete", "modify_account"],
+      unavailable_reason: browserProvider ? null : "Configure the Cloudflare Browser Run binding or TINYFISH_API_KEY."
+    }]
+  };
+}
+
 function cleanText(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
@@ -949,6 +973,9 @@ export default {
         appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
           ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
       });
+    }
+    if (request.method === "GET" && url.pathname === "/v1/tools") {
+      return json(availableToolRegistry(env));
     }
     const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
     if (isGatewayHealth) {

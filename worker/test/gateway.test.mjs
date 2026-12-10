@@ -22,6 +22,43 @@ const request = (body, bearer = null) => new Request("https://jarvis.example/v1/
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
 
 
+test("tool registry advertises only configured read-only web research and never exposes secrets", async () => {
+  const secret = "private-tinyfish-registry-secret";
+  const res = await worker.fetch(new Request("https://jarvis.example/v1/tools"), env({
+    BROWSER: {},
+    TINYFISH_API_KEY: secret,
+  }));
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.version, 1);
+  assert.equal(data.tools.length, 1);
+  assert.deepEqual({
+    id: data.tools[0].id,
+    enabled: data.tools[0].enabled,
+    provider: data.tools[0].provider,
+    execution_mode: data.tools[0].execution_mode,
+  }, {
+    id: "web_research",
+    enabled: true,
+    provider: "cloudflare_browser",
+    execution_mode: "read_only",
+  });
+  assert.ok(data.tools[0].blocked_actions.includes("submit"));
+  assert.equal(JSON.stringify(data).includes(secret), false);
+});
+
+test("tool registry marks web research unavailable when no browser provider is configured", async () => {
+  const res = await worker.fetch(new Request("https://jarvis.example/v1/tools"), env({
+    BROWSER: undefined,
+    TINYFISH_API_KEY: undefined,
+  }));
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.tools[0].enabled, false);
+  assert.equal(data.tools[0].provider, null);
+  assert.match(data.tools[0].unavailable_reason, /Configure the Cloudflare Browser Run binding/);
+});
+
 test("natural TTS endpoint keeps Gemini credentials server-side and returns audio", async () => {
   const original = globalThis.fetch;
   let capturedUrl = "";
