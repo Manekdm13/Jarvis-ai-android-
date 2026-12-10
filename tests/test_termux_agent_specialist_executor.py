@@ -91,7 +91,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertNotEqual(self.base, result["revision"])
         self.assertEqual("42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\n"))
         self.assertEqual("", subprocess.check_output(
-            ["git", "status", "--porcelain"], cwd=result["workspace"], text=True
+            ["git", "status", "--porcelain"], cwd=workspace.workspace_for(self.mission), text=True
         ))
         record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
         tools_task = next(item for item in record["tasks"] if item["id"] == "tools")
