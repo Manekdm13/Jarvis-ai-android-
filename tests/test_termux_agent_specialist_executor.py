@@ -1,8 +1,4 @@
-"""Acceptance tests for one real 21-specialist executor step.
-
-These tests exercise the persisted roadmap, repository-index prerequisite, isolated
-patch application, fixed validation gate, local commit, and truthful failure state.
-"""
+"""Acceptance tests for one real 21-specialist executor step."""
 import importlib.util
 import json
 import subprocess
@@ -27,7 +23,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         subprocess.run(["git", "config", "user.email", "jarvis-test@example.invalid"], cwd=self.root, check=True)
         subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=self.root, check=True)
         (self.root / "worker" / "src").mkdir(parents=True)
-        (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\\n", encoding="utf-8")
+        (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "executor acceptance fixture"], cwd=self.root, check=True)
         self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
@@ -54,8 +50,6 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             self.mission["id"], plan["goal"], plan["tasks"],
             approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
         )
-        # The first executor step must finish repository intelligence before any
-        # specialist is allowed to run.
         first = workspace.execute_next_task({"base_revision": self.base}, self.mission)
         self.assertEqual("repo_intelligence", first["task_id"])
         self.assertEqual("tools", first["next_task"]["id"])
@@ -67,12 +61,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
     def test_one_specialist_is_implemented_validated_committed_and_advanced(self):
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         model_reply = json.dumps({"summary": "Implement a verified tools specialist slice", "patch": patch_text})
         validation = {
@@ -84,8 +78,10 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
                 {"check": "android_build", "command": "./gradlew assembleDebug", "exit_code": 0},
             ],
         }
-        with patch.object(workspace, "ask_model", return_value=model_reply), \\
-             patch.object(workspace, "validate", return_value=validation):
+        with (
+            patch.object(workspace, "ask_model", return_value=model_reply),
+            patch.object(workspace, "validate", return_value=validation),
+        ):
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
         self.assertTrue(result["ok"])
@@ -93,7 +89,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("completed", result["status"])
         self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
         self.assertNotEqual(self.base, result["revision"])
-        self.assertEqual("42", (Path(result["workspace"]) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\\n"))
+        self.assertEqual("42", (Path(result["workspace"]) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\n"))
         self.assertEqual("", subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=result["workspace"], text=True
         ))
