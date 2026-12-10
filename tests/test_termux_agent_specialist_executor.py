@@ -89,7 +89,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("completed", result["status"])
         self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
         self.assertNotEqual(self.base, result["revision"])
-        self.assertEqual("42", (Path(result["workspace"]) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\n"))
+        self.assertEqual("42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\n"))
         self.assertEqual("", subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=result["workspace"], text=True
         ))
