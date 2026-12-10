@@ -1,0 +1,100 @@
+"""Exercise the real allowlisted validation subprocess runner in an isolated fixture."""
+import importlib.util
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_self_improvement_workspace.py"
+SPEC = importlib.util.spec_from_file_location("jarvis_validation_runner_acceptance", MODULE_PATH)
+workspace = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(workspace)
+
+
+class RealValidationRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.workspaces = root / "workspaces"
+        self.target = self.workspaces / "validation-runner"
+        self.target.mkdir(parents=True)
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        self.log = root / "commands.log"
+        subprocess.run(["git", "init", "-q", str(self.target)], check=True)
+        subprocess.run(["git", "config", "user.email", "runner-test@example.invalid"], cwd=self.target, check=True)
+        subprocess.run(["git", "config", "user.name", "Validation runner test"], cwd=self.target, check=True)
+        (self.target / "fixture.txt").write_text("validation fixture\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.target, check=True)
+        subprocess.run(["git", "commit", "-qm", "validation fixture"], cwd=self.target, check=True)
+
+        self._patches = [
+            patch.object(workspace, "WORKSPACES", self.workspaces),
+            patch.dict(os.environ, {
+                "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
+                "VALIDATION_LOG": str(self.log),
+            }),
+        ]
+        for item in self._patches:
+            item.start()
+        self.mission = {"id": "validation-runner", "max_build_minutes": 1}
+
+    def tearDown(self):
+        for item in reversed(self._patches):
+            item.stop()
+        self.temp.cleanup()
+
+    def _command(self, name, exit_code=0):
+        path = self.bin / name
+        path.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            f'echo "executed {name}"\nexit {exit_code}\n',
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+
+    def test_allowlisted_commands_really_execute_and_capture_results(self):
+        self._command("npm")
+        gradle = self.target / "gradlew"
+        gradle.write_text(
+            "#!/bin/sh\n"
+            'printf "gradlew %s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            'echo "executed gradlew"\nexit 0\n',
+            encoding="utf-8",
+        )
+        gradle.chmod(0o755)
+
+        result = workspace.validate(
+            {"checks": ["worker_tests", "android_unit", "android_build"]},
+            self.mission,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(4, len(result["results"]))
+        self.assertTrue(all(item["exit_code"] == 0 for item in result["results"]))
+        self.assertEqual(
+            ["test", "run typecheck", "gradlew testDebugUnitTest --no-daemon",
+             "gradlew assembleDebug --no-daemon"],
+            self.log.read_text(encoding="utf-8").splitlines(),
+        )
+        self.assertTrue(all("executed" in item["output"] for item in result["results"]))
+
+    def test_first_nonzero_exit_stops_the_validation_sequence(self):
+        self._command("npm", exit_code=7)
+        gradle = self.target / "gradlew"
+        gradle.write_text("#!/bin/sh\necho should-not-run\nexit 0\n", encoding="utf-8")
+        gradle.chmod(0o755)
+
+        result = workspace.validate({"checks": ["worker_tests", "android_unit"]}, self.mission)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(1, len(result["results"]))
+        self.assertEqual(7, result["results"][0]["exit_code"])
+        self.assertEqual("test", self.log.read_text(encoding="utf-8").strip())
+
+
+if __name__ == "__main__":
+    unittest.main()
