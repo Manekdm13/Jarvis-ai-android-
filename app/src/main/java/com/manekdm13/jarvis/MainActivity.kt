@@ -812,34 +812,39 @@ private fun JarvisApp(
                         append(messages.takeLast(20).joinToString("\\n"))
                     }
                     scope.launch {
-                        val result = try {
-                            withContext(Dispatchers.IO) {
-                                researchTools.research(gatewayUrl, question)
-                            }
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            JarvisToolResult(ok = false, error = error.message ?: "Browser research failed.")
-                        }
-                        val answer = if (!result.ok) {
-                            "I couldn't complete live web research: ${result.error ?: "unknown browser error"}. I have not treated this as verified research."
-                        } else {
-                            val evidence = result.output?.optString("research").orEmpty()
-                            try {
+                        try {
+                            val result = try {
                                 withContext(Dispatchers.IO) {
-                                    AiGatewayClient.reply(
-                                        gatewayUrl,
-                                        "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
-                                        history,
-                                        "research"
-                                    )
+                                    researchTools.research(gatewayUrl, question)
                                 }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
                             } catch (error: Exception) {
-                                "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\\n\\nRaw browser evidence:\\n$evidence"
+                                JarvisToolResult(ok = false, error = error.message ?: "Browser research failed.")
                             }
+                            val answer = if (!result.ok) {
+                                "I couldn't complete live web research: ${result.error ?: "unknown browser error"}. I have not treated this as verified research."
+                            } else {
+                                val evidence = result.output?.optString("research").orEmpty()
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        AiGatewayClient.reply(
+                                            gatewayUrl,
+                                            "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
+                                            history,
+                                            "research"
+                                        )
+                                    }
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\\n\\nRaw browser evidence:\\n$evidence"
+                                }
+                            }
+                            record(question, answer)
+                        } finally {
+                            isThinking = false
                         }
-                        isThinking = false
-                        record(question, answer)
                     }
                 }
             }
