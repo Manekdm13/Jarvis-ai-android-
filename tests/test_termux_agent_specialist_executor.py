@@ -384,7 +384,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(1, execute.call_count)
 
     def test_run_mission_rejects_unbounded_task_budgets(self):
-        for value in (0, 4, True, "2"):
+        for value in (0, 3, 4, True, "2"):
             with self.subTest(value=value):
                 with self.assertRaises(workspace.WorkspaceError):
                     workspace.run_mission(
