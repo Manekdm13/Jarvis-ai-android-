@@ -1171,7 +1171,7 @@ export default {
       }
       return json({
         reply: "I couldn't safely calculate that expression: " +
-          (routed.routed ? routed.result.error : routed.reason),
+          (routed.routed ? ("error" in routed.result ? routed.result.error : "Tool returned no error details.") : routed.reason),
         provider: "jarvis-tool",
         strategy: "registered-tool",
         specialistId: specialistId || null,
@@ -1247,7 +1247,7 @@ export default {
               });
             }
             return json({
-              reply: "I couldn't safely complete that calculation: " + routed.result.error,
+              reply: "I couldn't safely complete that calculation: " + ("error" in routed.result ? routed.result.error : "Tool returned no error details."),
               provider: "jarvis-tool",
               strategy: "model-selected-registered-tool",
               tool: routed.result.provenance,
