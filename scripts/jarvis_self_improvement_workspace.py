@@ -199,7 +199,7 @@ def _continuous_state_path(mission_id: str) -> Path:
 def _load_continuous_state(mission_id: str) -> dict:
     path = _continuous_state_path(mission_id)
     if not path.exists():
-        return {"schema_version": 1, "cycle_count": 0, "current_cycle_id": None}
+        return {"schema_version": 1, "cycle_count": 0, "current_cycle_id": None, "latest_revision": None}
     if path.is_symlink() or not path.is_file():
         raise WorkspaceError("Continuous-improvement state is not a safe regular file.")
     try:
@@ -240,6 +240,13 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
             cycle_task = next((item for item in cycle_record["tasks"] if item["id"] == "implement"), None)
             if cycle_task and cycle_task["status"] == "completed":
                 state["cycle_count"] += 1
+                checkpoint = cycle_task.get("checkpoint") or {}
+                evidence = cycle_task.get("evidence") or []
+                completed_revision = checkpoint.get("revision") or (
+                    evidence[-1].get("revision") if evidence and isinstance(evidence[-1], dict) else None
+                )
+                if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
+                    state["latest_revision"] = completed_revision
                 state["current_cycle_id"] = None
                 cycle_id = None
             elif cycle_task and cycle_task["status"] == "failed" and cycle_task["attempts"] >= 3:
@@ -251,6 +258,14 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
     if not cycle_id:
         cycle_id = mission["id"][:42] + "-c" + str(state["cycle_count"] + 1)
         state["current_cycle_id"] = cycle_id
+    if not state.get("latest_revision"):
+        root_workspace = workspace_for(mission)
+        if not root_workspace.is_dir():
+            raise WorkspaceError("Completed specialist mission has no retained engineering worktree.")
+        state["latest_revision"] = git(root_workspace, "rev-parse", "HEAD")
+    maintenance_base = state["latest_revision"]
+    if not isinstance(maintenance_base, str) or not re.fullmatch(r"[0-9a-f]{40}", maintenance_base):
+        raise WorkspaceError("Continuous-improvement base revision is invalid.")
     _save_continuous_state(mission["id"], state)
     cycle_mission = dict(
         mission,
@@ -262,10 +277,13 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         ),
     )
     result = autonomous_improve(
-        {"base_revision": request.get("base_revision")},
+        {"base_revision": maintenance_base},
         cycle_mission,
     )
     if result.get("ok") and result.get("status") in ("completed", "no_change"):
+        completed_revision = result.get("revision") or maintenance_base
+        if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
+            state["latest_revision"] = completed_revision
         state["cycle_count"] += 1
         state["current_cycle_id"] = None
         _save_continuous_state(mission["id"], state)
