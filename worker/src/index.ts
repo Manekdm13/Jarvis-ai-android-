@@ -1197,6 +1197,18 @@ export default {
     const prompt = (history ? "Recent conversation (context only):\n" + history + "\n\n" : "") +
       "User message:\n" + message;
 
+    const available: Record<Provider, boolean> = {
+      gemini: Boolean(geminiApiKey(env)),
+      openrouter: Boolean(env.OPENROUTER_API_KEY),
+      groq: Boolean(env.GROQ_API_KEY),
+      workers_ai: Boolean(env.AI),
+      grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+    };
+    const order = providerOrder(message).filter((provider) => available[provider]);
+    if (order.length === 0) {
+      return json({ error: "No AI provider is configured. Add a Gemini, Groq, Grok, or OpenRouter Worker secret, or enable the Cloudflare Workers AI binding." }, 503);
+    }
+
     // Ask the model to select only from server-registered tools for likely
     // calculation requests. The proposal is untrusted and still passes through
     // the allowlisted router and strict tool input validator.
@@ -1252,17 +1264,6 @@ export default {
       }
     }
 
-    const available: Record<Provider, boolean> = {
-      gemini: Boolean(geminiApiKey(env)),
-      openrouter: Boolean(env.OPENROUTER_API_KEY),
-      groq: Boolean(env.GROQ_API_KEY),
-      workers_ai: Boolean(env.AI),
-      grok: Boolean(cleanSecret(env.GROK_API_KEY)),
-    };
-    const order = providerOrder(message).filter((provider) => available[provider]);
-    if (order.length === 0) {
-      return json({ error: "No AI provider is configured. Add a Gemini, Groq, Grok, or OpenRouter Worker secret, or enable the Cloudflare Workers AI binding." }, 503);
-    }
 
     const failures: string[] = [];
     if (shouldUseCouncil(message)) {
