@@ -116,11 +116,16 @@ export async function authenticatePairedToolRequest(
     return { ok: false, status: 409, error: "Signed tool request nonce was already used." };
   }
 
-  const permissions = await db.prepare(
-    "SELECT scope FROM device_tool_permissions WHERE device_id = ? AND revoked_at IS NULL"
-  ).bind(envelope.device_id).all();
-  const grantedScopes = (permissions.results || [])
-    .map(row => row.scope)
-    .filter((scope): scope is string => typeof scope === "string");
-  return { ok: true, deviceId: envelope.device_id, grantedScopes };
+  try {
+    const permissions = await db.prepare(
+      "SELECT scope FROM device_tool_permissions WHERE device_id = ? AND revoked_at IS NULL"
+    ).bind(envelope.device_id).all();
+    const grantedScopes = (permissions.results || [])
+      .map(row => row.scope)
+      .filter((scope): scope is string => typeof scope === "string");
+    return { ok: true, deviceId: envelope.device_id, grantedScopes };
+  } catch {
+    // Authorization storage failures must never be interpreted as permission grants.
+    return { ok: false, status: 503, error: "Tool permissions are unavailable; execution was not authorized." };
+  }
 }
