@@ -1,5 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
-import { routeBrainIntent } from "./brain-router";
+import { routeBrainIntent } from "./brain-router.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
