@@ -357,7 +357,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         ]
         with patch.object(workspace, "execute_next_task", side_effect=results) as execute:
             result = workspace.run_mission(
-                {"base_revision": self.base, "max_tasks": 3}, self.mission
+                {"base_revision": self.base, "max_tasks": 2}, self.mission
             )
 
         self.assertFalse(result["ok"])
