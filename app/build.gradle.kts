@@ -69,9 +69,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     testImplementation("junit:junit:4.13.2")
-    // Android's mockable android.jar stubs JSONObject methods in local JVM tests.
-    // Use the real org.json implementation so registry unit tests exercise JSON behavior.
-    testImplementation("org.json:json:20240303")
 
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.10.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
