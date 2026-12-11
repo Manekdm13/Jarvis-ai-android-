@@ -229,8 +229,8 @@ export class ToolRegistry {
       try {
         const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            controller.abort();
             reject(new ToolExecutionError("Tool timed out.", true));
+            controller.abort();
           }, definition.timeoutMs);
         });
         const execution = definition.execute(input, { signal: controller.signal, requestId, attempt });
