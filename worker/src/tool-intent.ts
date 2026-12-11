@@ -9,10 +9,10 @@ export interface ChatToolIntentResult {
 /** Recognize only explicit, bounded calculator and unit-conversion requests. */
 export function executeChatToolIntent(message: string): ChatToolIntentResult | null {
   const text = message.trim();
-  const calculation = text.match(/^(?:please\\s+)?(?:calculate|compute|evaluate|what\\s+is|what's)\\s+(.+?)[?.!]*$/i);
+  const calculation = text.match(/^(?:please\s+)?(?:calculate|compute|evaluate|what\s+is|what's)\s+(.+?)[?.!]*$/i);
   if (calculation) {
     const expression = calculation[1].trim();
-    if (/[+*/%^()\\-]/.test(expression) && /^[0-9+*/%().\\s^-]{1,120}$/.test(expression)) {
+    if (/[+*/%^()\-]/.test(expression) && /^[0-9+*/%().\s^-]{1,120}$/.test(expression)) {
       const result = executeRegisteredTool("calculator.evaluate", { expression });
       const value = result.output.value;
       return {
@@ -23,7 +23,7 @@ export function executeChatToolIntent(message: string): ChatToolIntentResult | n
     }
   }
 
-  const conversion = text.match(/^(?:please\\s+)?convert\\s+(-?(?:\\d+(?:\\.\\d*)?|\\.\\d+))\\s*([a-z]+)\\s+(?:to|into)\\s+([a-z]+)[?.!]*$/i);
+  const conversion = text.match(/^(?:please\s+)?convert\s+(-?(?:\d+(?:\.\d*)?|\.\d+))\s*([a-z]+)\s+(?:to|into)\s+([a-z]+)[?.!]*$/i);
   if (!conversion) return null;
   const aliases: Record<string, string> = {
     meter: "m", meters: "m", metre: "m", metres: "m",
