@@ -121,6 +121,68 @@ class JarvisToolRegistryTest {
     }
 
     @Test
+    fun idempotencyReplayIsScopedToTheExactTaskAndAction() {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val registry = JarvisToolRegistry(ApprovalLedger(), executor)
+            var calls = 0
+            registry.register(definition(execute = {
+                calls++
+                JarvisToolExecution(JSONObject().put("count", calls), "fixture://search")
+            }))
+            val input = JSONObject().put("query", "HACCP")
+            val first = registry.invoke("browser.search", input, invocation())
+            val otherTask = registry.invoke(
+                "browser.search",
+                input,
+                invocation().copy(taskId = "task-other", actionFingerprint = "sha256:other-task")
+            )
+
+            assertTrue(first.ok)
+            assertTrue(otherTask.ok)
+            assertEquals(2, calls)
+            assertEquals(2, otherTask.output?.optInt("count"))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cachedResultCannotBypassFreshApprovalForConsequentialTool() {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            var approvalsRemaining = 1
+            val ledger = JarvisActionApprovalLedger { _, _, _, _ ->
+                if (approvalsRemaining > 0) {
+                    approvalsRemaining--
+                    true
+                } else {
+                    false
+                }
+            }
+            val registry = JarvisToolRegistry(ledger, executor)
+            var calls = 0
+            registry.register(definition().copy(
+                actionKind = JarvisAgentActionKind.CREATE_LOCAL_DRAFT,
+                execute = {
+                    calls++
+                    JarvisToolExecution(JSONObject().put("created", true), "fixture://draft")
+                }
+            ))
+            val input = JSONObject().put("query", "draft")
+            val first = registry.invoke("browser.search", input, invocation())
+            val replay = registry.invoke("browser.search", input, invocation())
+
+            assertTrue(first.ok)
+            assertFalse(replay.ok)
+            assertTrue(replay.error.orEmpty().contains("fresh approval"))
+            assertEquals(1, calls)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun unknownOrOutOfScopeToolsFailClosed() {
         val executor = Executors.newSingleThreadExecutor()
         try {
