@@ -112,9 +112,13 @@ function evaluateArithmetic(expression: string): number {
         if (op !== "+" && op !== "-") throw new Error("Expected a number or unary sign.");
         op = op === "+" ? "u+" : "u-";
       }
-      while (operators.length && operators[operators.length - 1] !== "(" &&
-        (precedence[operators[operators.length - 1]] > precedence[op] ||
-          (precedence[operators[operators.length - 1]] === precedence[op] && !rightAssociative.has(op)))) apply();
+      // A prefix sign belongs to the operand that follows it. Do not reduce
+      // a pending exponent before that operand exists (for example, 2^-2).
+      if (op !== "u+" && op !== "u-") {
+        while (operators.length && operators[operators.length - 1] !== "(" &&
+          (precedence[operators[operators.length - 1]] > precedence[op] ||
+            (precedence[operators[operators.length - 1]] === precedence[op] && !rightAssociative.has(op)))) apply();
+      }
       operators.push(op);
       expectValue = true;
     }
