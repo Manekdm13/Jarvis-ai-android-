@@ -107,6 +107,51 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(revisions[1], state["latest_revision"])
         self.assertIsNone(state["current_cycle_id"])
 
+    def test_completed_cycle_checkpoint_recovers_latest_revision_after_restart(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True},
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        first_revision = "c" * 40
+        cycle_id = "test-mission-c1"
+        cycle = workspace._LEDGER.create_mission(
+            cycle_id, "recover interrupted continuous improvement",
+            [{"id": "implement", "title": "Evaluate and improve one capability"}],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        cycle = workspace._LEDGER.transition_task(
+            cycle_id, "implement", "running", expected_revision=cycle["revision"],
+            root=workspace.MISSION_LEDGER_ROOT,
+        )
+        workspace._LEDGER.transition_task(
+            cycle_id, "implement", "completed", expected_revision=cycle["revision"],
+            checkpoint={"phase": "no_change", "base_revision": first_revision},
+            evidence={"passed": True}, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        workspace._save_continuous_state(self.mission["id"], {
+            "schema_version": 1, "cycle_count": 0, "current_cycle_id": cycle_id,
+            "latest_revision": self.base,
+        })
+        with patch.object(workspace, "autonomous_improve", return_value={
+            "ok": True, "status": "no_change", "revision": first_revision, "changed_files": [],
+        }) as improve:
+            result = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+        self.assertEqual("paused", result["status"])
+        self.assertEqual("test-mission-c2", improve.call_args.args[1]["id"])
+        self.assertEqual(first_revision, improve.call_args.args[0]["base_revision"])
+
     def test_start_or_resume_creates_21_specialist_dag_then_runs_bounded_batch(self):
         expected = {"ok": True, "status": "paused", "completed_in_batch": 2,
                     "next_task": {"id": "brain"}, "evidence": "two tasks verified"}
