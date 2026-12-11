@@ -106,7 +106,31 @@ internal class JarvisToolRegistry(
         if (validationError != null) return failure(validationError)
 
         val digest = digest(toolId + "|" + canonical(input))
-        val cacheKey = "$toolId|"+invocation.idempotencyKey
+        val action = JarvisAgentAction(
+            missionId = invocation.mission.missionId,
+            taskId = invocation.taskId,
+            toolId = definition.id,
+            kind = definition.actionKind,
+            actionFingerprint = invocation.actionFingerprint.ifBlank { digest }
+        )
+        // Authorization must precede cache lookup: a cached result must never bypass
+        // a fresh approval, mission expiry, or the current mission's tool allowlist.
+        val authorization = JarvisAgentActionAuthorization.authorize(
+            invocation.mission, action, invocation.nowMillis, approvals
+        )
+        if (authorization.decision != JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION) {
+            return failure(authorization.reason)
+        }
+
+        // Scope idempotency to the exact approved mission/task/action, not just a
+        // caller-provided key. This prevents cross-task or cross-mission result replay.
+        val cacheKey = listOf(
+            toolId,
+            invocation.mission.missionId,
+            invocation.taskId,
+            action.actionFingerprint,
+            invocation.idempotencyKey
+        ).joinToString("|")
         synchronized(this) {
             val cached = idempotency[cacheKey]
             if (cached != null) {
@@ -123,20 +147,6 @@ internal class JarvisToolRegistry(
             if (!allowRate(definition, now())) {
                 return failure("Tool rate limit exceeded; retry after the current window.")
             }
-        }
-
-        val action = JarvisAgentAction(
-            missionId = invocation.mission.missionId,
-            taskId = invocation.taskId,
-            toolId = definition.id,
-            kind = definition.actionKind,
-            actionFingerprint = invocation.actionFingerprint.ifBlank { digest }
-        )
-        val authorization = JarvisAgentActionAuthorization.authorize(
-            invocation.mission, action, invocation.nowMillis, approvals
-        )
-        if (authorization.decision != JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION) {
-            return failure(authorization.reason)
         }
 
         val started = now()
