@@ -132,3 +132,20 @@ test("unpaired device cannot execute tools", async () => {
   const response = await worker.fetch(request(envelope), env);
   assert.equal(response.status, 403);
 });
+
+test("signed tool requests reject stale timestamps before consuming a nonce", async () => {
+  const deviceId = "paired-android";
+  const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", keys.publicKey);
+  const db = new ToolAuthDb(deviceId, publicJwk);
+  const env = {
+    DEVICE_DB: db,
+    JARVIS_DEVICE_TOKEN: "bootstrap-" + "b".repeat(48),
+    CHAT_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  const envelope = await signedEnvelope(keys, deviceId, "math.calculate", { expression: "3 * 3" });
+  envelope.timestamp = Date.now() - 120_000;
+  const response = await worker.fetch(request(envelope), env);
+  assert.equal(response.status, 400);
+  assert.equal(db.nonces.size, 0);
+});
