@@ -133,18 +133,32 @@ def git(cwd: Path, *args: str, timeout: int = 120) -> str:
 
 def validate_mission(request: dict) -> dict:
     mission = request.get("mission")
-    if not isinstance(mission, dict) or mission.get("approved_by_user") is not True:
+    if not isinstance(mission, dict):
         raise WorkspaceError("An explicitly user-approved mission envelope is required.")
     mission_id = mission.get("id")
     if not isinstance(mission_id, str) or not MISSION_ID.fullmatch(mission_id):
         raise WorkspaceError("Invalid mission ID.")
     now_ms = int(time.time() * 1000)
-    if not isinstance(mission.get("expires_at_ms"), int) or mission["expires_at_ms"] <= now_ms:
-        raise WorkspaceError("Mission approval is expired or has no valid expiry.")
-    if (not isinstance(mission.get("created_at_ms"), int)
-            or mission["created_at_ms"] > now_ms
-            or mission["expires_at_ms"] <= mission["created_at_ms"]):
-        raise WorkspaceError("Mission creation or expiry timestamp is invalid.")
+    standing = mission.get("standing_authorization") is True
+    if standing:
+        # Standing authority is accepted only for a mission already created from
+        # an explicitly approved, authenticated device dispatch and persisted in
+        # the private local ledger. A model-generated boolean alone is insufficient.
+        try:
+            persisted = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+        except Exception as exc:
+            raise WorkspaceError("Standing authorization has no trusted persisted mission record.") from exc
+        if persisted.get("approved_by_user") is not True or persisted.get("authorization_revoked") is True:
+            raise WorkspaceError("Standing mission authorization is missing or revoked.")
+    else:
+        if mission.get("approved_by_user") is not True:
+            raise WorkspaceError("An explicitly user-approved mission envelope is required.")
+        if not isinstance(mission.get("expires_at_ms"), int) or mission["expires_at_ms"] <= now_ms:
+            raise WorkspaceError("Mission approval is expired or has no valid expiry.")
+        if (not isinstance(mission.get("created_at_ms"), int)
+                or mission["created_at_ms"] > now_ms
+                or mission["expires_at_ms"] <= mission["created_at_ms"]):
+            raise WorkspaceError("Mission creation or expiry timestamp is invalid.")
     max_files = mission.get("max_changed_files", 1)
     max_minutes = mission.get("max_build_minutes", 10)
     if not isinstance(max_files, int) or not 1 <= max_files <= 500:
@@ -177,6 +191,29 @@ def plan_specialists(request: dict, mission: dict) -> dict:
         "next_task": first, "goal": plan["goal"],
         "evidence": "The canonical 21-specialist plan and repository-intelligence prerequisite were persisted to the durable mission ledger. This creates the plan only; it does not claim any specialist has been implemented.",
     }
+
+def start_or_resume_mission(request: dict, mission: dict) -> dict:
+    """Create the canonical 21-specialist mission once, then advance its durable DAG."""
+    ledger_path = MISSION_LEDGER_ROOT / (mission["id"] + ".json")
+    if ledger_path.exists():
+        record = _LEDGER.load_mission(mission["id"], MISSION_LEDGER_ROOT)
+        if record.get("approved_by_user") is not True or record.get("authorization_revoked") is True:
+            raise WorkspaceError("Persisted mission is not authorized to continue.")
+    else:
+        if mission.get("standing_authorization") is True:
+            raise WorkspaceError("A standing mission cannot be resumed before its first approved activation.")
+        plan_specialists(request, mission)
+    result = run_mission(
+        {"base_revision": request.get("base_revision"), "max_tasks": request.get("max_tasks", 2)},
+        mission,
+    )
+    result["operation"] = "start_or_resume_mission"
+    result["standing_authorization"] = result.get("status") == "paused"
+    result["evidence"] = (
+        str(result.get("evidence", ""))
+        + " The mission is persisted and may resume automatically on the next Termux agent poll."
+    )
+    return result
 
 
 def workspace_for(mission: dict) -> Path:
@@ -1069,7 +1106,7 @@ def publish_draft_pr(request, mission):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -1077,7 +1114,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
