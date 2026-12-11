@@ -665,7 +665,9 @@ private fun JarvisApp(
                         withContext(Dispatchers.IO) {
                             JarvisDevicePairingClient(context).dispatch(
                                 gatewayUrl,
-                                org.json.JSONObject().put("operation", "pause_mission")
+                                org.json.JSONObject()
+                                    .put("operation", "pause_mission")
+                                    .put("mission", org.json.JSONObject().put("id", "pause-self-improvement"))
                             )
                         }
                     }
