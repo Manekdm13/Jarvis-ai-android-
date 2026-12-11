@@ -192,13 +192,112 @@ def plan_specialists(request: dict, mission: dict) -> dict:
         "evidence": "The canonical 21-specialist plan and repository-intelligence prerequisite were persisted to the durable mission ledger. This creates the plan only; it does not claim any specialist has been implemented.",
     }
 
+def _continuous_state_path(mission_id: str) -> Path:
+    return MISSION_LEDGER_ROOT / (mission_id + ".continuous.json")
+
+
+def _load_continuous_state(mission_id: str) -> dict:
+    path = _continuous_state_path(mission_id)
+    if not path.exists():
+        return {"schema_version": 1, "cycle_count": 0, "current_cycle_id": None}
+    if path.is_symlink() or not path.is_file():
+        raise WorkspaceError("Continuous-improvement state is not a safe regular file.")
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise WorkspaceError("Continuous-improvement state is unreadable.") from exc
+    if (not isinstance(state, dict) or state.get("schema_version") != 1
+            or not isinstance(state.get("cycle_count"), int)
+            or state["cycle_count"] < 0):
+        raise WorkspaceError("Continuous-improvement state has an invalid structure.")
+    cycle_id = state.get("current_cycle_id")
+    if cycle_id is not None and (not isinstance(cycle_id, str) or not MISSION_ID.fullmatch(cycle_id)):
+        raise WorkspaceError("Continuous-improvement cycle ID is invalid.")
+    return state
+
+
+def _save_continuous_state(mission_id: str, state: dict) -> None:
+    path = _continuous_state_path(mission_id)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise WorkspaceError("Refusing to write continuous-improvement state through a symbolic link.")
+    os.chmod(path.parent, 0o700)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    temporary.replace(path)
+    os.chmod(path, 0o600)
+
+
+def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
+    """After the 21 specialist DAG is complete, run one verified improvement cycle per poll."""
+    state = _load_continuous_state(mission["id"])
+    cycle_id = state.get("current_cycle_id")
+    if cycle_id:
+        cycle_path = MISSION_LEDGER_ROOT / (cycle_id + ".json")
+        if cycle_path.exists():
+            cycle_record = _LEDGER.load_mission(cycle_id, MISSION_LEDGER_ROOT)
+            cycle_task = next((item for item in cycle_record["tasks"] if item["id"] == "implement"), None)
+            if cycle_task and cycle_task["status"] == "completed":
+                state["cycle_count"] += 1
+                state["current_cycle_id"] = None
+                cycle_id = None
+            elif cycle_task and cycle_task["status"] == "failed" and cycle_task["attempts"] >= 3:
+                return {
+                    "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+                    "status": "blocked", "error": "A continuous-improvement cycle exhausted its three durable attempts.",
+                    "next_task": {"id": "continuous_improvement_cycle", "title": "Review the failed improvement cycle before resuming."},
+                }
+    if not cycle_id:
+        state["cycle_count"] += 1
+        cycle_id = mission["id"][:42] + "-c" + str(state["cycle_count"])
+        state["current_cycle_id"] = cycle_id
+    _save_continuous_state(mission["id"], state)
+    cycle_mission = dict(
+        mission,
+        id=cycle_id,
+        goal=(
+            "Continuously evaluate the weakest verified JARVIS capability, inspect current code and test evidence, "
+            "implement one highest-value safe improvement, repair failures, and preserve regression quality. "
+            "Do not stop improving after the 21 specialist systems are complete."
+        ),
+    )
+    result = autonomous_improve(
+        {"base_revision": request.get("base_revision")},
+        cycle_mission,
+    )
+    if result.get("ok") and result.get("status") in ("completed", "no_change"):
+        state["cycle_count"] += 1
+        state["current_cycle_id"] = None
+        _save_continuous_state(mission["id"], state)
+        return {
+            "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+            "status": "paused", "completed_in_batch": 1,
+            "progress": [{"task_id": "continuous_improvement_cycle", "status": "completed",
+                          "revision": result.get("revision"), "changed_files": result.get("changed_files", [])}],
+            "next_task": {"id": "continuous_improvement_cycle",
+                          "title": "Evaluate and improve the next weakest JARVIS capability."},
+            "continuous_cycle": state["cycle_count"],
+            "evidence": "The 21-specialist roadmap is complete. One bounded maintenance cycle was evaluated with recorded evidence; the standing mission remains active and will start another cycle on the next device poll.",
+        }
+    return {
+        "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+        "status": result.get("status", "failed"),
+        "error": result.get("error", "Continuous-improvement cycle did not pass validation."),
+        "next_task": {"id": "continuous_improvement_cycle", "title": "Diagnose the failed maintenance cycle before continuing."},
+        "evidence": result.get("evidence", ""),
+    }
+
+
 def start_or_resume_mission(request: dict, mission: dict) -> dict:
-    """Create the canonical 21-specialist mission once, then advance its durable DAG."""
+    """Create the canonical 21-specialist mission once, then advance its DAG forever."""
     ledger_path = MISSION_LEDGER_ROOT / (mission["id"] + ".json")
     if ledger_path.exists():
         record = _LEDGER.load_mission(mission["id"], MISSION_LEDGER_ROOT)
         if record.get("approved_by_user") is not True or record.get("authorization_revoked") is True:
             raise WorkspaceError("Persisted mission is not authorized to continue.")
+        if record.get("status") == "completed":
+            return _run_continuous_improvement_cycle(request, mission)
     else:
         if mission.get("standing_authorization") is True:
             raise WorkspaceError("A standing mission cannot be resumed before its first approved activation.")
