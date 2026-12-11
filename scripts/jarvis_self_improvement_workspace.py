@@ -252,6 +252,7 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
             cycle_task = next((item for item in cycle_record["tasks"] if item["id"] == "implement"), None)
             if cycle_task and cycle_task["status"] == "completed":
                 state["cycle_count"] += 1
+                state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
                 checkpoint = cycle_task.get("checkpoint") or {}
                 evidence = cycle_task.get("evidence") or []
                 completed_revision = checkpoint.get("revision") or checkpoint.get("base_revision") or (
