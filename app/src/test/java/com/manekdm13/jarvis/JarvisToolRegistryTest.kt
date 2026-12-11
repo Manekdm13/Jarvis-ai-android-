@@ -163,7 +163,7 @@ class JarvisToolRegistryTest {
             val registry = JarvisToolRegistry(ledger, executor)
             var calls = 0
             registry.register(definition().copy(
-                actionKind = JarvisAgentActionKind.CREATE_LOCAL_DRAFT,
+                actionKind = JarvisAgentActionKind.SEND_MESSAGE,
                 execute = {
                     calls++
                     JarvisToolExecution(JSONObject().put("created", true), "fixture://draft")
