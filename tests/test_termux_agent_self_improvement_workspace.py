@@ -1,3 +1,4 @@
+import json
 import importlib.util
 import subprocess
 import tempfile
@@ -393,6 +394,39 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         ledger = workspace._LEDGER.load_mission("test-mission", workspace.MISSION_LEDGER_ROOT)
         self.assertEqual("failed", ledger["tasks"][0]["status"])
         self.assertFalse(ledger["tasks"][0]["evidence"][-1]["passed"])
+
+
+    def test_termux_bridge_routes_bounded_mission_and_resolves_device_base(self):
+        import importlib.util
+        from types import SimpleNamespace
+
+        agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        agent_spec = importlib.util.spec_from_file_location("jarvis_termux_agent_bridge_test", agent_path)
+        agent = importlib.util.module_from_spec(agent_spec)
+        agent_spec.loader.exec_module(agent)
+
+        adapter_result = subprocess.CompletedProcess(
+            ["python", "jarvis_self_improvement_workspace.py"], 0,
+            stdout='{"ok":true,"operation":"run_mission","status":"paused"}\\n',
+        )
+        with patch.object(agent, "PROJECT", self.root), \\
+             patch.object(agent, "git", return_value=subprocess.CompletedProcess(
+                 ["git", "rev-parse", "HEAD"], 0, stdout=self.base + "\\n"
+             )), \\
+             patch.object(agent.subprocess, "run", return_value=adapter_result) as invoke:
+            result = agent.run_task("self_improvement_workspace", {
+                "operation": "run_mission",
+                "max_tasks": 2,
+                "mission": self.mission,
+            })
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("paused", result["status"])
+        command = invoke.call_args.args[0]
+        self.assertEqual("run_mission", command[2])
+        request = json.loads(command[4])
+        self.assertEqual(self.base, request["base_revision"])
+        self.assertEqual(2, request["max_tasks"])
 
 
 if __name__ == "__main__":
