@@ -1,4 +1,7 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { ToolRegistry } from "./tool_registry.ts";
+import { BrainToolRouter } from "./tool_router.ts";
+import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -22,6 +25,10 @@ export interface Env {
 
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
+
+const coreToolRegistry = new ToolRegistry();
+registerCoreTools(coreToolRegistry);
+const brainToolRouter = new BrainToolRouter(coreToolRegistry, ["math.calculate"]);
 
 type D1StatementLike = {
   bind(...values: unknown[]): D1StatementLike;
@@ -1137,6 +1144,33 @@ export default {
     if (!message) return json({ error: "Message is required" }, 400);
     if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
       return json({ error: "Unknown JARVIS specialist section." }, 400);
+    }
+
+    // The public chat endpoint has no authenticated permission principal yet.
+    // Expose only this deterministic, no-scope calculator until that exists.
+    const mathExpression = extractExplicitMathExpression(message);
+    if (mathExpression) {
+      const routed = await brainToolRouter.route(
+        { tool: "math.calculate", input: { expression: mathExpression } },
+        { grantedScopes: [], requestId: crypto.randomUUID() },
+      );
+      if (routed.routed && routed.result.ok) {
+        return json({
+          reply: mathExpression + " = " + routed.result.data.result,
+          provider: "jarvis-tool",
+          model: "math.calculate@1.0.0",
+          strategy: "registered-tool",
+          tool: routed.result.provenance,
+          specialistId: specialistId || null,
+        });
+      }
+      return json({
+        reply: "I couldn't safely calculate that expression: " +
+          (routed.routed ? routed.result.error : routed.reason),
+        provider: "jarvis-tool",
+        strategy: "registered-tool",
+        specialistId: specialistId || null,
+      });
     }
 
     const system = [
