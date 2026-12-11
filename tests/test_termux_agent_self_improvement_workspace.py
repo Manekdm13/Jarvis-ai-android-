@@ -68,6 +68,38 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         with self.assertRaises(workspace.WorkspaceError):
             workspace.validate_mission({"mission": unpersisted})
 
+    def test_completed_specialist_roadmap_enters_repeating_improvement_cycles(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True, "fixture": True},
+            )
+        self.assertEqual("completed", record["status"])
+        with patch.object(workspace, "autonomous_improve", return_value={
+            "ok": True, "status": "no_change", "revision": self.base, "changed_files": [],
+        }) as improve:
+            first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+            second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+        self.assertEqual("paused", first["status"])
+        self.assertEqual("continuous_improvement_cycle", first["next_task"]["id"])
+        self.assertEqual("paused", second["status"])
+        self.assertEqual(2, improve.call_count)
+        self.assertEqual("test-mission-c1", improve.call_args_list[0].args[1]["id"])
+        self.assertEqual("test-mission-c2", improve.call_args_list[1].args[1]["id"])
+        state = json.loads((workspace.MISSION_LEDGER_ROOT / "test-mission.continuous.json").read_text())
+        self.assertEqual(2, state["cycle_count"])
+        self.assertIsNone(state["current_cycle_id"])
+
     def test_start_or_resume_creates_21_specialist_dag_then_runs_bounded_batch(self):
         expected = {"ok": True, "status": "paused", "completed_in_batch": 2,
                     "next_task": {"id": "brain"}, "evidence": "two tasks verified"}
