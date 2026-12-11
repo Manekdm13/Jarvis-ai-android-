@@ -407,12 +407,12 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
 
         adapter_result = subprocess.CompletedProcess(
             ["python", "jarvis_self_improvement_workspace.py"], 0,
-            stdout='{"ok":true,"operation":"run_mission","status":"paused"}\\n',
+            stdout='{"ok":true,"operation":"run_mission","status":"paused"}\n',
         )
-        with patch.object(agent, "PROJECT", self.root), \\
+        with patch.object(agent, "PROJECT", self.root), \
              patch.object(agent, "git", return_value=subprocess.CompletedProcess(
-                 ["git", "rev-parse", "HEAD"], 0, stdout=self.base + "\\n"
-             )), \\
+                 ["git", "rev-parse", "HEAD"], 0, stdout=self.base + "\n"
+             )), \
              patch.object(agent.subprocess, "run", return_value=adapter_result) as invoke:
             result = agent.run_task("self_improvement_workspace", {
                 "operation": "run_mission",
