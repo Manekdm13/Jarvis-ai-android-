@@ -647,8 +647,12 @@ test("normal Android chat rejects unsafe or incompatible explicit tool requests"
   const incompatible = await worker.fetch(request({ message: "convert 5 kg to meters" }), env());
   assert.equal(incompatible.status, 400);
   assert.match((await incompatible.json()).error, /same dimension/);
-  const injected = await worker.fetch(request({ message: "calculate process.exit()" }), env());
-  assert.equal(injected.status, 200);
-  const data = await injected.json();
-  assert.equal(data.provider, "gemini");
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => response({ model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I can help with that safely." }] }] });
+  try {
+    const injected = await worker.fetch(request({ message: "calculate process.exit()" }), env());
+    assert.equal(injected.status, 200);
+    const data = await injected.json();
+    assert.equal(data.provider, "gemini");
+  } finally { globalThis.fetch = original; }
 });
