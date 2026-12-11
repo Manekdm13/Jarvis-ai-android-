@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
 MISSION_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+MIN_CONTINUOUS_CYCLE_INTERVAL_MS = 30 * 60 * 1000
 PROTECTED = re.compile(
     r"(^|/)(\.git|\.env([^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|"
     r"secrets?([^/]*)?|credentials?([^/]*)?|local\.properties|gradle\.properties|"
@@ -199,7 +200,7 @@ def _continuous_state_path(mission_id: str) -> Path:
 def _load_continuous_state(mission_id: str) -> dict:
     path = _continuous_state_path(mission_id)
     if not path.exists():
-        return {"schema_version": 1, "cycle_count": 0, "current_cycle_id": None, "latest_revision": None}
+        return {"schema_version": 1, "cycle_count": 0, "current_cycle_id": None, "latest_revision": None, "last_cycle_completed_at_ms": 0}
     if path.is_symlink() or not path.is_file():
         raise WorkspaceError("Continuous-improvement state is not a safe regular file.")
     try:
@@ -233,6 +234,17 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
     """After the 21 specialist DAG is complete, run one verified improvement cycle per poll."""
     state = _load_continuous_state(mission["id"])
     cycle_id = state.get("current_cycle_id")
+    last_completed = state.get("last_cycle_completed_at_ms", 0)
+    if (not cycle_id and isinstance(last_completed, int) and last_completed > 0
+            and int(time.time() * 1000) - last_completed < MIN_CONTINUOUS_CYCLE_INTERVAL_MS):
+        return {
+            "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+            "status": "paused", "completed_in_batch": 0,
+            "next_task": {"id": "continuous_improvement_cycle",
+                          "title": "Continue the next scheduled quality-improvement cycle."},
+            "next_cycle_at_ms": last_completed + MIN_CONTINUOUS_CYCLE_INTERVAL_MS,
+            "evidence": "The standing mission remains active. The next maintenance cycle is deferred by the configured 30-minute resource interval; no model call or code change was made.",
+        }
     if cycle_id:
         cycle_path = MISSION_LEDGER_ROOT / (cycle_id + ".json")
         if cycle_path.exists():
@@ -287,6 +299,7 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
             state["latest_revision"] = completed_revision
         state["cycle_count"] += 1
         state["current_cycle_id"] = None
+        state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
         _save_continuous_state(mission["id"], state)
         return {
             "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
