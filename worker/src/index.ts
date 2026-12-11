@@ -1,5 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
-import { executeRegisteredTool, TOOL_REGISTRY } from "./tool-registry";
+import { executeRegisteredTool, TOOL_REGISTRY } from "./tool-registry.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
