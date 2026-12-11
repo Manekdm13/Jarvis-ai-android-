@@ -23,7 +23,7 @@ export type ToolProvenance = {
   startedAt: string;
   completedAt: string;
   attempts: number;
-  idempotency: "hit" | "stored" | "not-requested" | "unsupported";
+  idempotency: "hit" | "miss" | "stored" | "not-requested";
 };
 
 export type ToolSuccess<T extends JsonValue = JsonValue> = {
@@ -116,7 +116,7 @@ export type ExecuteToolOptions = {
 };
 
 function stableStringify(value: JsonValue): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (value === null || typeof value !== "object") return String(JSON.stringify(value));
   if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
   const object = value as { [key: string]: JsonValue };
   return "{" + Object.keys(object).sort().map((key) =>
@@ -206,7 +206,12 @@ export class ToolRegistry {
 
     if (idempotencyKey && !cacheKey) return fail("Invalid idempotency key.");
     if (cacheKey && definition.idempotent) {
-      const previous = await this.idempotencyStore.get(cacheKey);
+      let previous: IdempotencyRecord | null;
+      try {
+        previous = await this.idempotencyStore.get(cacheKey);
+      } catch {
+        return fail("Idempotency storage is unavailable; tool execution was not started.");
+      }
       if (previous) {
         if (previous.inputFingerprint !== inputFingerprint) {
           return fail("Idempotency key was already used with different input.");
@@ -214,7 +219,7 @@ export class ToolRegistry {
         idempotency = "hit";
         return { ok: true, data: previous.result as T, provenance: provenance() };
       }
-      idempotency = "unsupported";
+      idempotency = "miss";
     }
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
