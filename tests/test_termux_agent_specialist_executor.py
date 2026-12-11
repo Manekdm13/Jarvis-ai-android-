@@ -384,6 +384,8 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         )
         original_tools = next(item for item in original_record["tasks"] if item["id"] == "tools")
         original_attempts = original_tools["attempts"]
+        original_evidence = list(original_tools["evidence"])
+        original_checkpoint = dict(original_tools["checkpoint"])
         self.assertEqual("completed", original_tools["status"])
         self.assertEqual(first["progress"][0]["revision"], subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=workspace.workspace_for(self.mission), text=True
@@ -432,6 +434,8 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         final_brain = next(item for item in final_record["tasks"] if item["id"] == "brain")
         self.assertEqual("completed", final_tools["status"])
         self.assertEqual(original_attempts, final_tools["attempts"])
+        self.assertEqual(original_evidence, final_tools["evidence"])
+        self.assertEqual(original_checkpoint, final_tools["checkpoint"])
         self.assertEqual("completed", final_brain["status"])
         self.assertEqual(
             "export const answer = 43;",
