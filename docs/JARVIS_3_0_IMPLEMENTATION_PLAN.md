@@ -8,7 +8,9 @@
 - Use Kotlin coroutines, repository interfaces, ViewModels/state holders, and explicit domain models. Keep UI composables free of network and persistence logic.
 - Persist conversations, profile memory, and task state with encrypted storage / Room as appropriate. Migrate existing encrypted preferences before deleting or replacing them.
 - Request runtime permissions just in time, with a clear rationale and a graceful denied-permission state.
-- Require a visible, specific approval for sensitive or irreversible actions. Never treat a model response as proof that an action happened.
+- Permit standing, bounded autonomy for repository inspection, planning, isolated code edits, builds, tests, CI diagnosis, and repair once the user enables the engineering mission; do not require per-step approval for safe work inside that sandbox.
+- Require fresh, action-specific approval for private-data access, device/account actions, external submissions, merge, deployment, production changes, releases, and APK distribution. Never treat a model response as proof of approval or of an action having happened.
+- Keep the permanent objective and autonomy boundaries in `docs/JARVIS_AUTONOMOUS_ENGINEERING_CHARTER.md`.
 - Use WorkManager for deferrable work; use foreground services only for user-visible ongoing work that meets Android policy. Respect Doze, battery restrictions, and background-start limits.
 - Add structured logs with secrets and personal content redacted. Add crash reporting only with privacy disclosure and configuration.
 - Every capability must have a testable acceptance criterion and an observable success/failure result.
@@ -50,7 +52,7 @@
 | 18 | Security Centre | permission/service audit and local privacy controls | accurate permission state, redaction, clear-data tests |
 | 19 | Developer Studio | repository/task workspace and isolated build integration | no arbitrary in-app execution; build logs and artifact provenance |
 | 20 | Internet & Tools | allowlisted tool registry and web-agent gateway | auth, timeout, domain policy, approval, and result verification |
-| 21 | Self-Improvement | user-approved feedback and evaluation loop | versioned preference changes, regression suite, rollback; no silent self-modifying code |
+| 21 | Self-Improvement | durable autonomous engineering mission, bounded repository/build/test tools, evidence-based continuous improvement | restart-safe observe→plan→implement→verify→repair→checkpoint loop; isolated branches, resource budgets, rollback, and explicit gates for merge/deploy/release |
 
 ## Delivery sequence
 
