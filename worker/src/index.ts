@@ -1154,9 +1154,14 @@ export default {
         { tool: "math.calculate", input: { expression: mathExpression } },
         { grantedScopes: [], requestId: crypto.randomUUID() },
       );
-      if (routed.routed && routed.result.ok) {
+      const calculatedValue = routed.routed && routed.result.ok &&
+        routed.result.data !== null && typeof routed.result.data === "object" &&
+        !Array.isArray(routed.result.data) &&
+        typeof (routed.result.data as Record<string, unknown>).result === "number"
+          ? (routed.result.data as { result: number }).result : null;
+      if (calculatedValue !== null && routed.routed && routed.result.ok) {
         return json({
-          reply: mathExpression + " = " + routed.result.data.result,
+          reply: mathExpression + " = " + calculatedValue,
           provider: "jarvis-tool",
           model: "math.calculate@1.0.0",
           strategy: "registered-tool",
