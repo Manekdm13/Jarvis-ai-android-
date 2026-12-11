@@ -242,8 +242,9 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                 state["cycle_count"] += 1
                 checkpoint = cycle_task.get("checkpoint") or {}
                 evidence = cycle_task.get("evidence") or []
-                completed_revision = checkpoint.get("revision") or (
-                    evidence[-1].get("revision") if evidence and isinstance(evidence[-1], dict) else None
+                completed_revision = checkpoint.get("revision") or checkpoint.get("base_revision") or (
+                    (evidence[-1].get("revision") or evidence[-1].get("base_revision"))
+                    if evidence and isinstance(evidence[-1], dict) else None
                 )
                 if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
                     state["latest_revision"] = completed_revision
