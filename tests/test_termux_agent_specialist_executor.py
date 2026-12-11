@@ -274,5 +274,58 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertFalse(task["evidence"][-1]["passed"])
 
 
+    def test_malformed_patch_response_is_retried_and_valid_patch_is_verified(self):
+        mission = dict(self.mission, id="malformed-patch-retry",
+                       goal="Retry a malformed model patch response within the bounded repair budget.")
+        valid_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        validation = {
+            "ok": True,
+            "results": [
+                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
+                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
+                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
+            ],
+        }
+        with (
+            patch.object(workspace, "ask_model", side_effect=[
+                "not JSON", json.dumps({"summary": "Retry with a valid patch", "patch": valid_patch})
+            ]) as ask,
+            patch.object(workspace, "validate", return_value=validation),
+        ):
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(2, ask.call_count)
+        self.assertEqual(2, len(result["attempts"]))
+        self.assertFalse(result["attempts"][0]["validation_ok"])
+        self.assertIn("valid JSON", result["attempts"][0]["patch_error"])
+        self.assertTrue(result["attempts"][1]["validation_ok"])
+        self.assertIn("answer = 42", (
+            workspace.workspace_for(mission) / "worker/src/sample.ts"
+        ).read_text(encoding="utf-8"))
+
+    def test_malformed_patch_retries_stop_at_three_attempts(self):
+        mission = dict(self.mission, id="malformed-patch-budget",
+                       goal="Stop malformed model patch retries at the fixed attempt budget.")
+        with patch.object(workspace, "ask_model", return_value="not JSON") as ask:
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(3, ask.call_count)
+        self.assertEqual(3, len(result["attempts"]))
+        self.assertTrue(all(item.get("patch_error") for item in result["attempts"]))
+        record = workspace._LEDGER.load_mission(mission["id"], workspace.MISSION_LEDGER_ROOT)
+        task = next(item for item in record["tasks"] if item["id"] == "implement")
+        self.assertEqual("failed", task["status"])
+        self.assertFalse(task["evidence"][-1]["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()
