@@ -1,4 +1,6 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { executeRegisteredTool, TOOL_REGISTRY } from "./tool-registry.ts";
+import { executeChatToolIntent } from "./tool-intent.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -603,6 +605,55 @@ function tokenMatches(provided: string, expected: string): boolean {
   return provided.length >= 32 && expected.length >= 32 && constantTimeTextMatches(provided, expected);
 }
 
+
+async function handleToolRegistry(request: Request, url: URL, env: Env): Promise<Response> {
+  const expected = cleanSecret(env.JARVIS_APP_TOKEN);
+  const authorization = request.headers.get("Authorization") || "";
+  const provided = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
+  if (expected.length < 32 || !tokenMatches(provided, expected)) {
+    return json({ error: "A valid JARVIS app authorization token is required." }, 401);
+  }
+  const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+  const rate = await env.CHAT_LIMITER.limit({ key: "tools:" + clientIp });
+  if (!rate.success) return json({ error: "Tool rate limit reached. Please wait and try again." }, 429);
+
+  if (request.method === "GET" && url.pathname === "/v1/tools/catalog") {
+    return json({ tools: TOOL_REGISTRY, policy: "Only explicitly registered, read-only tools are executable." });
+  }
+  if (request.method !== "POST" || url.pathname !== "/v1/tools/execute") {
+    return json({ error: "Not found" }, 404);
+  }
+  let body: any;
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 4000) return json({ error: "Tool request exceeds 4 KiB." }, 413);
+    body = JSON.parse(raw);
+  } catch {
+    return json({ error: "A valid JSON tool request is required." }, 400);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return json({ error: "Tool request must be a JSON object." }, 400);
+  }
+  const name = cleanText(body.name, 80);
+  const requestId = cleanText(body.requestId, 80);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{7,79}$/.test(requestId)) {
+    return json({ error: "requestId must be a unique 8–80 character idempotency key." }, 400);
+  }
+  try {
+    const result = executeRegisteredTool(name, body.input);
+    return json({
+      ok: true,
+      tool: name,
+      output: result.output,
+      risk: result.risk,
+      idempotent: true,
+      provenance: { requestId, source: "jarvis-worker-local-tool", executedAt: new Date().toISOString() },
+    });
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "Tool execution failed." }, 400);
+  }
+}
+
 /** Prefer OpenRouter's free-model pool for technical tasks; Gemini for general chat. */
 const SPECIALIST_INSTRUCTIONS: Record<string, string> = {
   command: "Coordinate system operations. Separate verified status, active work, blockers, and recommendations. Never claim background work without tool evidence.",
@@ -935,6 +986,7 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (url.pathname.startsWith("/v1/device/")) return handleDeviceBridge(request, url, env);
+    if (url.pathname.startsWith("/v1/tools/")) return handleToolRegistry(request, url, env);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({
         ok: true,
@@ -1137,6 +1189,28 @@ export default {
     if (!message) return json({ error: "Message is required" }, 400);
     if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
       return json({ error: "Unknown JARVIS specialist section." }, 400);
+    }
+
+    // Explicit, read-only tool requests are executed locally before model routing.
+    // This keeps deterministic calculations accurate and makes the Tools specialist
+    // usable through the existing Android chat endpoint without another app secret.
+    try {
+      const toolResult = executeChatToolIntent(message);
+      if (toolResult) {
+        return json({
+          reply: toolResult.reply,
+          provider: "jarvis-local-tool",
+          model: "registered-tool",
+          strategy: "registered-tool",
+          specialistId: specialistId || null,
+          tool: toolResult.tool,
+          output: toolResult.output,
+          risk: "read_only",
+          provenance: { requestId: crypto.randomUUID(), source: "jarvis-worker-local-tool", executedAt: new Date().toISOString() },
+        });
+      }
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "The requested tool could not be executed." }, 400);
     }
 
     const system = [

@@ -612,3 +612,47 @@ test("complex requests fall back to one model when fewer than three providers ar
     assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
 });
+
+
+test("normal Android chat executes explicit calculator requests through the registered tool", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("AI provider must not be called for deterministic arithmetic"); };
+  try {
+    const res = await worker.fetch(request({ message: "Calculate 12 * (3 + 1)" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.reply, "12 * (3 + 1) = 48");
+    assert.equal(data.provider, "jarvis-local-tool");
+    assert.equal(data.tool, "calculator.evaluate");
+    assert.equal(data.risk, "read_only");
+    assert.equal(data.output.value, 48);
+    assert.equal(data.provenance.source, "jarvis-worker-local-tool");
+  } finally { globalThis.fetch = original; }
+});
+
+test("normal Android chat executes natural-language unit conversions", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("AI provider must not be called for deterministic conversions"); };
+  try {
+    const res = await worker.fetch(request({ message: "Convert 3 kilometers to meters" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.reply, "3 kilometers = 3000 meters");
+    assert.equal(data.tool, "units.convert");
+    assert.equal(data.output.value, 3000);
+  } finally { globalThis.fetch = original; }
+});
+
+test("normal Android chat rejects unsafe or incompatible explicit tool requests", async () => {
+  const incompatible = await worker.fetch(request({ message: "convert 5 kg to meters" }), env());
+  assert.equal(incompatible.status, 400);
+  assert.match((await incompatible.json()).error, /same dimension/);
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => response({ model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I can help with that safely." }] }] });
+  try {
+    const injected = await worker.fetch(request({ message: "calculate process.exit()" }), env());
+    assert.equal(injected.status, 200);
+    const data = await injected.json();
+    assert.equal(data.provider, "gemini");
+  } finally { globalThis.fetch = original; }
+});
