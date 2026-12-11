@@ -612,3 +612,59 @@ test("complex requests fall back to one model when fewer than three providers ar
     assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
 });
+
+
+test("brain routing automatically activates the matching real specialist workflow", async () => {
+  const original = globalThis.fetch;
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-brain-route-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "HACCP analysis" }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Assess this HACCP hazard and identify the critical control point." }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.specialistId, "food");
+    assert.equal(data.brain.primary, "food");
+    assert.match(capturedSystem, /ACTIVE SPECIALIST MODE \(food\)/);
+    assert.match(capturedSystem, /food science and technology/i);
+  } finally { globalThis.fetch = original; }
+});
+
+test("brain routing activates supporting specialists for a cross-domain request", async () => {
+  const original = globalThis.fetch;
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-brain-multi-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Scholarship shortlist" }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Find fully funded scholarships for a food science master's degree." }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.specialistId, "scholarships");
+    assert.equal(data.brain.primary, "scholarships");
+    assert.ok(data.brain.supporting.includes("food"));
+    assert.match(capturedSystem, /ACTIVE SPECIALIST MODE \(scholarships\)/);
+    assert.match(capturedSystem, /SUPPORTING SPECIALIST MODE \(food\)/);
+  } finally { globalThis.fetch = original; }
+});
+
+test("brain routing keeps freshness and approval flags visible to the live specialist prompt", async () => {
+  const original = globalThis.fetch;
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-brain-safety-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Draft only" }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Send this WhatsApp message today." }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.brain.risk, "consequential");
+    assert.equal(data.brain.freshness, "time_sensitive");
+    assert.match(capturedSystem, /CONSEQUENTIAL ACTION FLAG/);
+    assert.match(capturedSystem, /FRESHNESS REQUIREMENT/);
+  } finally { globalThis.fetch = original; }
+});
