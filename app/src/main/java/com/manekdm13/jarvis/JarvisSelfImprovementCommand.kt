@@ -10,7 +10,7 @@ import java.util.UUID
  */
 internal object JarvisSelfImprovementCommand {
     private val directIntent = Regex(
-        """^(?:(?:hey\s+)?jarvis[,:]?\s+)?(?:please\s+)?(?:improve\s+yourself|upgrade\s+yourself|make\s+yourself\s+(?:better|more capable)|become\s+more capable|become\s+better(?:\s+and\s+better)+|(?:always|keep|continue)\s+(?:on\s+)?improving(?:\s+yourself)?|never\s+stop\s+improving(?:\s+yourself)?|keep\s+getting\s+better|improve\s+your\s+(?:own\s+)?(?:capabilities|intelligence|reasoning|tools|system)|find\s+your\s+weaknesses\s+and\s+fix\s+them|self[- ]improve)(?:\b|$)""",
+        """^(?:(?:hey\s+)?jarvis[,:]?\s+)?(?:please\s+)?(?:improve\s+yourself|upgrade\s+yourself|make\s+yourself\s+(?:better|more capable)|become\s+more capable|become\s+better(?:\s+and\s+better)+|(?:always|keep|continue)\s+(?:(?:be|on)\s+)?improv(?:e|ing)(?:\s+yourself)?|never\s+stop\s+improving(?:\s+yourself)?|keep\s+getting\s+better|improve\s+your\s+(?:own\s+)?(?:capabilities|intelligence|reasoning|tools|system)|find\s+your\s+weaknesses\s+and\s+fix\s+them|self[- ]improve)(?:\b|$)""",
         RegexOption.IGNORE_CASE
     )
 
