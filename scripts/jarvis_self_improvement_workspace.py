@@ -151,6 +151,17 @@ def validate_mission(request: dict) -> dict:
             raise WorkspaceError("Standing authorization has no trusted persisted mission record.") from exc
         if persisted.get("approved_by_user") is not True or persisted.get("authorization_revoked") is True:
             raise WorkspaceError("Standing mission authorization is missing or revoked.")
+        approved_scope = persisted.get("authorization")
+        if not isinstance(approved_scope, dict):
+            raise WorkspaceError("Standing mission has no persisted approval scope; explicit re-approval is required.")
+        for field in ("allowed_paths", "max_changed_files", "max_build_minutes"):
+            if mission.get(field, 1 if field == "max_changed_files" else 10 if field == "max_build_minutes" else None) != approved_scope.get(field):
+                raise WorkspaceError("Standing mission request changed its approved " + field + ".")
+        # Use the immutable values stored with the original user-approved ledger
+        # record, never caller/model-supplied scope or resource limits.
+        mission = dict(mission)
+        mission.update(approved_scope)
+        mission["approved_by_user"] = True
     else:
         if mission.get("approved_by_user") is not True:
             raise WorkspaceError("An explicitly user-approved mission envelope is required.")
@@ -182,6 +193,11 @@ def plan_specialists(request: dict, mission: dict) -> dict:
         mission["id"], plan["goal"], plan["tasks"],
         approved_by_user=mission.get("approved_by_user") is True,
         root=MISSION_LEDGER_ROOT,
+        authorization={
+            "allowed_paths": mission["allowed_paths"],
+            "max_changed_files": mission.get("max_changed_files", 1),
+            "max_build_minutes": mission.get("max_build_minutes", 10),
+        },
     )
     first = _LEDGER.next_ready_task(record)
     return {
