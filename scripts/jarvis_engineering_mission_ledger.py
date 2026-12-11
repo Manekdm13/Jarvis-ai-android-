@@ -125,8 +125,32 @@ def _write_atomic(path: Path, data: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _validate_authorization(authorization: dict | None) -> dict | None:
+    if authorization is None:
+        return None
+    if not isinstance(authorization, dict):
+        raise LedgerError("Mission authorization must be an object.")
+    allowed_paths = authorization.get("allowed_paths")
+    max_changed_files = authorization.get("max_changed_files")
+    max_build_minutes = authorization.get("max_build_minutes")
+    if (not isinstance(allowed_paths, list) or not allowed_paths
+            or not all(isinstance(path, str) and path and not path.startswith("/")
+                       and ".." not in Path(path).parts for path in allowed_paths)):
+        raise LedgerError("Approved mission authorization needs repository-relative allowed paths.")
+    if not isinstance(max_changed_files, int) or not 1 <= max_changed_files <= 500:
+        raise LedgerError("Approved mission file budget is invalid.")
+    if not isinstance(max_build_minutes, int) or not 1 <= max_build_minutes <= 240:
+        raise LedgerError("Approved mission build budget is invalid.")
+    return {
+        "allowed_paths": list(dict.fromkeys(allowed_paths)),
+        "max_changed_files": max_changed_files,
+        "max_build_minutes": max_build_minutes,
+    }
+
+
 def create_mission(mission_id: str, goal: str, tasks: list[dict], *,
-                   approved_by_user: bool, root: Path | None = None) -> dict:
+                   approved_by_user: bool, root: Path | None = None,
+                   authorization: dict | None = None) -> dict:
     if approved_by_user is not True:
         raise LedgerError("Creating an executable mission requires explicit user approval.")
     path = _mission_path(mission_id, root)
@@ -146,6 +170,7 @@ def create_mission(mission_id: str, goal: str, tasks: list[dict], *,
             "schema_version": 1, "mission_id": mission_id, "goal": goal.strip(),
             "status": "active", "revision": 1, "created_at_ms": now,
             "updated_at_ms": now, "approved_by_user": True,
+            "authorization": _validate_authorization(authorization),
             "tasks": _validate_plan(mission_id, goal, tasks),
             "history": [{"revision": 1, "event": "created", "at_ms": now}],
         }
