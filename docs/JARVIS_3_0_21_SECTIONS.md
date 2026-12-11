@@ -37,7 +37,11 @@ There are **7 foundation sections and 14 AI specialist workspaces**. The 14 work
 | 18 | Security Centre | Privacy, permission visibility and defensive security guidance | AI_WORKSPACE |
 | 19 | Developer Studio | Code, repository inspection, debugging and test planning | AI_WORKSPACE |
 | 20 | Internet & Tools | Tool selection and connected-service guidance; only configured tools can execute | AI_WORKSPACE |
-| 21 | Self-Improvement | User-approved evaluations, feedback and transparent update planning | AI_WORKSPACE |
+| 21 | Self-Improvement | Durable autonomous engineering loop: inspect, plan, implement, test, repair, checkpoint, and continuously improve within bounded authority | AI_WORKSPACE |
+
+## Self-improvement authority
+
+The standing engineering objective and permission boundaries are defined in [`JARVIS_AUTONOMOUS_ENGINEERING_CHARTER.md`](JARVIS_AUTONOMOUS_ENGINEERING_CHARTER.md). Safe repository work, builds, tests, CI diagnosis, and bounded repairs should run autonomously after mission activation; merge, deployment, production changes, private-data access, external submissions, and releases remain separately gated. This is a target contract, not evidence that the full autonomous loop is already wired.
 
 ## Browser and provider integration status
 
