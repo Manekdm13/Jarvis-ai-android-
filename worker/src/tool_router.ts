@@ -5,7 +5,7 @@
  * registered tool and provide its input. It cannot grant scopes, register code,
  * choose retry policy, or supply trusted request/idempotency metadata.
  */
-import type { ExecuteToolOptions, JsonValue, ToolRegistry, ToolResult } from "./tool_registry.ts";
+import type { ExecuteToolOptions, ToolRegistry, ToolResult } from "./tool_registry.ts";
 
 export type TrustedBrainToolContext = {
   grantedScopes: Iterable<string>;
@@ -28,7 +28,7 @@ function parseProposal(value: unknown): ModelToolProposal | null {
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
   const record = candidate as Record<string, unknown>;
   if (typeof record.tool !== "string" ||
-      !/^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*){1,3}$/.test(record.tool) ||
+      !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(record.tool) ||
       !Object.hasOwn(record, "input")) return null;
   return { tool: record.tool, input: record.input };
 }
@@ -62,5 +62,3 @@ export class BrainToolRouter {
     return { routed: true, tool: proposal.tool, result };
   }
 }
-
-export type BrainToolProposalPayload = JsonValue;
