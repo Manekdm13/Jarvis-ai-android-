@@ -53,6 +53,36 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
+    def test_standing_authorization_resumes_only_from_persisted_approved_ledger(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        expired = dict(self.mission, standing_authorization=True,
+                       expires_at_ms=self.mission["created_at_ms"])
+        validated = workspace.validate_mission({"mission": expired})
+        self.assertTrue(validated["standing_authorization"])
+
+        unpersisted = dict(expired, id="not-yet-approved")
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.validate_mission({"mission": unpersisted})
+
+    def test_start_or_resume_creates_21_specialist_dag_then_runs_bounded_batch(self):
+        expected = {"ok": True, "status": "paused", "completed_in_batch": 2,
+                    "next_task": {"id": "brain"}, "evidence": "two tasks verified"}
+        with patch.object(workspace, "run_mission", return_value=expected) as run_mission:
+            result = workspace.start_or_resume_mission(
+                {"base_revision": self.base, "max_tasks": 2}, self.mission
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual("start_or_resume_mission", result["operation"])
+        self.assertTrue(result["standing_authorization"])
+        self.assertEqual(22, len(workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )["tasks"]))
+        run_mission.assert_called_once()
+
     def test_mission_requires_explicit_approval(self):
         request = {"mission": {**self.mission, "approved_by_user": False}}
         with self.assertRaises(workspace.WorkspaceError):
