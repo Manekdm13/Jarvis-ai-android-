@@ -1,5 +1,6 @@
 import puppeteer from "@cloudflare/puppeteer";
 import { executeRegisteredTool, TOOL_REGISTRY } from "./tool-registry.ts";
+import { executeChatToolIntent } from "./tool-intent.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1188,6 +1189,28 @@ export default {
     if (!message) return json({ error: "Message is required" }, 400);
     if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
       return json({ error: "Unknown JARVIS specialist section." }, 400);
+    }
+
+    // Explicit, read-only tool requests are executed locally before model routing.
+    // This keeps deterministic calculations accurate and makes the Tools specialist
+    // usable through the existing Android chat endpoint without another app secret.
+    try {
+      const toolResult = executeChatToolIntent(message);
+      if (toolResult) {
+        return json({
+          reply: toolResult.reply,
+          provider: "jarvis-local-tool",
+          model: "registered-tool",
+          strategy: "registered-tool",
+          specialistId: specialistId || null,
+          tool: toolResult.tool,
+          output: toolResult.output,
+          risk: "read_only",
+          provenance: { requestId: crypto.randomUUID(), source: "jarvis-worker-local-tool", executedAt: new Date().toISOString() },
+        });
+      }
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "The requested tool could not be executed." }, 400);
     }
 
     const system = [
