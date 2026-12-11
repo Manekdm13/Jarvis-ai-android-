@@ -58,11 +58,25 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         workspace._LEDGER.create_mission(
             self.mission["id"], plan["goal"], plan["tasks"],
             approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+            authorization={
+                "allowed_paths": self.mission["allowed_paths"],
+                "max_changed_files": self.mission["max_changed_files"],
+                "max_build_minutes": self.mission["max_build_minutes"],
+            },
         )
         expired = dict(self.mission, standing_authorization=True,
                        expires_at_ms=self.mission["created_at_ms"])
         validated = workspace.validate_mission({"mission": expired})
         self.assertTrue(validated["standing_authorization"])
+
+        for widened in (
+            dict(expired, allowed_paths=["**"]),
+            dict(expired, max_changed_files=500),
+            dict(expired, max_build_minutes=240),
+        ):
+            with self.subTest(widened=widened):
+                with self.assertRaises(workspace.WorkspaceError):
+                    workspace.validate_mission({"mission": widened})
 
         unpersisted = dict(expired, id="not-yet-approved")
         with self.assertRaises(workspace.WorkspaceError):
