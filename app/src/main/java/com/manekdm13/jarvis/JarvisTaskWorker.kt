@@ -17,6 +17,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.concurrent.Executors
 import kotlinx.coroutines.withContext
 
 /**
@@ -128,7 +130,7 @@ internal class JarvisTaskWorker(
                 .build())
 
             val result = if (targetUrl != null) {
-                AiGatewayClient.runWebAgent(gatewayUrl, targetUrl, researchGoal)
+                runRegisteredBrowserResearch(gatewayUrl, targetUrl, researchGoal, taskId)
             } else {
                 AiGatewayClient.reply(gatewayUrl, prompt, "")
             }
@@ -178,6 +180,76 @@ internal class JarvisTaskWorker(
         }
     }
 
+
+    /**
+     * Execute browser research through the shared typed registry instead of calling
+     * the provider directly. The worker reaches this path only after the durable task
+     * ledger has allowed execution; public read-only research needs no consequential
+     * action approval, while the registry still enforces mission/tool scope and limits.
+     */
+    private fun runRegisteredBrowserResearch(
+        gatewayUrl: String,
+        targetUrl: String,
+        goal: String,
+        taskId: String
+    ): String {
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val registry = JarvisToolRegistry(
+                approvals = JarvisActionApprovalLedger { _, _, _, _ -> false },
+                executor = executor
+            )
+            registry.register(
+                JarvisToolDefinition(
+                    id = "browser.open",
+                    description = "Open a public web page and extract relevant information.",
+                    actionKind = JarvisAgentActionKind.PUBLIC_RESEARCH,
+                    inputSchema = mapOf(
+                        "url" to JarvisToolValueType.STRING,
+                        "goal" to JarvisToolValueType.STRING
+                    ),
+                    requiredFields = setOf("url", "goal"),
+                    timeoutMillis = 120_000,
+                    maxCallsPerWindow = 8,
+                    rateLimitWindowMillis = 60_000
+                ) { input ->
+                    val url = input.getString("url")
+                    val requestedGoal = input.getString("goal")
+                    val answer = AiGatewayClient.runWebAgent(gatewayUrl, url, requestedGoal)
+                    JarvisToolExecution(
+                        output = JSONObject().put("answer", answer),
+                        source = url
+                    )
+                }
+            )
+
+            val now = System.currentTimeMillis()
+            val invocation = JarvisToolInvocation(
+                mission = JarvisAgentMissionScope(
+                    missionId = "background-task-$taskId",
+                    approved = true,
+                    allowedToolIds = setOf("browser.open"),
+                    expiresAtMillis = now + 180_000L
+                ),
+                taskId = taskId,
+                idempotencyKey = "browser-open-$taskId",
+                actionFingerprint = "",
+                nowMillis = now
+            )
+            val result = registry.invoke(
+                toolId = "browser.open",
+                input = JSONObject().put("url", targetUrl).put("goal", goal),
+                invocation = invocation
+            )
+            if (!result.ok) {
+                throw IllegalStateException(result.error ?: "Registered browser research failed.")
+            }
+            return result.output?.optString("answer")?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Registered browser research returned no answer.")
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 
     private fun publishConversationEvent(
         taskId: String,
