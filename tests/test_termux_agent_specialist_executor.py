@@ -426,7 +426,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("paused", resumed["status"])
         self.assertEqual("brain", resumed["progress"][0]["task_id"])
         final_record = restarted._LEDGER.load_mission(
-            self.mission["id"], restarted.MISSION_LEDGER_ROOT
+            self.mission["id"], self.workspaces / "ledger"
         )
         final_tools = next(item for item in final_record["tasks"] if item["id"] == "tools")
         final_brain = next(item for item in final_record["tasks"] if item["id"] == "brain")
