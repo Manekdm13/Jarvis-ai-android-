@@ -913,6 +913,63 @@ def execute_next_task(request, mission):
     }
 
 
+
+def run_mission(request, mission):
+    """Advance a durable specialist mission through a small bounded batch.
+
+    Each specialist still uses execute_next_task's isolated worktree, explicit
+    mission approval, validation suite, repair budget, and revision-bound ledger
+    evidence. A batch stops on the first failed/blocked task and can be resumed
+    by invoking this operation again with the same mission ID and base revision.
+    """
+    max_tasks = request.get("max_tasks", 1)
+    if isinstance(max_tasks, bool) or not isinstance(max_tasks, int) or not 1 <= max_tasks <= 3:
+        raise WorkspaceError("max_tasks must be an integer between 1 and 3.")
+
+    base = request.get("base_revision")
+    if not isinstance(base, str):
+        base = git(ROOT, "rev-parse", "HEAD")
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise WorkspaceError("A full base commit SHA is required for mission execution.")
+
+    progress = []
+    for _ in range(max_tasks):
+        result = execute_next_task({"base_revision": base}, mission)
+        progress.append({
+            "task_id": result.get("task_id"),
+            "status": result.get("status"),
+            "revision": result.get("revision"),
+            "changed_files": result.get("changed_files", []),
+            "attempts": result.get("attempts", []),
+        })
+        if not result.get("ok"):
+            return {
+                "ok": False, "operation": "run_mission", "mission_id": mission["id"],
+                "status": result.get("status", "failed"), "base_revision": base,
+                "completed_in_batch": sum(item["status"] == "completed" for item in progress),
+                "progress": progress, "next_task": result.get("next_task"),
+                "error": result.get("error", "A specialist task did not complete successfully."),
+                "evidence": "Execution stopped at the first failed or blocked task. The durable ledger and isolated workspace were retained; rerun the same mission after diagnosis or repair.",
+            }
+        next_task = result.get("next_task")
+        if next_task is None:
+            return {
+                "ok": True, "operation": "run_mission", "mission_id": mission["id"],
+                "status": "completed", "base_revision": base,
+                "completed_in_batch": sum(item["status"] == "completed" for item in progress),
+                "progress": progress, "next_task": None,
+                "evidence": "The durable mission reports no remaining dependency-ready task. Completion is based on the ledger and task evidence, not the batch size.",
+            }
+
+    return {
+        "ok": True, "operation": "run_mission", "mission_id": mission["id"],
+        "status": "paused", "base_revision": base,
+        "completed_in_batch": sum(item["status"] == "completed" for item in progress),
+        "progress": progress, "next_task": next_task,
+        "evidence": "The configured per-invocation task budget was reached. The mission remains resumable; invoke run_mission again with the same mission ID and base revision to continue.",
+    }
+
+
 def validation_report_path(mission):
     return WORKSPACES / (mission["id"] + ".validation.json")
 
@@ -1007,7 +1064,7 @@ def publish_draft_pr(request, mission):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -1015,7 +1072,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
