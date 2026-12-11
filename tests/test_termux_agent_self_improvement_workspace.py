@@ -401,6 +401,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         from types import SimpleNamespace
 
         agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        adapter = self.root / "scripts" / "jarvis_self_improvement_workspace.py"
+        adapter.parent.mkdir(parents=True, exist_ok=True)
+        adapter.write_text("# isolated adapter fixture\\n", encoding="utf-8")
         agent_spec = importlib.util.spec_from_file_location("jarvis_termux_agent_bridge_test", agent_path)
         agent = importlib.util.module_from_spec(agent_spec)
         agent_spec.loader.exec_module(agent)
