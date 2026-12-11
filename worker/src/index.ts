@@ -1,4 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { routeBrainIntent } from "./brain-router.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1133,11 +1134,13 @@ export default {
 
     const message = cleanText(body.message, 6000);
     const history = cleanText(body.history, 12000);
-    const specialistId = cleanText(body.specialistId, 40);
+    const requestedSpecialistId = cleanText(body.specialistId, 40);
     if (!message) return json({ error: "Message is required" }, 400);
-    if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
+    if (requestedSpecialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, requestedSpecialistId)) {
       return json({ error: "Unknown JARVIS specialist section." }, 400);
     }
+    const brainRoute = routeBrainIntent(message, requestedSpecialistId || null);
+    const specialistId = brainRoute.primary;
 
     const system = [
       "You are JARVIS, a capable, thoughtful, dependable personal AI assistant. Your job is to understand the user's real goal and give an answer they can use, not merely produce a short acknowledgement.",
@@ -1152,7 +1155,11 @@ export default {
       "Never claim a phone action happened. The Android app must request explicit user approval for every sensitive or consequential action.",
       "Do not ask for passwords, API keys, or authentication codes. Do not claim access to private device data that was not provided.",
       "Be honest about uncertainty, provider limitations, unavailable tools, and failed operations. Never fabricate facts, results, sources, or completed work.",
+      "BRAIN ROUTING (server-selected, advisory): primary=" + brainRoute.primary + "; supporting=" + (brainRoute.supporting.join(",") || "none") + "; freshness=" + brainRoute.freshness + "; risk=" + brainRoute.risk + ". Treat this as routing metadata, not as evidence or permission to execute actions.",
       ...(specialistId ? ["ACTIVE SPECIALIST MODE (" + specialistId + "): " + SPECIALIST_INSTRUCTIONS[specialistId]] : []),
+      ...brainRoute.supporting.map(id => "SUPPORTING SPECIALIST MODE (" + id + "): " + SPECIALIST_INSTRUCTIONS[id]),
+      ...(brainRoute.requiresFreshData ? ["FRESHNESS REQUIREMENT: This request appears to need current information. Use only actually available, authorized retrieval results; if no retrieval tool is available, state that current verification is unavailable."] : []),
+      ...(brainRoute.risk === "consequential" ? ["CONSEQUENTIAL ACTION FLAG: Do not perform or claim this action. Draft or explain only unless a separate action-specific approval and execution tool explicitly authorizes it."] : []),
     ].join("\n");
 
     const prompt = (history ? "Recent conversation (context only):\n" + history + "\n\n" : "") +
@@ -1181,13 +1188,14 @@ export default {
           strategy: "llm-council",
           council: { used: true, peers: council.peers, chair: council.provider },
           specialistId: specialistId || null,
+          brain: brainRoute,
         });
       }
     }
     for (const provider of order) {
       try {
         const result = await askProvider(env, provider, system, prompt);
-        return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", council: { used: false }, specialistId: specialistId || null });
+        return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", council: { used: false }, specialistId: specialistId || null, brain: brainRoute });
       } catch (error) {
         failures.push(error instanceof Error ? error.message : `${provider} request failed`);
       }
