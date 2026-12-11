@@ -462,5 +462,43 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(2, request["max_tasks"])
 
 
+    def test_termux_agent_persists_and_resumes_standing_mission_until_paused(self):
+        agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        spec = importlib.util.spec_from_file_location("jarvis_termux_agent_standing_test", agent_path)
+        agent = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(agent)
+        active_file = self.workspaces / "active_mission.json"
+        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file):
+            agent.save_active_mission({"mission": self.mission})
+            saved = agent.load_active_mission()
+            self.assertEqual("active", saved["state"])
+            self.assertTrue(saved["mission"]["standing_authorization"])
+            with patch.object(agent, "run_task", return_value={
+                "ok": True, "status": "paused", "completed_in_batch": 2,
+                "next_task": {"id": "brain"},
+            }) as run_task, patch.object(agent, "report") as report:
+                agent.continue_active_mission({"device_id": "termux-test"})
+            self.assertTrue(active_file.exists())
+            self.assertEqual("start_or_resume_mission", run_task.call_args.args[1]["operation"])
+            report.assert_called_once()
+            agent.clear_active_mission()
+            self.assertIsNone(agent.load_active_mission())
+
+    def test_termux_agent_does_not_resume_a_blocked_standing_mission(self):
+        agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        spec = importlib.util.spec_from_file_location("jarvis_termux_agent_blocked_test", agent_path)
+        agent = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(agent)
+        active_file = self.workspaces / "active_mission.json"
+        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file):
+            agent.save_private(active_file, {
+                "schema_version": 1, "state": "blocked",
+                "mission": dict(self.mission, standing_authorization=True),
+                "max_tasks": 2,
+            })
+            with patch.object(agent, "run_task") as run_task:
+                agent.continue_active_mission({"device_id": "termux-test"})
+            run_task.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
