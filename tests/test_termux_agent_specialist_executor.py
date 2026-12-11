@@ -348,6 +348,95 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(2, execute.call_count)
         self.assertTrue(all(call.args[0]["base_revision"] == self.base for call in execute.call_args_list))
 
+    def test_run_mission_resumes_durable_ledger_after_executor_reload(self):
+        first_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        validation = {
+            "ok": True,
+            "results": [
+                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
+                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
+                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
+            ],
+        }
+        with (
+            patch.object(workspace, "ask_model", return_value=json.dumps({
+                "summary": "Complete the tools specialist fixture", "patch": first_patch,
+            })),
+            patch.object(workspace, "validate", return_value=validation),
+        ):
+            first = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 1}, self.mission
+            )
+
+        self.assertTrue(first["ok"], first)
+        self.assertEqual("paused", first["status"])
+        self.assertEqual("tools", first["progress"][0]["task_id"])
+        self.assertEqual("brain", first["next_task"]["id"])
+        original_record = workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )
+        original_tools = next(item for item in original_record["tasks"] if item["id"] == "tools")
+        original_attempts = original_tools["attempts"]
+        self.assertEqual("completed", original_tools["status"])
+        self.assertEqual(first["progress"][0]["revision"], subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=workspace.workspace_for(self.mission), text=True
+        ).strip())
+
+        # Load a fresh module instance against the same on-disk ledger and worktree,
+        # simulating a Termux process restart between bounded invocations.
+        restarted_spec = importlib.util.spec_from_file_location(
+            "jarvis_workspace_executor_restarted", MODULE_PATH
+        )
+        restarted = importlib.util.module_from_spec(restarted_spec)
+        restarted_spec.loader.exec_module(restarted)
+        second_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 42;\\n"
+            "+export const answer = 43;\\n"
+        )
+        with (
+            patch.object(restarted, "ROOT", self.root),
+            patch.object(restarted, "WORKSPACES", self.workspaces),
+            patch.object(restarted, "MISSION_LEDGER_ROOT", self.workspaces / "ledger"),
+            patch.object(restarted, "ask_model", return_value=json.dumps({
+                "summary": "Complete the brain specialist fixture", "patch": second_patch,
+            })),
+            patch.object(restarted, "validate", return_value=validation),
+        ):
+            resumed_record = restarted._LEDGER.load_mission(
+                self.mission["id"], restarted.MISSION_LEDGER_ROOT
+            )
+            resumed_tools = next(item for item in resumed_record["tasks"] if item["id"] == "tools")
+            self.assertEqual("completed", resumed_tools["status"])
+            resumed = restarted.run_mission(
+                {"base_revision": self.base, "max_tasks": 1}, self.mission
+            )
+
+        self.assertTrue(resumed["ok"], resumed)
+        self.assertEqual("paused", resumed["status"])
+        self.assertEqual("brain", resumed["progress"][0]["task_id"])
+        final_record = restarted._LEDGER.load_mission(
+            self.mission["id"], restarted.MISSION_LEDGER_ROOT
+        )
+        final_tools = next(item for item in final_record["tasks"] if item["id"] == "tools")
+        final_brain = next(item for item in final_record["tasks"] if item["id"] == "brain")
+        self.assertEqual("completed", final_tools["status"])
+        self.assertEqual(original_attempts, final_tools["attempts"])
+        self.assertEqual("completed", final_brain["status"])
+        self.assertEqual(43, int((restarted.workspace_for(self.mission) / "worker/src/sample.ts")
+                                 .read_text(encoding="utf-8").split("=")[1].strip(" ;\\n")))
+        self.assertEqual(self.base, final_tools["evidence"][-1]["base_revision"])
+
     def test_run_mission_stops_immediately_on_a_failed_specialist(self):
         results = [
             {"ok": True, "status": "completed", "task_id": "repo_intelligence",
