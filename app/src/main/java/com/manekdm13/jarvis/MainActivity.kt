@@ -659,13 +659,30 @@ private fun JarvisApp(
                 }
                 return
             }
+            normalizedCommand in setOf("pause self improvement", "stop self improvement", "stop improving yourself", "jarvis stop improving") -> {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            JarvisDevicePairingClient(context).dispatch(
+                                gatewayUrl,
+                                org.json.JSONObject().put("operation", "pause_mission")
+                            )
+                        }
+                    }
+                    record(question, result.fold(
+                        { "JARVIS self-improvement has been paused. Existing code, commits, and mission evidence are preserved." },
+                        { "I couldn't confirm the pause with the paired device: ${it.message ?: "unknown error"}. The agent may still be running; check its status before assuming it stopped." }
+                    ))
+                }
+                return
+            }
             JarvisSelfImprovementCommand.isDirectApproval(question) -> {
                 try {
                     val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
                     JarvisSelfImprovementMissionStore(context).save(mission)
                     val pairingClient = JarvisDevicePairingClient(context)
                     val missionPayload = org.json.JSONObject()
-                        .put("operation", "autonomous")
+                        .put("operation", "start_or_resume_mission")
                         .put("mission", org.json.JSONObject()
                             .put("id", mission.id)
                             .put("goal", mission.goal)
