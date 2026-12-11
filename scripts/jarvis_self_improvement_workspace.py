@@ -249,8 +249,7 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                     "next_task": {"id": "continuous_improvement_cycle", "title": "Review the failed improvement cycle before resuming."},
                 }
     if not cycle_id:
-        state["cycle_count"] += 1
-        cycle_id = mission["id"][:42] + "-c" + str(state["cycle_count"])
+        cycle_id = mission["id"][:42] + "-c" + str(state["cycle_count"] + 1)
         state["current_cycle_id"] = cycle_id
     _save_continuous_state(mission["id"], state)
     cycle_mission = dict(
