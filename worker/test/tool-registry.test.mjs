@@ -17,6 +17,7 @@ test("registry exposes only typed, explicitly read-only tools", () => {
 test("calculator evaluates arithmetic with precedence, parentheses, unary signs and exponentiation", () => {
   assert.equal(executeRegisteredTool("calculator.evaluate", { expression: "2 + 3 * (4 - 1)" }).output.value, 11);
   assert.equal(executeRegisteredTool("calculator.evaluate", { expression: "-2^2" }).output.value, -4);
+  assert.equal(executeRegisteredTool("calculator.evaluate", { expression: "2^-2" }).output.value, 0.25);
   assert.equal(executeRegisteredTool("calculator.evaluate", { expression: "2^3^2" }).output.value, 512);
 });
 
