@@ -1,0 +1,251 @@
+/**
+ * Typed, approval-aware tool execution core for JARVIS.
+ *
+ * Tool implementations are explicit server-owned registrations. User/model text
+ * can request a tool by name, but cannot create handlers, grant scopes, or alter
+ * retry/idempotency policy. Durable idempotency can be supplied by an external
+ * store; the default in-memory store is intentionally process-local.
+ */
+
+export type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JsonValue[]
+  | { [key: string]: JsonValue };
+
+export type ToolProvenance = {
+  tool: string;
+  version: string;
+  requestId: string;
+  source: "jarvis-tool-registry";
+  startedAt: string;
+  completedAt: string;
+  attempts: number;
+  idempotency: "hit" | "stored" | "not-requested" | "unsupported";
+};
+
+export type ToolSuccess<T extends JsonValue = JsonValue> = {
+  ok: true;
+  data: T;
+  provenance: ToolProvenance;
+};
+
+export type ToolFailure = {
+  ok: false;
+  error: string;
+  provenance: ToolProvenance;
+};
+
+export type ToolResult<T extends JsonValue = JsonValue> = ToolSuccess<T> | ToolFailure;
+
+export class ToolExecutionError extends Error {
+  readonly retryable: boolean;
+
+  constructor(message: string, retryable = false) {
+    super(message);
+    this.name = "ToolExecutionError";
+    this.retryable = retryable;
+  }
+}
+
+export interface IdempotencyRecord {
+  inputFingerprint: string;
+  result: JsonValue;
+}
+
+export interface IdempotencyStore {
+  get(key: string): Promise<IdempotencyRecord | null>;
+  put(key: string, value: IdempotencyRecord): Promise<void>;
+}
+
+export class MemoryIdempotencyStore implements IdempotencyStore {
+  private readonly records = new Map<string, IdempotencyRecord>();
+
+  constructor(private readonly maxEntries = 256) {
+    if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > 10_000) {
+      throw new RangeError("maxEntries must be between 1 and 10000");
+    }
+  }
+
+  async get(key: string): Promise<IdempotencyRecord | null> {
+    const value = this.records.get(key);
+    if (!value) return null;
+    // Refresh insertion order for a small LRU-like bounded cache.
+    this.records.delete(key);
+    this.records.set(key, value);
+    return value;
+  }
+
+  async put(key: string, value: IdempotencyRecord): Promise<void> {
+    this.records.delete(key);
+    this.records.set(key, value);
+    while (this.records.size > this.maxEntries) {
+      const oldest = this.records.keys().next().value;
+      if (oldest === undefined) break;
+      this.records.delete(oldest);
+    }
+  }
+}
+
+export type ToolContext = {
+  signal: AbortSignal;
+  requestId: string;
+  attempt: number;
+};
+
+export type ToolDefinition<I extends JsonValue = JsonValue, O extends JsonValue = JsonValue> = {
+  name: string;
+  version: string;
+  description: string;
+  requiredScopes: string[];
+  timeoutMs: number;
+  idempotent: boolean;
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  validate(input: unknown): input is I;
+  execute(input: I, context: ToolContext): Promise<O>;
+  retryOn?(error: unknown): boolean;
+};
+
+export type ExecuteToolOptions = {
+  grantedScopes?: Iterable<string>;
+  requestId?: string;
+  idempotencyKey?: string;
+};
+
+function stableStringify(value: JsonValue): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
+  const object = value as { [key: string]: JsonValue };
+  return "{" + Object.keys(object).sort().map((key) =>
+    JSON.stringify(key) + ":" + stableStringify(object[key])
+  ).join(",") + "}";
+}
+
+function safeMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Tool execution failed.";
+  return message.replace(/[\r\n\t]+/g, " ").slice(0, 500) || "Tool execution failed.";
+}
+
+export class ToolRegistry {
+  private readonly definitions = new Map<string, ToolDefinition>();
+  private readonly idempotencyStore: IdempotencyStore;
+
+  constructor(idempotencyStore: IdempotencyStore = new MemoryIdempotencyStore()) {
+    this.idempotencyStore = idempotencyStore;
+  }
+
+  register<I extends JsonValue, O extends JsonValue>(definition: ToolDefinition<I, O>): void {
+    if (!/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(definition.name)) {
+      throw new TypeError("Tool names must use a lowercase dotted identifier.");
+    }
+    if (this.definitions.has(definition.name)) {
+      throw new TypeError("Tool is already registered: " + definition.name);
+    }
+    if (!definition.version.trim() || !definition.description.trim()) {
+      throw new TypeError("Tool version and description are required.");
+    }
+    if (!Number.isInteger(definition.timeoutMs) || definition.timeoutMs < 50 || definition.timeoutMs > 120_000) {
+      throw new RangeError("Tool timeout must be between 50 and 120000 milliseconds.");
+    }
+    const attempts = definition.maxAttempts ?? 1;
+    if (!Number.isInteger(attempts) || attempts < 1 || attempts > 3) {
+      throw new RangeError("Tool maxAttempts must be between 1 and 3.");
+    }
+    if (!Array.isArray(definition.requiredScopes) ||
+        !definition.requiredScopes.every((scope) => typeof scope === "string" && /^[a-z][a-z0-9:_-]{1,63}$/.test(scope))) {
+      throw new TypeError("Tool requiredScopes must contain valid scope identifiers.");
+    }
+    this.definitions.set(definition.name, definition as ToolDefinition);
+  }
+
+  list(): Array<Pick<ToolDefinition, "name" | "version" | "description" | "requiredScopes" | "idempotent">> {
+    return [...this.definitions.values()].map(({ name, version, description, requiredScopes, idempotent }) => ({
+      name, version, description, requiredScopes: [...requiredScopes], idempotent,
+    }));
+  }
+
+  async execute<T extends JsonValue = JsonValue>(
+    name: string,
+    input: unknown,
+    options: ExecuteToolOptions = {},
+  ): Promise<ToolResult<T>> {
+    const definition = this.definitions.get(name);
+    const started = new Date();
+    const requestId = options.requestId && /^[A-Za-z0-9._:-]{1,96}$/.test(options.requestId)
+      ? options.requestId : crypto.randomUUID();
+    let attempts = 0;
+    let idempotency: ToolProvenance["idempotency"] = "not-requested";
+    const provenance = (): ToolProvenance => ({
+      tool: name,
+      version: definition?.version || "unknown",
+      requestId,
+      source: "jarvis-tool-registry",
+      startedAt: started.toISOString(),
+      completedAt: new Date().toISOString(),
+      attempts,
+      idempotency,
+    });
+    const fail = (message: string): ToolFailure => ({ ok: false, error: message, provenance: provenance() });
+
+    if (!definition) return fail("Tool is not registered.");
+    if (!definition.validate(input)) return fail("Tool input failed schema validation.");
+
+    const granted = new Set(options.grantedScopes || []);
+    if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
+      return fail("Tool authorization denied: required permission is not granted.");
+    }
+
+    const maxAttempts = definition.idempotent ? (definition.maxAttempts ?? 1) : 1;
+    const idempotencyKey = options.idempotencyKey;
+    const cacheKey = idempotencyKey && /^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)
+      ? definition.name + ":" + idempotencyKey : null;
+    const inputFingerprint = stableStringify(input as JsonValue);
+
+    if (idempotencyKey && !cacheKey) return fail("Invalid idempotency key.");
+    if (cacheKey && definition.idempotent) {
+      const previous = await this.idempotencyStore.get(cacheKey);
+      if (previous) {
+        if (previous.inputFingerprint !== inputFingerprint) {
+          return fail("Idempotency key was already used with different input.");
+        }
+        idempotency = "hit";
+        return { ok: true, data: previous.result as T, provenance: provenance() };
+      }
+      idempotency = "unsupported";
+    }
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      attempts = attempt;
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new ToolExecutionError("Tool timed out.", true));
+          }, definition.timeoutMs);
+        });
+        const execution = definition.execute(input, { signal: controller.signal, requestId, attempt });
+        const data = await Promise.race([execution, timeout]);
+        if (timer !== undefined) clearTimeout(timer);
+        if (cacheKey && definition.idempotent) {
+          await this.idempotencyStore.put(cacheKey, { inputFingerprint, result: data });
+          idempotency = "stored";
+        }
+        return { ok: true, data: data as T, provenance: provenance() };
+      } catch (error) {
+        if (timer !== undefined) clearTimeout(timer);
+        const retryable = definition.retryOn
+          ? definition.retryOn(error)
+          : error instanceof ToolExecutionError && error.retryable;
+        if (!retryable || attempt >= maxAttempts) return fail(safeMessage(error));
+        const delay = Math.min(definition.retryDelayMs ?? 100, 1000);
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    return fail("Tool execution failed.");
+  }
+}
