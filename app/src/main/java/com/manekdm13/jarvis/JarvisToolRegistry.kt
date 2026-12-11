@@ -91,6 +91,7 @@ internal class JarvisToolRegistry(
     @Synchronized
     fun registeredToolIds(): Set<String> = definitions.keys.toSet()
 
+    @Synchronized
     fun invoke(
         toolId: String,
         input: JSONObject,
