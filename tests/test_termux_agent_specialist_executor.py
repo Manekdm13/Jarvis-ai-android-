@@ -434,7 +434,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(original_attempts, final_tools["attempts"])
         self.assertEqual("completed", final_brain["status"])
         self.assertEqual(43, int((self.workspaces / self.mission["id"] / "worker/src/sample.ts")
-                                 .read_text(encoding="utf-8").split("=")[1].strip(" ;\\n")))
+                                 .read_text(encoding="utf-8").split("=")[1].strip().rstrip(";")))
         self.assertEqual(self.base, final_tools["checkpoint"]["base_revision"])
 
     def test_run_mission_stops_immediately_on_a_failed_specialist(self):
