@@ -104,3 +104,12 @@ export function registerCoreTools(registry: ToolRegistry): void {
     }),
   });
 }
+
+
+/** Match only explicit calculator commands; ordinary chat stays on the model path. */
+export function extractExplicitMathExpression(message: string): string | null {
+  const match = /^(?:calculate|compute|solve)\s+(.+?)\s*[?]?$/i.exec(message.trim());
+  if (!match) return null;
+  const expression = match[1].trim();
+  return expression.length > 0 && expression.length <= 200 ? expression : null;
+}
