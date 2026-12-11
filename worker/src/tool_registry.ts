@@ -62,8 +62,10 @@ export interface IdempotencyStore {
 
 export class MemoryIdempotencyStore implements IdempotencyStore {
   private readonly records = new Map<string, IdempotencyRecord>();
+  private readonly maxEntries: number;
 
-  constructor(private readonly maxEntries = 256) {
+  constructor(maxEntries = 256) {
+    this.maxEntries = maxEntries;
     if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > 10_000) {
       throw new RangeError("maxEntries must be between 1 and 10000");
     }
