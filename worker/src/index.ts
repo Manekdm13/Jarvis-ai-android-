@@ -1194,9 +1194,13 @@ export default {
           specialistId: specialistId || null,
         });
       }
+      const calculationError = !routed.routed
+        ? routed.reason
+        : !routed.result.ok
+          ? routed.result.error
+          : "The calculator returned an invalid result.";
       return json({
-        reply: "I couldn't safely calculate that expression: " +
-          (routed.routed ? routed.result.error : routed.reason),
+        reply: "I couldn't safely calculate that expression: " + calculationError,
         provider: "jarvis-tool",
         strategy: "registered-tool",
         specialistId: specialistId || null,
