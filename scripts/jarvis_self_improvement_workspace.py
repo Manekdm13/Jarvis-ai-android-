@@ -923,8 +923,8 @@ def run_mission(request, mission):
     by invoking this operation again with the same mission ID and base revision.
     """
     max_tasks = request.get("max_tasks", 1)
-    if isinstance(max_tasks, bool) or not isinstance(max_tasks, int) or not 1 <= max_tasks <= 3:
-        raise WorkspaceError("max_tasks must be an integer between 1 and 3.")
+    if isinstance(max_tasks, bool) or not isinstance(max_tasks, int) or not 1 <= max_tasks <= 2:
+        raise WorkspaceError("max_tasks must be an integer between 1 and 2.")
 
     base = request.get("base_revision")
     if not isinstance(base, str):
@@ -932,9 +932,14 @@ def run_mission(request, mission):
     if not re.fullmatch(r"[0-9a-f]{40}", base):
         raise WorkspaceError("A full base commit SHA is required for mission execution.")
 
+    # The Termux bridge has a 30-minute subprocess ceiling. Bound each validation
+    # pass to four minutes and each invocation to at most two specialist tasks so
+    # two repair attempts plus gateway calls fit inside that ceiling with headroom.
+    bounded_mission = dict(mission)
+    bounded_mission["max_build_minutes"] = min(mission["max_build_minutes"], 4)
     progress = []
     for _ in range(max_tasks):
-        result = execute_next_task({"base_revision": base}, mission)
+        result = execute_next_task({"base_revision": base}, bounded_mission)
         progress.append({
             "task_id": result.get("task_id"),
             "status": result.get("status"),
