@@ -85,9 +85,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                 evidence={"passed": True, "fixture": True},
             )
         self.assertEqual("completed", record["status"])
-        with patch.object(workspace, "autonomous_improve", return_value={
-            "ok": True, "status": "no_change", "revision": self.base, "changed_files": [],
-        }) as improve:
+        workspace.ensure_worktree(self.mission, self.base)
+        revisions = ["a" * 40, "b" * 40]
+        replies = [
+            {"ok": True, "status": "no_change", "revision": revision, "changed_files": []}
+            for revision in revisions
+        ]
+        with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
             second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
         self.assertEqual("paused", first["status"])
@@ -96,8 +100,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(2, improve.call_count)
         self.assertEqual("test-mission-c1", improve.call_args_list[0].args[1]["id"])
         self.assertEqual("test-mission-c2", improve.call_args_list[1].args[1]["id"])
+        self.assertEqual(self.base, improve.call_args_list[0].args[0]["base_revision"])
+        self.assertEqual(revisions[0], improve.call_args_list[1].args[0]["base_revision"])
         state = json.loads((workspace.MISSION_LEDGER_ROOT / "test-mission.continuous.json").read_text())
         self.assertEqual(2, state["cycle_count"])
+        self.assertEqual(revisions[1], state["latest_revision"])
         self.assertIsNone(state["current_cycle_id"])
 
     def test_start_or_resume_creates_21_specialist_dag_then_runs_bounded_batch(self):
