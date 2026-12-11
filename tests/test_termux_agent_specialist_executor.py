@@ -433,8 +433,11 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("completed", final_tools["status"])
         self.assertEqual(original_attempts, final_tools["attempts"])
         self.assertEqual("completed", final_brain["status"])
-        self.assertEqual(43, int((self.workspaces / self.mission["id"] / "worker/src/sample.ts")
-                                 .read_text(encoding="utf-8").split("=")[1].strip().rstrip(";")))
+        self.assertEqual(
+            "export const answer = 43;",
+            (self.workspaces / self.mission["id"] / "worker/src/sample.ts")
+            .read_text(encoding="utf-8").strip(),
+        )
         self.assertEqual(self.base, final_tools["checkpoint"]["base_revision"])
 
     def test_run_mission_stops_immediately_on_a_failed_specialist(self):
