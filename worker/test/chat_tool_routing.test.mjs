@@ -122,3 +122,23 @@ test("model-selected calculator still rejects executable code as an expression",
     assert.equal(body.strategy, "model-selected-registered-tool");
   });
 });
+
+test("model declines unsupported actions when the registered catalog has no matching tool", async () => {
+  const noTool = {
+    choices: [{ message: { content: JSON.stringify({ tool: null, input: null }) } }],
+    model: "fixture-selector",
+  };
+  const normalAnswer = {
+    choices: [{ message: { content: "I can research that once a search tool is enabled." } }],
+    model: "fixture-answer",
+  };
+  await withMockFetch([noTool, normalAnswer], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat("Search the web for the latest food safety guidance.", env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.reply, "I can research that once a search tool is enabled.");
+    assert.equal(body.strategy, "task-aware-free-first");
+    assert.equal(calls(), 2);
+  });
+});
