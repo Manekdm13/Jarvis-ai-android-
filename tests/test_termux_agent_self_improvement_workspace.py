@@ -174,6 +174,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             checkpoint={"phase": "no_change", "base_revision": first_revision},
             evidence={"passed": True}, root=workspace.MISSION_LEDGER_ROOT,
         )
+        completed_cycle = workspace._LEDGER.load_mission(cycle_id, workspace.MISSION_LEDGER_ROOT)
+        completed_cycle["tasks"][0]["updated_at_ms"] = (
+            int(time.time() * 1000) - workspace.MIN_CONTINUOUS_CYCLE_INTERVAL_MS - 1000
+        )
+        workspace._LEDGER._write_atomic(
+            workspace.MISSION_LEDGER_ROOT / (cycle_id + ".json"), completed_cycle
+        )
         workspace._save_continuous_state(self.mission["id"], {
             "schema_version": 1, "cycle_count": 0, "current_cycle_id": cycle_id,
             "latest_revision": self.base,
