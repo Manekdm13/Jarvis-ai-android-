@@ -93,6 +93,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         ]
         with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+            state_after_first = workspace._load_continuous_state(self.mission["id"])
+            state_after_first["last_cycle_completed_at_ms"] = (
+                int(time.time() * 1000) - workspace.MIN_CONTINUOUS_CYCLE_INTERVAL_MS - 1000
+            )
+            workspace._save_continuous_state(self.mission["id"], state_after_first)
             second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
         self.assertEqual("paused", first["status"])
         self.assertEqual("continuous_improvement_cycle", first["next_task"]["id"])
@@ -106,6 +111,35 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(2, state["cycle_count"])
         self.assertEqual(revisions[1], state["latest_revision"])
         self.assertIsNone(state["current_cycle_id"])
+
+    def test_continuous_improvement_cycle_respects_resource_cooldown(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True},
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        workspace._save_continuous_state(self.mission["id"], {
+            "schema_version": 1, "cycle_count": 1, "current_cycle_id": None,
+            "latest_revision": self.base, "last_cycle_completed_at_ms": int(time.time() * 1000),
+        })
+        with patch.object(workspace, "autonomous_improve") as improve:
+            result = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("paused", result["status"])
+        self.assertEqual(0, result["completed_in_batch"])
+        self.assertGreater(result["next_cycle_at_ms"], int(time.time() * 1000))
+        improve.assert_not_called()
 
     def test_completed_cycle_checkpoint_recovers_latest_revision_after_restart(self):
         plan = workspace._ROADMAP.build_mission_plan()
