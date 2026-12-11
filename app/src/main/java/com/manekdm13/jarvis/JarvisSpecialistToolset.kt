@@ -62,6 +62,9 @@ internal class JarvisSpecialistToolset(
     fun research(gatewayUrl: String, question: String, nowMillis: Long = System.currentTimeMillis()): JarvisToolResult {
         val cleanQuestion = question.trim()
         if (cleanQuestion.isBlank()) return JarvisToolResult(ok = false, error = "Research question cannot be blank.")
+        if (cleanQuestion.length > 1_200) {
+            return JarvisToolResult(ok = false, error = "Research question is too long; keep it under 1,200 characters.")
+        }
         val gateway = gatewayUrl.trim()
         if (!gateway.startsWith("https://")) {
             return JarvisToolResult(ok = false, error = "Configure an HTTPS AI gateway before starting web research.")
