@@ -667,7 +667,7 @@ private fun JarvisApp(
                                 gatewayUrl,
                                 org.json.JSONObject()
                                     .put("operation", "pause_mission")
-                                    .put("mission", org.json.JSONObject().put("id", "pause-self-improvement"))
+                                    .put("mission", org.json.JSONObject().put("id", "pause-self-improvement-${System.currentTimeMillis()}"))
                             )
                         }
                     }
