@@ -327,5 +327,70 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertFalse(task["evidence"][-1]["passed"])
 
 
+    def test_run_mission_advances_only_within_the_configured_batch_budget(self):
+        next_task = {"id": "brain", "title": "Implement Brain"}
+        results = [
+            {"ok": True, "status": "completed", "task_id": "repo_intelligence",
+             "next_task": {"id": "tools"}, "indexed_files": 10},
+            {"ok": True, "status": "completed", "task_id": "tools",
+             "revision": "a" * 40, "changed_files": ["worker/src/sample.ts"],
+             "attempts": [{"attempt": 1, "validation_ok": True}], "next_task": next_task},
+        ]
+        with patch.object(workspace, "execute_next_task", side_effect=results) as execute:
+            result = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 2}, self.mission
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("paused", result["status"])
+        self.assertEqual(2, result["completed_in_batch"])
+        self.assertEqual("brain", result["next_task"]["id"])
+        self.assertEqual(2, execute.call_count)
+        self.assertTrue(all(call.args[0]["base_revision"] == self.base for call in execute.call_args_list))
+
+    def test_run_mission_stops_immediately_on_a_failed_specialist(self):
+        results = [
+            {"ok": True, "status": "completed", "task_id": "repo_intelligence",
+             "next_task": {"id": "tools"}},
+            {"ok": False, "status": "failed", "task_id": "tools",
+             "error": "validation failed", "next_task": {"id": "brain"}},
+        ]
+        with patch.object(workspace, "execute_next_task", side_effect=results) as execute:
+            result = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 3}, self.mission
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("failed", result["status"])
+        self.assertEqual(1, result["completed_in_batch"])
+        self.assertEqual("tools", result["progress"][-1]["task_id"])
+        self.assertEqual(2, execute.call_count)
+        self.assertEqual("validation failed", result["error"])
+
+    def test_run_mission_reports_complete_only_when_no_ready_task_remains(self):
+        completed = {
+            "ok": True, "status": "completed", "task_id": "improvement",
+            "revision": "b" * 40, "changed_files": ["worker/src/sample.ts"],
+            "attempts": [{"attempt": 1, "validation_ok": True}], "next_task": None,
+        }
+        with patch.object(workspace, "execute_next_task", return_value=completed) as execute:
+            result = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 1}, self.mission
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("completed", result["status"])
+        self.assertIsNone(result["next_task"])
+        self.assertEqual(1, execute.call_count)
+
+    def test_run_mission_rejects_unbounded_task_budgets(self):
+        for value in (0, 4, True, "2"):
+            with self.subTest(value=value):
+                with self.assertRaises(workspace.WorkspaceError):
+                    workspace.run_mission(
+                        {"base_revision": self.base, "max_tasks": value}, self.mission
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
