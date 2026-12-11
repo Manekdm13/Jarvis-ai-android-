@@ -69,6 +69,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Use a real JVM JSON implementation in local unit tests instead of Android's mocked stubs.
+    testImplementation("org.json:json:20250517")
 
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.10.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
