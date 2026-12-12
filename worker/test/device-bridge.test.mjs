@@ -436,6 +436,6 @@ test("task result endpoint rejects a result carrying a replaced claim token", as
   assert.equal(response.status, 409);
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
   assert.equal(update.values[5], oldClaimToken);
-  assert.match(update.sql, /claim_token = \\? AND claimed_at > \\? RETURNING/);
+  assert.ok(update.sql.includes("claim_token = ? AND claimed_at > ? RETURNING"));
   assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
 });
