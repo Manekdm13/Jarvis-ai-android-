@@ -104,6 +104,49 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
 
+    def test_malformed_specialist_patch_is_retried_and_failure_is_durable(self):
+        valid_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        validation = {
+            "ok": True,
+            "results": [
+                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
+                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
+                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
+            ],
+        }
+        with (
+            patch.object(workspace, "ask_model", side_effect=[
+                "not JSON",
+                json.dumps({"summary": "Retry with a valid specialist patch", "patch": valid_patch}),
+            ]) as ask,
+            patch.object(workspace, "validate", return_value=validation),
+        ):
+            result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("completed", result["status"])
+        self.assertEqual("tools", result["task_id"])
+        self.assertEqual(2, ask.call_count)
+        self.assertEqual(2, len(result["attempts"]))
+        self.assertIn("valid JSON", result["attempts"][0]["patch_error"])
+        self.assertTrue(result["attempts"][1]["validation_ok"])
+        self.assertIn("answer = 42", (
+            workspace.workspace_for(self.mission) / "worker/src/sample.ts"
+        ).read_text(encoding="utf-8"))
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        task = next(item for item in record["tasks"] if item["id"] == "tools")
+        self.assertEqual("completed", task["status"])
+        self.assertFalse(task["evidence"][-3]["passed"])
+        self.assertIn("valid JSON", task["evidence"][-3]["patch_error"])
+        self.assertTrue(task["evidence"][-1]["passed"])
+
     def test_empty_model_patch_marks_specialist_failed_not_completed(self):
         model_reply = json.dumps({"summary": "No safe implementation can be proposed", "patch": ""})
         with patch.object(workspace, "ask_model", return_value=model_reply):
