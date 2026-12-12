@@ -7,6 +7,7 @@ Requests are JSON objects supplied by the authenticated Termux task bridge.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACES = Path(tempfile.gettempdir()) / "jarvis-self-improvement-workspaces"
+WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
 MISSION_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 PROTECTED = re.compile(
     r"(^|/)(\.git|\.env([^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|"
@@ -42,6 +43,66 @@ CHECKS = {
 
 class WorkspaceError(RuntimeError):
     pass
+
+
+MISSION_LEDGER_ROOT = Path(os.environ.get("JARVIS_MISSION_STORE", str(Path.home() / ".jarvis" / "missions"))).expanduser()
+_LEDGER_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_engineering_mission_ledger", Path(__file__).with_name("jarvis_engineering_mission_ledger.py")
+)
+if _LEDGER_SPEC is None or _LEDGER_SPEC.loader is None:
+    raise RuntimeError("Durable mission ledger module is unavailable.")
+_LEDGER = importlib.util.module_from_spec(_LEDGER_SPEC)
+_LEDGER_SPEC.loader.exec_module(_LEDGER)
+
+
+def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
+    mission_id = mission["id"]
+    path = MISSION_LEDGER_ROOT / (mission_id + ".json")
+    goal = str(mission.get("goal") or "Implement one safe, evidence-backed JARVIS improvement.")
+    resumed_after_interruption = False
+    if path.exists():
+        record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+        if record.get("goal") != goal:
+            raise WorkspaceError("Mission ID already belongs to a different engineering goal.")
+        task = next((item for item in record["tasks"] if item["id"] == "implement"), None)
+        if task is None:
+            raise WorkspaceError("Existing mission ledger has no compatible implementation task.")
+        if task["status"] == "completed":
+            raise WorkspaceError("This mission is already completed; use a new mission ID for new work.")
+        if task["status"] in ("running", "failed", "blocked"):
+            resumed_after_interruption = task["status"] == "running"
+            record = _LEDGER.transition_task(
+                mission_id, "implement", "pending", expected_revision=record["revision"],
+                checkpoint={"resume_reason": "previous process ended before mission completion"},
+                root=MISSION_LEDGER_ROOT,
+            )
+    else:
+        record = _LEDGER.create_mission(
+            mission_id, goal, [{"id": "implement", "title": goal[:300]}],
+            approved_by_user=mission.get("approved_by_user") is True, root=MISSION_LEDGER_ROOT,
+        )
+    return _LEDGER.transition_task(
+        mission_id, "implement", "running", expected_revision=record["revision"],
+        checkpoint={"phase": "workspace_created", "base_revision": base_revision, "branch": branch,
+                    "resume_reason": "previous process ended before mission completion" if resumed_after_interruption else None},
+        root=MISSION_LEDGER_ROOT,
+    )
+
+
+def ledger_checkpoint(mission_id: str, checkpoint: dict, evidence: dict | None = None) -> dict:
+    record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+    return _LEDGER.transition_task(
+        mission_id, "implement", "running", expected_revision=record["revision"],
+        checkpoint=checkpoint, evidence=evidence, root=MISSION_LEDGER_ROOT,
+    )
+
+
+def ledger_finish(mission_id: str, status: str, checkpoint: dict, evidence: dict) -> dict:
+    record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+    return _LEDGER.transition_task(
+        mission_id, "implement", status, expected_revision=record["revision"],
+        checkpoint=checkpoint, evidence=evidence, root=MISSION_LEDGER_ROOT,
+    )
 
 
 def run(args: list[str], cwd: Path, timeout: int = 120) -> subprocess.CompletedProcess[str]:
@@ -106,10 +167,20 @@ def ensure_worktree(mission: dict, base_revision: str) -> tuple[Path, str]:
     if actual != base_revision:
         raise WorkspaceError("Base revision could not be verified.")
     target = workspace_for(mission)
-    if target.exists():
-        raise WorkspaceError("A workspace already exists for this mission; refusing to reuse it.")
-    target.parent.mkdir(parents=True, exist_ok=True)
     branch = "jarvis/self-improve/" + mission["id"]
+    if target.exists():
+        if target.is_symlink() or not target.is_dir():
+            raise WorkspaceError("Existing mission workspace is not a safe directory.")
+        top = git(target, "rev-parse", "--show-toplevel")
+        if Path(top).resolve() != target.resolve():
+            raise WorkspaceError("Existing mission workspace resolves to a different repository path.")
+        if git(target, "branch", "--show-current") != branch:
+            raise WorkspaceError("Existing mission workspace branch does not match the mission identity.")
+        ancestor = run(["git", "merge-base", "--is-ancestor", base_revision, "HEAD"], target, 30)
+        if ancestor.returncode:
+            raise WorkspaceError("Existing mission workspace is not based on the approved base revision.")
+        return target, branch
+    target.parent.mkdir(parents=True, exist_ok=True)
     result = run(["git", "worktree", "add", "-b", branch, str(target), base_revision], ROOT, 180)
     if result.returncode:
         raise WorkspaceError("Could not create isolated worktree: " + result.stdout[-3000:])
@@ -352,6 +423,7 @@ def autonomous_improve(request, mission):
     base = request.get("base_revision")
     if not isinstance(base, str): raise WorkspaceError("Verified base_revision is required.")
     target, branch = ensure_worktree(mission, base)
+    ledger_start(mission, base, branch)
     deadline = time.monotonic() + mission["max_build_minutes"] * 60
     goal = str(mission.get("goal") or "Find and implement the highest-value safe JARVIS improvement.")
     checks = ["worker_tests", "android_unit", "android_build"]
@@ -375,25 +447,43 @@ def autonomous_improve(request, mission):
         )
         summary, patch = parse_ai_patch(ask_model(prompt, context))
         if not patch:
+            ledger_finish(mission["id"], "completed",
+                          {"phase": "no_change", "base_revision": base},
+                          {"passed": True, "reason": "model found no safe evidence-backed change"})
             return {"ok": True, "operation": "autonomous", "status": "no_change",
                     "mission_id": mission["id"], "workspace": str(target), "branch": branch,
                     "base_revision": base, "revision": base, "summary": summary,
                     "changed_files": [], "attempts": attempts,
                     "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
         applied = apply_patch({"patch": patch}, mission)
+        ledger_checkpoint(mission["id"],
+                          {"phase": "patch_applied", "attempt": number,
+                           "changed_files": applied.get("paths", []),
+                           "workspace_revision": git(target, "rev-parse", "HEAD")})
         minutes = max(1, int((deadline - time.monotonic()) / 60))
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
                          "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
+        ledger_checkpoint(mission["id"],
+                          {"phase": "validation_complete", "attempt": number,
+                           "workspace_revision": git(target, "rev-parse", "HEAD")},
+                          {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
             record_validation_evidence(target, mission, summary, result.get("results", []), commit_revision, base)
+            ledger_finish(mission["id"], "completed",
+                          {"phase": "committed_and_validated", "revision": commit_revision,
+                           "base_revision": base},
+                          {"passed": True, "checks": result.get("results", [])})
             return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
                     "workspace": str(target), "branch": branch, "base_revision": base,
                     "revision": commit_revision, "summary": summary,
                     "changed_files": changed_files, "attempts": attempts,
                     "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build, then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
+    ledger_finish(mission["id"], "failed",
+                  {"phase": "repair_budget_exhausted", "workspace_revision": git(target, "rev-parse", "HEAD")},
+                  {"passed": False, "attempts": attempts, "failure": failure[:2000]})
     return {"ok": False, "operation": "autonomous", "mission_id": mission["id"],
             "workspace": str(target), "branch": branch,
             "changed_files": git(target, "diff", "--name-only").splitlines(), "attempts": attempts,
