@@ -1,6 +1,6 @@
-import { ToolRegistry } from "./tool_registry.ts";
+import { ToolRegistry, type JsonValue } from "./tool_registry.ts";
 
-type FoodCalculationInput = Record<string, unknown>;
+type FoodCalculationInput = { [key: string]: JsonValue };
 type FoodCalculation = {
   operation: string;
   formula: string;
