@@ -144,6 +144,47 @@ class DeviceTaskLeaseRenewalTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
 
 
+    @mock.patch.object(agent, "http_json", return_value={"ok": True})
+    @mock.patch.object(agent, "run_task", return_value={"ok": True, "summary": "done"})
+    @mock.patch.object(agent, "report")
+    def test_task_stops_and_joins_lease_heartbeat_before_result_ack(self, report, run_task, http_json):
+        stop = agent.threading.Event()
+        heartbeat = mock.Mock()
+        with mock.patch.object(agent, "_start_task_lease_heartbeat", return_value=(stop, heartbeat)):
+            agent.process_device_task(
+                {"device_id": "termux-test", "device_token": "device-token-" + "x" * 40,
+                 "gateway": "https://gateway.test"},
+                {"id": "task-123", "action": "git_status",
+                 "claim_token": "claim-token-" + "y" * 32},
+            )
+
+        self.assertTrue(stop.is_set())
+        heartbeat.join.assert_called_once_with(timeout=5)
+        run_task.assert_called_once_with("git_status", None)
+        result_call = http_json.call_args
+        self.assertEqual(result_call.args[0], "https://gateway.test/v1/device/tasks/result")
+        self.assertEqual(result_call.args[3]["status"], "completed")
+
+    @mock.patch.object(agent, "http_json", return_value={"ok": True})
+    @mock.patch.object(agent, "run_task", side_effect=RuntimeError("simulated task failure"))
+    @mock.patch.object(agent, "report")
+    def test_task_failure_still_stops_heartbeat_before_failed_result_ack(self, report, run_task, http_json):
+        stop = agent.threading.Event()
+        heartbeat = mock.Mock()
+        with mock.patch.object(agent, "_start_task_lease_heartbeat", return_value=(stop, heartbeat)):
+            agent.process_device_task(
+                {"device_id": "termux-test", "device_token": "device-token-" + "x" * 40,
+                 "gateway": "https://gateway.test"},
+                {"id": "task-456", "action": "worker_tests",
+                 "claim_token": "claim-token-" + "z" * 32},
+            )
+
+        self.assertTrue(stop.is_set())
+        heartbeat.join.assert_called_once_with(timeout=5)
+        self.assertEqual(http_json.call_args.args[3]["status"], "failed")
+        self.assertIn("simulated task failure", http_json.call_args.args[3]["result"]["error"])
+
+
 class RepositoryInspectionTests(unittest.TestCase):
     def test_repo_inspect_returns_read_only_git_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
