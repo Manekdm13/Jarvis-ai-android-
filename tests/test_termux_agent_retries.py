@@ -104,6 +104,168 @@ class DeviceQueueIdleTests(unittest.TestCase):
 
 
 
+class DeviceTaskLeaseRenewalTests(unittest.TestCase):
+    @mock.patch.object(agent, "http_json", return_value={"ok": True})
+    def test_renew_device_task_claim_uses_device_scoped_claim_token(self, http_json):
+        config = {
+            "device_id": "termux-test",
+            "device_token": "device-token-" + "x" * 40,
+            "gateway": "https://gateway.test",
+        }
+        result = agent.renew_device_task_claim(
+            config, "task-123", "claim-token-" + "y" * 32
+        )
+        self.assertTrue(result["ok"])
+        http_json.assert_called_once_with(
+            "https://gateway.test/v1/device/tasks/renew",
+            agent.device_auth_token(config),
+            "POST",
+            {
+                "device_id": "termux-test",
+                "task_id": "task-123",
+                "claim_token": "claim-token-" + "y" * 32,
+            },
+            timeout=3,
+            max_attempts=1,
+        )
+
+    def test_background_lease_heartbeat_retries_until_stopped(self):
+        with mock.patch.object(agent, "renew_device_task_claim", return_value={"ok": True}) as renew:
+            stop, thread = agent._start_task_lease_heartbeat(
+                {"device_id": "termux-test"}, "task-123", "claim-token-" + "y" * 32,
+                interval=0.01,
+            )
+            try:
+                deadline = agent.time.monotonic() + 2
+                while renew.call_count == 0 and agent.time.monotonic() < deadline:
+                    agent.time.sleep(0.005)
+                self.assertGreaterEqual(renew.call_count, 1)
+            finally:
+                stop.set()
+                thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+
+
+    @mock.patch.object(agent, "http_json", return_value={"ok": True})
+    @mock.patch.object(agent, "run_task", return_value={"ok": True, "summary": "done"})
+    @mock.patch.object(agent, "report")
+    def test_task_stops_and_joins_lease_heartbeat_before_result_ack(self, report, run_task, http_json):
+        stop = agent.threading.Event()
+        heartbeat = mock.Mock()
+        with mock.patch.object(agent, "_start_task_lease_heartbeat", return_value=(stop, heartbeat)):
+            agent.process_device_task(
+                {"device_id": "termux-test", "device_token": "device-token-" + "x" * 40,
+                 "gateway": "https://gateway.test"},
+                {"id": "task-123", "action": "git_status",
+                 "claim_token": "claim-token-" + "y" * 32},
+            )
+
+        self.assertTrue(stop.is_set())
+        heartbeat.join.assert_called_once_with(timeout=5)
+        run_task.assert_called_once_with("git_status", None)
+        result_call = http_json.call_args
+        self.assertEqual(result_call.args[0], "https://gateway.test/v1/device/tasks/result")
+        self.assertEqual(result_call.args[3]["status"], "completed")
+
+    @mock.patch.object(agent, "http_json", return_value={"ok": True})
+    @mock.patch.object(agent, "run_task", side_effect=RuntimeError("simulated task failure"))
+    @mock.patch.object(agent, "report")
+    def test_task_failure_still_stops_heartbeat_before_failed_result_ack(self, report, run_task, http_json):
+        stop = agent.threading.Event()
+        heartbeat = mock.Mock()
+        with mock.patch.object(agent, "_start_task_lease_heartbeat", return_value=(stop, heartbeat)):
+            agent.process_device_task(
+                {"device_id": "termux-test", "device_token": "device-token-" + "x" * 40,
+                 "gateway": "https://gateway.test"},
+                {"id": "task-456", "action": "worker_tests",
+                 "claim_token": "claim-token-" + "z" * 32},
+            )
+
+        self.assertTrue(stop.is_set())
+        heartbeat.join.assert_called_once_with(timeout=5)
+        self.assertEqual(http_json.call_args.args[3]["status"], "failed")
+        self.assertIn("simulated task failure", http_json.call_args.args[3]["result"]["error"])
+
+
+    def test_background_lease_heartbeat_recovers_after_network_timeout(self):
+        renewed = agent.threading.Event()
+        calls = []
+
+        def renew(*_args):
+            calls.append("attempt")
+            if len(calls) == 1:
+                raise TimeoutError("simulated mobile-network timeout")
+            renewed.set()
+            return {"ok": True}
+
+        with mock.patch.object(agent, "renew_device_task_claim", side_effect=renew):
+            stop, thread = agent._start_task_lease_heartbeat(
+                {"device_id": "termux-test"}, "task-timeout",
+                "claim-token-" + "t" * 32, interval=0.01,
+            )
+            try:
+                self.assertTrue(renewed.wait(timeout=2))
+            finally:
+                stop.set()
+                thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(calls), 2)
+
+    def test_stopping_heartbeat_during_inflight_renewal_prevents_another_attempt(self):
+        entered = agent.threading.Event()
+        release = agent.threading.Event()
+        calls = []
+
+        def renew(*_args):
+            calls.append("attempt")
+            entered.set()
+            self.assertTrue(release.wait(timeout=2))
+            return {"ok": True}
+
+        with mock.patch.object(agent, "renew_device_task_claim", side_effect=renew):
+            stop, thread = agent._start_task_lease_heartbeat(
+                {"device_id": "termux-test"}, "task-race",
+                "claim-token-" + "r" * 32, interval=0.01,
+            )
+            self.assertTrue(entered.wait(timeout=2))
+            stop.set()
+            release.set()
+            thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(calls, ["attempt"])
+
+    @mock.patch.object(agent, "report")
+    def test_result_ack_waits_until_heartbeat_join_finishes(self, _report):
+        order = []
+        stop = agent.threading.Event()
+        heartbeat = mock.Mock()
+        heartbeat.join.side_effect = lambda timeout: order.append("heartbeat_joined")
+
+        def run_task(*_args):
+            order.append("task_finished")
+            return {"ok": True, "summary": "done"}
+
+        def http_json(url, *_args):
+            if url.endswith("/v1/device/tasks/result"):
+                order.append("result_ack")
+            return {"ok": True}
+
+        with mock.patch.object(agent, "_start_task_lease_heartbeat", return_value=(stop, heartbeat)), \
+             mock.patch.object(agent, "run_task", side_effect=run_task), \
+             mock.patch.object(agent, "http_json", side_effect=http_json):
+            agent.process_device_task(
+                {"device_id": "termux-test", "device_token": "device-token-" + "x" * 40,
+                 "gateway": "https://gateway.test"},
+                {"id": "task-order", "action": "git_status",
+                 "claim_token": "claim-token-" + "o" * 32},
+            )
+
+        self.assertEqual(order, ["task_finished", "heartbeat_joined", "result_ack"])
+        self.assertTrue(stop.is_set())
+
+
 class RepositoryInspectionTests(unittest.TestCase):
     def test_repo_inspect_returns_read_only_git_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
