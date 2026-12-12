@@ -125,6 +125,8 @@ class DeviceTaskLeaseRenewalTests(unittest.TestCase):
                 "task_id": "task-123",
                 "claim_token": "claim-token-" + "y" * 32,
             },
+            timeout=3,
+            max_attempts=1,
         )
 
     def test_background_lease_heartbeat_retries_until_stopped(self):
