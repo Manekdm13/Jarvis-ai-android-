@@ -88,7 +88,19 @@ class ArithmeticParser {
   }
 }
 
-export function registerCoreTools(registry: ToolRegistry): void {
+export type WebSearchResult = { title: string; url: string; snippet: string };
+export type WebSearchOutput = { query: string; results: WebSearchResult[] };
+export type WebSearchHandler = (query: string, signal: AbortSignal) => Promise<WebSearchOutput>;
+
+function validateWebSearchInput(value: unknown): value is { query: string } {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) &&
+    typeof (value as Record<string, unknown>).query === "string" &&
+    ((value as Record<string, unknown>).query as string).trim().length >= 2 &&
+    ((value as Record<string, unknown>).query as string).length <= 300 &&
+    Object.keys(value as Record<string, unknown>).every((key) => key === "query"));
+}
+
+export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchHandler): void {
   registry.register<MathInput, MathOutput>({
     name: "math.calculate",
     version: "1.0.0",
@@ -103,6 +115,35 @@ export function registerCoreTools(registry: ToolRegistry): void {
       result: new ArithmeticParser(expression).parse(),
     }),
   });
+
+  if (webSearch) {
+    registry.register<{ query: string }, WebSearchOutput>({
+      name: "web.search",
+      version: "1.0.0",
+      description: "Read-only public web search. Input schema: { query: string }. Returns up to eight HTTPS source URLs and short snippets.",
+      requiredScopes: [],
+      timeoutMs: 25_000,
+      idempotent: true,
+      maxAttempts: 1,
+      validate: validateWebSearchInput,
+      execute: async ({ query }, context) => {
+        const result = await webSearch(query.trim(), context.signal);
+        if (!result || !Array.isArray(result.results)) {
+          throw new Error("Web search returned an invalid result payload.");
+        }
+        const results = result.results.filter((item) => {
+          if (!item || typeof item.title !== "string" || typeof item.url !== "string" ||
+              typeof item.snippet !== "string") return false;
+          try {
+            const url = new URL(item.url);
+            return url.protocol === "https:" && url.hostname.includes(".") &&
+              !url.username && !url.password;
+          } catch { return false; }
+        }).slice(0, 8);
+        return { query: query.trim(), results };
+      },
+    });
+  }
 }
 
 

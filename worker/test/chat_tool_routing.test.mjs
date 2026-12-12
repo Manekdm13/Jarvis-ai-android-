@@ -38,7 +38,7 @@ test("POST /v1/chat executes explicit calculator commands through the registered
   const response = await postChat("calculate (12 + 8) * 2.5");
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.reply, "(12 + 8) * 2.5 = 50");
+  assert.match(body.reply, /\(12 \+ 8\) \* 2\.5 = 50/);
   assert.equal(body.provider, "jarvis-tool");
   assert.equal(body.strategy, "registered-tool");
   assert.equal(body.tool.tool, "math.calculate");
@@ -73,10 +73,10 @@ test("model can select the allowlisted calculator for natural-language arithmeti
     const response = await postChat("What is twelve plus eight, multiplied by two point five?", env);
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.equal(body.reply, "(12 + 8) * 2.5 = 50");
-    assert.equal(body.strategy, "model-selected-registered-tool");
+    assert.match(body.reply, /\(12 \+ 8\) \* 2\.5 = 50/);
+    assert.equal(body.strategy, "brain-multi-tool-mission");
     assert.equal(body.selectionProvider, "groq");
-    assert.equal(body.tool.tool, "math.calculate");
+    assert.equal(body.mission.results[0].provenance.tool, "math.calculate");
     assert.equal(calls(), 1);
   });
 });
@@ -119,7 +119,7 @@ test("model-selected calculator still rejects executable code as an expression",
     const body = await response.json();
     assert.equal(body.provider, "jarvis-tool");
     assert.match(body.reply, /Expected a number/);
-    assert.equal(body.strategy, "model-selected-registered-tool");
+    assert.equal(body.strategy, "brain-multi-tool-mission");
   });
 });
 
@@ -140,5 +140,55 @@ test("model declines unsupported actions when the registered catalog has no matc
     assert.equal(body.reply, "I can research that once a search tool is enabled.");
     assert.equal(body.strategy, "task-aware-free-first");
     assert.equal(calls(), 2);
+  });
+});
+
+test("web search is not advertised or executed when the browser binding is absent", async () => {
+  const proposedSearch = {
+    choices: [{ message: { content: JSON.stringify({
+      tool: "web.search",
+      input: { query: "latest food safety guidance" },
+    }) } }],
+    model: "fixture-selector",
+  };
+  const normalAnswer = {
+    choices: [{ message: { content: "Live web search is not configured on this gateway." } }],
+    model: "fixture-answer",
+  };
+  await withMockFetch([proposedSearch, normalAnswer], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat("Search the web for the latest food safety guidance.", env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.reply, "Live web search is not configured on this gateway.");
+    assert.equal(body.strategy, "task-aware-free-first");
+    assert.equal(calls(), 2);
+  });
+});
+
+test("chat endpoint executes a model-planned two-step mission through the central Brain kernel", async () => {
+  const plan = {
+    choices: [{ message: { content: JSON.stringify({
+      steps: [
+        { tool: "math.calculate", input: { expression: "2 + 3" } },
+        { tool: "math.calculate", input: { expression: "4 + 5" } },
+      ],
+    }) } }],
+    model: "fixture-mission-planner",
+  };
+  await withMockFetch([plan], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat("Calculate 2 plus 3, then calculate 4 plus 5.", env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.match(body.reply, /completed the registered tool mission/);
+    assert.match(body.reply, /2 \+ 3 = 5/);
+    assert.match(body.reply, /4 \+ 5 = 9/);
+    assert.equal(body.strategy, "brain-multi-tool-mission");
+    assert.equal(body.mission.completed, true);
+    assert.equal(body.mission.plannedSteps, 2);
+    assert.deepEqual(body.mission.results.map((step) => step.tool), ["math.calculate", "math.calculate"]);
+    assert.ok(body.mission.results.every((step) => step.ok && step.provenance.requestId));
+    assert.equal(calls(), 1);
   });
 });
