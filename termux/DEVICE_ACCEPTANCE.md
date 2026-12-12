@@ -27,6 +27,7 @@ python scripts/jarvis_termux_device_acceptance.py
   `~/.termux/boot/10-jarvis-agent`.
 - Availability of `termux-wake-lock`.
 - Best-effort Android Doze whitelist and background-app-op status.
+- A credential-free HTTPS request to the gateway's public `/v1/health` endpoint (no device token is sent).
 
 A `ready_for_device_trial` verdict means the probe found all checked
 prerequisites. `trial_with_warnings` means Android withheld one or more
