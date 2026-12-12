@@ -1,8 +1,8 @@
 """Unit tests for the read-only Termux device acceptance probe."""
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from scripts.jarvis_termux_device_acceptance import collect_diagnostics
 
@@ -23,11 +23,11 @@ class DeviceAcceptanceProbeTests(unittest.TestCase):
             key = tuple(command)
             if command[0] == "getprop":
                 value = props.get(command[1], "")
-            elif key == ["pm", "path", "com.termux.boot"]:
+            elif key == ("pm", "path", "com.termux.boot"):
                 value = "package:/data/app/com.termux.boot/base.apk" if boot else ""
-            elif key == ["dumpsys", "deviceidle", "whitelist"]:
+            elif key == ("dumpsys", "deviceidle", "whitelist"):
                 value = "system,com.android.shell\nuser,com.termux" if whitelist else ""
-            elif key == ["cmd", "appops", "get", "com.termux", "RUN_IN_BACKGROUND"]:
+            elif key == ("cmd", "appops", "get", "com.termux", "RUN_IN_BACKGROUND"):
                 value = "RUN_IN_BACKGROUND: " + appops if appops else ""
             else:
                 value = ""
@@ -35,24 +35,36 @@ class DeviceAcceptanceProbeTests(unittest.TestCase):
 
         return runner
 
+    def make_home(self):
+        temp = tempfile.TemporaryDirectory()
+        home = Path(temp.name)
+        launcher = home / ".termux" / "boot" / "10-jarvis-agent"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("#!/bin/sh\n")
+        launcher.chmod(0o755)
+        return temp, home
+
     def test_recognizes_target_redmi_note_13_and_termux_prerequisites(self):
-        with patch("scripts.jarvis_termux_device_acceptance.os.access", return_value=True):
-            result = collect_diagnostics(
-                runner=self.make_runner(),
-                environ={"PREFIX": "/data/data/com.termux/files/usr"},
-                home="/tmp/jarvis-test-home",
-                which=lambda name: "/usr/bin/" + name if name in ("python", "termux-wake-lock") else None,
-            )
+        temp, home = self.make_home()
+        self.addCleanup(temp.cleanup)
+        result = collect_diagnostics(
+            runner=self.make_runner(),
+            environ={"PREFIX": "/data/data/com.termux/files/usr"},
+            home=home,
+            which=lambda name: "/usr/bin/" + name if name in ("python", "termux-wake-lock") else None,
+        )
         self.assertEqual("ready_for_device_trial", result["summary"]["verdict"])
         self.assertEqual("pass", next(x for x in result["checks"] if x["name"] == "target_device")["status"])
         self.assertTrue(result["read_only"])
         self.assertIn("does not reboot", result["limitations"][0])
 
     def test_reports_wrong_device_and_missing_termux_as_failures(self):
+        temp, home = self.make_home()
+        self.addCleanup(temp.cleanup)
         result = collect_diagnostics(
             runner=self.make_runner(props={"ro.product.model": "Other Phone"}),
             environ={},
-            home="/tmp/jarvis-test-home",
+            home=home,
             which=lambda name: None,
         )
         self.assertEqual("needs_attention", result["summary"]["verdict"])
@@ -62,10 +74,12 @@ class DeviceAcceptanceProbeTests(unittest.TestCase):
         self.assertIn("python", failed)
 
     def test_unknown_background_policy_is_warning_not_false_pass(self):
+        temp, home = self.make_home()
+        self.addCleanup(temp.cleanup)
         result = collect_diagnostics(
             runner=self.make_runner(whitelist=False, appops=""),
             environ={"PREFIX": "/data/data/com.termux/files/usr"},
-            home="/tmp/jarvis-test-home",
+            home=home,
             which=lambda name: "/usr/bin/python" if name == "python" else None,
         )
         checks = {x["name"]: x["status"] for x in result["checks"]}
