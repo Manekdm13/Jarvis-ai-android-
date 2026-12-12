@@ -50,7 +50,13 @@ function parseProposal(value: unknown): ModelToolProposal | null {
 
 function parseMissionProposal(value: unknown): ModelMissionProposal | null {
   const record = parseJsonObject(value);
-  if (!record || !Array.isArray(record.steps) || record.steps.length < 1 || record.steps.length > 4 ||
+  if (!record) return null;
+  // Keep single-tool proposals compatible while moving Brain to mission plans.
+  if (!Object.hasOwn(record, "steps")) {
+    const single = parseProposal(record);
+    return single ? { steps: [single] } : null;
+  }
+  if (!Array.isArray(record.steps) || record.steps.length < 1 || record.steps.length > 4 ||
       Object.keys(record).some((key) => key !== "steps")) return null;
   const steps: ModelToolProposal[] = [];
   for (const raw of record.steps) {
