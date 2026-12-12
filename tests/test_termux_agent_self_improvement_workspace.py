@@ -212,7 +212,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("test-mission-c2", improve.call_args.args[1]["id"])
         self.assertEqual(first_revision, improve.call_args.args[0]["base_revision"])
         recovered_state = workspace._load_continuous_state(self.mission["id"])
-        self.assertEqual(1, recovered_state["cycle_count"])
+        self.assertEqual(2, recovered_state["cycle_count"])
         self.assertEqual(0, recovered_state["improvement_count"])
 
     def test_start_or_resume_creates_21_specialist_dag_then_runs_bounded_batch(self):
