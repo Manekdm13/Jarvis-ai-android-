@@ -34,6 +34,7 @@ jobs:
       - name: Test Termux agent retry policy
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test self-improvement validation subprocess runner
+        timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
       - name: Compile autonomous self-improvement scripts
         run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py
