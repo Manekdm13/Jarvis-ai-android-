@@ -52,6 +52,7 @@ class DeviceAcceptanceProbeTests(unittest.TestCase):
             environ={"PREFIX": "/data/data/com.termux/files/usr"},
             home=home,
             which=lambda name: "/usr/bin/" + name if name in ("python", "termux-wake-lock") else None,
+            gateway_probe=lambda url: ("pass", "Mock public health check passed."),
         )
         self.assertEqual("ready_for_device_trial", result["summary"]["verdict"])
         self.assertEqual("pass", next(x for x in result["checks"] if x["name"] == "target_device")["status"])
@@ -66,6 +67,7 @@ class DeviceAcceptanceProbeTests(unittest.TestCase):
             environ={},
             home=home,
             which=lambda name: None,
+            gateway_probe=lambda url: ("warn", "Network unavailable in test."),
         )
         self.assertEqual("needs_attention", result["summary"]["verdict"])
         failed = {x["name"] for x in result["checks"] if x["status"] == "fail"}
@@ -81,6 +83,7 @@ class DeviceAcceptanceProbeTests(unittest.TestCase):
             environ={"PREFIX": "/data/data/com.termux/files/usr"},
             home=home,
             which=lambda name: "/usr/bin/python" if name == "python" else None,
+            gateway_probe=lambda url: ("warn", "Network unavailable in test."),
         )
         checks = {x["name"]: x["status"] for x in result["checks"]}
         self.assertEqual("warn", checks["battery_optimization_whitelist"])
