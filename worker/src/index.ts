@@ -1,4 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { calculateFoodMetric } from "./food-science.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -603,6 +604,30 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
   return json({ audioBase64, mimeType, voice, model });
 }
 
+async function handleFoodCalculation(request: Request, env: Env): Promise<Response> {
+  const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+  const rate = await env.CHAT_LIMITER.limit({ key: "food-calculate:" + clientIp });
+  if (!rate.success) return json({ error: "Food calculation rate limit reached. Please wait and try again." }, 429);
+  const body = await readSmallJson(request, 8000);
+  if (!body) return json({ error: "Provide a valid JSON calculation request." }, 400);
+  try {
+    const calculation = calculateFoodMetric(body);
+    return json({
+      ok: true,
+      calculation,
+      limitations: [
+        "This endpoint performs arithmetic only; it does not determine food safety, regulatory compliance, microbial stability, or shelf life.",
+        "Use consistent mass, volume, and concentration units in each calculation.",
+        "Validate process parameters and product decisions against applicable standards and qualified review.",
+      ],
+    });
+  } catch (error) {
+    return json({
+      error: error instanceof Error ? error.message : "Invalid food calculation request.",
+    }, 400);
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -638,6 +663,7 @@ export default {
       });
     }
     if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);
+    if (request.method === "POST" && url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
     if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
       return json({ error: "Not found" }, 404);
     }
