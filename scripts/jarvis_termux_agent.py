@@ -13,6 +13,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -55,7 +56,7 @@ def _is_retryable_network_error(exc) -> bool:
     return False
 
 
-def http_json(url: str, token: str | None = None, method: str = "GET", payload=None):
+def http_json(url: str, token: str | None = None, method: str = "GET", payload=None, *, timeout=25, max_attempts=5):
     data = None if payload is None else json.dumps(payload).encode()
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "JARVIS-Termux-Agent/" + VERSION}
     if data is not None:
@@ -67,11 +68,10 @@ def http_json(url: str, token: str | None = None, method: str = "GET", payload=N
     # transport/HTTP failures with bounded exponential backoff. HTTP 401/403,
     # 404 (legacy-route detection), certificate errors, and other permanent
     # failures are returned immediately to the existing caller logic.
-    max_attempts = 5
     for attempt in range(max_attempts):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=25) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 raw = response.read(1_000_000)
                 return json.loads(raw.decode("utf-8")) if raw else {}
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
@@ -351,7 +351,7 @@ def report(config, event_type, task_id=None, details=None):
     payload = {"device_id": config["device_id"], "event_type": event_type,
                "task_id": task_id, "details": details or {}}
     try:
-        return http_json(config["gateway"] + "/v1/device/event", device_auth_token(config), "POST", payload)
+        return http_json(config["gateway"] + "/v1/device/event", device_auth_token(config), "POST", payload, timeout=3, max_attempts=1)
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
@@ -439,23 +439,56 @@ def get_device_task(config):
     return http_json(url, device_auth_token(config))
 
 
+def renew_device_task_claim(config, task_id, claim_token):
+    """Extend the D1 claim while a long-running task is still owned by this agent."""
+    payload = {"device_id": config["device_id"], "task_id": task_id, "claim_token": claim_token}
+    return http_json(config["gateway"] + "/v1/device/tasks/renew",
+                     device_auth_token(config), "POST", payload, timeout=3, max_attempts=1)
+
+
+def _start_task_lease_heartbeat(config, task_id, claim_token, interval=120):
+    """Renew a live task lease in the background; stop promptly when execution ends."""
+    stop = threading.Event()
+
+    def keep_lease_alive():
+        while not stop.wait(interval):
+            try:
+                response = renew_device_task_claim(config, task_id, claim_token)
+                if not response.get("ok"):
+                    print("Task lease renewal was not confirmed for " + task_id, file=sys.stderr)
+            except Exception as exc:
+                # A transient network failure is logged; the next bounded poll retries.
+                print("Task lease renewal failed: " + redact(str(exc)), file=sys.stderr)
+
+    thread = threading.Thread(target=keep_lease_alive, name="jarvis-task-lease-" + task_id[:8], daemon=True)
+    thread.start()
+    return stop, thread
+
+
 def process_device_task(config, task):
     task_id = str(task.get("id") or "").strip()
     action = task.get("action")
+    claim_token = str(task.get("claim_token") or "").strip()
     allowed = {"termux_diagnostics", "git_status", "repo_inspect", "repo_read_file", "git_fetch", "worker_tests", "gradle_debug_build", "self_improvement_workspace"}
     if not task_id or action not in allowed:
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
-    report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
-    try:
-        os.environ["JARVIS_AI_GATEWAY_URL"] = config["gateway"]
-        result = run_task(action, task.get("payload"))
-        status = "completed" if result.get("ok") else "failed"
-    except Exception as exc:
-        result = {"ok": False, "error": redact(str(exc))}
-        status = "failed"
-    claim_token = str(task.get("claim_token") or "").strip()
     if len(claim_token) < 32:
         raise RuntimeError("The device queue returned a task without a valid claim token.")
+
+    report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
+    stop_heartbeat, heartbeat_thread = _start_task_lease_heartbeat(config, task_id, claim_token)
+    try:
+        try:
+            os.environ["JARVIS_AI_GATEWAY_URL"] = config["gateway"]
+            result = run_task(action, task.get("payload"))
+            status = "completed" if result.get("ok") else "failed"
+        except Exception as exc:
+            result = {"ok": False, "error": redact(str(exc))}
+            status = "failed"
+    finally:
+        stop_heartbeat.set()
+        heartbeat_thread.join(timeout=5)
+
     payload = {"device_id": config["device_id"], "task_id": task_id,
                "claim_token": claim_token, "status": status, "result": {"action": action, **result}}
     http_json(config["gateway"] + "/v1/device/tasks/result", device_auth_token(config), "POST", payload)
