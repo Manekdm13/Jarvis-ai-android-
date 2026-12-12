@@ -298,9 +298,38 @@ test("task lease renewal extends only the current authenticated device claim", a
   assert.equal(data.task_id, "task-1");
   assert.ok(data.renewed_at);
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET claimed_at = ?"));
-  assert.match(update.sql, /status = 'claimed' AND claim_token = \? RETURNING/);
-  assert.deepEqual(update.values.slice(1), ["task-1", "redmi-termux", claimToken]);
+  assert.match(update.sql, /status = 'claimed' AND claim_token = \\? AND claimed_at > \\? RETURNING/);
+  assert.deepEqual(update.values.slice(1, 4), ["task-1", "redmi-termux", claimToken]);
+  const cutoff = Date.parse(update.values[4]);
+  assert.ok(Math.abs(cutoff - (Date.now() - 10 * 60 * 1000)) < 5000);
   assert.ok(db.calls.some((call) => call.sql.includes("UPDATE devices SET last_seen_at")));
+});
+
+test("task lease renewal cannot revive an expired claim with an unchanged token", async () => {
+  const db = mockDb();
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (!sql.includes("UPDATE device_tasks SET claimed_at = ?")) return statement;
+    return {
+      bind(...values) {
+        return {
+          first: async () => { db.calls.push({ sql, values }); return null; },
+          run: async () => { db.calls.push({ sql, values }); return { success: true }; },
+        };
+      },
+    };
+  };
+  const response = await worker.fetch(req("/v1/device/tasks/renew", {
+    device_id: "redmi-termux", task_id: "task-expired",
+    claim_token: "still-current-token-123456789012345",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 409);
+  const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET claimed_at = ?"));
+  assert.match(update.sql, /claimed_at > \\?/);
+  assert.equal(update.values[1], "task-expired");
+  assert.equal(update.values[3], "still-current-token-123456789012345");
+  assert.ok(Date.parse(update.values[4]) < Date.now());
 });
 
 test("task lease renewal rejects a claim that has already been reclaimed", async () => {
