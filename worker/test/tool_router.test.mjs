@@ -133,6 +133,7 @@ test("Brain coordinates a bounded multi-tool mission sequentially and returns pr
   assert.deepEqual(result.results[0].result.data, {
     evidence: "Official source for annual food safety cost",
     source: "https://example.org/source",
+    amount: 125,
   });
   assert.deepEqual(result.results[1].result.data, { estimate: 1500 });
   assert.equal(result.results[0].result.provenance.requestId, "mission-e2e-1:step-0");
@@ -144,7 +145,7 @@ test("Brain preflights every mission tool before executing any step", async () =
   const result = await router.routeMission({
     steps: [
       { tool: "math.double", input: { value: 2 } },
-      { tool: "device.send_message", input: { text: "not allowed" } },
+      { tool: "device.message.send", input: { text: "not allowed" } },
     ],
   }, trusted);
   assert.equal(result.routed, false);
