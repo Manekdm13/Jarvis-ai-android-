@@ -104,6 +104,46 @@ class DeviceQueueIdleTests(unittest.TestCase):
 
 
 
+class DeviceTaskLeaseRenewalTests(unittest.TestCase):
+    @mock.patch.object(agent, "http_json", return_value={"ok": True})
+    def test_renew_device_task_claim_uses_device_scoped_claim_token(self, http_json):
+        config = {
+            "device_id": "termux-test",
+            "device_token": "device-token-" + "x" * 40,
+            "gateway": "https://gateway.test",
+        }
+        result = agent.renew_device_task_claim(
+            config, "task-123", "claim-token-" + "y" * 32
+        )
+        self.assertTrue(result["ok"])
+        http_json.assert_called_once_with(
+            "https://gateway.test/v1/device/tasks/renew",
+            agent.device_auth_token(config),
+            "POST",
+            {
+                "device_id": "termux-test",
+                "task_id": "task-123",
+                "claim_token": "claim-token-" + "y" * 32,
+            },
+        )
+
+    def test_background_lease_heartbeat_retries_until_stopped(self):
+        with mock.patch.object(agent, "renew_device_task_claim", return_value={"ok": True}) as renew:
+            stop, thread = agent._start_task_lease_heartbeat(
+                {"device_id": "termux-test"}, "task-123", "claim-token-" + "y" * 32,
+                interval=0.01,
+            )
+            try:
+                deadline = agent.time.monotonic() + 2
+                while renew.call_count == 0 and agent.time.monotonic() < deadline:
+                    agent.time.sleep(0.005)
+                self.assertGreaterEqual(renew.call_count, 1)
+            finally:
+                stop.set()
+                thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+
+
 class RepositoryInspectionTests(unittest.TestCase):
     def test_repo_inspect_returns_read_only_git_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
