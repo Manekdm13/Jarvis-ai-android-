@@ -221,6 +221,14 @@ test("all 21 specialist IDs have distinct non-empty server-owned instructions", 
       const data = await res.json();
       assert.equal(res.status, 200, "specialist rejected: " + specialistId);
       assert.equal(data.specialistId, specialistId);
+      if (specialistId === "command") {
+        assert.match(capturedSystem, /truthful Command Centre/i);
+        assert.match(capturedSystem, /source and observation time/i);
+        assert.match(capturedSystem, /current, stale, unavailable, or failed/i);
+        assert.match(capturedSystem, /configured from reachable/i);
+        assert.match(capturedSystem, /missing telemetry as unknown rather than healthy/i);
+        assert.match(capturedSystem, /claim an action succeeded without its result/i);
+      }
       assert.match(capturedSystem, new RegExp("ACTIVE SPECIALIST MODE \\(" + specialistId + "\\)"));
       const marker = "ACTIVE SPECIALIST MODE (" + specialistId + "): ";
       const instruction = capturedSystem.split(marker)[1]?.split(" You are connected to an Android app.")[0]?.trim();
