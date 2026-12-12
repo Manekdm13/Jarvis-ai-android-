@@ -380,6 +380,34 @@ test("task result endpoint completes only the current claim for the authenticate
   assert.equal(data.ok, true);
   assert.equal(data.status, "completed");
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
-  assert.ok(update.sql.includes("status = 'claimed' AND claim_token = ? RETURNING"));
+  assert.ok(update.sql.includes("status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING"));
   assert.equal(update.values[5], claimToken);
+  assert.ok(Date.parse(update.values[6]) < Date.now());
+});
+
+test("expired task lease cannot submit a late result before another worker reclaims it", async () => {
+  const db = mockDb();
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (!sql.includes("UPDATE device_tasks SET status = ?")) return statement;
+    return {
+      bind(...values) {
+        return {
+          first: async () => { db.calls.push({ sql, values }); return null; },
+          run: async () => { db.calls.push({ sql, values }); return { success: true }; },
+        };
+      },
+    };
+  };
+  const response = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-expired",
+    claim_token: "claim-token-expired-123456789012", status: "completed",
+    result: { ok: true },
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 409);
+  const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
+  assert.ok(update.sql.includes("claimed_at > ?"));
+  assert.equal(update.values[3], "task-expired");
+  assert.ok(Date.parse(update.values[6]) < Date.now());
 });
