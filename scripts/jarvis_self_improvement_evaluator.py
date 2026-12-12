@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Evidence-based evaluator and decision engine for continuous JARVIS improvement.
+
+This module is deterministic: it ranks only persisted mission/test evidence and
+returns an auditable decision. It does not grant permissions or execute changes.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+
+def _walk(value: Any):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _walk(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk(child)
+
+
+def _task_signal(task: dict) -> tuple[int, str, list[str]]:
+    status = task.get("status")
+    evidence = task.get("evidence") if isinstance(task.get("evidence"), list) else []
+    reasons: list[str] = []
+    score = 0
+    if status in ("failed", "blocked"):
+        score = 100
+        reasons.append("specialist task status is " + str(status))
+    if not evidence:
+        score = max(score, 85)
+        reasons.append("no persisted acceptance evidence")
+    else:
+        failures = [item for item in _walk(evidence) if item.get("passed") is False]
+        if failures:
+            score = max(score, 98)
+            reasons.append(str(len(failures)) + " failed evidence signal(s)")
+        elif not any(item.get("passed") is True for item in _walk(evidence)):
+            score = max(score, 80)
+            reasons.append("evidence does not explicitly record a pass")
+        elif status == "completed":
+            score = max(score, 30)
+            reasons.append("completed task needs ongoing regression and integration coverage")
+    return score, str(task.get("title") or task.get("id") or "specialist"), reasons
+
+
+def evaluate_and_decide(mission: dict, state: dict) -> dict:
+    """Score persisted specialist evidence and choose one bounded next objective."""
+    if not isinstance(mission, dict) or not isinstance(mission.get("tasks"), list):
+        raise ValueError("A mission record with a task list is required.")
+    if not isinstance(state, dict):
+        raise ValueError("Continuous-improvement state must be an object.")
+
+    tasks = mission["tasks"]
+    completed = sum(1 for task in tasks if task.get("status") == "completed")
+    blocked = sum(1 for task in tasks if task.get("status") in ("failed", "blocked"))
+    evidence_count = sum(len(task.get("evidence", [])) for task in tasks
+                          if isinstance(task.get("evidence"), list))
+    candidates = []
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        score, title, reasons = _task_signal(task)
+        if score:
+            candidates.append({
+                "target_id": str(task.get("id") or "unknown"),
+                "target": title,
+                "score": score,
+                "reasons": reasons,
+                "source": "mission_ledger",
+            })
+
+    history = state.get("cycle_history", [])
+    if not isinstance(history, list):
+        history = []
+    recent = history[-10:]
+    recent_no_change = [item for item in recent
+                        if isinstance(item, dict) and item.get("outcome") == "no_change"]
+    recent_failures = [item for item in recent
+                       if isinstance(item, dict) and item.get("outcome") == "failed"]
+
+    for item in recent_failures:
+        target_id = item.get("target_id")
+        if not isinstance(target_id, str):
+            continue
+        candidates.append({
+            "target_id": target_id,
+            "target": str(item.get("target") or target_id),
+            "score": 96,
+            "reasons": ["previous improvement attempt failed validation"],
+            "source": "cycle_history",
+        })
+
+    # Repeated no-op targets are deprioritized so the engine explores another
+    # evidence-backed weakness instead of repeatedly asking for the same change.
+    no_change_targets = {
+        item.get("target_id") for item in recent_no_change
+        if isinstance(item.get("target_id"), str)
+    }
+    for candidate in candidates:
+        if candidate["target_id"] in no_change_targets:
+            candidate["score"] = max(1, candidate["score"] - 25)
+            candidate["reasons"].append("recent no-change attempt; deprioritized")
+
+    candidates.sort(key=lambda item: (-item["score"], item["target_id"]))
+    selected = candidates[0] if candidates and candidates[0]["score"] > 0 else None
+    if selected:
+        objective = (
+            "Investigate and improve specialist '" + selected["target_id"] + "': "
+            + selected["target"] + ". Evidence: " + "; ".join(selected["reasons"]) + ". "
+            "First reproduce or measure the weakness, then make one minimal scoped change "
+            "and run relevant regression checks."
+        )
+        rationale = "Highest-scoring evidence-backed weakness selected by deterministic ranking."
+        decision_type = "targeted_repair_or_quality_improvement"
+    else:
+        objective = (
+            "Improve cross-specialist integration reliability: inspect Brain routing, "
+            "tool contracts, shared memory/context hand-offs, and end-to-end regression "
+            "coverage. Identify one measurable gap before changing code."
+        )
+        rationale = "No unresolved specialist evidence gap was found; selected cross-specialist integration evaluation."
+        decision_type = "cross_specialist_integration"
+
+    payload = {
+        "schema_version": 1,
+        "mission_id": str(mission.get("mission_id") or ""),
+        "task_count": len(tasks),
+        "completed_task_count": completed,
+        "blocked_or_failed_task_count": blocked,
+        "persisted_evidence_count": evidence_count,
+        "recent_no_change_count": len(recent_no_change),
+        "recent_failed_cycle_count": len(recent_failures),
+        "candidate_count": len(candidates),
+        "selected": selected,
+        "decision_type": decision_type,
+        "objective": objective,
+        "rationale": rationale,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    payload["evaluation_id"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+    return payload
