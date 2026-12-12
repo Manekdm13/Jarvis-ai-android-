@@ -71,6 +71,44 @@ function parseMissionProposal(value: unknown): ModelMissionProposal | null {
   return { steps };
 }
 
+function resolveMissionInput(
+  value: unknown,
+  previous: BrainMissionStepResult[],
+  currentIndex: number,
+): unknown {
+  if (Array.isArray(value)) return value.map((item) => resolveMissionInput(item, previous, currentIndex));
+  if (!value || typeof value !== "object") return value;
+  const record = value as Record<string, unknown>;
+  if (Object.hasOwn(record, "$ref")) {
+    if (Object.keys(record).length !== 1) throw new Error("Mission result references cannot include extra fields.");
+    const reference = record.$ref;
+    if (!reference || typeof reference !== "object" || Array.isArray(reference)) {
+      throw new Error("Mission result reference is malformed.");
+    }
+    const ref = reference as Record<string, unknown>;
+    if (Object.keys(ref).some((key) => key !== "step" && key !== "path") ||
+        !Number.isInteger(ref.step) || Number(ref.step) < 0 || Number(ref.step) >= currentIndex ||
+        !Array.isArray(ref.path) || ref.path.length < 1 || ref.path.length > 6 ||
+        !ref.path.every((part) => typeof part === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(part))) {
+      throw new Error("Mission result reference must point to a prior step and a bounded data path.");
+    }
+    const source = previous[Number(ref.step)]?.result;
+    if (!source?.ok) throw new Error("Mission result reference points to an unsuccessful step.");
+    let resolved: unknown = source.data;
+    for (const part of ref.path as string[]) {
+      if (!resolved || typeof resolved !== "object" || Array.isArray(resolved) ||
+          !Object.hasOwn(resolved, part)) {
+        throw new Error("Mission result reference path was not present in the prior tool output.");
+      }
+      resolved = (resolved as Record<string, unknown>)[part];
+    }
+    if (resolved === undefined) throw new Error("Mission result reference resolved to no value.");
+    return resolved;
+  }
+  return Object.fromEntries(Object.entries(record).map(([key, item]) =>
+    [key, resolveMissionInput(item, previous, currentIndex)]));
+}
+
 export class BrainToolRouter {
   private readonly registry: ToolRegistry;
   private readonly allowedTools: ReadonlySet<string>;
@@ -116,12 +154,40 @@ export class BrainToolRouter {
     for (let index = 0; index < mission.steps.length; index += 1) {
       const step = mission.steps[index];
       const base = this.executionOptions(trustedContext);
+      let resolvedInput: unknown;
+      try {
+        resolvedInput = resolveMissionInput(step.input, results, index);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Mission input resolution failed.";
+        return {
+          routed: true,
+          completed: false,
+          results: [...results, {
+            index,
+            tool: step.tool,
+            result: {
+              ok: false,
+              error: message,
+              provenance: {
+                tool: step.tool,
+                version: "unknown",
+                requestId: base.requestId || "mission",
+                source: "jarvis-mission-orchestrator",
+                startedAt: new Date().toISOString(),
+                completedAt: new Date().toISOString(),
+                attempts: 0,
+                idempotency: "not-requested",
+              },
+            },
+          }],
+        };
+      }
       const options: ExecuteToolOptions = {
         ...base,
         ...(base.requestId ? { requestId: (base.requestId + ":step-" + index).slice(0, 96) } : {}),
         ...(base.idempotencyKey ? { idempotencyKey: (base.idempotencyKey + ":step-" + index).slice(0, 128) } : {}),
       };
-      const result = await this.registry.execute(step.tool, step.input, options);
+      const result = await this.registry.execute(step.tool, resolvedInput, options);
       results.push({ index, tool: step.tool, result });
       if (!result.ok) return { routed: true, completed: false, results };
     }
