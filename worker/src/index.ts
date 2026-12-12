@@ -1211,7 +1211,8 @@ export default {
     );
 
     // The public chat endpoint has no authenticated permission principal yet.
-    // Expose only this deterministic, no-scope calculator until that exists.
+    // Expose only registered no-scope tools; permissioned tools remain unavailable
+    // until a trusted device identity and fresh action-approval context are present.
     const mathExpression = extractExplicitMathExpression(message);
     if (mathExpression) {
       const routed = await brainToolRouter.route(
