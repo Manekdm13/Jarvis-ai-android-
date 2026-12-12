@@ -2,6 +2,7 @@
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -52,6 +53,45 @@ class TermuxAgentSupervisorTests(unittest.TestCase):
         self.assertEqual(3, len(self.calls.read_text().splitlines()))
         self.assertEqual(["1", "2"], self.sleeps.read_text().splitlines())
         self.assertIn("restart budget exhausted", result.stderr)
+
+    def test_exponential_backoff_never_exceeds_configured_maximum(self):
+        env = dict(self.env)
+        env["JARVIS_AGENT_MAX_RESTARTS"] = "4"
+        result = subprocess.run(
+            ["/bin/sh", str(SUPERVISOR), str(self.python), "agent.py"],
+            env=env, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(7, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(5, len(self.calls.read_text().splitlines()))
+        self.assertEqual(["1", "2", "2", "2"], self.sleeps.read_text().splitlines())
+
+    def test_sigterm_stops_child_without_restarting_it(self):
+        long_running_agent = self.bin / "python-long-running"
+        long_running_agent.write_text(
+            '#!/bin/sh\necho started >> "$AGENT_CALLS"\nexec /bin/sleep 30\n'
+        )
+        long_running_agent.chmod(0o755)
+        process = subprocess.Popen(
+            ["/bin/sh", str(SUPERVISOR), str(long_running_agent), "agent.py"],
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not self.calls.exists():
+                if process.poll() is not None:
+                    break
+                time.sleep(0.02)
+            self.assertTrue(self.calls.exists(), "supervised child did not start")
+            process.terminate()
+            stdout, stderr = process.communicate(timeout=5)
+            self.assertEqual(0, process.returncode, stdout + stderr)
+            self.assertIn("Supervisor stopped by local shutdown", stderr)
+            self.assertEqual(["started"], self.calls.read_text().splitlines())
+            self.assertFalse(self.sleeps.exists(), "intentional shutdown must not trigger retry")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
 
     def test_invalid_retry_configuration_fails_closed(self):
         env = dict(self.env)
