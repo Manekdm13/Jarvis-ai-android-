@@ -28,6 +28,7 @@ GATEWAY = "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
 CONFIG_DIR = Path.home() / ".config" / "jarvis-termux-agent"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 STATE_FILE = CONFIG_DIR / "state.json"
+ACTIVE_MISSION_FILE = CONFIG_DIR / "active_self_improvement_mission.json"
 PROJECT = Path.home() / "Jarvis-ai-android-"
 REDACT = [
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}"), r"\1[REDACTED]"),
@@ -152,6 +153,38 @@ def save_private(path: Path, data):
         path.parent.chmod(0o700)
     except OSError:
         pass
+
+def save_active_mission(payload):
+    mission = payload.get("mission") if isinstance(payload, dict) else None
+    if not isinstance(mission, dict) or mission.get("approved_by_user") is not True:
+        raise RuntimeError("Only an explicitly approved mission can become the standing mission.")
+    standing = dict(mission)
+    standing["standing_authorization"] = True
+    save_private(ACTIVE_MISSION_FILE, {
+        "schema_version": 1, "state": "active", "mission": standing,
+        "max_tasks": 2, "updated_at_ms": int(time.time() * 1000),
+    })
+
+def load_active_mission():
+    if not ACTIVE_MISSION_FILE.exists():
+        return None
+    if ACTIVE_MISSION_FILE.is_symlink() or not ACTIVE_MISSION_FILE.is_file():
+        raise RuntimeError("Standing mission state is not a safe regular file.")
+    try:
+        state = json.loads(ACTIVE_MISSION_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Standing mission state is unreadable; refusing automatic execution.") from exc
+    if (not isinstance(state, dict) or state.get("schema_version") != 1
+            or not isinstance(state.get("mission"), dict)
+            or state["mission"].get("standing_authorization") is not True
+            or state.get("state") not in ("active", "blocked")):
+        raise RuntimeError("Standing mission state is invalid; refusing automatic execution.")
+    return state
+
+def clear_active_mission():
+    if ACTIVE_MISSION_FILE.is_symlink():
+        raise RuntimeError("Refusing to remove a symbolic-link mission state.")
+    ACTIVE_MISSION_FILE.unlink(missing_ok=True)
 
 def device_auth_token(config):
     # Keep using the bootstrap credential with older Workers until they
@@ -315,7 +348,11 @@ def run_task(action: str, payload=None):
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
         operation = payload.get("operation")
-        if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "publish_draft_pr"):
+        if operation == "pause_mission":
+            clear_active_mission()
+            return {"ok": True, "operation": "pause_mission", "status": "paused",
+                    "evidence": "Automatic self-improvement continuation was stopped. Existing code and mission evidence were preserved."}
+        if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"):
             return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
         payload = dict(payload)
         if operation in ("inspect", "autonomous", "run_mission") and not payload.get("base_revision"):
@@ -360,6 +397,33 @@ def report(config, event_type, task_id=None, details=None):
                   "taskId": task_id, "details": details or {}}
         legacy_token = config.get("bootstrap_token") or config["device_token"]
         return http_json(config["gateway"] + "/bridge/event", legacy_token, "POST", legacy)
+
+def continue_active_mission(config):
+    state = load_active_mission()
+    if state is None or state.get("state") != "active":
+        return
+    mission = state["mission"]
+    payload = {"operation": "start_or_resume_mission", "mission": mission,
+               "max_tasks": min(2, max(1, int(state.get("max_tasks", 2))))}
+    result = run_task("self_improvement_workspace", payload)
+    mission_status = result.get("status")
+    if result.get("ok") and mission_status == "paused":
+        state["updated_at_ms"] = int(time.time() * 1000)
+        save_private(ACTIVE_MISSION_FILE, state)
+        report(config, "self_improvement_progress", mission.get("id"),
+               {"status": "paused", "completed_in_batch": result.get("completed_in_batch", 0),
+                "next_task": (result.get("next_task") or {}).get("id")})
+    elif mission_status == "completed":
+        clear_active_mission()
+        report(config, "self_improvement_completed", mission.get("id"),
+               {"status": "completed", "evidence": result.get("evidence", "")})
+    else:
+        state["state"] = "blocked"
+        state["last_error"] = str(result.get("error") or "Mission did not complete a verified task")[:500]
+        state["updated_at_ms"] = int(time.time() * 1000)
+        save_private(ACTIVE_MISSION_FILE, state)
+        report(config, "self_improvement_blocked", mission.get("id"),
+               {"status": "blocked", "error": state["last_error"]})
 
 def heartbeat(config):
     payload = {"device_id": config["device_id"], "name": "Android Termux",
@@ -448,8 +512,28 @@ def process_device_task(config, task):
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
     try:
         os.environ["JARVIS_AI_GATEWAY_URL"] = config["gateway"]
-        result = run_task(action, task.get("payload"))
+        task_payload = task.get("payload") if isinstance(task.get("payload"), dict) else {}
+        result = run_task(action, task_payload)
         status = "completed" if result.get("ok") else "failed"
+        if action == "self_improvement_workspace":
+            operation = task_payload.get("operation")
+            if operation == "start_or_resume_mission":
+                mission_status = result.get("status")
+                if result.get("ok") and mission_status == "paused":
+                    save_active_mission(task_payload)
+                elif mission_status == "completed":
+                    clear_active_mission()
+                elif not result.get("ok") or mission_status in ("failed", "blocked"):
+                    mission = task_payload.get("mission")
+                    if isinstance(mission, dict) and mission.get("approved_by_user") is True:
+                        standing = dict(mission, standing_authorization=True)
+                        save_private(ACTIVE_MISSION_FILE, {
+                            "schema_version": 1, "state": "blocked", "mission": standing,
+                            "max_tasks": 2, "last_error": str(result.get("error") or "Mission blocked")[:500],
+                            "updated_at_ms": int(time.time() * 1000),
+                        })
+            elif operation == "pause_mission":
+                clear_active_mission()
     except Exception as exc:
         result = {"ok": False, "error": redact(str(exc))}
         status = "failed"
@@ -477,6 +561,8 @@ def process_pending(config):
         # unauthenticated GitHub Issues polling (which is rate-limited to 60/hour).
         if isinstance(queued.get("task"), dict):
             process_device_task(config, queued["task"])
+        else:
+            continue_active_mission(config)
         return
 
     state = load_state()

@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
 MISSION_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+MIN_CONTINUOUS_CYCLE_INTERVAL_MS = 30 * 60 * 1000
 PROTECTED = re.compile(
     r"(^|/)(\.git|\.env([^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|"
     r"secrets?([^/]*)?|credentials?([^/]*)?|local\.properties|gradle\.properties|"
@@ -133,18 +134,43 @@ def git(cwd: Path, *args: str, timeout: int = 120) -> str:
 
 def validate_mission(request: dict) -> dict:
     mission = request.get("mission")
-    if not isinstance(mission, dict) or mission.get("approved_by_user") is not True:
+    if not isinstance(mission, dict):
         raise WorkspaceError("An explicitly user-approved mission envelope is required.")
     mission_id = mission.get("id")
     if not isinstance(mission_id, str) or not MISSION_ID.fullmatch(mission_id):
         raise WorkspaceError("Invalid mission ID.")
     now_ms = int(time.time() * 1000)
-    if not isinstance(mission.get("expires_at_ms"), int) or mission["expires_at_ms"] <= now_ms:
-        raise WorkspaceError("Mission approval is expired or has no valid expiry.")
-    if (not isinstance(mission.get("created_at_ms"), int)
-            or mission["created_at_ms"] > now_ms
-            or mission["expires_at_ms"] <= mission["created_at_ms"]):
-        raise WorkspaceError("Mission creation or expiry timestamp is invalid.")
+    standing = mission.get("standing_authorization") is True
+    if standing:
+        # Standing authority is accepted only for a mission already created from
+        # an explicitly approved, authenticated device dispatch and persisted in
+        # the private local ledger. A model-generated boolean alone is insufficient.
+        try:
+            persisted = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+        except Exception as exc:
+            raise WorkspaceError("Standing authorization has no trusted persisted mission record.") from exc
+        if persisted.get("approved_by_user") is not True or persisted.get("authorization_revoked") is True:
+            raise WorkspaceError("Standing mission authorization is missing or revoked.")
+        approved_scope = persisted.get("authorization")
+        if not isinstance(approved_scope, dict):
+            raise WorkspaceError("Standing mission has no persisted approval scope; explicit re-approval is required.")
+        for field in ("allowed_paths", "max_changed_files", "max_build_minutes"):
+            if mission.get(field, 1 if field == "max_changed_files" else 10 if field == "max_build_minutes" else None) != approved_scope.get(field):
+                raise WorkspaceError("Standing mission request changed its approved " + field + ".")
+        # Use the immutable values stored with the original user-approved ledger
+        # record, never caller/model-supplied scope or resource limits.
+        mission = dict(mission)
+        mission.update(approved_scope)
+        mission["approved_by_user"] = True
+    else:
+        if mission.get("approved_by_user") is not True:
+            raise WorkspaceError("An explicitly user-approved mission envelope is required.")
+        if not isinstance(mission.get("expires_at_ms"), int) or mission["expires_at_ms"] <= now_ms:
+            raise WorkspaceError("Mission approval is expired or has no valid expiry.")
+        if (not isinstance(mission.get("created_at_ms"), int)
+                or mission["created_at_ms"] > now_ms
+                or mission["expires_at_ms"] <= mission["created_at_ms"]):
+            raise WorkspaceError("Mission creation or expiry timestamp is invalid.")
     max_files = mission.get("max_changed_files", 1)
     max_minutes = mission.get("max_build_minutes", 10)
     if not isinstance(max_files, int) or not 1 <= max_files <= 500:
@@ -167,6 +193,11 @@ def plan_specialists(request: dict, mission: dict) -> dict:
         mission["id"], plan["goal"], plan["tasks"],
         approved_by_user=mission.get("approved_by_user") is True,
         root=MISSION_LEDGER_ROOT,
+        authorization={
+            "allowed_paths": mission["allowed_paths"],
+            "max_changed_files": mission.get("max_changed_files", 1),
+            "max_build_minutes": mission.get("max_build_minutes", 10),
+        },
     )
     first = _LEDGER.next_ready_task(record)
     return {
@@ -177,6 +208,159 @@ def plan_specialists(request: dict, mission: dict) -> dict:
         "next_task": first, "goal": plan["goal"],
         "evidence": "The canonical 21-specialist plan and repository-intelligence prerequisite were persisted to the durable mission ledger. This creates the plan only; it does not claim any specialist has been implemented.",
     }
+
+def _continuous_state_path(mission_id: str) -> Path:
+    return MISSION_LEDGER_ROOT / (mission_id + ".continuous.json")
+
+
+def _load_continuous_state(mission_id: str) -> dict:
+    path = _continuous_state_path(mission_id)
+    if not path.exists():
+        return {"schema_version": 1, "cycle_count": 0, "current_cycle_id": None, "latest_revision": None, "last_cycle_completed_at_ms": 0}
+    if path.is_symlink() or not path.is_file():
+        raise WorkspaceError("Continuous-improvement state is not a safe regular file.")
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise WorkspaceError("Continuous-improvement state is unreadable.") from exc
+    if (not isinstance(state, dict) or state.get("schema_version") != 1
+            or not isinstance(state.get("cycle_count"), int)
+            or state["cycle_count"] < 0):
+        raise WorkspaceError("Continuous-improvement state has an invalid structure.")
+    cycle_id = state.get("current_cycle_id")
+    if cycle_id is not None and (not isinstance(cycle_id, str) or not MISSION_ID.fullmatch(cycle_id)):
+        raise WorkspaceError("Continuous-improvement cycle ID is invalid.")
+    return state
+
+
+def _save_continuous_state(mission_id: str, state: dict) -> None:
+    path = _continuous_state_path(mission_id)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise WorkspaceError("Refusing to write continuous-improvement state through a symbolic link.")
+    os.chmod(path.parent, 0o700)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    temporary.replace(path)
+    os.chmod(path, 0o600)
+
+
+def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
+    """After the 21 specialist DAG is complete, run one verified improvement cycle per poll."""
+    state = _load_continuous_state(mission["id"])
+    cycle_id = state.get("current_cycle_id")
+    last_completed = state.get("last_cycle_completed_at_ms", 0)
+    if (not cycle_id and isinstance(last_completed, int) and last_completed > 0
+            and int(time.time() * 1000) - last_completed < MIN_CONTINUOUS_CYCLE_INTERVAL_MS):
+        return {
+            "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+            "status": "paused", "completed_in_batch": 0,
+            "next_task": {"id": "continuous_improvement_cycle",
+                          "title": "Continue the next scheduled quality-improvement cycle."},
+            "next_cycle_at_ms": last_completed + MIN_CONTINUOUS_CYCLE_INTERVAL_MS,
+            "evidence": "The standing mission remains active. The next maintenance cycle is deferred by the configured 30-minute resource interval; no model call or code change was made.",
+        }
+    if cycle_id:
+        cycle_path = MISSION_LEDGER_ROOT / (cycle_id + ".json")
+        if cycle_path.exists():
+            cycle_record = _LEDGER.load_mission(cycle_id, MISSION_LEDGER_ROOT)
+            cycle_task = next((item for item in cycle_record["tasks"] if item["id"] == "implement"), None)
+            if cycle_task and cycle_task["status"] == "completed":
+                state["cycle_count"] += 1
+                state["last_cycle_completed_at_ms"] = cycle_task.get("updated_at_ms") or int(time.time() * 1000)
+                checkpoint = cycle_task.get("checkpoint") or {}
+                evidence = cycle_task.get("evidence") or []
+                completed_revision = checkpoint.get("revision") or checkpoint.get("base_revision") or (
+                    (evidence[-1].get("revision") or evidence[-1].get("base_revision"))
+                    if evidence and isinstance(evidence[-1], dict) else None
+                )
+                if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
+                    state["latest_revision"] = completed_revision
+                state["current_cycle_id"] = None
+                cycle_id = None
+            elif cycle_task and cycle_task["status"] == "failed" and cycle_task["attempts"] >= 3:
+                return {
+                    "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+                    "status": "blocked", "error": "A continuous-improvement cycle exhausted its three durable attempts.",
+                    "next_task": {"id": "continuous_improvement_cycle", "title": "Review the failed improvement cycle before resuming."},
+                }
+    if not cycle_id:
+        cycle_id = mission["id"][:42] + "-c" + str(state["cycle_count"] + 1)
+        state["current_cycle_id"] = cycle_id
+    if not state.get("latest_revision"):
+        root_workspace = workspace_for(mission)
+        if not root_workspace.is_dir():
+            raise WorkspaceError("Completed specialist mission has no retained engineering worktree.")
+        state["latest_revision"] = git(root_workspace, "rev-parse", "HEAD")
+    maintenance_base = state["latest_revision"]
+    if not isinstance(maintenance_base, str) or not re.fullmatch(r"[0-9a-f]{40}", maintenance_base):
+        raise WorkspaceError("Continuous-improvement base revision is invalid.")
+    _save_continuous_state(mission["id"], state)
+    cycle_mission = dict(
+        mission,
+        id=cycle_id,
+        goal=(
+            "Continuously evaluate the weakest verified JARVIS capability, inspect current code and test evidence, "
+            "implement one highest-value safe improvement, repair failures, and preserve regression quality. "
+            "Do not stop improving after the 21 specialist systems are complete."
+        ),
+    )
+    result = autonomous_improve(
+        {"base_revision": maintenance_base},
+        cycle_mission,
+    )
+    if result.get("ok") and result.get("status") in ("completed", "no_change"):
+        completed_revision = result.get("revision") or maintenance_base
+        if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
+            state["latest_revision"] = completed_revision
+        state["cycle_count"] += 1
+        state["current_cycle_id"] = None
+        state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
+        _save_continuous_state(mission["id"], state)
+        return {
+            "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+            "status": "paused", "completed_in_batch": 1,
+            "progress": [{"task_id": "continuous_improvement_cycle", "status": "completed",
+                          "revision": result.get("revision"), "changed_files": result.get("changed_files", [])}],
+            "next_task": {"id": "continuous_improvement_cycle",
+                          "title": "Evaluate and improve the next weakest JARVIS capability."},
+            "continuous_cycle": state["cycle_count"],
+            "evidence": "The 21-specialist roadmap is complete. One bounded maintenance cycle was evaluated with recorded evidence; the standing mission remains active and will start another cycle on the next device poll.",
+        }
+    return {
+        "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
+        "status": result.get("status", "failed"),
+        "error": result.get("error", "Continuous-improvement cycle did not pass validation."),
+        "next_task": {"id": "continuous_improvement_cycle", "title": "Diagnose the failed maintenance cycle before continuing."},
+        "evidence": result.get("evidence", ""),
+    }
+
+
+def start_or_resume_mission(request: dict, mission: dict) -> dict:
+    """Create the canonical 21-specialist mission once, then advance its DAG forever."""
+    ledger_path = MISSION_LEDGER_ROOT / (mission["id"] + ".json")
+    if ledger_path.exists():
+        record = _LEDGER.load_mission(mission["id"], MISSION_LEDGER_ROOT)
+        if record.get("approved_by_user") is not True or record.get("authorization_revoked") is True:
+            raise WorkspaceError("Persisted mission is not authorized to continue.")
+        if record.get("status") == "completed":
+            return _run_continuous_improvement_cycle(request, mission)
+    else:
+        if mission.get("standing_authorization") is True:
+            raise WorkspaceError("A standing mission cannot be resumed before its first approved activation.")
+        plan_specialists(request, mission)
+    result = run_mission(
+        {"base_revision": request.get("base_revision"), "max_tasks": request.get("max_tasks", 2)},
+        mission,
+    )
+    result["operation"] = "start_or_resume_mission"
+    result["standing_authorization"] = result.get("status") == "paused"
+    result["evidence"] = (
+        str(result.get("evidence", ""))
+        + " The mission is persisted and may resume automatically on the next Termux agent poll."
+    )
+    return result
 
 
 def workspace_for(mission: dict) -> Path:
@@ -1069,7 +1253,7 @@ def publish_draft_pr(request, mission):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -1077,7 +1261,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:

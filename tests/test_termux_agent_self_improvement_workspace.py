@@ -53,6 +53,175 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
+    def test_standing_authorization_resumes_only_from_persisted_approved_ledger(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+            authorization={
+                "allowed_paths": self.mission["allowed_paths"],
+                "max_changed_files": self.mission["max_changed_files"],
+                "max_build_minutes": self.mission["max_build_minutes"],
+            },
+        )
+        expired = dict(self.mission, standing_authorization=True,
+                       expires_at_ms=self.mission["created_at_ms"])
+        validated = workspace.validate_mission({"mission": expired})
+        self.assertTrue(validated["standing_authorization"])
+
+        for widened in (
+            dict(expired, allowed_paths=["**"]),
+            dict(expired, max_changed_files=500),
+            dict(expired, max_build_minutes=240),
+        ):
+            with self.subTest(widened=widened):
+                with self.assertRaises(workspace.WorkspaceError):
+                    workspace.validate_mission({"mission": widened})
+
+        unpersisted = dict(expired, id="not-yet-approved")
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.validate_mission({"mission": unpersisted})
+
+    def test_completed_specialist_roadmap_enters_repeating_improvement_cycles(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True, "fixture": True},
+            )
+        self.assertEqual("completed", record["status"])
+        workspace.ensure_worktree(self.mission, self.base)
+        revisions = ["a" * 40, "b" * 40]
+        replies = [
+            {"ok": True, "status": "no_change", "revision": revision, "changed_files": []}
+            for revision in revisions
+        ]
+        with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
+            first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+            state_after_first = workspace._load_continuous_state(self.mission["id"])
+            state_after_first["last_cycle_completed_at_ms"] = (
+                int(time.time() * 1000) - workspace.MIN_CONTINUOUS_CYCLE_INTERVAL_MS - 1000
+            )
+            workspace._save_continuous_state(self.mission["id"], state_after_first)
+            second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+        self.assertEqual("paused", first["status"])
+        self.assertEqual("continuous_improvement_cycle", first["next_task"]["id"])
+        self.assertEqual("paused", second["status"])
+        self.assertEqual(2, improve.call_count)
+        self.assertEqual("test-mission-c1", improve.call_args_list[0].args[1]["id"])
+        self.assertEqual("test-mission-c2", improve.call_args_list[1].args[1]["id"])
+        self.assertEqual(self.base, improve.call_args_list[0].args[0]["base_revision"])
+        self.assertEqual(revisions[0], improve.call_args_list[1].args[0]["base_revision"])
+        state = json.loads((workspace.MISSION_LEDGER_ROOT / "test-mission.continuous.json").read_text())
+        self.assertEqual(2, state["cycle_count"])
+        self.assertEqual(revisions[1], state["latest_revision"])
+        self.assertIsNone(state["current_cycle_id"])
+
+    def test_continuous_improvement_cycle_respects_resource_cooldown(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True},
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        workspace._save_continuous_state(self.mission["id"], {
+            "schema_version": 1, "cycle_count": 1, "current_cycle_id": None,
+            "latest_revision": self.base, "last_cycle_completed_at_ms": int(time.time() * 1000),
+        })
+        with patch.object(workspace, "autonomous_improve") as improve:
+            result = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("paused", result["status"])
+        self.assertEqual(0, result["completed_in_batch"])
+        self.assertGreater(result["next_cycle_at_ms"], int(time.time() * 1000))
+        improve.assert_not_called()
+
+    def test_completed_cycle_checkpoint_recovers_latest_revision_after_restart(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True},
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        first_revision = "c" * 40
+        cycle_id = "test-mission-c1"
+        cycle = workspace._LEDGER.create_mission(
+            cycle_id, "recover interrupted continuous improvement",
+            [{"id": "implement", "title": "Evaluate and improve one capability"}],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        cycle = workspace._LEDGER.transition_task(
+            cycle_id, "implement", "running", expected_revision=cycle["revision"],
+            root=workspace.MISSION_LEDGER_ROOT,
+        )
+        workspace._LEDGER.transition_task(
+            cycle_id, "implement", "completed", expected_revision=cycle["revision"],
+            checkpoint={"phase": "no_change", "base_revision": first_revision},
+            evidence={"passed": True}, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        completed_cycle = workspace._LEDGER.load_mission(cycle_id, workspace.MISSION_LEDGER_ROOT)
+        completed_cycle["tasks"][0]["updated_at_ms"] = (
+            int(time.time() * 1000) - workspace.MIN_CONTINUOUS_CYCLE_INTERVAL_MS - 1000
+        )
+        workspace._LEDGER._write_atomic(
+            workspace.MISSION_LEDGER_ROOT / (cycle_id + ".json"), completed_cycle
+        )
+        workspace._save_continuous_state(self.mission["id"], {
+            "schema_version": 1, "cycle_count": 0, "current_cycle_id": cycle_id,
+            "latest_revision": self.base,
+        })
+        with patch.object(workspace, "autonomous_improve", return_value={
+            "ok": True, "status": "no_change", "revision": first_revision, "changed_files": [],
+        }) as improve:
+            result = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+        self.assertEqual("paused", result["status"])
+        self.assertEqual("test-mission-c2", improve.call_args.args[1]["id"])
+        self.assertEqual(first_revision, improve.call_args.args[0]["base_revision"])
+
+    def test_start_or_resume_creates_21_specialist_dag_then_runs_bounded_batch(self):
+        expected = {"ok": True, "status": "paused", "completed_in_batch": 2,
+                    "next_task": {"id": "brain"}, "evidence": "two tasks verified"}
+        with patch.object(workspace, "run_mission", return_value=expected) as run_mission:
+            result = workspace.start_or_resume_mission(
+                {"base_revision": self.base, "max_tasks": 2}, self.mission
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual("start_or_resume_mission", result["operation"])
+        self.assertTrue(result["standing_authorization"])
+        self.assertEqual(22, len(workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )["tasks"]))
+        run_mission.assert_called_once()
+
     def test_mission_requires_explicit_approval(self):
         request = {"mission": {**self.mission, "approved_by_user": False}}
         with self.assertRaises(workspace.WorkspaceError):
@@ -431,6 +600,44 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.base, request["base_revision"])
         self.assertEqual(2, request["max_tasks"])
 
+
+    def test_termux_agent_persists_and_resumes_standing_mission_until_paused(self):
+        agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        spec = importlib.util.spec_from_file_location("jarvis_termux_agent_standing_test", agent_path)
+        agent = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(agent)
+        active_file = self.workspaces / "active_mission.json"
+        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file):
+            agent.save_active_mission({"mission": self.mission})
+            saved = agent.load_active_mission()
+            self.assertEqual("active", saved["state"])
+            self.assertTrue(saved["mission"]["standing_authorization"])
+            with patch.object(agent, "run_task", return_value={
+                "ok": True, "status": "paused", "completed_in_batch": 2,
+                "next_task": {"id": "brain"},
+            }) as run_task, patch.object(agent, "report") as report:
+                agent.continue_active_mission({"device_id": "termux-test"})
+            self.assertTrue(active_file.exists())
+            self.assertEqual("start_or_resume_mission", run_task.call_args.args[1]["operation"])
+            report.assert_called_once()
+            agent.clear_active_mission()
+            self.assertIsNone(agent.load_active_mission())
+
+    def test_termux_agent_does_not_resume_a_blocked_standing_mission(self):
+        agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        spec = importlib.util.spec_from_file_location("jarvis_termux_agent_blocked_test", agent_path)
+        agent = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(agent)
+        active_file = self.workspaces / "active_mission.json"
+        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file):
+            agent.save_private(active_file, {
+                "schema_version": 1, "state": "blocked",
+                "mission": dict(self.mission, standing_authorization=True),
+                "max_tasks": 2,
+            })
+            with patch.object(agent, "run_task") as run_task:
+                agent.continue_active_mission({"device_id": "termux-test"})
+            run_task.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
