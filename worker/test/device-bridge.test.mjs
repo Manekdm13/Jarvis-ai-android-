@@ -298,7 +298,7 @@ test("task lease renewal extends only the current authenticated device claim", a
   assert.equal(data.task_id, "task-1");
   assert.ok(data.renewed_at);
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET claimed_at = ?"));
-  assert.match(update.sql, /status = 'claimed' AND claim_token = \\? AND claimed_at > \\? RETURNING/);
+  assert.match(update.sql, /status = 'claimed' AND claim_token = \? AND claimed_at > \? RETURNING/);
   assert.deepEqual(update.values.slice(1, 4), ["task-1", "redmi-termux", claimToken]);
   const cutoff = Date.parse(update.values[4]);
   assert.ok(Math.abs(cutoff - (Date.now() - 10 * 60 * 1000)) < 5000);
@@ -326,7 +326,7 @@ test("task lease renewal cannot revive an expired claim with an unchanged token"
   }), env({ DEVICE_DB: db }));
   assert.equal(response.status, 409);
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET claimed_at = ?"));
-  assert.match(update.sql, /claimed_at > \\?/);
+  assert.match(update.sql, /claimed_at > \?/);
   assert.equal(update.values[1], "task-expired");
   assert.equal(update.values[3], "still-current-token-123456789012345");
   assert.ok(Date.parse(update.values[4]) < Date.now());
