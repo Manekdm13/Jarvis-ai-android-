@@ -380,7 +380,7 @@ test("task result endpoint completes only the current claim for the authenticate
   assert.equal(data.ok, true);
   assert.equal(data.status, "completed");
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
-  assert.match(update.sql, /status = 'claimed' AND claim_token = \\? AND claimed_at > \\? RETURNING/);
+  assert.ok(update.sql.includes("status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING"));
   assert.equal(update.values[5], claimToken);
   assert.ok(Date.parse(update.values[6]) < Date.now());
 });
@@ -407,7 +407,7 @@ test("task result endpoint rejects an expired claim before another worker reclai
   }), env({ DEVICE_DB: db }));
   assert.equal(response.status, 409);
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
-  assert.match(update.sql, /claim_token = \\? AND claimed_at > \\? RETURNING/);
+  assert.ok(update.sql.includes("claim_token = ? AND claimed_at > ? RETURNING"));
   assert.equal(update.values[5], claimToken);
   assert.ok(Date.parse(update.values[6]) < Date.now());
   assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
