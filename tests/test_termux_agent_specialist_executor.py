@@ -106,12 +106,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
     def test_malformed_specialist_patch_is_retried_and_failure_is_durable(self):
         valid_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         validation = {
             "ok": True,
@@ -257,9 +257,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n"
             "+++ b/worker/src/sample.ts\n"
-            "@@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "@@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertEqual(["worker/src/sample.ts"], result["paths"])
@@ -268,10 +268,10 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
     def test_apply_patch_repairs_missing_file_headers_and_bare_hunk(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "@@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "@@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertEqual(["worker/src/sample.ts"], result["paths"])
@@ -323,12 +323,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         mission = dict(self.mission, id="malformed-patch-retry",
                        goal="Retry a malformed model patch response within the bounded repair budget.")
         valid_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         validation = {
             "ok": True,
@@ -395,12 +395,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
     def test_run_mission_resumes_durable_ledger_after_executor_reload(self):
         first_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 1;\\n"
-            "+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
         )
         validation = {
             "ok": True,
@@ -444,12 +444,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         restarted = importlib.util.module_from_spec(restarted_spec)
         restarted_spec.loader.exec_module(restarted)
         second_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            "-export const answer = 42;\\n"
-            "+export const answer = 43;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 42;\n"
+            "+export const answer = 43;\n"
         )
         with (
             patch.object(restarted, "ROOT", self.root),
