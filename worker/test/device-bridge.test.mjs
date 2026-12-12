@@ -101,12 +101,15 @@ test("device events accept only the fixed event vocabulary", async () => {
   }), env({ DEVICE_DB: db }));
   assert.equal(blocked.status, 400);
   assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
-  const accepted = await worker.fetch(req("/v1/device/event", {
-    device_id: "redmi-termux", event_type: "task_finished", task_id: "issue-123",
-    details: { action: "worker_tests", exit_code: 0 },
-  }), env({ DEVICE_DB: db }));
-  assert.equal(accepted.status, 200);
-  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 2);
+  for (const eventType of ["task_finished", "self_improvement_progress",
+    "self_improvement_completed", "self_improvement_blocked"]) {
+    const accepted = await worker.fetch(req("/v1/device/event", {
+      device_id: "redmi-termux", event_type: eventType, task_id: "mission-123",
+      details: { status: "running", phase: "validation" },
+    }), env({ DEVICE_DB: db }));
+    assert.equal(accepted.status, 200, eventType + " should be accepted");
+  }
+  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 8);
 });
 
 test("device status returns device and recent audit events only to authenticated clients", async () => {

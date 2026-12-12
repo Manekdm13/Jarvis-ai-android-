@@ -29,6 +29,8 @@ class PairingDb {
     this.nonces = new Set();
     this.dispatches = new Map();
     this.tasks = [];
+    this.events = [];
+    this.lastEventQuery = null;
   }
   async batch(statements) {
     // Model D1's transactional batch semantics for regression tests.
@@ -76,7 +78,13 @@ class PairingDb {
         if (sql.includes("SELECT public_key_jwk FROM device_app_keys")) return db.keys.get(values[0]) || null;
         return null;
       },
-      async all() { return { results: [] }; },
+      async all() {
+        if (sql.includes("SELECT event_type, details_json, created_at FROM task_events")) {
+          db.lastEventQuery = sql;
+          return { results: db.events || [] };
+        }
+        return { results: [] };
+      },
       async run() {
         if (sql.includes("INSERT INTO device_pairing_challenges")) {
           const [id, hash, expires, created] = values;
@@ -179,6 +187,11 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.equal(sameDispatchRetry.body.task_id, first.body.task_id);
   assert.equal(db.tasks.length, 1);
 
+  db.events.push({
+    event_type: "self_improvement_progress",
+    details_json: JSON.stringify({ status: "running", phase: "validation" }),
+    created_at: new Date().toISOString(),
+  });
   const statusTimestamp = Date.now();
   const statusNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const statusCanonical = String(statusTimestamp) + "." + statusNonce + "." +
@@ -197,6 +210,8 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.equal(taskStatus.status, 200);
   assert.equal(taskStatusBody.task.id, first.body.task_id);
   assert.equal(taskStatusBody.task.status, "queued");
+  assert.equal(taskStatusBody.events.some(event => event.type === "self_improvement_progress"), true);
+  assert.match(db.lastEventQuery, /SELECT dispatch_id FROM device_mission_dispatches/);
 
   const statusReplay = await worker.fetch(new Request(statusUrl, { method: "GET" }), env);
   assert.equal(statusReplay.status, 409);
