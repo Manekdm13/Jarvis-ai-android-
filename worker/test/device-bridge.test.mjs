@@ -269,6 +269,8 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.match(claimCall.sql, /status = 'queued'/);
   assert.ok(claimCall.sql.includes("status = 'claimed' AND claimed_at <= ?"));
   assert.equal(claimCall.values[1].length, 36);
+  const leaseCutoff = new Date(claimCall.values[3]).getTime();
+  assert.ok(Math.abs((Date.now() - 10 * 60 * 1000) - leaseCutoff) < 5000);
   assert.ok(claimCall.sql.includes("claim_token = ?"));
 });
 
