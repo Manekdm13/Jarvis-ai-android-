@@ -6,7 +6,7 @@ on:
   pull_request:
     # PR filters match the target/base branch, including stacked self-improvement PRs.
     # Keep the supervisor branch eligible so its follow-up acceptance PRs run CI.
-    branches: [ "main", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "test/self-improvement-durable-mission-resume", "test/jarvis-termux-boot-recovery", "feat/termux-agent-crash-supervision", "test/termux-supervisor-shutdown-and-backoff-cap", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner" ]
+    branches: [ "main", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "test/self-improvement-durable-mission-resume", "test/jarvis-termux-boot-recovery", "feat/termux-agent-crash-supervision", "test/termux-supervisor-shutdown-and-backoff-cap", "test/termux-boot-stale-pid-recovery", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
