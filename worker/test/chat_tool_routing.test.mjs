@@ -41,7 +41,7 @@ test("POST /v1/chat executes explicit calculator commands through the registered
   assert.equal(body.reply, "(12 + 8) * 2.5 = 50");
   assert.equal(body.provider, "jarvis-tool");
   assert.equal(body.strategy, "registered-tool");
-  assert.equal(body.tool.tool, "math.calculate");
+  assert.equal(body.mission.results[0].provenance.tool, "math.calculate");
   assert.equal(body.tool.attempts, 1);
 });
 
