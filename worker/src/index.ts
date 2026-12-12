@@ -41,7 +41,8 @@ async function searchPublicWeb(
     const searchUrl = "https://www.google.com/search?q=" + encodeURIComponent(query);
     await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 18_000 });
     const extracted = await page.evaluate(() => {
-      const anchors = Array.from(document.querySelectorAll("a"));
+      const doc = (globalThis as any).document;
+      const anchors = Array.from(doc.querySelectorAll("a"));
       return anchors.flatMap((anchor: any) => {
         const heading = anchor.querySelector("h3");
         if (!heading) return [];
