@@ -102,7 +102,7 @@ test("Brain coordinates a bounded multi-tool mission sequentially and returns pr
     validate: (input) => input && typeof input === "object" && typeof input.query === "string",
     execute: async ({ query }) => {
       order.push("research");
-      return { evidence: "Official source for " + query, source: "https://example.org/source" };
+      return { evidence: "Official source for " + query, source: "https://example.org/source", amount: 125 };
     },
   });
   registry.register({
@@ -122,7 +122,7 @@ test("Brain coordinates a bounded multi-tool mission sequentially and returns pr
   const result = await router.routeMission({
     steps: [
       { tool: "research.lookup", input: { query: "annual food safety cost" } },
-      { tool: "math.calculate", input: { value: 125 } },
+      { tool: "math.calculate", input: { value: { "$ref": { step: 0, path: ["amount"] } } } },
     ],
   }, { grantedScopes: [], requestId: "mission-e2e-1" });
 
