@@ -41,8 +41,7 @@ def _task_signal(task: dict) -> tuple[int, str, list[str]]:
             score = max(score, 80)
             reasons.append("evidence does not explicitly record a pass")
         elif status == "completed":
-            score = max(score, 30)
-            reasons.append("completed task needs ongoing regression and integration coverage")
+            reasons.append("completed task has passing recorded evidence")
     return score, str(task.get("title") or task.get("id") or "specialist"), reasons
 
 
