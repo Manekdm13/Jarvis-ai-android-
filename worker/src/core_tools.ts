@@ -120,7 +120,7 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
     registry.register<{ query: string }, WebSearchOutput>({
       name: "web.search",
       version: "1.0.0",
-      description: "Search public web pages and return source URLs with short snippets. Read-only.",
+      description: "Read-only public web search. Input schema: { query: string }. Returns up to eight HTTPS source URLs and short snippets.",
       requiredScopes: [],
       timeoutMs: 25_000,
       idempotent: true,
@@ -131,10 +131,15 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
         if (!result || !Array.isArray(result.results)) {
           throw new Error("Web search returned an invalid result payload.");
         }
-        const results = result.results.slice(0, 8).filter((item) =>
-          item && typeof item.title === "string" && typeof item.url === "string" &&
-          /^https:\/\//i.test(item.url) && typeof item.snippet === "string"
-        );
+        const results = result.results.filter((item) => {
+          if (!item || typeof item.title !== "string" || typeof item.url !== "string" ||
+              typeof item.snippet !== "string") return false;
+          try {
+            const url = new URL(item.url);
+            return url.protocol === "https:" && url.hostname.includes(".") &&
+              !url.username && !url.password;
+          } catch { return false; }
+        }).slice(0, 8);
         return { query: query.trim(), results };
       },
     });
