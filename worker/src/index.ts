@@ -36,7 +36,8 @@ type D1Like = {
 
 const DEVICE_EVENTS = new Set([
   "agent_started", "agent_stopped", "heartbeat", "task_started",
-  "task_finished", "task_failed", "poll_error",
+  "task_finished", "task_failed", "self_improvement_progress",
+  "self_improvement_completed", "self_improvement_blocked", "poll_error",
 ]);
 
 function validDeviceId(value: unknown): value is string {
@@ -516,8 +517,8 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     let result: unknown = null;
     try { result = task.result_json ? JSON.parse(String(task.result_json)) : null; } catch { result = null; }
     const events = await env.DEVICE_DB.prepare(
-      "SELECT event_type, details_json, created_at FROM task_events WHERE device_id = ? AND task_id = ? ORDER BY created_at ASC LIMIT 100"
-    ).bind(authDeviceId, taskId).all();
+      "SELECT event_type, details_json, created_at FROM task_events WHERE device_id = ? AND (task_id = ? OR task_id = (SELECT dispatch_id FROM device_mission_dispatches WHERE device_id = ? AND task_id = ?)) ORDER BY created_at ASC LIMIT 100"
+    ).bind(authDeviceId, taskId, authDeviceId, taskId).all();
     return json({
       ok: true,
       task: { id: task.id, action: task.action, status: task.status, created_at: task.created_at,
