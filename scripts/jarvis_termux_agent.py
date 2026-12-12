@@ -443,7 +443,7 @@ def renew_device_task_claim(config, task_id, claim_token):
     """Extend the D1 claim while a long-running task is still owned by this agent."""
     payload = {"device_id": config["device_id"], "task_id": task_id, "claim_token": claim_token}
     return http_json(config["gateway"] + "/v1/device/tasks/renew",
-                     device_auth_token(config), "POST", payload)
+                     device_auth_token(config), "POST", payload, timeout=3, max_attempts=1)
 
 
 def _start_task_lease_heartbeat(config, task_id, claim_token, interval=120):
