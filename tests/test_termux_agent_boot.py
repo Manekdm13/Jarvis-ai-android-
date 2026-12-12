@@ -77,6 +77,27 @@ class TermuxBootLauncherTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertFalse(self.calls.exists())
 
+
+
+    def test_restarts_when_pid_file_is_stale_after_process_death_or_reboot(self):
+        state = self.home / ".local/state/jarvis-termux-agent"
+        state.mkdir(parents=True)
+        stale_pid = "99999999"
+        (state / "agent.pid").write_text(stale_pid + "\\n")
+
+        result = self.run_launcher()
+        self.assertEqual(0, result.returncode, result.stderr)
+
+        # A stale PID must not suppress the boot launcher. The new supervisor PID
+        # replaces the dead process marker and the normal startup path is used.
+        new_pid = (state / "agent.pid").read_text().strip()
+        self.assertTrue(new_pid.isdigit())
+        self.assertNotEqual(stale_pid, new_pid)
+        calls = self.calls.read_text()
+        self.assertIn("wake-lock", calls)
+        self.assertIn("nohup ", calls)
+        self.assertIn(str(self.project / "scripts" / "jarvis_termux_agent.py"), calls)
+
     def test_missing_checkout_fails_without_starting(self):
         (self.project / "scripts" / "jarvis_termux_agent.py").unlink()
         result = self.run_launcher()
