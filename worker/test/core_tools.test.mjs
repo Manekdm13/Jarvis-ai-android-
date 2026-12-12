@@ -69,7 +69,7 @@ test("read-only web search is registered only when a trusted browser adapter is 
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "research.run"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "research.compare", "research.run"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
