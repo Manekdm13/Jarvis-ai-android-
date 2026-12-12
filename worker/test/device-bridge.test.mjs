@@ -21,6 +21,7 @@ function mockDb() {
                   ? { token_hash: deviceTokenHash, revoked_at: null } : null;
               }
               if (sql.includes("UPDATE device_tasks SET status = 'claimed'")) return null;
+              if (sql.includes("UPDATE device_tasks SET claimed_at = ?")) return { id: values[1], claimed_at: values[0] };
               if (sql.includes("UPDATE device_tasks SET status = ?")) return { id: values[3], status: values[0] };
               return { device_id: "redmi-termux", name: "Redmi Termux" };
             },
@@ -271,6 +272,57 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.ok(claimCall.sql.includes("claim_token = ?"));
 });
 
+
+test("task lease renewal extends only the current authenticated device claim", async () => {
+  const db = mockDb();
+  const claimToken = "claim-token-123456789012345678901234";
+  const unauthorized = await worker.fetch(req("/v1/device/tasks/renew", {
+    device_id: "redmi-termux", task_id: "task-1", claim_token: claimToken,
+  }, "wrong"), env({ DEVICE_DB: db }));
+  assert.equal(unauthorized.status, 401);
+  assert.equal(db.calls.some((call) => call.sql.includes("UPDATE device_tasks SET claimed_at = ?")), false);
+
+  const invalid = await worker.fetch(req("/v1/device/tasks/renew", {
+    device_id: "redmi-termux", task_id: "task-1", claim_token: "short",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(invalid.status, 400);
+
+  const renewed = await worker.fetch(req("/v1/device/tasks/renew", {
+    device_id: "redmi-termux", task_id: "task-1", claim_token: claimToken,
+  }), env({ DEVICE_DB: db }));
+  const data = await renewed.json();
+  assert.equal(renewed.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.task_id, "task-1");
+  assert.ok(data.renewed_at);
+  const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET claimed_at = ?"));
+  assert.match(update.sql, /status = 'claimed' AND claim_token = \? RETURNING/);
+  assert.deepEqual(update.values.slice(1), ["task-1", "redmi-termux", claimToken]);
+  assert.ok(db.calls.some((call) => call.sql.includes("UPDATE devices SET last_seen_at")));
+});
+
+test("task lease renewal rejects a claim that has already been reclaimed", async () => {
+  const db = mockDb();
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (!sql.includes("UPDATE device_tasks SET claimed_at = ?")) return statement;
+    return {
+      bind(...values) {
+        return {
+          first: async () => { db.calls.push({ sql, values }); return null; },
+          run: async () => { db.calls.push({ sql, values }); return { success: true }; },
+        };
+      },
+    };
+  };
+  const response = await worker.fetch(req("/v1/device/tasks/renew", {
+    device_id: "redmi-termux", task_id: "task-1",
+    claim_token: "old-claim-token-123456789012345678",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 409);
+  assert.ok(db.calls.some((call) => call.sql.includes("UPDATE device_tasks SET claimed_at = ?")));
+});
 
 test("task result endpoint completes only the current claim for the authenticated device", async () => {
   const db = mockDb();
