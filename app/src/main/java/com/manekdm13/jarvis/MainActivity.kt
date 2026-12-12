@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private val voiceEventInbox by lazy { VoiceEventInbox(applicationContext) }
     private val dispatchingVoiceEventIds = mutableSetOf<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var remoteDispatchReconciliationRunning = false
 
     /** Drain persisted transcripts only while a conversation handler is attached. */
     private fun dispatchPendingVoiceEvents() {
@@ -146,6 +147,80 @@ class MainActivity : ComponentActivity() {
                 android.util.Log.e("JARVIS", "Task update remains queued because conversation persistence failed.", error)
             }
         }
+    }
+
+    /** Recover queued Termux missions whenever the app returns to the foreground. */
+    private fun reconcileRemoteDispatches() {
+        val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+        val gateway = settings.getString("ai_gateway_url", null)
+            ?.takeIf { it.startsWith("https://") }
+            ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+        synchronized(this) {
+            if (remoteDispatchReconciliationRunning) return
+            remoteDispatchReconciliationRunning = true
+        }
+        Thread {
+            try {
+                val client = JarvisDevicePairingClient(applicationContext)
+                val updates = client.reconcilePendingDispatches(gateway)
+                val outbox = TaskConversationEventStore(applicationContext)
+                updates.forEach { update ->
+                    val taskId = update.optString("task_id")
+                    val title = update.optString("title").ifBlank { "JARVIS self-improvement" }
+                    val events = update.optJSONArray("events") ?: org.json.JSONArray()
+                    for (index in 0 until events.length()) {
+                        val remote = events.optJSONObject(index) ?: continue
+                        val type = remote.optString("type")
+                        val kind = when (type) {
+                            "task_started" -> TaskConversationEventStore.Kind.STARTED
+                            "task_finished" -> TaskConversationEventStore.Kind.COMPLETED
+                            "task_failed" -> TaskConversationEventStore.Kind.FAILED
+                            else -> TaskConversationEventStore.Kind.PROGRESS
+                        }
+                        if (type !in setOf("task_started", "task_finished", "task_failed")) continue
+                        val details = remote.optJSONObject("details")?.toString().orEmpty()
+                        val createdAt = remote.optString("created_at")
+                        val message = when (type) {
+                            "task_started" -> "The paired Termux agent has started this mission."
+                            "task_finished" -> "The paired Termux agent completed the mission. Result: $details"
+                            else -> "The paired Termux agent reported a mission failure: $details"
+                        }
+                        val stableId = "$taskId|$type|$createdAt|$details"
+                        outbox.appendOnce(stableId, taskId, title, kind, message)
+                    }
+                    val task = update.optJSONObject("task") ?: return@forEach
+                    val status = task.optString("status")
+                    if (status in setOf("completed", "failed")) {
+                        val hasTerminalEvent = (0 until events.length()).any { index ->
+                            events.optJSONObject(index)?.optString("type") in setOf("task_finished", "task_failed")
+                        }
+                        if (!hasTerminalEvent) {
+                            val result = task.optJSONObject("result")?.toString().orEmpty()
+                            val kind = if (status == "completed") TaskConversationEventStore.Kind.COMPLETED
+                                else TaskConversationEventStore.Kind.FAILED
+                            val message = if (status == "completed") {
+                                "The paired Termux mission completed. Result: $result"
+                            } else {
+                                "The paired Termux mission failed. Details: $result"
+                            }
+                            outbox.appendOnce("$taskId|terminal|$status|$result", taskId, title, kind, message)
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                android.util.Log.w("JARVIS", "Remote dispatch reconciliation will retry on the next foreground session.", error)
+            } finally {
+                mainHandler.post {
+                    remoteDispatchReconciliationRunning = false
+                    dispatchPendingTaskConversationEvents()
+                }
+            }
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reconcileRemoteDispatches()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -568,18 +643,80 @@ private fun JarvisApp(
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
         when {
+            normalizedCommand.startsWith("pair device ") -> {
+                val parts = question.trim().split(Regex("\\s+"), limit = 4)
+                if (parts.size != 4) {
+                    record(question, "Use: pair device <Termux device ID> <one-time pairing code>. Generate the code locally with the Termux agent's --pairing-code command.")
+                } else {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                JarvisDevicePairingClient(context).pair(gatewayUrl, parts[2], parts[3])
+                            }
+                        }
+                        record(question, result.getOrElse { "Secure pairing failed: ${it.message ?: "unknown error"}. No device was paired." })
+                    }
+                }
+                return
+            }
+            normalizedCommand in setOf("pause self improvement", "stop self improvement", "stop improving yourself", "jarvis stop improving") -> {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            JarvisDevicePairingClient(context).dispatch(
+                                gatewayUrl,
+                                org.json.JSONObject()
+                                    .put("operation", "pause_mission")
+                                    .put("mission", org.json.JSONObject().put("id", "pause-self-improvement-${System.currentTimeMillis()}"))
+                            )
+                        }
+                    }
+                    record(question, result.fold(
+                        { "JARVIS self-improvement has been paused. Existing code, commits, and mission evidence are preserved." },
+                        { "I couldn't confirm the pause with the paired device: ${it.message ?: "unknown error"}. The agent may still be running; check its status before assuming it stopped." }
+                    ))
+                }
+                return
+            }
             JarvisSelfImprovementCommand.isDirectApproval(question) -> {
                 try {
                     val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
                     JarvisSelfImprovementMissionStore(context).save(mission)
-                    record(
-                        question,
-                        "I accept that voice or message as your approval for a broad JARVIS self-improvement mission. " +
-                            "The approval is saved securely on this device. The secure handoff to the isolated repository executor " +
-                            "is still being connected, so I have not claimed to start code changes or tests yet."
-                    )
+                    val pairingClient = JarvisDevicePairingClient(context)
+                    val missionPayload = org.json.JSONObject()
+                        .put("operation", "start_or_resume_mission")
+                        .put("mission", org.json.JSONObject()
+                            .put("id", mission.id)
+                            .put("goal", mission.goal)
+                            .put("approved_by_user", true)
+                            .put("created_at_ms", mission.createdAtMillis)
+                            .put("expires_at_ms", mission.expiresAtMillis)
+                            .put("max_changed_files", mission.maxChangedFiles)
+                            .put("max_build_minutes", mission.maxBuildMinutes)
+                            .put("max_network_megabytes", mission.maxNetworkMegabytes)
+                            .put("allowed_paths", org.json.JSONArray(mission.allowedPaths.sorted())))
+                    val approvalLedger = EncryptedJarvisActionApprovalLedger(context)
+                    val taskId = "self-improvement-${mission.id}"
+                    val fingerprint = "sha256:${mission.id}:self_improvement_workspace"
+                    approvalLedger.grantAfterExplicitConfirmation(mission.id, taskId, fingerprint)
+                    check(approvalLedger.consumeIfValid(mission.id, taskId, fingerprint, System.currentTimeMillis())) {
+                        "The one-time self-improvement approval could not be consumed safely."
+                    }
+                    scope.launch {
+                        val dispatch = runCatching {
+                            withContext(Dispatchers.IO) {
+                                pairingClient.dispatch(gatewayUrl, missionPayload)
+                            }
+                        }
+                        record(
+                            question,
+                            dispatch.getOrElse { error ->
+                                "Your self-improvement approval is saved securely, but execution was not queued: ${error.message ?: "unknown error"}. Pair the Termux device with 'pair device <device ID> <code>' if it is not paired, then give JARVIS the improvement instruction again."
+                            }
+                        )
+                    }
                 } catch (error: Exception) {
-                    record(question, "I could not safely save the self-improvement approval: ${error.message ?: "unknown storage error"}. No mission was started.")
+                    record(question, "I could not safely prepare the self-improvement mission: ${error.message ?: "unknown storage error"}. No task was dispatched.")
                 }
                 return
             }
