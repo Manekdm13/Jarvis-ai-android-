@@ -106,7 +106,12 @@ test("device events accept only the fixed event vocabulary", async () => {
     details: { action: "worker_tests", exit_code: 0 },
   }), env({ DEVICE_DB: db }));
   assert.equal(accepted.status, 200);
-  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 2);
+  const cancelled = await worker.fetch(req("/v1/device/event", {
+    device_id: "redmi-termux", event_type: "task_cancelled", task_id: "issue-124",
+    details: { reason: "user_requested" },
+  }), env({ DEVICE_DB: db }));
+  assert.equal(cancelled.status, 200);
+  assert.equal(db.calls.filter((call) => call.sql.includes("INSERT INTO task_events") || call.sql.includes("UPDATE devices")).length, 4);
 });
 
 test("device status returns device and recent audit events only to authenticated clients", async () => {
@@ -217,7 +222,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
     payload: {
-      operation: "inspect",
+      operation: "autonomous",
       mission,
       base_revision: "b".repeat(40),
     },
@@ -228,7 +233,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const insert = acceptedDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
   assert.equal(insert.values[2], "self_improvement_workspace");
   assert.deepEqual(JSON.parse(insert.values[3]), {
-    operation: "inspect",
+    operation: "autonomous",
     mission,
     base_revision: "b".repeat(40),
   });
