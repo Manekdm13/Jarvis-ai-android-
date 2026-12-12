@@ -1,5 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
-import { calculateFoodMetric } from "./food-science";
+import { calculateFoodMetric } from "./food-science.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
