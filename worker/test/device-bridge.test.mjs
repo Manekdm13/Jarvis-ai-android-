@@ -222,7 +222,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
     payload: {
-      operation: "inspect",
+      operation: "autonomous",
       mission,
       base_revision: "b".repeat(40),
     },
@@ -233,7 +233,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const insert = acceptedDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
   assert.equal(insert.values[2], "self_improvement_workspace");
   assert.deepEqual(JSON.parse(insert.values[3]), {
-    operation: "inspect",
+    operation: "autonomous",
     mission,
     base_revision: "b".repeat(40),
   });

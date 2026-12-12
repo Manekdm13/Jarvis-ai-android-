@@ -10,10 +10,14 @@ import argparse
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +31,9 @@ PROTECTED = re.compile(
     re.IGNORECASE,
 )
 CHECKS = {
-    "worker_tests": [["npm", "test"], ["npm", "run", "typecheck"]],
+    # The isolated worktree root is the Android repository; the Node project lives in worker/.
+    "worker_tests": [["npm", "--prefix", "worker", "test"],
+                     ["npm", "--prefix", "worker", "run", "typecheck"]],
     "android_unit": [["./gradlew", "testDebugUnitTest", "--no-daemon"]],
     "android_build": [["./gradlew", "assembleDebug", "--no-daemon"]],
 }
@@ -99,10 +105,36 @@ def ensure_worktree(mission: dict, base_revision: str) -> tuple[Path, str]:
     if actual != base_revision:
         raise WorkspaceError("Base revision could not be verified.")
     target = workspace_for(mission)
-    if target.exists():
-        raise WorkspaceError("A workspace already exists for this mission; refusing to reuse it.")
-    target.parent.mkdir(parents=True, exist_ok=True)
     branch = "jarvis/self-improve/" + mission["id"]
+    if target.exists() or target.is_symlink():
+        # A restarted agent must recover the same isolated worktree, never create
+        # a second branch or discard edits left by an interrupted mission.
+        if target.is_symlink() or target.resolve().parent != WORKSPACES.resolve():
+            raise WorkspaceError("Existing mission workspace path is unsafe.")
+        if not (target / ".git").exists():
+            raise WorkspaceError("Existing mission workspace is not a registered Git worktree.")
+        top_level = Path(git(target, "rev-parse", "--show-toplevel")).resolve()
+        if top_level != target.resolve():
+            raise WorkspaceError("Existing mission workspace resolves to a different checkout.")
+        if git(target, "branch", "--show-current") != branch:
+            raise WorkspaceError("Existing mission workspace belongs to a different branch.")
+        ancestor = run(["git", "merge-base", "--is-ancestor", base_revision, "HEAD"], target, 30)
+        if ancestor.returncode:
+            raise WorkspaceError("Existing mission workspace does not descend from the approved base.")
+        tracked = git(target, "diff", base_revision, "--name-only").splitlines()
+        untracked = git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+        changed = sorted(set(tracked + untracked))
+        if len(changed) > mission["max_changed_files"] or any(
+            not allowed_path(path, mission["allowed_paths"]) for path in changed
+        ):
+            raise WorkspaceError("Existing mission workspace contains changes outside its approved scope.")
+        root = target.resolve()
+        for relative in changed:
+            candidate = target / relative
+            if candidate.is_symlink() or root not in (candidate.parent.resolve(), *candidate.parent.resolve().parents):
+                raise WorkspaceError("Existing mission workspace contains an unsafe symbolic-link path.")
+        return target, branch
+    target.parent.mkdir(parents=True, exist_ok=True)
     result = run(["git", "worktree", "add", "-b", branch, str(target), base_revision], ROOT, 180)
     if result.returncode:
         raise WorkspaceError("Could not create isolated worktree: " + result.stdout[-3000:])
@@ -206,10 +238,218 @@ def validate(request: dict, mission: dict) -> dict:
             "revision": git(target, "rev-parse", "HEAD"), "results": results,
             "evidence": "Every requested allowlisted validation command exited successfully."}
 
+def redact_model_context(value):
+    value = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}", r"\1[REDACTED]", value)
+    value = re.sub(r"(?i)((?:api[_-]?key|token|password|secret)\s*[:=]\s*)['\"]?[^'\"\s,;]{8,}", r"\1[REDACTED]", value)
+    value = re.sub(r"(?i)AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}", "[REDACTED_CREDENTIAL]", value)
+    return value
+
+
+def model_context(target, mission, extra=""):
+    files = []
+    for relative in git(target, "ls-files").splitlines():
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            continue
+        if any(part in (".git", ".gradle", "build", "node_modules") for part in Path(relative).parts):
+            continue
+        path = target / relative
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            if path.stat().st_size > 100000: continue
+            source = redact_model_context(path.read_text(encoding="utf-8"))
+            if len(source) > 2200:
+                source = source[:1500] + "\n[Middle of file omitted for bounded AI context]\n" + source[-700:]
+        except (OSError, UnicodeDecodeError):
+            continue
+        score = (
+            12 if relative == "worker/src/index.ts" else
+            11 if relative == "scripts/jarvis_self_improvement_workspace.py" else
+            10 if relative == "scripts/jarvis_termux_agent.py" else
+            9 if relative.endswith("/MainActivity.kt") else
+            8 if relative.endswith("/JarvisDevicePairingClient.kt") else
+            7 if relative.startswith(("worker/test/", "app/src/test/", "tests/")) else
+            5 if relative.startswith(("worker/src/", "scripts/")) else
+            3 if relative.startswith("app/src/main/") else 1
+        )
+        files.append((score, relative, source))
+    files.sort(key=lambda item: (-item[0], item[1]))
+    chunks, used = [], 0
+    for _, name, source in files:
+        part = "\n--- " + name + " ---\n" + source
+        if used + len(part) <= 9300:
+            chunks.append(part)
+            used += len(part)
+        if len(chunks) == 12: break
+    tree = "\n".join(item[1] for item in files[:80])
+    return ("Base: " + git(target, "rev-parse", "HEAD") + "\nApproved tracked paths:\n" + tree[:1800]
+            + "\nStatus:\n" + git(target, "status", "--short")[:500] + "\n"
+            + "\n".join(chunks) + "\n" + extra[:3500])[:11800]
+
+
+def ask_model(prompt, context, deadline=None):
+    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
+    if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
+    endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
+    body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
+    req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    data = None
+    for attempt in range(5):
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
+            raise WorkspaceError("Mission time budget exhausted before the AI request.")
+        timeout = 150 if remaining is None else max(0.1, min(150, remaining))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (408, 425, 429, 500, 502, 503, 504) or attempt == 4:
+                detail = ""
+                try: detail = exc.read(1000).decode("utf-8", errors="replace")
+                except Exception: pass
+                raise WorkspaceError("AI gateway HTTP " + str(exc.code) + ": " + redact_model_context(detail)[:500])
+            delay = min(2 ** (attempt + 1), 16)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= delay:
+                    raise WorkspaceError("Mission time budget exhausted while retrying the AI gateway.")
+                delay = min(delay, remaining)
+            time.sleep(delay)
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            retryable = isinstance(reason, (socket.gaierror, TimeoutError, socket.timeout,
+                                            ConnectionResetError, ConnectionAbortedError,
+                                            BrokenPipeError, ssl.SSLEOFError))
+            if isinstance(reason, ssl.SSLError):
+                retryable = "unexpected eof" in str(reason).lower() or "eof occurred" in str(reason).lower()
+            if not retryable or attempt == 4:
+                raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
+            delay = min(2 ** (attempt + 1), 16)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= delay:
+                    raise WorkspaceError("Mission time budget exhausted while retrying the AI gateway.")
+                delay = min(delay, remaining)
+            time.sleep(delay)
+        except (TimeoutError, socket.timeout, ConnectionResetError, ConnectionAbortedError,
+                BrokenPipeError, ssl.SSLError) as exc:
+            retryable = not isinstance(exc, ssl.SSLError) or "eof" in str(exc).lower()
+            if not retryable or attempt == 4:
+                raise WorkspaceError("AI gateway request failed: " + str(exc)[:400])
+            delay = min(2 ** (attempt + 1), 16)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= delay:
+                    raise WorkspaceError("Mission time budget exhausted while retrying the AI gateway.")
+                delay = min(delay, remaining)
+            time.sleep(delay)
+    if data is None:
+        raise WorkspaceError("AI gateway did not return a response after bounded retries.")
+    reply = data.get("reply") if isinstance(data, dict) else None
+    if not isinstance(reply, str) or not reply.strip(): raise WorkspaceError("AI provider returned no patch proposal.")
+    return reply.strip()
+
+
+def parse_ai_patch(reply):
+    summary, patch = "AI-generated improvement", ""
+    try:
+        data = json.loads(reply)
+        if isinstance(data, dict):
+            summary = str(data.get("summary") or summary)[:500]
+            patch = data.get("patch") if isinstance(data.get("patch"), str) else ""
+    except json.JSONDecodeError:
+        pass
+    if not patch:
+        return summary, ""
+    if "diff --git " in patch and not patch.startswith("diff --git "):
+        patch = patch[patch.index("diff --git "):].strip()
+    if not patch.startswith("diff --git ") or len(patch.encode()) > 6000:
+        raise WorkspaceError("AI did not return a valid unified Git patch within 6 KiB.")
+    return summary, patch
+
+
+def commit_isolated_changes(target, mission, summary):
+    tracked_changes = git(target, "diff", "--name-only").splitlines()
+    untracked_changes = git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+    changed = sorted(set(tracked_changes + untracked_changes))
+    if not changed:
+        raise WorkspaceError("No isolated changes exist to commit.")
+    for relative in changed:
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            raise WorkspaceError("Refusing to commit a path outside the approved self-improvement scope.")
+    git(target, "add", "--", *mission["allowed_paths"])
+    env = os.environ.copy()
+    env["GIT_AUTHOR_NAME"] = "JARVIS Self-Improvement"
+    env["GIT_AUTHOR_EMAIL"] = "jarvis-self-improvement@local.invalid"
+    env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
+    env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
+    message = "JARVIS self-improvement: " + re.sub(r"\s+", " ", summary).strip()[:100]
+    result = subprocess.run(
+        ["git", "commit", "-m", message], cwd=target, env=env,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        timeout=120, check=False
+    )
+    if result.returncode:
+        raise WorkspaceError("Could not create the local isolated improvement commit: " + result.stdout[-1800:])
+    return changed, git(target, "rev-parse", "HEAD")
+
+
+def autonomous_improve(request, mission):
+    base = request.get("base_revision")
+    if not isinstance(base, str): raise WorkspaceError("Verified base_revision is required.")
+    target, branch = ensure_worktree(mission, base)
+    deadline = time.monotonic() + mission["max_build_minutes"] * 60
+    goal = str(mission.get("goal") or "Find and implement the highest-value safe JARVIS improvement.")
+    checks = ["worker_tests", "android_unit", "android_build"]
+    attempts, failure, summary = [], "", ""
+    for number in range(1, 4):
+        if time.monotonic() >= deadline: break
+        extra = ""
+        if failure:
+            extra = "\nPrevious changes:\n" + git(target, "diff", "--", *mission["allowed_paths"])[:2500]
+            extra += "\nTest failure evidence:\n" + failure[:2500]
+        context = model_context(target, mission, extra)
+        prompt = (
+            "You are JARVIS's autonomous software engineering core. The user explicitly approved this internal improvement.\n"
+            "Goal: " + goal + "\n"
+            "Analyse the supplied real repository files and implement one concrete, evidence-backed improvement. Return a minimal production-quality unified Git patch. "
+            "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
+            "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
+            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, fix the supplied test failure. "
+            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
+            + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
+        )
+        summary, patch = parse_ai_patch(ask_model(prompt, context, deadline=deadline))
+        if not patch:
+            return {"ok": True, "operation": "autonomous", "status": "no_change",
+                    "mission_id": mission["id"], "workspace": str(target), "branch": branch,
+                    "base_revision": base, "revision": base, "summary": summary,
+                    "changed_files": [], "attempts": attempts,
+                    "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
+        applied = apply_patch({"patch": patch}, mission)
+        minutes = max(1, int((deadline - time.monotonic()) / 60))
+        result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
+        attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
+                         "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
+        if result.get("ok"):
+            changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
+            return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
+                    "workspace": str(target), "branch": branch, "base_revision": base,
+                    "revision": commit_revision, "summary": summary,
+                    "changed_files": changed_files, "attempts": attempts,
+                    "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build, then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
+        failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
+    return {"ok": False, "operation": "autonomous", "mission_id": mission["id"],
+            "workspace": str(target), "branch": branch,
+            "changed_files": git(target, "diff", "--name-only").splitlines(), "attempts": attempts,
+            "error": "No fully green result within the bounded repair/time budget; isolated changes retained for diagnosis.",
+            "evidence": "Nothing was pushed, merged or deployed."}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -217,7 +457,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:

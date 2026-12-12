@@ -315,10 +315,10 @@ def run_task(action: str, payload=None):
         if not PROJECT.is_dir():
             return {"ok": False, "error": "Project directory not found"}
         operation = payload.get("operation")
-        if operation not in ("inspect", "apply", "validate"):
+        if operation not in ("inspect", "apply", "validate", "autonomous"):
             return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
         payload = dict(payload)
-        if operation == "inspect" and not payload.get("base_revision"):
+        if operation in ("inspect", "autonomous") and not payload.get("base_revision"):
             # Resolve the base on the enrolled device; Android never guesses a repository SHA.
             revision = git("rev-parse", "HEAD")
             if revision.returncode:
@@ -447,6 +447,7 @@ def process_device_task(config, task):
         raise RuntimeError("The device queue returned an invalid task or a non-allowlisted action.")
     report(config, "task_started", task_id, {"action": action, "source": "d1_queue"})
     try:
+        os.environ["JARVIS_AI_GATEWAY_URL"] = config["gateway"]
         result = run_task(action, task.get("payload"))
         status = "completed" if result.get("ok") else "failed"
     except Exception as exc:

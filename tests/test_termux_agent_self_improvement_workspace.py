@@ -117,5 +117,140 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             workspace.validate({"checks": ["rm -rf /"]}, self.mission)
 
 
+    def test_ai_patch_parser_accepts_only_unified_patch(self):
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 7;\n"
+        )
+        import json
+        summary, parsed = workspace.parse_ai_patch(json.dumps({"summary": "Fix sample", "patch": patch_text}))
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual(patch_text, parsed)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
+
+    def test_model_context_redacts_credentials_and_omits_protected_files(self):
+        secret = "ghp_" + "A" * 32
+        (self.root / "worker" / "src" / "config.ts").write_text('const API_TOKEN = "' + secret + '";\n')
+        (self.root / "worker" / "src" / "credentials.json").write_text('{"token":"' + secret + '"}\n')
+        large_source = "const START_OF_CORE_FILE = true;\n" + ("// bounded context fixture\n" * 1500) + "const END_OF_CORE_FILE = true;\n"
+        (self.root / "worker" / "src" / "index.ts").write_text(large_source)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "add test fixtures"], cwd=self.root, check=True)
+        context = workspace.model_context(self.root, self.mission)
+        self.assertNotIn(secret, context)
+        self.assertIn("[REDACTED]", context)
+        self.assertNotIn("credentials.json", context)
+        self.assertIn("START_OF_CORE_FILE", context)
+        self.assertIn("END_OF_CORE_FILE", context)
+        self.assertIn("Middle of file omitted", context)
+
+    def test_local_commit_includes_new_files_in_the_approved_workspace(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        new_file = target / "worker" / "src" / "generated-improvement.ts"
+        new_file.write_text("export const generated = true;\\n")
+        changed, revision = workspace.commit_isolated_changes(target, self.mission, "Add generated improvement")
+        self.assertEqual(["worker/src/generated-improvement.ts"], changed)
+        self.assertNotEqual(self.base, revision)
+        self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=target, text=True))
+
+    def test_ai_gateway_retries_transient_mobile_dns_failure(self):
+        import json
+        import socket
+        import urllib.error
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return None
+            def read(self, _limit):
+                return json.dumps({"reply": "patch proposal"}).encode()
+
+        with patch.object(workspace.urllib.request, "urlopen",
+                          side_effect=[urllib.error.URLError(socket.gaierror("temporary DNS failure")), FakeResponse()]) as mocked:
+            with patch.object(workspace.time, "sleep"):
+                reply = workspace.ask_model("make a safe improvement", "approved source context")
+        self.assertEqual("patch proposal", reply)
+        self.assertEqual(2, mocked.call_count)
+
+    def test_ai_empty_patch_is_reported_as_no_change(self):
+        import json
+        summary, patch_text = workspace.parse_ai_patch(json.dumps({
+            "summary": "No safe improvement identified",
+            "patch": "",
+        }))
+        self.assertEqual("No safe improvement identified", summary)
+        self.assertEqual("", patch_text)
+
+    def test_autonomous_loop_generates_applies_and_validates_patch(self):
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 99;\n"
+        )
+        with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
+             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}):
+            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
+        self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+        self.assertIn("not pushed", result["evidence"])
+        self.assertNotEqual(self.base, result["revision"])
+        self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=result["workspace"], text=True))
+        self.assertIn("JARVIS self-improvement", subprocess.check_output(
+            ["git", "log", "-1", "--format=%s"], cwd=result["workspace"], text=True
+        ))
+
+
+    def test_inspect_resumes_existing_mission_worktree_without_losing_edits(self):
+        first = workspace.inspect({"base_revision": self.base}, self.mission)
+        target = Path(first["workspace"])
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
+        )
+        workspace.apply_patch({"patch": patch_text}, self.mission)
+
+        resumed = workspace.inspect({"base_revision": self.base}, self.mission)
+        self.assertEqual(first["workspace"], resumed["workspace"])
+        self.assertEqual(first["branch"], resumed["branch"])
+        self.assertEqual(self.base, resumed["revision"])
+        self.assertFalse(resumed["working_tree_clean"])
+        self.assertIn("42", (target / "worker/src/sample.ts").read_text())
+
+    def test_inspect_refuses_to_resume_workspace_with_out_of_scope_files(self):
+        first = workspace.inspect({"base_revision": self.base}, self.mission)
+        target = Path(first["workspace"])
+        (target / "README.md").write_text("outside approved paths\n")
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.inspect({"base_revision": self.base}, self.mission)
+
+    def test_inspect_refuses_to_resume_workspace_on_an_unexpected_branch(self):
+        first = workspace.inspect({"base_revision": self.base}, self.mission)
+        target = Path(first["workspace"])
+        subprocess.run(["git", "branch", "-m", "unexpected-branch"], cwd=target, check=True)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.inspect({"base_revision": self.base}, self.mission)
+
+
+    def test_worker_validation_targets_the_actual_worker_package(self):
+        self.assertEqual(
+            [["npm", "--prefix", "worker", "test"],
+             ["npm", "--prefix", "worker", "run", "typecheck"]],
+            workspace.CHECKS["worker_tests"]
+        )
+
+
+    def test_ai_gateway_does_not_start_after_mission_deadline(self):
+        with patch.object(workspace.time, "monotonic", return_value=10.0):
+            with patch.object(workspace.urllib.request, "urlopen") as urlopen:
+                with self.assertRaisesRegex(workspace.WorkspaceError, "time budget exhausted"):
+                    workspace.ask_model("make a safe improvement", "context", deadline=9.0)
+                urlopen.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
