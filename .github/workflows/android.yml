@@ -35,7 +35,7 @@ jobs:
       - name: Test Termux agent and supervisor policies
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Compile autonomous self-improvement scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_termux_device_acceptance.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
