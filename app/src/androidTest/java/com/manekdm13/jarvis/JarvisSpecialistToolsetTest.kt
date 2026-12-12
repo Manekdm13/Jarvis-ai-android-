@@ -12,13 +12,13 @@ class JarvisSpecialistToolsetTest {
         var calls = 0
         var requestedUrl = ""
         var requestedGoal = ""
-        val tools = JarvisSpecialistToolset { gateway, url, goal ->
+        val tools = JarvisSpecialistToolset(browserResearch = { gateway, url, goal ->
             assertEquals("https://gateway.example.workers.dev", gateway)
             calls++
             requestedUrl = url
             requestedGoal = goal
             "Finding: official source confirms the policy. Source: https://example.org/policy"
-        }
+        })
         try {
             val result = tools.research(
                 "https://gateway.example.workers.dev",
@@ -43,10 +43,10 @@ class JarvisSpecialistToolsetTest {
     @Test
     fun repeatedResearchRequestUsesRegistryIdempotencyCache() {
         var calls = 0
-        val tools = JarvisSpecialistToolset { _, _, _ ->
+        val tools = JarvisSpecialistToolset(browserResearch = { _, _, _ ->
             calls++
             "Evidence from source."
-        }
+        })
         try {
             val first = tools.research("https://gateway.example.workers.dev", "same query", 10_000L)
             val second = tools.research("https://gateway.example.workers.dev", "same query", 10_001L)
@@ -61,7 +61,7 @@ class JarvisSpecialistToolsetTest {
 
     @Test
     fun emptyBrowserEvidenceFailsClosed() {
-        val tools = JarvisSpecialistToolset { _, _, _ -> "" }
+        val tools = JarvisSpecialistToolset(browserResearch = { _, _, _ -> "" }
         try {
             val result = tools.research("https://gateway.example.workers.dev", "verify this claim")
             assertFalse(result.ok)
