@@ -710,7 +710,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "rationale": "A persisted acceptance check failed.",
             "selected": {"target_id": "brain", "target": "Brain", "score": 98},
         }
-        with patch.object(workspace._EVALUATOR, "evaluate_and_decide", return_value=decision) as evaluate, \\
+        with patch.object(workspace._EVALUATOR, "evaluate_and_decide", return_value=decision) as evaluate, \
              patch.object(workspace, "autonomous_improve", side_effect=[
                  {"ok": False, "status": "failed", "error": "worker validation failed",
                   "revision": self.base, "evidence": "failed test output"},
