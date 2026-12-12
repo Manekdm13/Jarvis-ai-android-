@@ -457,11 +457,12 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       return json({ error: "Invalid task lease renewal payload." }, 400);
     }
     const renewedAt = new Date().toISOString();
-    // Only the device holding the current claim token can extend this lease.
-    // A stale worker cannot revive a task that has already been reclaimed.
+    const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
+    // Renewal is valid only while the original lease is still live and its
+    // device/task/claim-token tuple remains current. Expired claims cannot be revived.
     const renewed = await env.DEVICE_DB.prepare(
-      "UPDATE device_tasks SET claimed_at = ? WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? RETURNING id, claimed_at"
-    ).bind(renewedAt, body.task_id.trim(), body.device_id, body.claim_token).first();
+      "UPDATE device_tasks SET claimed_at = ? WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING id, claimed_at"
+    ).bind(renewedAt, body.task_id.trim(), body.device_id, body.claim_token, leaseCutoff).first();
     if (!renewed) return json({ error: "Task claim is no longer owned by this device." }, 409);
     await env.DEVICE_DB.prepare(
       "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
