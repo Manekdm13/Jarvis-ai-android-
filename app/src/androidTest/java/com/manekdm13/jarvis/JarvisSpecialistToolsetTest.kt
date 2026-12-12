@@ -61,7 +61,7 @@ class JarvisSpecialistToolsetTest {
 
     @Test
     fun emptyBrowserEvidenceFailsClosed() {
-        val tools = JarvisSpecialistToolset(browserResearch = { _, _, _ -> "" }
+        val tools = JarvisSpecialistToolset(browserResearch = { _, _, _ -> "" })
         try {
             val result = tools.research("https://gateway.example.workers.dev", "verify this claim")
             assertFalse(result.ok)
