@@ -94,6 +94,19 @@ export type WebSearchHandler = (query: string, signal: AbortSignal) => Promise<W
 
 export type ResearchOutput = { query: string; findings: WebSearchResult[]; sourceCount: number };
 
+export type ResearchComparisonOutput = {
+  comparisons: Array<{ dimension: string; findings: WebSearchResult[]; sourceCount: number }>;
+};
+
+function validateResearchComparisonInput(value: unknown): value is { dimensions: string[] } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).length === 1 && Array.isArray(record.dimensions) &&
+    record.dimensions.length >= 2 && record.dimensions.length <= 4 &&
+    record.dimensions.every((item) => typeof item === "string" && item.trim().length >= 2 && item.length <= 180) &&
+    new Set(record.dimensions.map((item) => (item as string).trim().toLowerCase())).size === record.dimensions.length;
+}
+
 function trustedPublicResults(value: unknown): WebSearchResult[] {
   if (!value || typeof value !== "object" || !Array.isArray((value as WebSearchOutput).results)) {
     throw new Error("Research provider returned an invalid result payload.");
@@ -149,6 +162,27 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       execute: async ({ query }, context) => {
         const result = await webSearch(query.trim(), context.signal);
         return { query: query.trim(), results: trustedPublicResults(result) };
+      },
+    });
+
+    registry.register<{ dimensions: string[] }, ResearchComparisonOutput>({
+      name: "research.compare",
+      version: "1.0.0",
+      description: "Research Lab comparison specialist: independently search two to four public dimensions and return separate source-backed evidence groups. Input schema: { dimensions: string[] }.",
+      requiredScopes: [],
+      timeoutMs: 90000,
+      idempotent: true,
+      maxAttempts: 1,
+      validate: validateResearchComparisonInput,
+      execute: async ({ dimensions }, context) => {
+        const comparisons: ResearchComparisonOutput["comparisons"] = [];
+        for (const dimension of dimensions) {
+          const query = dimension.trim();
+          const result = await webSearch(query, context.signal);
+          const findings = trustedPublicResults(result);
+          comparisons.push({ dimension: query, findings, sourceCount: findings.length });
+        }
+        return { comparisons };
       },
     });
 

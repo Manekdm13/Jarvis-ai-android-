@@ -69,7 +69,7 @@ test("read-only web search is registered only when a trusted browser adapter is 
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "research.run"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "research.compare", "research.run"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -168,4 +168,37 @@ test("Research Lab is not registered when the trusted browser adapter is absent"
   const registry = new ToolRegistry();
   registerCoreTools(registry);
   assert.equal(registry.list().some((tool) => tool.name === "research.run"), false);
+});
+
+
+test("Research Lab comparison searches each dimension separately and preserves source groups", async () => {
+  const calls = [];
+  const router = createRouter(async (query) => {
+    calls.push(query);
+    return { query, results: [
+      { title: query + " source", url: "https://" + (query.includes("A") ? "a" : "b") + ".example.org/report", snippet: "Evidence for " + query },
+      { title: "Insecure", url: "http://unsafe.example.org", snippet: "Filtered" },
+    ] };
+  });
+  const result = await router.route(
+    { tool: "research.compare", input: { dimensions: ["Option A food safety", "Option B food safety"] } },
+    { grantedScopes: [], requestId: "research-compare-1" },
+  );
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.deepEqual(calls, ["Option A food safety", "Option B food safety"]);
+  assert.deepEqual(result.result.data.comparisons.map((group) => group.dimension), calls);
+  assert.deepEqual(result.result.data.comparisons.map((group) => group.sourceCount), [1, 1]);
+  assert.equal(result.result.provenance.requestId, "research-compare-1");
+});
+
+test("Research Lab comparison rejects invalid dimensions before browsing", async () => {
+  let calls = 0;
+  const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
+  for (const dimensions of [["same topic", "same topic"], ["only one"], ["a", "valid dimension"], ["x".repeat(181), "another dimension"]]) {
+    const result = await router.route({ tool: "research.compare", input: { dimensions } }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
+  assert.equal(calls, 0);
 });
