@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Evidence-based evaluator and decision engine for continuous JARVIS improvement.
 
-This module is deterministic: it ranks only persisted mission/test evidence and
-returns an auditable decision. It does not grant permissions or execute changes.
+This module is deterministic: it ranks persisted mission/test evidence, respects
+the mission dependency graph, and returns an auditable decision. It does not
+grant permissions or execute changes.
 """
 from __future__ import annotations
 
@@ -33,11 +34,14 @@ def _task_signal(task: dict) -> tuple[int, str, list[str]]:
         score = max(score, 85)
         reasons.append("no persisted acceptance evidence")
     else:
-        failures = [item for item in _walk(evidence) if item.get("passed") is False]
+        evidence_nodes = list(_walk(evidence))
+        failures = [item for item in evidence_nodes
+                    if isinstance(item, dict) and item.get("passed") is False]
         if failures:
             score = max(score, 98)
             reasons.append(str(len(failures)) + " failed evidence signal(s)")
-        elif not any(item.get("passed") is True for item in _walk(evidence)):
+        elif not any(isinstance(item, dict) and item.get("passed") is True
+                     for item in evidence_nodes):
             score = max(score, 80)
             reasons.append("evidence does not explicitly record a pass")
         elif status == "completed":
@@ -45,26 +49,49 @@ def _task_signal(task: dict) -> tuple[int, str, list[str]]:
     return score, str(task.get("title") or task.get("id") or "specialist"), reasons
 
 
+def _dependencies_ready(task: dict, tasks_by_id: dict[str, dict]) -> tuple[bool, list[str]]:
+    """A task is eligible only after every declared prerequisite is completed."""
+    dependencies = task.get("depends_on", [])
+    if not isinstance(dependencies, list):
+        return False, ["dependency list is malformed"]
+    waiting = []
+    for dependency in dependencies:
+        if not isinstance(dependency, str) or dependency not in tasks_by_id:
+            waiting.append(str(dependency))
+        elif tasks_by_id[dependency].get("status") != "completed":
+            waiting.append(dependency)
+    return not waiting, waiting
+
+
 def evaluate_and_decide(mission: dict, state: dict) -> dict:
-    """Score persisted specialist evidence and choose one bounded next objective."""
+    """Score persisted specialist evidence and choose one dependency-ready objective."""
     if not isinstance(mission, dict) or not isinstance(mission.get("tasks"), list):
         raise ValueError("A mission record with a task list is required.")
     if not isinstance(state, dict):
         raise ValueError("Continuous-improvement state must be an object.")
 
-    tasks = mission["tasks"]
+    tasks = [task for task in mission["tasks"] if isinstance(task, dict)]
+    tasks_by_id = {str(task.get("id")): task for task in tasks if task.get("id")}
     completed = sum(1 for task in tasks if task.get("status") == "completed")
     blocked = sum(1 for task in tasks if task.get("status") in ("failed", "blocked"))
     evidence_count = sum(len(task.get("evidence", [])) for task in tasks
-                          if isinstance(task.get("evidence"), list))
+                         if isinstance(task.get("evidence"), list))
     candidates = []
+    dependency_wait = []
     for task in tasks:
-        if not isinstance(task, dict):
+        task_id = str(task.get("id") or "unknown")
+        ready, waiting_for = _dependencies_ready(task, tasks_by_id)
+        if not ready:
+            dependency_wait.append({"target_id": task_id, "waiting_for": waiting_for})
+            continue
+        # A running task is already owned by an executor; do not dispatch a
+        # competing improvement against the same objective.
+        if task.get("status") == "running":
             continue
         score, title, reasons = _task_signal(task)
         if score:
             candidates.append({
-                "target_id": str(task.get("id") or "unknown"),
+                "target_id": task_id,
                 "target": title,
                 "score": score,
                 "reasons": reasons,
@@ -83,6 +110,11 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
     for item in recent_failures:
         target_id = item.get("target_id")
         if not isinstance(target_id, str):
+            continue
+        # Historical retries are candidates only if their current ledger task
+        # still exists and all prerequisites remain satisfied.
+        current = tasks_by_id.get(target_id)
+        if current is None or not _dependencies_ready(current, tasks_by_id)[0]:
             continue
         candidates.append({
             "target_id": target_id,
@@ -112,8 +144,16 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
             "First reproduce or measure the weakness, then make one minimal scoped change "
             "and run relevant regression checks."
         )
-        rationale = "Highest-scoring evidence-backed weakness selected by deterministic ranking."
+        rationale = "Highest-scoring dependency-ready evidence-backed weakness selected by deterministic ranking."
         decision_type = "targeted_repair_or_quality_improvement"
+    elif dependency_wait:
+        waiting_ids = sorted({item["target_id"] for item in dependency_wait})
+        objective = (
+            "Resolve the earliest incomplete prerequisite in the specialist mission DAG "
+            "before evaluating dependent work. Waiting tasks: " + ", ".join(waiting_ids[:12]) + "."
+        )
+        rationale = "No eligible dependent task may be selected until its declared prerequisites are complete."
+        decision_type = "dependency_unblock"
     else:
         objective = (
             "Improve cross-specialist integration reliability: inspect Brain routing, "
@@ -126,10 +166,12 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
     payload = {
         "schema_version": 1,
         "mission_id": str(mission.get("mission_id") or ""),
-        "task_count": len(tasks),
+        "task_count": len(mission["tasks"]),
         "completed_task_count": completed,
         "blocked_or_failed_task_count": blocked,
         "persisted_evidence_count": evidence_count,
+        "dependency_wait_count": len(dependency_wait),
+        "dependency_waiting_task_ids": sorted({item["target_id"] for item in dependency_wait}),
         "recent_no_change_count": len(recent_no_change),
         "recent_failed_cycle_count": len(recent_failures),
         "candidate_count": len(candidates),

@@ -61,6 +61,37 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
             evaluator.evaluate_and_decide(mission, {})["evaluation_id"],
         )
 
+    def test_dependency_incomplete_task_is_not_selected_over_ready_prerequisite(self):
+        mission = {"tasks": [
+            {"id": "tools", "status": "pending", "depends_on": [], "evidence": []},
+            {"id": "brain", "status": "blocked", "depends_on": ["tools"], "evidence": []},
+            {"id": "voice", "status": "failed", "depends_on": ["brain"], "evidence": []},
+        ]}
+        result = evaluator.evaluate_and_decide(mission, {})
+        self.assertEqual("tools", result["selected"]["target_id"])
+        self.assertEqual(2, result["dependency_wait_count"])
+        self.assertEqual(["brain", "voice"], result["dependency_waiting_task_ids"])
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_running_task_is_not_selected_for_competing_execution(self):
+        mission = {"tasks": [
+            {"id": "tools", "status": "running", "depends_on": [], "evidence": []},
+        ]}
+        result = evaluator.evaluate_and_decide(mission, {})
+        self.assertIsNone(result["selected"])
+        self.assertEqual("cross_specialist_integration", result["decision_type"])
+
+    def test_nested_non_object_evidence_is_ignored_safely(self):
+        mission = {"tasks": [
+            {"id": "tools", "status": "completed", "evidence": ["legacy text", 3, {"passed": False}]},
+        ]}
+        result = evaluator.evaluate_and_decide(mission, {})
+        self.assertEqual("tools", result["selected"]["target_id"])
+        self.assertEqual(98, result["selected"]["score"])
+
+    def test_unknown_dependency_is_not_treated_as_ready(self):
+        mission = {"tasks": [
+            {"id": "tools", "status": "pending", "depends_on": ["missing"], "evidence": []},
+        ]}
+        result = evaluator.evaluate_and_decide(mission, {})
+        self.assertIsNone(result["selected"])
+        self.assertEqual("dependency_unblock", result["decision_type"])
