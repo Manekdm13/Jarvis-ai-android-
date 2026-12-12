@@ -5,7 +5,7 @@ on:
     branches: [ "main", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "test/*" ]
   pull_request:
     # PR filters match the target/base branch, including stacked self-improvement PRs.
-    branches: [ "main", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance" ]
+    branches: [ "main", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
@@ -57,6 +57,18 @@ jobs:
           name: jarvis-worker-bundle
           path: worker/dist/**
           if-no-files-found: error
+
+  live-self-improvement-integration:
+    # This makes one real, bounded request to the public JARVIS AI gateway.
+    # It operates only in a temporary fixture repository and never pushes or publishes.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Exercise the live gateway through an isolated repair mission
+        run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
     runs-on: ubuntu-24.04
