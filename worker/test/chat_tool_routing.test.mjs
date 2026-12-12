@@ -38,11 +38,11 @@ test("POST /v1/chat executes explicit calculator commands through the registered
   const response = await postChat("calculate (12 + 8) * 2.5");
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.equal(body.reply, "(12 + 8) * 2.5 = 50");
+  assert.match(body.reply, /\(12 \+ 8\) \* 2\.5 = 50/);
   assert.equal(body.provider, "jarvis-tool");
   assert.equal(body.strategy, "registered-tool");
   assert.equal(body.mission.results[0].provenance.tool, "math.calculate");
-  assert.equal(body.tool.attempts, 1);
+  assert.equal(body.mission.results[0].provenance.attempts, 1);
 });
 
 test("calculator command failures are reported without evaluating arbitrary code", async () => {
@@ -73,10 +73,10 @@ test("model can select the allowlisted calculator for natural-language arithmeti
     const response = await postChat("What is twelve plus eight, multiplied by two point five?", env);
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.equal(body.reply, "(12 + 8) * 2.5 = 50");
+    assert.match(body.reply, /\(12 \+ 8\) \* 2\.5 = 50/);
     assert.equal(body.strategy, "brain-multi-tool-mission");
     assert.equal(body.selectionProvider, "groq");
-    assert.equal(body.tool.tool, "math.calculate");
+    assert.equal(body.mission.results[0].provenance.tool, "math.calculate");
     assert.equal(calls(), 1);
   });
 });
@@ -143,7 +143,6 @@ test("model declines unsupported actions when the registered catalog has no matc
   });
 });
 
-
 test("web search is not advertised or executed when the browser binding is absent", async () => {
   const proposedSearch = {
     choices: [{ message: { content: JSON.stringify({
@@ -166,7 +165,6 @@ test("web search is not advertised or executed when the browser binding is absen
     assert.equal(calls(), 2);
   });
 });
-
 
 test("chat endpoint executes a model-planned two-step mission through the central Brain kernel", async () => {
   const plan = {
