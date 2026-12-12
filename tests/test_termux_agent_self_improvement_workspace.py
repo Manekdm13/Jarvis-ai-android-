@@ -647,5 +647,43 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                 agent.continue_active_mission({"device_id": "termux-test"})
             run_task.assert_not_called()
 
+    def test_continuous_cycle_uses_evaluator_decision_and_persists_outcome(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True, "checks": [{"passed": True}]},
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        decision = {
+            "evaluation_id": "evaluator-test-001",
+            "decision_type": "targeted_repair_or_quality_improvement",
+            "objective": "Improve the Brain specialist because persisted routing evidence is incomplete.",
+            "rationale": "Brain was selected from mission evidence.",
+            "selected": {"target_id": "brain", "target": "Brain", "score": 85},
+        }
+        with patch.object(workspace._EVALUATOR, "evaluate_and_decide", return_value=decision) as evaluate, \
+             patch.object(workspace, "autonomous_improve", return_value={
+                 "ok": True, "status": "no_change", "revision": self.base, "changed_files": [],
+             }) as improve:
+            result = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+        evaluate.assert_called_once()
+        self.assertEqual(decision["objective"], improve.call_args.args[1]["goal"])
+        self.assertEqual(decision, improve.call_args.args[1]["evaluation_decision"])
+        self.assertEqual("brain", result["evaluation"]["selected_target"])
+        state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual("evaluator-test-001", state["last_evaluation"]["evaluation_id"])
+        self.assertEqual("no_change", state["cycle_history"][-1]["outcome"])
+        self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
+
 if __name__ == "__main__":
     unittest.main()

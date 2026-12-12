@@ -63,6 +63,14 @@ if _ROADMAP_SPEC is None or _ROADMAP_SPEC.loader is None:
 _ROADMAP = importlib.util.module_from_spec(_ROADMAP_SPEC)
 _ROADMAP_SPEC.loader.exec_module(_ROADMAP)
 
+_EVALUATOR_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_self_improvement_evaluator", Path(__file__).with_name("jarvis_self_improvement_evaluator.py")
+)
+if _EVALUATOR_SPEC is None or _EVALUATOR_SPEC.loader is None:
+    raise RuntimeError("Self-improvement evaluator module is unavailable.")
+_EVALUATOR = importlib.util.module_from_spec(_EVALUATOR_SPEC)
+_EVALUATOR_SPEC.loader.exec_module(_EVALUATOR)
+
 
 def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
     mission_id = mission["id"]
@@ -301,15 +309,15 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
     maintenance_base = state["latest_revision"]
     if not isinstance(maintenance_base, str) or not re.fullmatch(r"[0-9a-f]{40}", maintenance_base):
         raise WorkspaceError("Continuous-improvement base revision is invalid.")
+    root_record = _LEDGER.load_mission(mission["id"], MISSION_LEDGER_ROOT)
+    decision = _EVALUATOR.evaluate_and_decide(root_record, state)
+    state["last_evaluation"] = decision
     _save_continuous_state(mission["id"], state)
     cycle_mission = dict(
         mission,
         id=cycle_id,
-        goal=(
-            "Continuously evaluate the weakest verified JARVIS capability, inspect current code and test evidence, "
-            "implement one highest-value safe improvement, repair failures, and preserve regression quality. "
-            "Do not stop improving after the 21 specialist systems are complete."
-        ),
+        goal=decision["objective"],
+        evaluation_decision=decision,
     )
     result = autonomous_improve(
         {"base_revision": maintenance_base},
@@ -330,6 +338,19 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         state["cycle_count"] += 1
         if verified_improvement:
             state["improvement_count"] += 1
+        history = state.get("cycle_history", [])
+        if not isinstance(history, list):
+            history = []
+        history.append({
+            "evaluation_id": decision["evaluation_id"],
+            "target_id": (decision.get("selected") or {}).get("target_id", decision["decision_type"]),
+            "target": (decision.get("selected") or {}).get("target", decision["decision_type"]),
+            "outcome": "improved" if verified_improvement else "no_change",
+            "revision": completed_revision,
+            "changed_files": changed_files if isinstance(changed_files, list) else [],
+            "at_ms": int(time.time() * 1000),
+        })
+        state["cycle_history"] = history[-50:]
         state["current_cycle_id"] = None
         state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
         _save_continuous_state(mission["id"], state)
@@ -343,6 +364,12 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                           "title": "Evaluate and improve the next weakest JARVIS capability."},
             "continuous_cycle": state["cycle_count"],
             "verified_improvement_count": state["improvement_count"],
+            "evaluation": {
+                "id": decision["evaluation_id"],
+                "decision_type": decision["decision_type"],
+                "selected_target": (decision.get("selected") or {}).get("target_id"),
+                "rationale": decision["rationale"],
+            },
             "evidence": (
                 "The 21-specialist roadmap is complete. One bounded improvement was implemented, committed and validated."
                 if verified_improvement else
