@@ -482,8 +482,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       ? JSON.stringify(body.result).slice(0, 8000) : "{}";
     const now = new Date().toISOString();
     const updated = await env.DEVICE_DB.prepare(
-      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? RETURNING id, status"
-    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token).first();
+      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING id, status"
+    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token,
+      new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString()).first();
     if (!updated) return json({ error: "Task was not found or is no longer claimed by this device." }, 409);
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
