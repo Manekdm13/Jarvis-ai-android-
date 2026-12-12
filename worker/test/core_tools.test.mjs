@@ -83,6 +83,7 @@ test("Brain routes web search through the trusted adapter and returns source-bea
       results: [
         { title: "Food safety guidance", url: "https://example.org/food-safety", snippet: "Official guidance." },
         { title: "Invalid insecure result", url: "http://example.org/insecure", snippet: "Must be filtered." },
+        { title: "Invalid credential URL", url: "https://user:pass@example.org/private", snippet: "Must be filtered." },
       ],
     };
   });
