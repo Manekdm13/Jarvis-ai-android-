@@ -1,3 +1,4 @@
+import json
 import importlib.util
 import subprocess
 import tempfile
@@ -90,6 +91,41 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("previous process ended before mission completion",
                          second["tasks"][0]["checkpoint"]["resume_reason"])
         self.assertTrue(retained.is_file())
+
+    def test_executor_completes_repository_intelligence_and_persists_index(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("repo_intelligence", result["task_id"])
+        self.assertEqual("completed", result["status"])
+        self.assertEqual("tools", result["next_task"]["id"])
+        index_path = workspace.MISSION_LEDGER_ROOT / (self.mission["id"] + ".repository-index.json")
+        self.assertTrue(index_path.is_file())
+        self.assertEqual(0o600, index_path.stat().st_mode & 0o777)
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", record["tasks"][0]["status"])
+        self.assertEqual("pending", record["tasks"][1]["status"])
+
+    def test_executor_recovers_an_interrupted_running_task(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        workspace._LEDGER.transition_task(
+            self.mission["id"], "repo_intelligence", "running",
+            expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+        )
+        result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+        self.assertTrue(result["ok"])
+        self.assertEqual("repo_intelligence", result["task_id"])
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        self.assertEqual("completed", record["tasks"][0]["status"])
+        self.assertEqual(2, record["tasks"][0]["attempts"])
 
     def test_patch_applies_only_inside_approved_path(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
@@ -358,6 +394,42 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         ledger = workspace._LEDGER.load_mission("test-mission", workspace.MISSION_LEDGER_ROOT)
         self.assertEqual("failed", ledger["tasks"][0]["status"])
         self.assertFalse(ledger["tasks"][0]["evidence"][-1]["passed"])
+
+
+    def test_termux_bridge_routes_bounded_mission_and_resolves_device_base(self):
+        import importlib.util
+        from types import SimpleNamespace
+
+        agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        adapter = self.root / "scripts" / "jarvis_self_improvement_workspace.py"
+        adapter.parent.mkdir(parents=True, exist_ok=True)
+        adapter.write_text("# isolated adapter fixture\\n", encoding="utf-8")
+        agent_spec = importlib.util.spec_from_file_location("jarvis_termux_agent_bridge_test", agent_path)
+        agent = importlib.util.module_from_spec(agent_spec)
+        agent_spec.loader.exec_module(agent)
+
+        adapter_result = subprocess.CompletedProcess(
+            ["python", "jarvis_self_improvement_workspace.py"], 0,
+            stdout='{"ok":true,"operation":"run_mission","status":"paused"}\n',
+        )
+        with patch.object(agent, "PROJECT", self.root), \
+             patch.object(agent, "git", return_value=subprocess.CompletedProcess(
+                 ["git", "rev-parse", "HEAD"], 0, stdout=self.base + "\n"
+             )), \
+             patch.object(agent.subprocess, "run", return_value=adapter_result) as invoke:
+            result = agent.run_task("self_improvement_workspace", {
+                "operation": "run_mission",
+                "max_tasks": 2,
+                "mission": self.mission,
+            })
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("paused", result["status"])
+        command = invoke.call_args.args[0]
+        self.assertEqual("run_mission", command[2])
+        request = json.loads(command[4])
+        self.assertEqual(self.base, request["base_revision"])
+        self.assertEqual(2, request["max_tasks"])
 
 
 if __name__ == "__main__":
