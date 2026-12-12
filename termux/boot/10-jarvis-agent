@@ -11,8 +11,8 @@ LOG_FILE="$LOG_DIR/boot-agent.log"
 PID_FILE="$STATE_DIR/agent.pid"
 LOCK_DIR="$STATE_DIR/boot-launch.lock"
 mkdir -p "$LOG_DIR"
-if [ ! -f "$AGENT" ]; then
-  printf '%s\n' "JARVIS agent not found: $AGENT" >> "$LOG_FILE"
+if [ ! -f "$AGENT" ] || [ ! -f "$SUPERVISOR" ]; then
+  printf '%s\n' "JARVIS agent or supervisor not found: $AGENT" >> "$LOG_FILE"
   exit 1
 fi
 if [ -f "$PID_FILE" ]; then
