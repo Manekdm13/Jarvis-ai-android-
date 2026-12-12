@@ -50,8 +50,13 @@ while :; do
   fi
 
   restarts=$((restarts + 1))
-  delay=$((BASE_DELAY * (2 ** (restarts - 1))))
-  if [ "$delay" -gt "$MAX_DELAY" ]; then delay="$MAX_DELAY"; fi
+  delay="$BASE_DELAY"
+  step=1
+  while [ "$step" -lt "$restarts" ] && [ "$delay" -lt "$MAX_DELAY" ]; do
+    delay=$((delay * 2))
+    if [ "$delay" -gt "$MAX_DELAY" ]; then delay="$MAX_DELAY"; fi
+    step=$((step + 1))
+  done
   printf 'Agent exited with status %s; restarting in %ss (restart %s/%s).\n' "$exit_code" "$delay" "$restarts" "$MAX_RESTARTS" >&2
   sleep "$delay"
 done
