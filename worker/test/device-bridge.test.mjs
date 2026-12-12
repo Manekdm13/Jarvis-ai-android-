@@ -380,6 +380,62 @@ test("task result endpoint completes only the current claim for the authenticate
   assert.equal(data.ok, true);
   assert.equal(data.status, "completed");
   const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
-  assert.ok(update.sql.includes("status = 'claimed' AND claim_token = ? RETURNING"));
+  assert.match(update.sql, /status = 'claimed' AND claim_token = \\? AND claimed_at > \\? RETURNING/);
   assert.equal(update.values[5], claimToken);
+  assert.ok(Date.parse(update.values[6]) < Date.now());
+});
+
+test("task result endpoint rejects an expired claim before another worker reclaims it", async () => {
+  const db = mockDb();
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (!sql.includes("UPDATE device_tasks SET status = ?")) return statement;
+    return {
+      bind(...values) {
+        return {
+          first: async () => { db.calls.push({ sql, values }); return null; },
+          run: async () => { db.calls.push({ sql, values }); return { success: true }; },
+        };
+      },
+    };
+  };
+  const claimToken = "expired-claim-token-123456789012345678";
+  const response = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-expired",
+    claim_token: claimToken, status: "completed",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 409);
+  const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
+  assert.match(update.sql, /claim_token = \\? AND claimed_at > \\? RETURNING/);
+  assert.equal(update.values[5], claimToken);
+  assert.ok(Date.parse(update.values[6]) < Date.now());
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
+});
+
+test("task result endpoint rejects a result carrying a replaced claim token", async () => {
+  const db = mockDb();
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (!sql.includes("UPDATE device_tasks SET status = ?")) return statement;
+    return {
+      bind(...values) {
+        return {
+          first: async () => { db.calls.push({ sql, values }); return null; },
+          run: async () => { db.calls.push({ sql, values }); return { success: true }; },
+        };
+      },
+    };
+  };
+  const oldClaimToken = "old-claim-token-12345678901234567890";
+  const response = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: "task-reclaimed",
+    claim_token: oldClaimToken, status: "completed",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 409);
+  const update = db.calls.find((call) => call.sql.includes("UPDATE device_tasks SET status = ?"));
+  assert.equal(update.values[5], oldClaimToken);
+  assert.match(update.sql, /claim_token = \\? AND claimed_at > \\? RETURNING/);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
 });
