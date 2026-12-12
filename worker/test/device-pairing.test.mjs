@@ -30,6 +30,7 @@ class PairingDb {
     this.dispatches = new Map();
     this.tasks = [];
     this.events = [];
+    this.lastEventQuery = null;
   }
   async batch(statements) {
     // Model D1's transactional batch semantics for regression tests.
@@ -78,11 +79,12 @@ class PairingDb {
         return null;
       },
       async all() {
-    if (sql.includes("SELECT event_type, details_json, created_at FROM task_events")) {
-      return { results: db.events || [] };
-    }
-    return { results: [] };
-  },
+        if (sql.includes("SELECT event_type, details_json, created_at FROM task_events")) {
+          db.lastEventQuery = sql;
+          return { results: db.events || [] };
+        }
+        return { results: [] };
+      },
       async run() {
         if (sql.includes("INSERT INTO device_pairing_challenges")) {
           const [id, hash, expires, created] = values;
@@ -209,8 +211,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.equal(taskStatusBody.task.id, first.body.task_id);
   assert.equal(taskStatusBody.task.status, "queued");
   assert.equal(taskStatusBody.events.some(event => event.type === "self_improvement_progress"), true);
-  assert.match(db.calls.find(call => call.sql.includes("SELECT event_type, details_json, created_at FROM task_events")).sql,
-    /SELECT dispatch_id FROM device_mission_dispatches/);
+  assert.match(db.lastEventQuery, /SELECT dispatch_id FROM device_mission_dispatches/);
 
   const statusReplay = await worker.fetch(new Request(statusUrl, { method: "GET" }), env);
   assert.equal(statusReplay.status, 409);
