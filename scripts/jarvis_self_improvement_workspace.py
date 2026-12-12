@@ -291,6 +291,8 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                 if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
                     state["latest_revision"] = completed_revision
                 state["current_cycle_id"] = None
+                state.pop("current_cycle_evaluation", None)
+                state.pop("current_cycle_evaluation_id", None)
                 cycle_id = None
             elif cycle_task and cycle_task["status"] == "failed" and cycle_task["attempts"] >= 3:
                 return {
@@ -310,7 +312,16 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
     if not isinstance(maintenance_base, str) or not re.fullmatch(r"[0-9a-f]{40}", maintenance_base):
         raise WorkspaceError("Continuous-improvement base revision is invalid.")
     root_record = _LEDGER.load_mission(mission["id"], MISSION_LEDGER_ROOT)
-    decision = _EVALUATOR.evaluate_and_decide(root_record, state)
+    # A failed cycle is retried under the same durable mission ID. Its goal is
+    # immutable: changing the evaluator decision mid-retry would make ledger_start
+    # reject the existing mission as a different goal and strand the repair.
+    if (state.get("current_cycle_evaluation_id") == cycle_id
+            and isinstance(state.get("current_cycle_evaluation"), dict)):
+        decision = state["current_cycle_evaluation"]
+    else:
+        decision = _EVALUATOR.evaluate_and_decide(root_record, state)
+        state["current_cycle_evaluation"] = decision
+        state["current_cycle_evaluation_id"] = cycle_id
     state["last_evaluation"] = decision
     _save_continuous_state(mission["id"], state)
     cycle_mission = dict(
@@ -352,6 +363,8 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         })
         state["cycle_history"] = history[-50:]
         state["current_cycle_id"] = None
+        state.pop("current_cycle_evaluation", None)
+        state.pop("current_cycle_evaluation_id", None)
         state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
         _save_continuous_state(mission["id"], state)
         return {
@@ -376,6 +389,42 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                 "The 21-specialist roadmap is complete. One evaluation found no verified code improvement; this is recorded as an evaluation, not an improvement. The standing mission remains active."
             ) + " The next cycle will run after the configured resource interval.",
         }
+    # Persist failed attempts as first-class evaluator evidence. Keep the cycle
+    # ID and its original decision so the same isolated repair can resume safely.
+    cycle_attempt = 1
+    cycle_path = MISSION_LEDGER_ROOT / (cycle_id + ".json")
+    if cycle_path.exists():
+        try:
+            failed_record = _LEDGER.load_mission(cycle_id, MISSION_LEDGER_ROOT)
+            failed_task = next((item for item in failed_record.get("tasks", [])
+                                if item.get("id") == "implement"), None)
+            if failed_task and isinstance(failed_task.get("attempts"), int):
+                cycle_attempt = max(1, failed_task["attempts"])
+        except Exception:
+            pass
+    history = state.get("cycle_history", [])
+    if not isinstance(history, list):
+        history = []
+    already_recorded = any(
+        isinstance(item, dict) and item.get("cycle_id") == cycle_id
+        and item.get("attempt") == cycle_attempt for item in history
+    )
+    if not already_recorded:
+        selected = decision.get("selected") or {}
+        history.append({
+            "cycle_id": cycle_id,
+            "attempt": cycle_attempt,
+            "evaluation_id": decision["evaluation_id"],
+            "target_id": selected.get("target_id", decision["decision_type"]),
+            "target": selected.get("target", decision["decision_type"]),
+            "outcome": "failed",
+            "revision": result.get("revision") or maintenance_base,
+            "error": str(result.get("error") or "validation failed")[:500],
+            "at_ms": int(time.time() * 1000),
+        })
+    state["cycle_history"] = history[-50:]
+    state["last_cycle_failure_at_ms"] = int(time.time() * 1000)
+    _save_continuous_state(mission["id"], state)
     return {
         "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
         "status": result.get("status", "failed"),
