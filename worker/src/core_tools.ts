@@ -111,5 +111,9 @@ export function extractExplicitMathExpression(message: string): string | null {
   const match = /^(?:calculate|compute|solve)\s+(.+?)\s*[?]?$/i.exec(message.trim());
   if (!match) return null;
   const expression = match[1].trim();
-  return expression.length > 0 && expression.length <= 200 ? expression : null;
+  if (!expression || expression.length > 200) return null;
+  // Natural-language food/science requests must reach the Brain tool selector,
+  // not be misclassified as raw arithmetic expressions.
+  if (!/^[0-9eE+\-*/().\s]+$/.test(expression)) return null;
+  return expression;
 }
