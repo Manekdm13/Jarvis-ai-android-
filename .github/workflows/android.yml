@@ -2,10 +2,11 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    branches: [ "main", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "test/*" ]
+    branches: [ "main", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/termux-agent-crash-supervision", "test/termux-supervisor-shutdown-and-backoff-cap", "feat/termux-device-task-lease-renewal", "test/*" ]
   pull_request:
     # PR filters match the target/base branch, including stacked self-improvement PRs.
-    branches: [ "main", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner" ]
+    # Keep the supervisor branch eligible so its follow-up acceptance PRs run CI.
+    branches: [ "main", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "test/self-improvement-durable-mission-resume", "test/jarvis-termux-boot-recovery", "feat/termux-agent-crash-supervision", "test/termux-supervisor-shutdown-and-backoff-cap", "feat/termux-device-task-lease-renewal", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
@@ -31,7 +32,7 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Test Termux agent retry policy
+      - name: Test Termux agent and supervisor policies
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Compile autonomous self-improvement scripts
         run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py

@@ -1,4 +1,5 @@
 """Acceptance tests for one real 21-specialist executor step."""
+import os
 import importlib.util
 import json
 import subprocess
@@ -347,6 +348,125 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("brain", result["next_task"]["id"])
         self.assertEqual(2, execute.call_count)
         self.assertTrue(all(call.args[0]["base_revision"] == self.base for call in execute.call_args_list))
+
+    def test_run_mission_resumes_durable_ledger_after_process_restart(self):
+        first_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        validation = {
+            "ok": True,
+            "results": [
+                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
+                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
+                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
+            ],
+        }
+        with (
+            patch.object(workspace, "ask_model", return_value=json.dumps({
+                "summary": "Complete the tools specialist fixture", "patch": first_patch,
+            })),
+            patch.object(workspace, "validate", return_value=validation),
+        ):
+            first = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 1}, self.mission
+            )
+
+        self.assertTrue(first["ok"], first)
+        self.assertEqual("paused", first["status"])
+        self.assertEqual("tools", first["progress"][0]["task_id"])
+        self.assertEqual("brain", first["next_task"]["id"])
+        original_record = workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )
+        original_tools = next(item for item in original_record["tasks"] if item["id"] == "tools")
+        original_attempts = original_tools["attempts"]
+        original_evidence = list(original_tools["evidence"])
+        original_checkpoint = dict(original_tools["checkpoint"])
+        self.assertEqual("completed", original_tools["status"])
+        self.assertEqual(first["progress"][0]["revision"], subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=workspace.workspace_for(self.mission), text=True
+        ).strip())
+
+        # Start a genuinely separate OS process, as happens when the Termux agent
+        # exits and is launched again. Only the durable ledger and worktree survive.
+        second_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 42;\\n"
+            "+export const answer = 43;\\n"
+        )
+        child_code = """
+import importlib.util, json, os, sys
+from pathlib import Path
+from unittest.mock import patch
+
+module_path, root, workspaces, mission_json, base, patch_json, validation_json = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("jarvis_workspace_after_process_restart", module_path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.ROOT = Path(root)
+module.WORKSPACES = Path(workspaces)
+module.MISSION_LEDGER_ROOT = Path(workspaces) / "ledger"
+mission = json.loads(mission_json)
+validation = json.loads(validation_json)
+record = module._LEDGER.load_mission(mission["id"], module.MISSION_LEDGER_ROOT)
+tools_task = next(item for item in record["tasks"] if item["id"] == "tools")
+assert tools_task["status"] == "completed", tools_task
+with (
+    patch.object(module, "ask_model", return_value=json.dumps({
+        "summary": "Complete the brain specialist fixture", "patch": patch_json,
+    })),
+    patch.object(module, "validate", return_value=validation),
+):
+    resumed = module.run_mission({"base_revision": base, "max_tasks": 1}, mission)
+assert resumed["ok"], resumed
+assert resumed["status"] == "paused", resumed
+assert resumed["progress"][0]["task_id"] == "brain", resumed
+final = module._LEDGER.load_mission(mission["id"], module.MISSION_LEDGER_ROOT)
+tools = next(item for item in final["tasks"] if item["id"] == "tools")
+brain = next(item for item in final["tasks"] if item["id"] == "brain")
+assert tools["status"] == "completed"
+assert brain["status"] == "completed"
+assert (Path(workspaces) / mission["id"] / "worker/src/sample.ts").read_text().strip() == "export const answer = 43;"
+print(json.dumps({"pid": os.getpid(), "status": resumed["status"], "resumed_task": resumed["progress"][0]["task_id"]}))
+"""
+        child = subprocess.run(
+            [
+                sys.executable, "-c", child_code, str(MODULE_PATH), str(self.root),
+                str(self.workspaces), json.dumps(self.mission), self.base,
+                second_patch, json.dumps(validation),
+            ],
+            cwd=self.root, capture_output=True, text=True, timeout=45,
+        )
+        self.assertEqual(0, child.returncode, child.stdout + child.stderr)
+        child_result = json.loads(child.stdout.strip().splitlines()[-1])
+        self.assertNotEqual(os.getpid(), child_result["pid"])
+        self.assertEqual("paused", child_result["status"])
+        self.assertEqual("brain", child_result["resumed_task"])
+
+        final_record = workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )
+        final_tools = next(item for item in final_record["tasks"] if item["id"] == "tools")
+        final_brain = next(item for item in final_record["tasks"] if item["id"] == "brain")
+        self.assertEqual("completed", final_tools["status"])
+        self.assertEqual(original_attempts, final_tools["attempts"])
+        self.assertEqual(original_evidence, final_tools["evidence"])
+        self.assertEqual(original_checkpoint, final_tools["checkpoint"])
+        self.assertEqual("completed", final_brain["status"])
+        self.assertEqual(
+            "export const answer = 43;",
+            (self.workspaces / self.mission["id"] / "worker/src/sample.ts")
+            .read_text(encoding="utf-8").strip(),
+        )
+        self.assertEqual(self.base, final_tools["checkpoint"]["base_revision"])
 
     def test_run_mission_stops_immediately_on_a_failed_specialist(self):
         results = [
