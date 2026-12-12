@@ -142,3 +142,27 @@ test("model declines unsupported actions when the registered catalog has no matc
     assert.equal(calls(), 2);
   });
 });
+
+
+test("web search is not advertised or executed when the browser binding is absent", async () => {
+  const proposedSearch = {
+    choices: [{ message: { content: JSON.stringify({
+      tool: "web.search",
+      input: { query: "latest food safety guidance" },
+    }) } }],
+    model: "fixture-selector",
+  };
+  const normalAnswer = {
+    choices: [{ message: { content: "Live web search is not configured on this gateway." } }],
+    model: "fixture-answer",
+  };
+  await withMockFetch([proposedSearch, normalAnswer], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat("Search the web for the latest food safety guidance.", env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.reply, "Live web search is not configured on this gateway.");
+    assert.equal(body.strategy, "task-aware-free-first");
+    assert.equal(calls(), 2);
+  });
+});
