@@ -354,3 +354,92 @@ test("task result endpoint completes only the current claim for the authenticate
   assert.ok(update.sql.includes("status = 'claimed' AND claim_token = ? RETURNING"));
   assert.equal(update.values[5], claimToken);
 });
+
+
+test("restarted device reclaims an expired task and stale worker cannot complete it", async () => {
+  const task = {
+    id: "task-restart-1",
+    device_id: "redmi-termux",
+    action: "worker_tests",
+    payload_json: JSON.stringify({ suite: "worker" }),
+    status: "claimed",
+    claimed_at: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+    created_at: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
+    claim_token: "old-claim-token-123456789012345678",
+  };
+  const calls = [];
+  const db = {
+    calls,
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            run: async () => { calls.push({ sql, values }); return { success: true }; },
+            first: async () => {
+              calls.push({ sql, values });
+              if (sql.includes("SELECT token_hash, revoked_at FROM devices")) {
+                return values[0] === "redmi-termux"
+                  ? { token_hash: deviceTokenHash, revoked_at: null } : null;
+              }
+              if (sql.includes("UPDATE device_tasks SET status = 'claimed'")) {
+                const [, nextToken, deviceId, leaseCutoff] = values;
+                const expired = Date.parse(task.claimed_at) <= Date.parse(leaseCutoff);
+                if (task.device_id !== deviceId ||
+                    !(task.status === "queued" || (task.status === "claimed" && expired))) return null;
+                task.status = "claimed";
+                task.claimed_at = values[0];
+                task.claim_token = nextToken;
+                return { id: task.id, action: task.action, payload_json: task.payload_json,
+                  created_at: task.created_at, claim_token: task.claim_token };
+              }
+              if (sql.includes("UPDATE device_tasks SET status = ?")) {
+                const [status, completedAt, resultJson, taskId, deviceId, claimToken] = values;
+                if (task.id !== taskId || task.device_id !== deviceId ||
+                    task.status !== "claimed" || task.claim_token !== claimToken) return null;
+                task.status = status;
+                task.completed_at = completedAt;
+                task.result_json = resultJson;
+                task.claim_token = null;
+                return { id: task.id, status: task.status };
+              }
+              return null;
+            },
+            all: async () => ({ results: [] }),
+          };
+        },
+      };
+    },
+  };
+  const testEnv = env({ DEVICE_DB: db });
+
+  // The first agent is presumed dead. A restarted agent polls after the 10-minute lease.
+  const reclaimedResponse = await worker.fetch(new Request(
+    "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
+    { headers: { Authorization: "Bearer " + deviceToken } },
+  ), testEnv);
+  const reclaimed = await reclaimedResponse.json();
+  assert.equal(reclaimedResponse.status, 200);
+  assert.equal(reclaimed.task.id, task.id);
+  assert.notEqual(reclaimed.task.claim_token, "old-claim-token-123456789012345678");
+  assert.equal(task.status, "claimed");
+
+  // A late completion from the dead process must be fenced out.
+  const staleResult = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: task.id,
+    claim_token: "old-claim-token-123456789012345678",
+    status: "completed", result: { ok: true, summary: "stale worker result" },
+  }), testEnv);
+  assert.equal(staleResult.status, 409);
+  assert.equal(task.status, "claimed");
+  assert.equal(task.claim_token, reclaimed.task.claim_token);
+
+  // Only the new owner can acknowledge completion.
+  const currentResult = await worker.fetch(req("/v1/device/tasks/result", {
+    device_id: "redmi-termux", task_id: task.id,
+    claim_token: reclaimed.task.claim_token,
+    status: "completed", result: { ok: true, summary: "restarted worker result" },
+  }), testEnv);
+  assert.equal(currentResult.status, 200);
+  assert.equal(task.status, "completed");
+  assert.equal(task.claim_token, null);
+});
