@@ -40,6 +40,8 @@ class JarvisAccessibilityTapResolverTest {
                 // obtain(View) can produce an incomplete snapshot before the window traversal.
                 val root = button.createAccessibilityNodeInfo()
                 try {
+                    assertEquals("Search", root.text?.toString())
+                    assertTrue("accessibility snapshot must be visible and clickable", root.isVisibleToUser && root.isClickable)
                     assertTrue(
                         JarvisAccessibilityTapResolver.performTap(root, "Search", root.windowId) {
                             button.performClick()
