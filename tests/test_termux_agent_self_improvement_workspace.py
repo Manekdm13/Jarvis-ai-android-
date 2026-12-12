@@ -685,5 +685,56 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("no_change", state["cycle_history"][-1]["outcome"])
         self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
 
+
+    def test_failed_cycle_records_attempt_and_reuses_immutable_decision_on_retry(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True, "checks": [{"passed": True}]},
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        decision = {
+            "evaluation_id": "stable-cycle-decision-001",
+            "decision_type": "targeted_repair_or_quality_improvement",
+            "objective": "Repair the measured Brain routing regression.",
+            "rationale": "A persisted acceptance check failed.",
+            "selected": {"target_id": "brain", "target": "Brain", "score": 98},
+        }
+        with patch.object(workspace._EVALUATOR, "evaluate_and_decide", return_value=decision) as evaluate, \\
+             patch.object(workspace, "autonomous_improve", side_effect=[
+                 {"ok": False, "status": "failed", "error": "worker validation failed",
+                  "revision": self.base, "evidence": "failed test output"},
+                 {"ok": True, "status": "no_change", "revision": self.base, "changed_files": []},
+             ]) as improve:
+            first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+            state_after_failure = workspace._load_continuous_state(self.mission["id"])
+            self.assertEqual("failed", state_after_failure["cycle_history"][-1]["outcome"])
+            self.assertEqual(1, state_after_failure["cycle_history"][-1]["attempt"])
+            self.assertEqual("brain", state_after_failure["cycle_history"][-1]["target_id"])
+            cycle_id = state_after_failure["current_cycle_id"]
+            second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
+
+        self.assertFalse(first["ok"])
+        self.assertTrue(second["ok"])
+        self.assertEqual(1, evaluate.call_count)
+        self.assertEqual(cycle_id, improve.call_args_list[0].args[1]["id"])
+        self.assertEqual(cycle_id, improve.call_args_list[1].args[1]["id"])
+        self.assertEqual(decision["objective"], improve.call_args_list[0].args[1]["goal"])
+        self.assertEqual(decision["objective"], improve.call_args_list[1].args[1]["goal"])
+        final_state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual(["failed", "no_change"],
+                         [item["outcome"] for item in final_state["cycle_history"][-2:]])
+        self.assertIsNone(final_state["current_cycle_id"])
+
 if __name__ == "__main__":
     unittest.main()
