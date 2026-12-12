@@ -159,25 +159,14 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    /**
+     * Generic taps are navigation-only. Resolve one exact target to one visible,
+     * enabled clickable ancestor, and verify the active window has not changed.
+     */
     fun clickText(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-            val target = queue.removeFirst()
-            val text = target.text?.toString().orEmpty()
-            val desc = target.contentDescription?.toString().orEmpty()
-            if (text.contains(label, true) || desc.contains(label, true)) {
-                var node: AccessibilityNodeInfo? = target
-                while (node != null) {
-                    if (node.isClickable) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    node = node.parent
-                }
-                return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }
-            for (i in 0 until target.childCount) target.getChild(i)?.let(queue::addLast)
-        }
-        return false
+        val activeWindowId = rootInActiveWindow?.windowId ?: return false
+        return JarvisAccessibilityTapResolver.performTap(root, label, activeWindowId)
     }
 
     fun scroll(forward: Boolean): Boolean {
@@ -221,5 +210,69 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
         fun globalBack(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
         fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
+    }
+}
+
+
+/** Shared by the live service and Android instrumentation tests. */
+internal object JarvisAccessibilityTapResolver {
+    fun performTap(
+        root: AccessibilityNodeInfo,
+        label: String,
+        activeWindowId: Int,
+        performAction: (AccessibilityNodeInfo) -> Boolean = { node ->
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+    ): Boolean {
+        if (!JarvisScreenTapPolicy.mayTap(label) || activeWindowId != root.windowId) return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        val targets = ArrayList<Pair<AccessibilityNodeInfo, JarvisTapCandidate>>()
+        queue.add(root)
+
+        while (queue.isNotEmpty()) {
+            val matchedNode = queue.removeFirst()
+            val text = matchedNode.text?.toString()?.trim().orEmpty()
+            val description = matchedNode.contentDescription?.toString()?.trim().orEmpty()
+            val exactLabelMatch = text.equals(label.trim(), ignoreCase = true) ||
+                description.equals(label.trim(), ignoreCase = true)
+
+            if (exactLabelMatch && matchedNode.isVisibleToUser && matchedNode.isEnabled) {
+                var clickableAncestor: AccessibilityNodeInfo? = matchedNode
+                while (clickableAncestor != null && !clickableAncestor.isClickable) {
+                    clickableAncestor = clickableAncestor.parent
+                }
+                val actionTarget = clickableAncestor
+                if (actionTarget != null &&
+                    actionTarget.isClickable &&
+                    actionTarget.isVisibleToUser &&
+                    actionTarget.isEnabled &&
+                    targets.none { it.first == actionTarget }
+                ) {
+                    targets.add(
+                        actionTarget to JarvisTapCandidate(
+                            text = text,
+                            contentDescription = description,
+                            visible = matchedNode.isVisibleToUser && actionTarget.isVisibleToUser,
+                            enabled = matchedNode.isEnabled && actionTarget.isEnabled,
+                            clickable = actionTarget.isClickable
+                        )
+                    )
+                }
+            }
+
+            for (index in 0 until matchedNode.childCount) {
+                matchedNode.getChild(index)?.let(queue::addLast)
+            }
+        }
+
+        val selectedIndex = JarvisScreenTapPolicy.selectUniqueTarget(label, targets.map { it.second })
+            ?: return false
+        val actionTarget = targets[selectedIndex].first
+        if (activeWindowId != root.windowId ||
+            !actionTarget.isVisibleToUser ||
+            !actionTarget.isEnabled ||
+            !actionTarget.isClickable
+        ) return false
+        return performAction(actionTarget)
     }
 }
