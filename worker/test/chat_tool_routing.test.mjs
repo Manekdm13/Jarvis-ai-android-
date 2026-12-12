@@ -142,3 +142,26 @@ test("model declines unsupported actions when the registered catalog has no matc
     assert.equal(calls(), 2);
   });
 });
+
+test("chat routes natural-language food formulation calculations through the registered specialist", async () => {
+  const proposal = {
+    choices: [{ message: { content: JSON.stringify({
+      tool: "food.calculate",
+      input: { operation: "mass_fraction_percent", ingredientMass: 25, totalMass: 500 },
+    }) } }],
+    model: "fixture-food-specialist-selector",
+  };
+  await withMockFetch([proposal], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat("What percentage of a 500 kg batch is 25 kg of ingredient?", env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.match(body.reply, /Food Science calculation/);
+    assert.match(body.reply, /5 %/);
+    assert.match(body.reply, /does not establish food safety/);
+    assert.equal(body.strategy, "model-selected-registered-tool");
+    assert.equal(body.tool.tool, "food.calculate");
+    assert.equal(body.tool.attempts, 1);
+    assert.equal(calls(), 1);
+  });
+});
