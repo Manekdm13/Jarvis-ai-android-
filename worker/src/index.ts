@@ -1267,10 +1267,10 @@ export default {
                 const inputs = data.inputs && typeof data.inputs === "object"
                   ? "Inputs: " + JSON.stringify(data.inputs) : "";
                 return json({
-                  reply: "Food Science calculation (" + String(data.operation || "calculation") + "):\\n" +
+                  reply: "Food Science calculation (" + String(data.operation || "calculation") + "):\n" +
                     String(data.formula || "Formula unavailable") + " = " + String(data.value) + " " + String(data.unit || "") +
-                    (inputs ? "\\n" + inputs : "") +
-                    "\\nThis is arithmetic only; it does not establish food safety, shelf life, or regulatory compliance.",
+                    (inputs ? "\n" + inputs : "") +
+                    "\nThis is arithmetic only; it does not establish food safety, shelf life, or regulatory compliance.",
                   provider: "jarvis-tool",
                   model: "food.calculate@1.0.0",
                   strategy: "model-selected-registered-tool",
