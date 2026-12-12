@@ -30,6 +30,30 @@ internal class TaskConversationEventStore(context: Context) {
         event
     }
 
+    /** Append a remotely sourced event exactly once, even after it has been acknowledged. */
+    fun appendOnce(stableId: String, taskId: String, taskTitle: String, kind: Kind, message: String): Event? = synchronized(LOCK) {
+        require(stableId.isNotBlank() && taskId.isNotBlank() && taskTitle.isNotBlank() && message.isNotBlank())
+        val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(stableId.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val seen = preferences.getStringSet(KEY_SEEN_REMOTE_IDS, emptySet()).orEmpty()
+        if (fingerprint in seen) return@synchronized null
+        val current = read()
+        check(current.size < MAX_EVENTS) { "Task conversation outbox is full; pending updates were preserved." }
+        val event = Event("remote-$fingerprint", taskId, taskTitle.trim(), kind, message.trim(), System.currentTimeMillis())
+        val nextSeen = (seen + fingerprint).toList().takeLast(MAX_SEEN_REMOTE_IDS).toSet()
+        val array = JSONArray()
+        (current + event).forEach { item -> array.put(JSONObject().apply {
+            put("id", item.id); put("taskId", item.taskId); put("taskTitle", item.taskTitle)
+            put("kind", item.kind.name); put("message", item.message); put("createdAtMillis", item.createdAtMillis)
+        }) }
+        check(preferences.edit()
+            .putString(KEY_CIPHERTEXT, encrypt(array.toString()))
+            .putStringSet(KEY_SEEN_REMOTE_IDS, nextSeen)
+            .commit()) { "Could not persist the remote task conversation event." }
+        event
+    }
+
     fun pending(): List<Event> = synchronized(LOCK) { read().toList() }
 
     fun acknowledge(eventId: String): Boolean = synchronized(LOCK) {
@@ -95,6 +119,8 @@ internal class TaskConversationEventStore(context: Context) {
         val LOCK = Any()
         const val PREFERENCES_NAME = "jarvis_task_conversation_events"
         const val KEY_CIPHERTEXT = "events_ciphertext_v1"
+        const val KEY_SEEN_REMOTE_IDS = "seen_remote_event_ids_v1"
+        const val MAX_SEEN_REMOTE_IDS = 500
         const val KEY_ALIAS = "jarvis_task_conversation_events_v1"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
