@@ -143,8 +143,8 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
         task = next(item for item in record["tasks"] if item["id"] == "tools")
         self.assertEqual("completed", task["status"])
-        self.assertFalse(task["evidence"][-2]["passed"])
-        self.assertIn("valid JSON", task["evidence"][-2]["patch_error"])
+        self.assertFalse(task["evidence"][-3]["passed"])
+        self.assertIn("valid JSON", task["evidence"][-3]["patch_error"])
         self.assertTrue(task["evidence"][-1]["passed"])
 
     def test_empty_model_patch_marks_specialist_failed_not_completed(self):
