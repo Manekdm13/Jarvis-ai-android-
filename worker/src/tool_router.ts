@@ -17,20 +17,52 @@ export type BrainToolRouteResult =
   | { routed: false; reason: string }
   | { routed: true; tool: string; result: ToolResult };
 
-type ModelToolProposal = { tool: string; input: unknown };
+export type BrainMissionStepResult = {
+  index: number;
+  tool: string;
+  result: ToolResult;
+};
 
-function parseProposal(value: unknown): ModelToolProposal | null {
+export type BrainMissionRouteResult =
+  | { routed: false; reason: string }
+  | { routed: true; completed: boolean; results: BrainMissionStepResult[] };
+
+type ModelToolProposal = { tool: string; input: unknown };
+type ModelMissionProposal = { steps: ModelToolProposal[] };
+
+function parseJsonObject(value: unknown, maxLength = 12_000): Record<string, unknown> | null {
   let candidate = value;
   if (typeof candidate === "string") {
-    if (candidate.length > 8_000) return null;
+    if (candidate.length > maxLength) return null;
     try { candidate = JSON.parse(candidate); } catch { return null; }
   }
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
-  const record = candidate as Record<string, unknown>;
-  if (typeof record.tool !== "string" ||
+  return candidate as Record<string, unknown>;
+}
+
+function parseProposal(value: unknown): ModelToolProposal | null {
+  const record = parseJsonObject(value, 8_000);
+  if (!record || typeof record.tool !== "string" ||
       !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(record.tool) ||
       !Object.hasOwn(record, "input")) return null;
   return { tool: record.tool, input: record.input };
+}
+
+function parseMissionProposal(value: unknown): ModelMissionProposal | null {
+  const record = parseJsonObject(value);
+  if (!record || !Array.isArray(record.steps) || record.steps.length < 1 || record.steps.length > 4 ||
+      Object.keys(record).some((key) => key !== "steps")) return null;
+  const steps: ModelToolProposal[] = [];
+  for (const raw of record.steps) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const step = raw as Record<string, unknown>;
+    if (Object.keys(step).some((key) => key !== "tool" && key !== "input") ||
+        typeof step.tool !== "string" ||
+        !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(step.tool) ||
+        !Object.hasOwn(step, "input")) return null;
+    steps.push({ tool: step.tool, input: step.input });
+  }
+  return { steps };
 }
 
 export class BrainToolRouter {
@@ -51,14 +83,50 @@ export class BrainToolRouter {
     if (!this.allowedTools.has(proposal.tool)) {
       return { routed: false, reason: "Tool is not enabled for Brain routing." };
     }
-
-    // Only trusted application context supplies authorization and replay metadata.
-    const options: ExecuteToolOptions = {
-      grantedScopes: trustedContext.grantedScopes,
-      ...(trustedContext.requestId ? { requestId: trustedContext.requestId } : {}),
-      ...(trustedContext.idempotencyKey ? { idempotencyKey: trustedContext.idempotencyKey } : {}),
-    };
-    const result = await this.registry.execute(proposal.tool, proposal.input, options);
+    const result = await this.registry.execute(proposal.tool, proposal.input, this.executionOptions(trustedContext));
     return { routed: true, tool: proposal.tool, result };
+  }
+
+  /**
+   * Execute a bounded, sequential multi-specialist plan. The complete plan is
+   * preflighted before the first side effect; only server context grants scopes
+   * and replay metadata. A failed step halts the mission and preserves prior
+   * results for honest partial-progress reporting.
+   */
+  async routeMission(
+    modelProposal: unknown,
+    trustedContext: TrustedBrainToolContext,
+  ): Promise<BrainMissionRouteResult> {
+    const mission = parseMissionProposal(modelProposal);
+    if (!mission) return { routed: false, reason: "Model mission plan is malformed or exceeds the four-step limit." };
+
+    for (const step of mission.steps) {
+      if (!this.allowedTools.has(step.tool)) {
+        return { routed: false, reason: "Mission contains a tool that is not enabled for Brain routing: " + step.tool };
+      }
+    }
+
+    const results: BrainMissionStepResult[] = [];
+    for (let index = 0; index < mission.steps.length; index += 1) {
+      const step = mission.steps[index];
+      const base = this.executionOptions(trustedContext);
+      const options: ExecuteToolOptions = {
+        ...base,
+        ...(base.requestId ? { requestId: (base.requestId + ":step-" + index).slice(0, 96) } : {}),
+        ...(base.idempotencyKey ? { idempotencyKey: (base.idempotencyKey + ":step-" + index).slice(0, 128) } : {}),
+      };
+      const result = await this.registry.execute(step.tool, step.input, options);
+      results.push({ index, tool: step.tool, result });
+      if (!result.ok) return { routed: true, completed: false, results };
+    }
+    return { routed: true, completed: true, results };
+  }
+
+  private executionOptions(context: TrustedBrainToolContext): ExecuteToolOptions {
+    return {
+      grantedScopes: context.grantedScopes,
+      ...(context.requestId ? { requestId: context.requestId } : {}),
+      ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
+    };
   }
 }
