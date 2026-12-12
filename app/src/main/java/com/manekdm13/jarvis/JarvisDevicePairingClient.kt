@@ -23,7 +23,7 @@ import java.util.Locale
  */
 internal class JarvisDevicePairingClient(context: Context) {
     private val app = context.applicationContext
-    private val preferences = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    private val preferences = JarvisEncryptedPreferences(app, PREFERENCES, STORAGE_KEY_ALIAS)
 
     fun pair(baseUrl: String, deviceId: String, pairingCode: String): String {
         require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid Termux device ID." }
@@ -41,8 +41,8 @@ internal class JarvisDevicePairingClient(context: Context) {
             .put("public_key", jwk)
         val response = post(baseUrl, "/v1/device/pairing/complete", body)
         check(response.optBoolean("paired")) { response.optString("error", "Pairing was not confirmed.") }
-        check(preferences.edit().putString(KEY_DEVICE_ID, deviceId).commit()) {
-            "Could not save the paired device ID."
+        check(preferences.putStrings(mapOf(KEY_DEVICE_ID to deviceId))) {
+            "Could not save the paired device ID securely."
         }
         return "Android is securely paired with Termux device $deviceId."
     }
@@ -58,11 +58,11 @@ internal class JarvisDevicePairingClient(context: Context) {
         // Persist the exact approved payload before network I/O. A retry can use
         // the same dispatch ID and payload; the Worker maps it to one durable task.
         val stableTaskId = "dispatch-" + sha256Hex("$deviceId:$dispatchId").take(40)
-        check(preferences.edit()
-            .putString("dispatch_payload_$dispatchId", payload.toString())
-            .putString("dispatch_task_$dispatchId", stableTaskId)
-            .putString("dispatch_state_$dispatchId", "dispatching")
-            .commit()) { "Could not persist the approved dispatch before sending it." }
+        check(preferences.putStrings(mapOf(
+            "dispatch_payload_$dispatchId" to payload.toString(),
+            "dispatch_task_$dispatchId" to stableTaskId,
+            "dispatch_state_$dispatchId" to "dispatching",
+        ))) { "Could not persist the approved dispatch securely before sending it." }
         val keyPair = getOrCreateKeyPair(deviceId)
         val timestamp = System.currentTimeMillis()
         val nonceBytes = ByteArray(24).also(SecureRandom()::nextBytes)
@@ -91,9 +91,9 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
         val taskId = response.optString("task_id")
         check(taskId == stableTaskId) { "Worker returned a task ID that does not match the persisted dispatch." }
-        check(preferences.edit()
-            .putString("dispatch_state_$dispatchId", "queued")
-            .commit()) { "Task was queued but its recovery state could not be saved." }
+        check(preferences.putStrings(mapOf("dispatch_state_$dispatchId" to "queued"))) {
+            "Task was queued but its recovery state could not be saved securely."
+        }
         return "Self-improvement mission queued securely. Task ID: $taskId. Dispatch ID: $dispatchId."
     }
 
@@ -136,7 +136,9 @@ internal class JarvisDevicePairingClient(context: Context) {
             val task = result.optJSONObject("task")
             val state = task?.optString("status").orEmpty()
             if (state.isNotBlank()) {
-                preferences.edit().putString("task_state_$taskId", state).commit()
+                check(preferences.putStrings(mapOf("task_state_$taskId" to state))) {
+                    "Could not persist the recovered task state securely."
+                }
             }
             return result
         } finally {
@@ -146,11 +148,11 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Reconcile every non-terminal durable dispatch after app restart or foreground resume. */
     fun reconcilePendingDispatches(baseUrl: String): List<JSONObject> {
-        val pending = preferences.all.entries
+        val pending = preferences.allStringEntries().entries
             .filter { it.key.startsWith("dispatch_task_") }
             .mapNotNull { entry ->
                 val dispatchId = entry.key.removePrefix("dispatch_task_")
-                val taskId = entry.value as? String ?: return@mapNotNull null
+                val taskId = entry.value
                 val state = preferences.getString("dispatch_state_$dispatchId", "").orEmpty()
                 if (state in setOf("completed", "failed", "cancelled")) null
                 else Triple(dispatchId, taskId, state)
@@ -161,13 +163,11 @@ internal class JarvisDevicePairingClient(context: Context) {
                 val task = response.optJSONObject("task") ?: return@runCatching null
                 val state = task.optString("status")
                 if (state.isNotBlank()) {
-                    check(preferences.edit().putString("dispatch_state_$dispatchId", state).commit()) {
-                        "Could not persist reconciled dispatch state."
+                    check(preferences.putStrings(mapOf("dispatch_state_$dispatchId" to state))) {
+                        "Could not persist reconciled dispatch state securely."
                     }
                 }
-                val payload = runCatching {
-                    JSONObject(preferences.getString("dispatch_payload_$dispatchId", "{}").orEmpty())
-                }.getOrDefault(JSONObject())
+                val payload = JSONObject(preferences.getString("dispatch_payload_$dispatchId", "{}").orEmpty())
                 JSONObject()
                     .put("dispatch_id", dispatchId)
                     .put("task_id", taskId)
@@ -252,6 +252,7 @@ internal class JarvisDevicePairingClient(context: Context) {
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val PREFERENCES = "jarvis_device_pairing"
+        const val STORAGE_KEY_ALIAS = "jarvis_device_pairing_storage_v1"
         const val KEY_DEVICE_ID = "paired_termux_device_id"
     }
 }
