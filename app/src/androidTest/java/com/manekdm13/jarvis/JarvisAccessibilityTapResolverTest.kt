@@ -35,7 +35,10 @@ class JarvisAccessibilityTapResolverTest {
                     android.view.View.MeasureSpec.makeMeasureSpec(160, android.view.View.MeasureSpec.EXACTLY)
                 )
                 host.layout(0, 0, 320, 160)
-                val root = AccessibilityNodeInfo.obtain(button)
+                assertTrue("test button must be attached and laid out", button.isShown && button.width > 0 && button.height > 0)
+                // Ask the attached View to create its accessibility snapshot after layout;
+                // obtain(View) can produce an incomplete snapshot before the window traversal.
+                val root = button.createAccessibilityNodeInfo()
                 try {
                     assertTrue(
                         JarvisAccessibilityTapResolver.performTap(root, "Search", root.windowId) {
