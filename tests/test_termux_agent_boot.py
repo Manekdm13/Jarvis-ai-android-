@@ -20,6 +20,8 @@ class TermuxBootLauncherTests(unittest.TestCase):
         self.project = self.home / "Jarvis-ai-android-"
         (self.project / "scripts").mkdir(parents=True)
         (self.project / "scripts" / "jarvis_termux_agent.py").write_text("# fixture\n")
+        (self.project / "termux" / "boot").mkdir(parents=True)
+        shutil.copy2(ROOT / "termux" / "boot" / "jarvis-agent-supervisor", self.project / "termux" / "boot" / "jarvis-agent-supervisor")
         self.calls = Path(self.temp.name) / "calls"
         self.env = os.environ.copy()
         self.env.update({
