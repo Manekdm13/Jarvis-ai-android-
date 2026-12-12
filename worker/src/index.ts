@@ -1298,7 +1298,6 @@ export default {
             requestId: crypto.randomUUID(),
           });
           if (routed.routed) {
-            const failed = routed.results.find((step) => !step.result.ok);
             const lines: string[] = [];
             for (const step of routed.results) {
               if (!step.result.ok) {
