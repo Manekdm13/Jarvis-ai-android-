@@ -69,7 +69,7 @@ test("read-only web search is registered only when a trusted browser adapter is 
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "research.run"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -123,4 +123,49 @@ test("web search rejects malformed, oversized, and undeclared input fields befor
     assert.equal(result.result.ok, false);
   }
   assert.equal(calls, 0);
+});
+
+
+test("Research Lab specialist runs through Brain mission routing and preserves verified source evidence", async () => {
+  let observedQuery = "";
+  const registry = new ToolRegistry();
+  registerCoreTools(registry, async (query, signal) => {
+    observedQuery = query;
+    assert.equal(signal instanceof AbortSignal, true);
+    return {
+      query,
+      results: [
+        { title: "Food safety authority", url: "https://foodsafety.example.org/guidance", snippet: "Published guidance for food operators." },
+        { title: "Insecure result", url: "http://unsafe.example.org/page", snippet: "Must not be returned." },
+        { title: "Credential URL", url: "https://user:pass@private.example.org/page", snippet: "Must not be returned." },
+      ],
+    };
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.routeMission({
+    steps: [{ tool: "research.run", input: { query: "food safety authority guidance" } }],
+  }, { grantedScopes: [], requestId: "research-lab-1" });
+
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, true);
+  assert.equal(observedQuery, "food safety authority guidance");
+  assert.equal(result.results[0].tool, "research.run");
+  assert.equal(result.results[0].result.ok, true);
+  assert.deepEqual(result.results[0].result.data, {
+    query: "food safety authority guidance",
+    findings: [{
+      title: "Food safety authority",
+      url: "https://foodsafety.example.org/guidance",
+      snippet: "Published guidance for food operators.",
+    }],
+    sourceCount: 1,
+  });
+  assert.equal(result.results[0].result.provenance.tool, "research.run");
+  assert.equal(result.results[0].result.provenance.requestId, "research-lab-1:step-0");
+});
+
+test("Research Lab is not registered when the trusted browser adapter is absent", () => {
+  const registry = new ToolRegistry();
+  registerCoreTools(registry);
+  assert.equal(registry.list().some((tool) => tool.name === "research.run"), false);
 });
