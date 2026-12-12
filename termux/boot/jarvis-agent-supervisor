@@ -11,9 +11,9 @@ MAX_DELAY="${JARVIS_AGENT_MAX_DELAY:-300}"
 child_pid=""
 stopping=0
 
-case "$MAX_RESTARTS:$BASE_DELAY:$MAX_DELAY" in
-  *[!0-9:]*|'') printf '%s\n' "Invalid supervisor retry configuration." >&2; exit 2 ;;
-esac
+for setting in "$MAX_RESTARTS" "$BASE_DELAY" "$MAX_DELAY"; do
+  case "$setting" in ''|*[!0-9]*) printf '%s\n' "Invalid supervisor retry configuration." >&2; exit 2 ;; esac
+done
 
 stop_child() {
   stopping=1
