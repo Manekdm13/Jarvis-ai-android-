@@ -66,7 +66,7 @@ This optional startup path does not install apps or change Android settings auto
 5. In Android/HyperOS settings, allow Termux and Termux:Boot autostart where available, set battery use to unrestricted/no restrictions, and allow background activity. Menu names vary by version.
 6. Reboot and inspect the log and agent heartbeat/task status. Keep manual startup available as a recovery method.
 
-The launcher checks for an existing PID/process, uses an atomic startup lock, acquires a Termux wake lock when available, and stores output in a persistent log. It only starts the fixed Python companion agent. CI tests use stub commands and **do not prove physical-device boot behavior**. Android/HyperOS may still stop background work. Redmi Note 13 4G reboot recovery remains a device acceptance test.
+The launcher checks for an existing PID/process, uses an atomic startup lock, acquires a Termux wake lock when available, and stores output in a persistent log. It starts a bounded supervisor for the fixed Python companion agent. If the agent exits unexpectedly, the supervisor retries with exponential backoff (15 seconds up to 5 minutes), allows at most five consecutive restarts, and resets the retry budget after a stable 15-minute session. A local stop signal shuts down the child without restarting it. Invalid retry settings fail closed. CI tests exercise the supervisor with stub processes and **do not prove physical-device boot behavior**. Android/HyperOS may still stop background work. Redmi Note 13 4G reboot and crash-recovery acceptance remains a device test.
  
 ## Task format
 
