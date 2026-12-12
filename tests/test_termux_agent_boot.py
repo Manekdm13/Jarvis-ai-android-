@@ -76,7 +76,7 @@ class TermuxBootLauncherTests(unittest.TestCase):
         self.assertFalse(self.calls.exists())
 
     def test_missing_checkout_fails_without_starting(self):
-        shutil.rmtree(self.project / "scripts" / "jarvis_termux_agent.py")
+        (self.project / "scripts" / "jarvis_termux_agent.py").unlink()
         result = self.run_launcher()
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(self.calls.exists())
