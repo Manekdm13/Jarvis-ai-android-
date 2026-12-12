@@ -58,5 +58,6 @@ test("only explicit calculator commands are intercepted from ordinary chat", () 
   assert.equal(extractExplicitMathExpression("  COMPUTE 12 / 3? "), "12 / 3");
   assert.equal(extractExplicitMathExpression("What is the weather today?"), null);
   assert.equal(extractExplicitMathExpression("Please explain arithmetic"), null);
+  assert.equal(extractExplicitMathExpression("calculate what percentage of a 500 kg batch is 25 kg?"), null);
   assert.equal(extractExplicitMathExpression("calculate " + "1+".repeat(120)), null);
 });
