@@ -519,9 +519,9 @@ private fun JarvisApp(
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
     val researchTools = remember {
-        JarvisSpecialistToolset { gateway, target, goal ->
+        JarvisSpecialistToolset(browserResearch = { gateway, target, goal ->
             AiGatewayClient.runWebAgent(gateway, target, goal)
-        }
+        })
     }
     DisposableEffect(researchTools) {
         onDispose { researchTools.close() }
