@@ -47,6 +47,27 @@ python scripts/jarvis_termux_agent.py
 
 Keep Termux running and exempt it from Android battery optimization for reliable background polling. Android may still stop background processes under memory pressure.
 
+
+## Start automatically after Android reboot (Termux:Boot)
+
+This optional startup path does not install apps or change Android settings automatically.
+
+1. Install the Termux:Boot add-on from the same trusted source and signing family as Termux. Open Termux:Boot once.
+2. Keep the checkout at `$HOME/Jarvis-ai-android-`, or set `JARVIS_PROJECT_DIR` in the launcher for another path.
+3. From the repository root, install the launcher:
+
+   ```sh
+   mkdir -p ~/.termux/boot
+   cp termux/boot/10-jarvis-agent ~/.termux/boot/10-jarvis-agent
+   chmod 700 ~/.termux/boot/10-jarvis-agent
+   ```
+
+4. Run it once manually and inspect `~/.local/state/jarvis-termux-agent/logs/boot-agent.log`.
+5. In Android/HyperOS settings, allow Termux and Termux:Boot autostart where available, set battery use to unrestricted/no restrictions, and allow background activity. Menu names vary by version.
+6. Reboot and inspect the log and agent heartbeat/task status. Keep manual startup available as a recovery method.
+
+The launcher checks for an existing PID/process, uses an atomic startup lock, acquires a Termux wake lock when available, and stores output in a persistent log. It only starts the fixed Python companion agent. CI tests use stub commands and **do not prove physical-device boot behavior**. Android/HyperOS may still stop background work. Redmi Note 13 4G reboot recovery remains a device acceptance test.
+ 
 ## Task format
 
 A task issue created by the repository owner uses a title such as `[JARVIS TASK] Check Termux toolchain` and a JSON body such as:
