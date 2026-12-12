@@ -1,4 +1,5 @@
 """Acceptance tests for one real 21-specialist executor step."""
+import os
 import importlib.util
 import json
 import subprocess
