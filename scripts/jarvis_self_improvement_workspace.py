@@ -216,7 +216,7 @@ def _continuous_state_path(mission_id: str) -> Path:
 def _load_continuous_state(mission_id: str) -> dict:
     path = _continuous_state_path(mission_id)
     if not path.exists():
-        return {"schema_version": 1, "cycle_count": 0, "current_cycle_id": None, "latest_revision": None, "last_cycle_completed_at_ms": 0}
+        return {"schema_version": 1, "cycle_count": 0, "improvement_count": 0, "current_cycle_id": None, "latest_revision": None, "last_cycle_completed_at_ms": 0}
     if path.is_symlink() or not path.is_file():
         raise WorkspaceError("Continuous-improvement state is not a safe regular file.")
     try:
@@ -227,6 +227,9 @@ def _load_continuous_state(mission_id: str) -> dict:
             or not isinstance(state.get("cycle_count"), int)
             or state["cycle_count"] < 0):
         raise WorkspaceError("Continuous-improvement state has an invalid structure.")
+    state.setdefault("improvement_count", 0)
+    if not isinstance(state["improvement_count"], int) or state["improvement_count"] < 0 or state["improvement_count"] > state["cycle_count"]:
+        raise WorkspaceError("Continuous-improvement count is invalid.")
     cycle_id = state.get("current_cycle_id")
     if cycle_id is not None and (not isinstance(cycle_id, str) or not MISSION_ID.fullmatch(cycle_id)):
         raise WorkspaceError("Continuous-improvement cycle ID is invalid.")
@@ -270,6 +273,8 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                 state["cycle_count"] += 1
                 state["last_cycle_completed_at_ms"] = cycle_task.get("updated_at_ms") or int(time.time() * 1000)
                 checkpoint = cycle_task.get("checkpoint") or {}
+                if checkpoint.get("phase") == "committed_and_validated":
+                    state["improvement_count"] += 1
                 evidence = cycle_task.get("evidence") or []
                 completed_revision = checkpoint.get("revision") or checkpoint.get("base_revision") or (
                     (evidence[-1].get("revision") or evidence[-1].get("base_revision"))
@@ -314,19 +319,35 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         completed_revision = result.get("revision") or maintenance_base
         if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
             state["latest_revision"] = completed_revision
+        changed_files = result.get("changed_files")
+        verified_improvement = (
+            result.get("status") == "completed"
+            and isinstance(changed_files, list) and len(changed_files) > 0
+            and isinstance(completed_revision, str)
+            and re.fullmatch(r"[0-9a-f]{40}", completed_revision)
+            and completed_revision != maintenance_base
+        )
         state["cycle_count"] += 1
+        if verified_improvement:
+            state["improvement_count"] += 1
         state["current_cycle_id"] = None
         state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
         _save_continuous_state(mission["id"], state)
         return {
             "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
             "status": "paused", "completed_in_batch": 1,
-            "progress": [{"task_id": "continuous_improvement_cycle", "status": "completed",
+            "progress": [{"task_id": "continuous_improvement_cycle",
+                          "status": "improved" if verified_improvement else "evaluated_no_change",
                           "revision": result.get("revision"), "changed_files": result.get("changed_files", [])}],
             "next_task": {"id": "continuous_improvement_cycle",
                           "title": "Evaluate and improve the next weakest JARVIS capability."},
             "continuous_cycle": state["cycle_count"],
-            "evidence": "The 21-specialist roadmap is complete. One bounded maintenance cycle was evaluated with recorded evidence; the standing mission remains active and will start another cycle on the next device poll.",
+            "verified_improvement_count": state["improvement_count"],
+            "evidence": (
+                "The 21-specialist roadmap is complete. One bounded improvement was implemented, committed and validated."
+                if verified_improvement else
+                "The 21-specialist roadmap is complete. One evaluation found no verified code improvement; this is recorded as an evaluation, not an improvement. The standing mission remains active."
+            ) + " The next cycle will run after the configured resource interval.",
         }
     return {
         "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
