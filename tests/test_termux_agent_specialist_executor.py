@@ -179,6 +179,16 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
 
+    def test_parse_ai_patch_rejects_malformed_response_but_accepts_explicit_noop(self):
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch("not JSON")
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(json.dumps({"summary": "Missing patch field"}))
+        self.assertEqual(
+            ("No safe change", ""),
+            workspace.parse_ai_patch(json.dumps({"summary": "No safe change", "patch": ""})),
+        )
+
     def test_apply_patch_counts_new_untracked_files(self):
         self.mission["max_changed_files"] = 1
         workspace.inspect({"base_revision": self.base}, self.mission)
@@ -194,6 +204,192 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(["worker/src/new.ts"], result["paths"])
         self.assertEqual(1, result["changed_files"])
         self.assertTrue((workspace.workspace_for(self.mission) / "worker/src/new.ts").is_file())
+
+
+    def test_apply_patch_normalizes_double_escaped_hunk_line_breaks(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        self.assertIn("answer = 42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text())
+
+    def test_apply_patch_repairs_missing_file_headers_and_bare_hunk(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "@@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        target = workspace.workspace_for(self.mission)
+        self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
+
+    def test_autonomous_empty_repair_after_failed_validation_is_not_success(self):
+        base = self.base
+        self.mission["id"] = "autonomous-empty-repair"
+        self.mission["goal"] = "Exercise failed validation followed by an empty repair response."
+        candidate_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 41;\n"
+        )
+        replies = [
+            json.dumps({"summary": "Introduce a candidate that fails the acceptance check", "patch": candidate_patch}),
+            json.dumps({"summary": "No safe repair available", "patch": ""}),
+        ]
+        check_code = (
+            "from pathlib import Path; import sys; "
+            "sys.exit(0 if 'answer = 42' in Path('worker/src/sample.ts').read_text() else 9)"
+        )
+        real_checks = {
+            name: [[sys.executable, "-c", check_code]]
+            for name in ("worker_tests", "android_unit", "android_build")
+        }
+        with (
+            patch.object(workspace, "ask_model", side_effect=replies),
+            patch.object(workspace, "CHECKS", real_checks),
+        ):
+            result = workspace.autonomous_improve({"base_revision": base}, self.mission)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("failed", result["status"])
+        self.assertIn("no repair patch", result["error"])
+        self.assertEqual(1, len(result["attempts"]))
+        self.assertFalse(result["attempts"][0]["validation_ok"])
+        record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        task = next(item for item in record["tasks"] if item["id"] == "implement")
+        self.assertEqual("failed", task["status"])
+        self.assertFalse(task["evidence"][-1]["passed"])
+
+
+    def test_malformed_patch_response_is_retried_and_valid_patch_is_verified(self):
+        mission = dict(self.mission, id="malformed-patch-retry",
+                       goal="Retry a malformed model patch response within the bounded repair budget.")
+        valid_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        validation = {
+            "ok": True,
+            "results": [
+                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
+                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
+                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
+            ],
+        }
+        with (
+            patch.object(workspace, "ask_model", side_effect=[
+                "not JSON", json.dumps({"summary": "Retry with a valid patch", "patch": valid_patch})
+            ]) as ask,
+            patch.object(workspace, "validate", return_value=validation),
+        ):
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(2, ask.call_count)
+        self.assertEqual(2, len(result["attempts"]))
+        self.assertFalse(result["attempts"][0]["validation_ok"])
+        self.assertIn("valid JSON", result["attempts"][0]["patch_error"])
+        self.assertTrue(result["attempts"][1]["validation_ok"])
+        self.assertIn("answer = 42", (
+            workspace.workspace_for(mission) / "worker/src/sample.ts"
+        ).read_text(encoding="utf-8"))
+
+    def test_malformed_patch_retries_stop_at_three_attempts(self):
+        mission = dict(self.mission, id="malformed-patch-budget",
+                       goal="Stop malformed model patch retries at the fixed attempt budget.")
+        with patch.object(workspace, "ask_model", return_value="not JSON") as ask:
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(3, ask.call_count)
+        self.assertEqual(3, len(result["attempts"]))
+        self.assertTrue(all(item.get("patch_error") for item in result["attempts"]))
+        record = workspace._LEDGER.load_mission(mission["id"], workspace.MISSION_LEDGER_ROOT)
+        task = next(item for item in record["tasks"] if item["id"] == "implement")
+        self.assertEqual("failed", task["status"])
+        self.assertFalse(task["evidence"][-1]["passed"])
+
+
+    def test_run_mission_advances_only_within_the_configured_batch_budget(self):
+        next_task = {"id": "brain", "title": "Implement Brain"}
+        results = [
+            {"ok": True, "status": "completed", "task_id": "repo_intelligence",
+             "next_task": {"id": "tools"}, "indexed_files": 10},
+            {"ok": True, "status": "completed", "task_id": "tools",
+             "revision": "a" * 40, "changed_files": ["worker/src/sample.ts"],
+             "attempts": [{"attempt": 1, "validation_ok": True}], "next_task": next_task},
+        ]
+        with patch.object(workspace, "execute_next_task", side_effect=results) as execute:
+            result = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 2}, self.mission
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("paused", result["status"])
+        self.assertEqual(2, result["completed_in_batch"])
+        self.assertEqual("brain", result["next_task"]["id"])
+        self.assertEqual(2, execute.call_count)
+        self.assertTrue(all(call.args[0]["base_revision"] == self.base for call in execute.call_args_list))
+
+    def test_run_mission_stops_immediately_on_a_failed_specialist(self):
+        results = [
+            {"ok": True, "status": "completed", "task_id": "repo_intelligence",
+             "next_task": {"id": "tools"}},
+            {"ok": False, "status": "failed", "task_id": "tools",
+             "error": "validation failed", "next_task": {"id": "brain"}},
+        ]
+        with patch.object(workspace, "execute_next_task", side_effect=results) as execute:
+            result = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 2}, self.mission
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("failed", result["status"])
+        self.assertEqual(1, result["completed_in_batch"])
+        self.assertEqual("tools", result["progress"][-1]["task_id"])
+        self.assertEqual(2, execute.call_count)
+        self.assertEqual("validation failed", result["error"])
+
+    def test_run_mission_reports_complete_only_when_no_ready_task_remains(self):
+        completed = {
+            "ok": True, "status": "completed", "task_id": "improvement",
+            "revision": "b" * 40, "changed_files": ["worker/src/sample.ts"],
+            "attempts": [{"attempt": 1, "validation_ok": True}], "next_task": None,
+        }
+        with patch.object(workspace, "execute_next_task", return_value=completed) as execute:
+            result = workspace.run_mission(
+                {"base_revision": self.base, "max_tasks": 1}, self.mission
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("completed", result["status"])
+        self.assertIsNone(result["next_task"])
+        self.assertEqual(1, execute.call_count)
+
+    def test_run_mission_rejects_unbounded_task_budgets(self):
+        for value in (0, 3, 4, True, "2"):
+            with self.subTest(value=value):
+                with self.assertRaises(workspace.WorkspaceError):
+                    workspace.run_mission(
+                        {"base_revision": self.base, "max_tasks": value}, self.mission
+                    )
 
 
 if __name__ == "__main__":
