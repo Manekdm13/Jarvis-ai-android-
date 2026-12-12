@@ -102,8 +102,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         workspace.ensure_worktree(self.mission, self.base)
         revisions = ["a" * 40, "b" * 40]
         replies = [
-            {"ok": True, "status": "no_change", "revision": revision, "changed_files": []}
-            for revision in revisions
+            {"ok": True, "status": "no_change", "revision": revisions[0], "changed_files": []},
+            {"ok": True, "status": "completed", "revision": revisions[1],
+             "changed_files": ["worker/src/verified_improvement.ts"]},
         ]
         with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
@@ -116,6 +117,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("paused", first["status"])
         self.assertEqual("continuous_improvement_cycle", first["next_task"]["id"])
         self.assertEqual("paused", second["status"])
+        self.assertEqual("evaluated_no_change", first["progress"][0]["status"])
+        self.assertEqual("improved", second["progress"][0]["status"])
+        self.assertEqual(1, second["verified_improvement_count"])
         self.assertEqual(2, improve.call_count)
         self.assertEqual("test-mission-c1", improve.call_args_list[0].args[1]["id"])
         self.assertEqual("test-mission-c2", improve.call_args_list[1].args[1]["id"])
@@ -123,6 +127,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(revisions[0], improve.call_args_list[1].args[0]["base_revision"])
         state = json.loads((workspace.MISSION_LEDGER_ROOT / "test-mission.continuous.json").read_text())
         self.assertEqual(2, state["cycle_count"])
+        self.assertEqual(1, state["improvement_count"])
         self.assertEqual(revisions[1], state["latest_revision"])
         self.assertIsNone(state["current_cycle_id"])
 
@@ -206,6 +211,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("paused", result["status"])
         self.assertEqual("test-mission-c2", improve.call_args.args[1]["id"])
         self.assertEqual(first_revision, improve.call_args.args[0]["base_revision"])
+        recovered_state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual(1, recovered_state["cycle_count"])
+        self.assertEqual(0, recovered_state["improvement_count"])
 
     def test_start_or_resume_creates_21_specialist_dag_then_runs_bounded_batch(self):
         expected = {"ok": True, "status": "paused", "completed_in_batch": 2,
