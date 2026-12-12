@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ToolRegistry, MemoryIdempotencyStore, ToolExecutionError } from "../src/tool_registry.ts";
+
+const numberInput = (value) => value && typeof value === "object" &&
+  !Array.isArray(value) && typeof value.value === "number" && Number.isFinite(value.value);
+
+const definition = (overrides = {}) => ({
+  name: "math.double",
+  version: "1.0.0",
+  description: "Double a finite number.",
+  requiredScopes: ["math:calculate"],
+  timeoutMs: 500,
+  idempotent: true,
+  maxAttempts: 2,
+  retryDelayMs: 0,
+  validate: numberInput,
+  execute: async ({ value }) => ({ result: value * 2 }),
+  ...overrides,
+});
+
+test("registry lists only server-registered tool metadata", () => {
+  const registry = new ToolRegistry();
+  registry.register(definition());
+  assert.deepEqual(registry.list(), [{
+    name: "math.double",
+    version: "1.0.0",
+    description: "Double a finite number.",
+    requiredScopes: ["math:calculate"],
+    idempotent: true,
+  }]);
+});
+
+test("schema validation happens before execution", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({ execute: async () => { calls += 1; return { result: 2 }; } }));
+  const result = await registry.execute("math.double", { value: "2" }, {
+    grantedScopes: ["math:calculate"],
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /schema validation/);
+  assert.equal(calls, 0);
+});
+
+test("authorization is checked before a tool handler can run", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({ execute: async () => { calls += 1; return { result: 2 }; } }));
+  const result = await registry.execute("math.double", { value: 1 });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /authorization denied/);
+  assert.equal(calls, 0);
+});
+
+test("successful execution includes verifiable provenance metadata", async () => {
+  const registry = new ToolRegistry();
+  registry.register(definition());
+  const result = await registry.execute("math.double", { value: 21 }, {
+    grantedScopes: ["math:calculate"], requestId: "req-42",
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.data, { result: 42 });
+  assert.equal(result.provenance.tool, "math.double");
+  assert.equal(result.provenance.version, "1.0.0");
+  assert.equal(result.provenance.requestId, "req-42");
+  assert.equal(result.provenance.attempts, 1);
+  assert.equal(result.provenance.source, "jarvis-tool-registry");
+  assert.ok(Date.parse(result.provenance.completedAt) >= Date.parse(result.provenance.startedAt));
+});
+
+test("idempotent calls reuse the stored result and reject key reuse with changed input", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry(new MemoryIdempotencyStore());
+  registry.register(definition({ execute: async ({ value }) => {
+    calls += 1;
+    return { result: value * 2 };
+  } }));
+  const options = { grantedScopes: ["math:calculate"], idempotencyKey: "same-request" };
+  const first = await registry.execute("math.double", { value: 5 }, options);
+  const second = await registry.execute("math.double", { value: 5 }, options);
+  const conflict = await registry.execute("math.double", { value: 6 }, options);
+  assert.equal(first.ok, true);
+  assert.equal(first.provenance.idempotency, "stored");
+  assert.equal(second.ok, true);
+  assert.equal(second.provenance.idempotency, "hit");
+  assert.deepEqual(second.data, { result: 10 });
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.error, /different input/);
+  assert.equal(calls, 1);
+});
+
+test("only explicitly retryable failures are retried, within the configured bound", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    execute: async () => {
+      calls += 1;
+      if (calls === 1) throw new ToolExecutionError("temporary upstream failure", true);
+      return { result: 8 };
+    },
+  }));
+  const result = await registry.execute("math.double", { value: 4 }, {
+    grantedScopes: ["math:calculate"],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(calls, 2);
+  assert.equal(result.provenance.attempts, 2);
+});
+
+test("non-idempotent tools never retry even when a larger retry budget is configured", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    idempotent: false,
+    execute: async () => {
+      calls += 1;
+      throw new ToolExecutionError("temporary failure", true);
+    },
+  }));
+  const result = await registry.execute("math.double", { value: 4 }, {
+    grantedScopes: ["math:calculate"],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 1);
+  assert.equal(result.provenance.attempts, 1);
+});
+
+test("timeout aborts the handler and returns a bounded failure", async () => {
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    timeoutMs: 50,
+    execute: async (_input, context) => new Promise((resolve, reject) => {
+      context.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }),
+  }));
+  const result = await registry.execute("math.double", { value: 1 }, {
+    grantedScopes: ["math:calculate"],
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /timed out/i);
+  assert.equal(result.provenance.attempts, 2);
+});
+
+test("registry rejects duplicate and unsafe tool definitions", () => {
+  const registry = new ToolRegistry();
+  registry.register(definition());
+  assert.throws(() => registry.register(definition()), /already registered/);
+  assert.throws(() => new ToolRegistry().register(definition({ name: "math;delete" })), /dotted identifier/);
+  assert.throws(() => new ToolRegistry().register(definition({ timeoutMs: 1 })), /timeout/);
+});

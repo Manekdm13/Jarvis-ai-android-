@@ -47,6 +47,32 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Android is securely paired with Termux device $deviceId."
     }
 
+    /** Execute a server-registered tool using this paired app's non-exportable Keystore key. */
+    fun executeTool(baseUrl: String, tool: String, input: JSONObject): JSONObject {
+        require(tool.matches(Regex("[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*){1,3}"))) {
+            "Invalid registered tool name."
+        }
+        val deviceId = preferences.getString(KEY_DEVICE_ID, null)
+            ?: throw IllegalStateException("No Termux device is paired.")
+        val keyPair = getOrCreateKeyPair(deviceId)
+        val timestamp = System.currentTimeMillis()
+        val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
+        val signedObject = JSONObject()
+            .put("device_id", deviceId)
+            .put("action", "tool_execution")
+            .put("tool", tool)
+            .put("input", input)
+        val canonical = "$timestamp.$nonce.$signedObject"
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(keyPair.private)
+        signer.update(canonical.toByteArray(Charsets.UTF_8))
+        val envelope = JSONObject(signedObject.toString())
+            .put("timestamp", timestamp)
+            .put("nonce", nonce)
+            .put("signature", base64Url(signer.sign()))
+        return post(baseUrl, "/v1/device/tools/signed", envelope)
+    }
+
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
     fun dispatch(baseUrl: String, payload: JSONObject): String {
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)

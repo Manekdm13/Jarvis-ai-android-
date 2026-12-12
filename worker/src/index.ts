@@ -1,4 +1,8 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { ToolRegistry } from "./tool_registry.ts";
+import { BrainToolRouter } from "./tool_router.ts";
+import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
+import { authenticatePairedToolRequest } from "./tool_auth.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -22,6 +26,10 @@ export interface Env {
 
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
+
+const coreToolRegistry = new ToolRegistry();
+registerCoreTools(coreToolRegistry);
+const brainToolRouter = new BrainToolRouter(coreToolRegistry, ["math.calculate"]);
 
 type D1StatementLike = {
   bind(...values: unknown[]): D1StatementLike;
@@ -184,9 +192,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   const adminQueueRoute = request.method === "POST" && url.pathname === "/v1/device/tasks";
   const publicPairingCompletion = request.method === "POST" && url.pathname === "/v1/device/pairing/complete";
   const signedDispatchRoute = request.method === "POST" && url.pathname === "/v1/device/tasks/signed";
+  const signedToolRoute = request.method === "POST" && url.pathname === "/v1/device/tools/signed";
   const signedTaskStatusRoute = request.method === "GET" && url.pathname === "/v1/device/tasks/status";
   if (adminQueueRoute && !isBootstrapToken) return json({ error: "Bootstrap authorization is required to enqueue device tasks." }, 401);
-  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken) && !publicPairingCompletion && !signedDispatchRoute && !signedTaskStatusRoute) {
+  if (!((bootstrapRoute || adminQueueRoute) && isBootstrapToken) && !publicPairingCompletion && !signedDispatchRoute && !signedTaskStatusRoute && !signedToolRoute) {
     if (!validDeviceId(authDeviceId) || provided.length < 32) return json({ error: "Unauthorized" }, 401);
     const device = await env.DEVICE_DB.prepare(
       "SELECT token_hash, revoked_at FROM devices WHERE device_id = ?"
@@ -259,6 +268,29 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       "INSERT INTO device_app_keys (device_id, public_key_jwk, paired_at, revoked_at) VALUES (?, ?, ?, NULL) ON CONFLICT(device_id) DO UPDATE SET public_key_jwk=excluded.public_key_jwk, paired_at=excluded.paired_at, revoked_at=NULL"
     ).bind(body.device_id, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, ext: true, key_ops: ["verify"] }), new Date().toISOString()).run();
     return json({ ok: true, device_id: body.device_id, paired: true });
+  }
+
+  // Signed tool execution is bound to the paired Android Keystore identity.
+  // Permission scopes are loaded from D1; request fields can never grant them.
+  if (signedToolRoute) {
+    const body = await readSmallJson(request, 12_000);
+    if (!body) return json({ error: "Invalid signed tool request body." }, 400);
+    const authenticated = await authenticatePairedToolRequest(env.DEVICE_DB, body);
+    if (!authenticated.ok) return json({ error: authenticated.error }, authenticated.status);
+    const rate = await env.CHAT_LIMITER.limit({ key: "tool:" + authenticated.deviceId });
+    if (!rate.success) return json({ error: "Tool request rate limit reached. Please wait and try again." }, 429);
+    const routed = await brainToolRouter.route(
+      { tool: body.tool, input: body.input },
+      { grantedScopes: authenticated.grantedScopes, requestId: crypto.randomUUID() },
+    );
+    if (!routed.routed) return json({ error: routed.reason, strategy: "registered-tool" }, 403);
+    return json({
+      ok: routed.result.ok,
+      tool: routed.tool,
+      result: routed.result,
+      authenticatedDevice: authenticated.deviceId,
+      strategy: "registered-tool",
+    }, routed.result.ok ? 200 : 403);
   }
 
   // Signed Android dispatch: no bootstrap or Termux credential is present in
@@ -1161,6 +1193,42 @@ export default {
     if (!message) return json({ error: "Message is required" }, 400);
     if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
       return json({ error: "Unknown JARVIS specialist section." }, 400);
+    }
+
+    // The public chat endpoint has no authenticated permission principal yet.
+    // Expose only this deterministic, no-scope calculator until that exists.
+    const mathExpression = extractExplicitMathExpression(message);
+    if (mathExpression) {
+      const routed = await brainToolRouter.route(
+        { tool: "math.calculate", input: { expression: mathExpression } },
+        { grantedScopes: [], requestId: crypto.randomUUID() },
+      );
+      const calculatedValue = routed.routed && routed.result.ok &&
+        routed.result.data !== null && typeof routed.result.data === "object" &&
+        !Array.isArray(routed.result.data) &&
+        typeof (routed.result.data as Record<string, unknown>).result === "number"
+          ? (routed.result.data as { result: number }).result : null;
+      if (calculatedValue !== null && routed.routed && routed.result.ok) {
+        return json({
+          reply: mathExpression + " = " + calculatedValue,
+          provider: "jarvis-tool",
+          model: "math.calculate@1.0.0",
+          strategy: "registered-tool",
+          tool: routed.result.provenance,
+          specialistId: specialistId || null,
+        });
+      }
+      const calculationError = !routed.routed
+        ? routed.reason
+        : !routed.result.ok
+          ? routed.result.error
+          : "The calculator returned an invalid result.";
+      return json({
+        reply: "I couldn't safely calculate that expression: " + calculationError,
+        provider: "jarvis-tool",
+        strategy: "registered-tool",
+        specialistId: specialistId || null,
+      });
     }
 
     const system = [
