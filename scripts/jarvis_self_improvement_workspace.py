@@ -235,6 +235,125 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
+    """Repair only unambiguous model diff omissions using the current file as evidence."""
+    lines = patch.splitlines()
+    output = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("diff --git a/"):
+            output.append(line)
+            index += 1
+            continue
+        paths = line[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            return patch
+        relative = paths[0]
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            return patch
+        source_path = target / relative
+        resolved = source_path.resolve()
+        root = target.resolve()
+        if (source_path.is_symlink() or root not in (resolved, *resolved.parents)
+                or not source_path.is_file()):
+            return patch
+        output.append(line)
+        index += 1
+        if index < len(lines) and lines[index].startswith("index "):
+            output.append(lines[index])
+            index += 1
+        if index < len(lines) and lines[index] == "--- a/" + relative:
+            output.append(lines[index])
+            index += 1
+            if index >= len(lines) or lines[index] != "+++ b/" + relative:
+                return patch
+            output.append(lines[index])
+            index += 1
+        else:
+            output.extend(("--- a/" + relative, "+++ b/" + relative))
+
+        try:
+            current_lines = source_path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            return patch
+        delta = 0
+        cursor = 0
+        while index < len(lines) and not lines[index].startswith("diff --git "):
+            header = lines[index]
+            if not header.startswith("@@"):
+                output.append(header)
+                index += 1
+                continue
+            header_parts = header[3:-3].split(" +", 1) if header.endswith(" @@") else []
+            valid_header = (
+                len(header_parts) == 2
+                and header_parts[0].startswith("-")
+                and header_parts[0][1:].split(",", 1)[0].isdigit()
+                and header_parts[1].split(",", 1)[0].isdigit()
+            )
+            if valid_header:
+                output.append(header)
+                index += 1
+                while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
+                    output.append(lines[index])
+                    index += 1
+                continue
+
+            index += 1
+            body = []
+            while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
+                body.append(lines[index])
+                index += 1
+            if not body or any(
+                item and item[0] not in " +-\\"
+                for item in body
+            ):
+                return patch
+
+            def content_lines(items):
+                old = [item[1:] for item in items if item.startswith((" ", "-"))]
+                new = [item[1:] for item in items if item.startswith((" ", "+"))]
+                return old, new
+
+            old_lines, new_lines = content_lines(body)
+            if not old_lines:
+                return patch
+            matches = [
+                position for position in range(cursor, len(current_lines) - len(old_lines) + 1)
+                if current_lines[position:position + len(old_lines)] == old_lines
+            ]
+            if not matches:
+                # Some models insert one formatting space after the diff marker.
+                # Remove it only if the resulting old hunk matches the source exactly.
+                trimmed = [
+                    item[0] + item[2:] if len(item) > 1 and item[0] in " +-" and item[1] == " " else item
+                    for item in body
+                ]
+                trimmed_old, trimmed_new = content_lines(trimmed)
+                trimmed_matches = [
+                    position for position in range(cursor, len(current_lines) - len(trimmed_old) + 1)
+                    if trimmed_old and current_lines[position:position + len(trimmed_old)] == trimmed_old
+                ]
+                if len(trimmed_matches) != 1:
+                    return patch
+                body, old_lines, new_lines, matches = trimmed, trimmed_old, trimmed_new, trimmed_matches
+            if len(matches) != 1:
+                return patch
+            position = matches[0]
+            old_start = position + 1 - delta
+            new_start = position + 1
+            output.append(
+                "@@ -" + str(old_start) + "," + str(len(old_lines))
+                + " +" + str(new_start) + "," + str(len(new_lines)) + " @@"
+            )
+            output.extend(body)
+            current_lines[position:position + len(old_lines)] = new_lines
+            delta += len(new_lines) - len(old_lines)
+            cursor = position + len(new_lines)
+    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+
+
 def apply_patch(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -242,6 +361,33 @@ def apply_patch(request: dict, mission: dict) -> dict:
     patch = request.get("patch")
     if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
         raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
+    # Normalize escaped patch-line separators, including multiply escaped newlines,
+    # but preserve backslash-n sequences inside source-code content.
+    newline = chr(10)
+    escaped_newline = chr(92) + "n"
+    if escaped_newline in patch:
+        normalized = []
+        cursor = 0
+        while True:
+            position = patch.find(escaped_newline, cursor)
+            if position < 0:
+                normalized.append(patch[cursor:])
+                break
+            slash_start = position
+            while slash_start > cursor and patch[slash_start - 1] == chr(92):
+                slash_start -= 1
+            next_position = position + len(escaped_newline)
+            following = patch[next_position:]
+            if next_position == len(patch) or following.startswith(
+                ("diff --git ", "index ", "new file mode ", "deleted file mode ",
+                 "--- ", "+++ ", "@@ ", "@@", " ", "+", "-")
+            ):
+                normalized.extend((patch[cursor:slash_start], newline))
+            else:
+                normalized.append(patch[cursor:next_position])
+            cursor = next_position
+        patch = "".join(normalized)
+    patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
@@ -275,11 +421,20 @@ def apply_patch(request: dict, mission: dict) -> dict:
             raise WorkspaceError("Patch application failed: " + applied.stdout[-2000:])
     finally:
         patch_path.unlink(missing_ok=True)
-    changed = git(target, "diff", "--name-only").splitlines()
+    # Git diff omits newly-created files until they are staged. Include untracked
+    # paths so file budgets and scope checks account for every applied patch entry.
+    changed = sorted(set(
+        git(target, "diff", "--name-only").splitlines()
+        + git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+    ))
     if len(changed) > mission["max_changed_files"] or any(
         not allowed_path(path, mission["allowed_paths"]) for path in changed
     ):
         git(target, "reset", "--hard", "HEAD")
+        # Remove only paths introduced by this patch; the workspace is isolated.
+        for path in paths:
+            if path in changed:
+                run(["git", "clean", "-f", "--", path], target, 30)
         raise WorkspaceError("Post-apply scope or file budget check failed; workspace changes were reverted.")
     return {"ok": True, "operation": "apply", "mission_id": mission["id"],
             "changed_files": len(changed), "paths": changed,
@@ -365,7 +520,17 @@ def ask_model(prompt, context):
     if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
     body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
-    req = urllib.request.Request(endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(
+        endpoint, data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            # Use an explicit product client identifier rather than urllib's
+            # default Python-urllib signature, which edge bot rules may reject.
+            "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
+        },
+        method="POST",
+    )
     data = None
     for attempt in range(5):
         try:
@@ -403,15 +568,19 @@ def ask_model(prompt, context):
 
 
 def parse_ai_patch(reply):
-    summary, patch = "AI-generated improvement", ""
     try:
         data = json.loads(reply)
-        if isinstance(data, dict):
-            summary = str(data.get("summary") or summary)[:500]
-            patch = data.get("patch") if isinstance(data.get("patch"), str) else ""
-    except json.JSONDecodeError:
-        pass
-    if not patch:
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
+    if not isinstance(data, dict):
+        raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
+    summary_value = data.get("summary")
+    patch = data.get("patch")
+    if not isinstance(summary_value, str) or not isinstance(patch, str):
+        raise WorkspaceError("AI response must contain string summary and patch fields.")
+    summary = summary_value.strip()[:500] or "AI-generated improvement"
+    if not patch.strip():
+        # An intentional no-op is distinct from malformed or incomplete model output.
         return summary, ""
     if "diff --git " in patch and not patch.startswith("diff --git "):
         patch = patch[patch.index("diff --git "):].strip()
@@ -468,12 +637,52 @@ def autonomous_improve(request, mission):
             "Analyse the supplied real repository files and implement one concrete, evidence-backed improvement. Return a minimal production-quality unified Git patch. "
             "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
-            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, fix the supplied test failure. "
-            "Return ONLY JSON with summary and patch keys. Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
+            "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct every reported patch-format or validation error. "
+            "For EVERY changed file, emit a complete Git unified diff with all mandatory headers in this exact order: "
+            "'diff --git a/PATH b/PATH', '--- a/PATH' (or '--- /dev/null' for a new file), "
+            "'+++ b/PATH', then one or more valid hunks. Never omit the --- or +++ file headers. "
+            "Every hunk header MUST contain valid old/new line ranges, for example '@@ -1,1 +1,1 @@'; a bare '@@' is invalid. "
+            "Do not put literal backslash-n characters between diff lines. Use actual newline separators. "
+            "Example for changing answer = 1 to answer = 42: "
+            "'diff --git a/worker/src/answer.py b/worker/src/answer.py\\n--- a/worker/src/answer.py\\n+++ b/worker/src/answer.py\\n@@ -1 +1 @@\\n-answer = 1\\n+answer = 42\\n'. "
+            "Return ONLY valid JSON with string summary and string patch keys. An intentional no-op must be valid JSON with patch set to an empty string. "
+            "Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
             + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
         )
-        summary, patch = parse_ai_patch(ask_model(prompt, context))
+        try:
+            summary, patch = parse_ai_patch(ask_model(prompt, context))
+        except WorkspaceError as exc:
+            failure = "AI patch response was rejected: " + str(exc)
+            attempts.append({"attempt": number, "summary": "Rejected AI patch response",
+                             "changed_files": [], "validation_ok": False,
+                             "validation": [], "patch_error": str(exc)})
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "patch_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "attempt": number, "patch_error": str(exc)},
+            )
+            continue
         if not patch:
+            if failure:
+                # An empty response after a failed validation is a failed repair,
+                # never a successful no-op. Preserve the failed workspace for diagnosis.
+                ledger_finish(
+                    mission["id"], "failed",
+                    {"phase": "repair_returned_no_patch", "base_revision": base,
+                     "workspace_revision": git(target, "rev-parse", "HEAD")},
+                    {"passed": False, "reason": "AI returned no repair patch after validation failure",
+                     "attempts": attempts, "failure": failure[:2000]},
+                )
+                return {"ok": False, "operation": "autonomous", "status": "failed",
+                        "mission_id": mission["id"], "workspace": str(target), "branch": branch,
+                        "base_revision": base, "revision": git(target, "rev-parse", "HEAD"),
+                        "summary": summary, "changed_files": sorted(set(
+                            git(target, "diff", "--name-only").splitlines()
+                            + git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+                        )), "attempts": attempts,
+                        "error": "AI returned no repair patch after validation failed; the mission remains failed for review.",
+                        "evidence": "No success was recorded. Failed isolated changes were retained for diagnosis."}
             ledger_finish(mission["id"], "completed",
                           {"phase": "no_change", "base_revision": base},
                           {"passed": True, "reason": "model found no safe evidence-backed change"})
@@ -482,7 +691,20 @@ def autonomous_improve(request, mission):
                     "base_revision": base, "revision": base, "summary": summary,
                     "changed_files": [], "attempts": attempts,
                     "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
-        applied = apply_patch({"patch": patch}, mission)
+        try:
+            applied = apply_patch({"patch": patch}, mission)
+        except WorkspaceError as exc:
+            failure = "Patch application failed: " + str(exc)
+            attempts.append({"attempt": number, "summary": summary,
+                             "changed_files": [], "validation_ok": False,
+                             "validation": [], "patch_error": str(exc)})
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "patch_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "attempt": number, "patch_error": str(exc)},
+            )
+            continue
         ledger_checkpoint(mission["id"],
                           {"phase": "patch_applied", "attempt": number,
                            "changed_files": applied.get("paths", []),
@@ -691,6 +913,68 @@ def execute_next_task(request, mission):
     }
 
 
+
+def run_mission(request, mission):
+    """Advance a durable specialist mission through a small bounded batch.
+
+    Each specialist still uses execute_next_task's isolated worktree, explicit
+    mission approval, validation suite, repair budget, and revision-bound ledger
+    evidence. A batch stops on the first failed/blocked task and can be resumed
+    by invoking this operation again with the same mission ID and base revision.
+    """
+    max_tasks = request.get("max_tasks", 1)
+    if isinstance(max_tasks, bool) or not isinstance(max_tasks, int) or not 1 <= max_tasks <= 2:
+        raise WorkspaceError("max_tasks must be an integer between 1 and 2.")
+
+    base = request.get("base_revision")
+    if not isinstance(base, str):
+        base = git(ROOT, "rev-parse", "HEAD")
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise WorkspaceError("A full base commit SHA is required for mission execution.")
+
+    # The Termux bridge has a 30-minute subprocess ceiling. Bound each validation
+    # pass to four minutes and each invocation to at most two specialist tasks so
+    # two repair attempts plus gateway calls fit inside that ceiling with headroom.
+    bounded_mission = dict(mission)
+    bounded_mission["max_build_minutes"] = min(mission["max_build_minutes"], 4)
+    progress = []
+    for _ in range(max_tasks):
+        result = execute_next_task({"base_revision": base}, bounded_mission)
+        progress.append({
+            "task_id": result.get("task_id"),
+            "status": result.get("status"),
+            "revision": result.get("revision"),
+            "changed_files": result.get("changed_files", []),
+            "attempts": result.get("attempts", []),
+        })
+        if not result.get("ok"):
+            return {
+                "ok": False, "operation": "run_mission", "mission_id": mission["id"],
+                "status": result.get("status", "failed"), "base_revision": base,
+                "completed_in_batch": sum(item["status"] == "completed" for item in progress),
+                "progress": progress, "next_task": result.get("next_task"),
+                "error": result.get("error", "A specialist task did not complete successfully."),
+                "evidence": "Execution stopped at the first failed or blocked task. The durable ledger and isolated workspace were retained; rerun the same mission after diagnosis or repair.",
+            }
+        next_task = result.get("next_task")
+        if next_task is None:
+            return {
+                "ok": True, "operation": "run_mission", "mission_id": mission["id"],
+                "status": "completed", "base_revision": base,
+                "completed_in_batch": sum(item["status"] == "completed" for item in progress),
+                "progress": progress, "next_task": None,
+                "evidence": "The durable mission reports no remaining dependency-ready task. Completion is based on the ledger and task evidence, not the batch size.",
+            }
+
+    return {
+        "ok": True, "operation": "run_mission", "mission_id": mission["id"],
+        "status": "paused", "base_revision": base,
+        "completed_in_batch": sum(item["status"] == "completed" for item in progress),
+        "progress": progress, "next_task": next_task,
+        "evidence": "The configured per-invocation task budget was reached. The mission remains resumable; invoke run_mission again with the same mission ID and base revision to continue.",
+    }
+
+
 def validation_report_path(mission):
     return WORKSPACES / (mission["id"] + ".validation.json")
 
@@ -785,7 +1069,7 @@ def publish_draft_pr(request, mission):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -793,7 +1077,7 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
+        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
