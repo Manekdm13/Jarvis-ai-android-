@@ -56,7 +56,7 @@ def _is_retryable_network_error(exc) -> bool:
     return False
 
 
-def http_json(url: str, token: str | None = None, method: str = "GET", payload=None):
+def http_json(url: str, token: str | None = None, method: str = "GET", payload=None, *, timeout=25, max_attempts=5):
     data = None if payload is None else json.dumps(payload).encode()
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "JARVIS-Termux-Agent/" + VERSION}
     if data is not None:
@@ -68,11 +68,10 @@ def http_json(url: str, token: str | None = None, method: str = "GET", payload=N
     # transport/HTTP failures with bounded exponential backoff. HTTP 401/403,
     # 404 (legacy-route detection), certificate errors, and other permanent
     # failures are returned immediately to the existing caller logic.
-    max_attempts = 5
     for attempt in range(max_attempts):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=25) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 raw = response.read(1_000_000)
                 return json.loads(raw.decode("utf-8")) if raw else {}
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
@@ -352,7 +351,7 @@ def report(config, event_type, task_id=None, details=None):
     payload = {"device_id": config["device_id"], "event_type": event_type,
                "task_id": task_id, "details": details or {}}
     try:
-        return http_json(config["gateway"] + "/v1/device/event", device_auth_token(config), "POST", payload)
+        return http_json(config["gateway"] + "/v1/device/event", device_auth_token(config), "POST", payload, timeout=3, max_attempts=1)
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
