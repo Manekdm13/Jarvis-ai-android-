@@ -1,0 +1,64 @@
+package com.manekdm13.jarvis
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JarvisSelfImprovementCommandTest {
+    @Test
+    fun acceptsDirectTypedAndSpokenImprovementInstructions() {
+        listOf(
+            "improve",
+            "Jarvis improve",
+            "Jarvis, improve",
+            "Jarvis, improve yourself",
+            "improve yourself",
+            "Please upgrade yourself",
+            "Jarvis make yourself more capable",
+            "Jarvis, improve your reasoning",
+            "Find your weaknesses and fix them",
+            "Self-improve"
+        ).forEach { assertTrue("Expected direct approval: $it", JarvisSelfImprovementCommand.isDirectApproval(it)) }
+    }
+
+    @Test
+    fun doesNotTreatQuestionsOrInstructionsAboutTheUserAsApproval() {
+        listOf(
+            "How can I improve myself?",
+            "How can Jarvis improve itself?",
+            "What does self-improvement mean?",
+            "Improve my CV",
+            "Research ways to improve AI systems"
+        ).forEach { assertFalse("Must not grant approval: $it", JarvisSelfImprovementCommand.isDirectApproval(it)) }
+    }
+
+    @Test
+    fun createsBroadMissionBoundToTheExactInstructionAndBoundedLifetime() {
+        val mission = JarvisSelfImprovementCommand.createApprovedMission(
+            "Jarvis, improve yourself and become more capable",
+            nowMillis = 10_000L
+        )
+        assertTrue(mission.approvedByUser)
+        assertEquals("Jarvis, improve yourself and become more capable", mission.goal)
+        assertEquals(10_000L, mission.createdAtMillis)
+        assertEquals(10_000L + JarvisSelfImprovementCommand.DEFAULT_MISSION_LIFETIME_MILLIS, mission.expiresAtMillis)
+        assertEquals(JarvisSelfImprovementDomain.entries.toSet(), mission.allowedDomains)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesToCreateMissionFromNonApprovalText() {
+        JarvisSelfImprovementCommand.createApprovedMission("How can I improve myself?")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesUnboundedMissionLifetime() {
+        JarvisSelfImprovementCommand.createApprovedMission(
+            "Jarvis, improve yourself",
+            nowMillis = 1L,
+            lifetimeMillis = JarvisSelfImprovementCommand.MAX_MISSION_LIFETIME_MILLIS + 1L
+        )
+    }
+
+    private fun assertEquals(expected: Any?, actual: Any?) =
+        org.junit.Assert.assertEquals(expected, actual)
+}
