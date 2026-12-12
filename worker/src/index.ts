@@ -26,10 +26,62 @@ export interface Env {
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
 
-const coreToolRegistry = new ToolRegistry();
-registerCoreTools(coreToolRegistry);
-const BRAIN_ROUTABLE_TOOLS = new Set<string>(["math.calculate"]);
-const brainToolRouter = new BrainToolRouter(coreToolRegistry, BRAIN_ROUTABLE_TOOLS);
+async function searchPublicWeb(
+  env: Env,
+  query: string,
+  signal: AbortSignal,
+): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
+  if (!env.BROWSER) throw new Error("Cloudflare Browser Run is not configured.");
+  const browser: any = await puppeteer.launch(env.BROWSER);
+  const closeOnAbort = () => { void browser.close(); };
+  signal.addEventListener("abort", closeOnAbort, { once: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultNavigationTimeout(18_000);
+    const searchUrl = "https://www.google.com/search?q=" + encodeURIComponent(query);
+    await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 18_000 });
+    const extracted = await page.evaluate(() => {
+      const anchors = Array.from(document.querySelectorAll("a"));
+      return anchors.flatMap((anchor: any) => {
+        const heading = anchor.querySelector("h3");
+        if (!heading) return [];
+        let href = String(anchor.href || "");
+        try {
+          const candidate = new URL(href);
+          if ((candidate.hostname === "www.google.com" || candidate.hostname === "google.com") &&
+              candidate.pathname === "/url") {
+            href = candidate.searchParams.get("q") || candidate.searchParams.get("url") || "";
+          }
+        } catch { return []; }
+        const container = anchor.closest("div.MjjYud") || anchor.parentElement?.parentElement;
+        return [{
+          title: String(heading.textContent || "").trim().slice(0, 240),
+          url: href,
+          snippet: String(container?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 600),
+        }];
+      });
+    });
+    const results: Array<{ title: string; url: string; snippet: string }> = [];
+    const seen = new Set<string>();
+    for (const item of extracted as Array<{ title: string; url: string; snippet: string }>) {
+      try {
+        const target = new URL(item.url);
+        const host = target.hostname.toLowerCase();
+        if (target.protocol !== "https:" || !host.includes(".") ||
+            host === "google.com" || host.endsWith(".google.com") ||
+            target.username || target.password || seen.has(target.href)) continue;
+        seen.add(target.href);
+        results.push({ title: item.title.slice(0, 240), url: target.href.slice(0, 2048), snippet: item.snippet.slice(0, 600) });
+        if (results.length >= 8) break;
+      } catch { /* Ignore malformed search-result URLs. */ }
+    }
+    if (signal.aborted) throw new Error("Web search was cancelled.");
+    return { query, results };
+  } finally {
+    signal.removeEventListener("abort", closeOnAbort);
+    try { await browser.close(); } catch { /* Best-effort browser cleanup. */ }
+  }
+}
 
 type D1StatementLike = {
   bind(...values: unknown[]): D1StatementLike;
@@ -1147,6 +1199,17 @@ export default {
       return json({ error: "Unknown JARVIS specialist section." }, 400);
     }
 
+    // Request-scoped registry binds read-only browser access to this Worker request.
+    const coreToolRegistry = new ToolRegistry();
+    registerCoreTools(
+      coreToolRegistry,
+      env.BROWSER ? (query, signal) => searchPublicWeb(env, query, signal) : undefined,
+    );
+    const brainToolRouter = new BrainToolRouter(
+      coreToolRegistry,
+      coreToolRegistry.list().map((tool) => tool.name),
+    );
+
     // The public chat endpoint has no authenticated permission principal yet.
     // Expose only this deterministic, no-scope calculator until that exists.
     const mathExpression = extractExplicitMathExpression(message);
@@ -1212,8 +1275,8 @@ export default {
 
     // Tool descriptions come only from server registrations and a separate
     // server-owned routing allowlist. Model output never expands this catalog.
-    const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|open|send|message|schedule|remind|create|update|delete)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
-    const toolCatalog = coreToolRegistry.list().filter((tool) => BRAIN_ROUTABLE_TOOLS.has(tool.name));
+    const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
+    const toolCatalog = coreToolRegistry.list();
     if (maybeToolTask && toolCatalog.length > 0) {
       const selectionSystem = [
         "You are JARVIS's tool selector. Return exactly one JSON object and no markdown.",
@@ -1231,12 +1294,24 @@ export default {
             requestId: crypto.randomUUID(),
           });
           if (routed.routed) {
-            if (routed.result.ok && typeof routed.result.data === "object" &&
-                routed.result.data !== null && !Array.isArray(routed.result.data) &&
-                typeof (routed.result.data as Record<string, unknown>).result === "number") {
-              const data = routed.result.data as { expression: string; result: number };
+            if (!routed.result.ok) {
               return json({
-                reply: data.expression + " = " + data.result,
+                reply: "I couldn't safely execute the selected tool: " + routed.result.error,
+                provider: "jarvis-tool",
+                strategy: "model-selected-registered-tool",
+                tool: routed.result.provenance,
+                selectionProvider: provider,
+                selectionModel: proposal.model,
+                specialistId: specialistId || null,
+              });
+            }
+            const data = routed.result.data;
+            if (routed.tool === "math.calculate" && data !== null &&
+                typeof data === "object" && !Array.isArray(data) &&
+                typeof (data as Record<string, unknown>).result === "number") {
+              const calculated = data as { expression: string; result: number };
+              return json({
+                reply: calculated.expression + " = " + calculated.result,
                 provider: "jarvis-tool",
                 model: "math.calculate@1.0.0",
                 strategy: "model-selected-registered-tool",
@@ -1246,12 +1321,36 @@ export default {
                 specialistId: specialistId || null,
               });
             }
+            if (routed.tool === "web.search" && data !== null &&
+                typeof data === "object" && !Array.isArray(data)) {
+              const search = data as { query?: unknown; results?: unknown };
+              const results = Array.isArray(search.results) ? search.results : [];
+              const lines = results.slice(0, 6).flatMap((item: any, index: number) => {
+                if (!item || typeof item.title !== "string" || typeof item.url !== "string") return [];
+                const snippet = typeof item.snippet === "string" ? item.snippet.slice(0, 420) : "";
+                return [(index + 1) + ". " + item.title, ...(snippet ? [snippet] : []), item.url];
+              });
+              const reply = lines.length
+                ? "Web search results for \"" + String(search.query || message).slice(0, 240) + "\":\n\n" + lines.join("\n")
+                : "The web search completed, but no usable public results were returned. Try a more specific query.";
+              return json({
+                reply,
+                provider: "jarvis-tool",
+                model: "web.search@1.0.0",
+                strategy: "model-selected-registered-tool",
+                tool: routed.result.provenance,
+                selectionProvider: provider,
+                selectionModel: proposal.model,
+                specialistId: specialistId || null,
+              });
+            }
             return json({
-              reply: "I couldn't safely complete that calculation: " + ("error" in routed.result ? routed.result.error : "Tool returned no error details."),
+              reply: "The selected tool completed, but JARVIS does not yet have a response formatter for its result.",
               provider: "jarvis-tool",
               strategy: "model-selected-registered-tool",
               tool: routed.result.provenance,
               selectionProvider: provider,
+              selectionModel: proposal.model,
               specialistId: specialistId || null,
             });
           }
