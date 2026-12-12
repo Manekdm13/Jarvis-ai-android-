@@ -3,9 +3,14 @@ name: Deploy JARVIS Cloudflare gateway
 on:
   workflow_dispatch:
     inputs:
+      source_ref:
+        description: "Exact CI-verified source commit to deploy"
+        required: true
+        default: "ac5b26a549827972815e385601258947263b9941"
+        type: string
       deploy_production:
-        description: "Confirm production Cloudflare Worker deployment"
-        required: false
+        description: "Confirm production D1 migrations and Cloudflare Worker deployment"
+        required: true
         default: false
         type: boolean
 
@@ -14,14 +19,14 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.source_ref == 'ac5b26a549827972815e385601258947263b9941'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Check out main
+      - name: Check out CI-verified lease-renewal source
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ inputs.source_ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -32,13 +37,24 @@ jobs:
         working-directory: worker
         run: npm install --no-package-lock
 
-      - name: Test and type-check Worker
+      - name: Test and type-check exact deployment source
         working-directory: worker
         run: |
           npm test
           npm run typecheck
 
-      - name: Deploy gateway with Browser Run and existing secrets
+      - name: Apply pending additive D1 migrations
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          npx wrangler d1 migrations list jarvis-device-bridge --remote
+          npx wrangler d1 migrations apply jarvis-device-bridge --remote
+          npx wrangler d1 migrations list jarvis-device-bridge --remote
+
+      - name: Deploy gateway with existing production bindings and secrets
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -46,4 +62,3 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
           npx wrangler deploy
-
