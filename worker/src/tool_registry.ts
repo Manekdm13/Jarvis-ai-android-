@@ -19,7 +19,7 @@ export type ToolProvenance = {
   tool: string;
   version: string;
   requestId: string;
-  source: "jarvis-tool-registry";
+  source: "jarvis-tool-registry" | "jarvis-mission-orchestrator";
   startedAt: string;
   completedAt: string;
   attempts: number;
