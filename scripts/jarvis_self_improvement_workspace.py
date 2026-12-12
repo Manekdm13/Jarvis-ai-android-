@@ -1050,10 +1050,40 @@ def execute_next_task(request, mission):
             "or generated outputs. Do not invent APIs. Return ONLY JSON with summary and patch keys. "
             "Patch must begin 'diff --git ' and be at most 6000 UTF-8 bytes. If safe implementation is not possible, return an empty patch."
         )
-        summary, patch = parse_ai_patch(ask_model(prompt, context))
+        try:
+            summary, patch = parse_ai_patch(ask_model(prompt, context))
+        except WorkspaceError as exc:
+            failure = "AI specialist patch response was rejected: " + str(exc)
+            attempts.append({
+                "attempt": attempt, "summary": "Rejected malformed specialist patch response",
+                "changed_files": [], "validation_ok": False, "results": [],
+                "patch_error": str(exc),
+            })
+            _task_transition(
+                mission_id, task["id"], "running",
+                checkpoint={"phase": "patch_rejected", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "patch_error": str(exc)},
+            )
+            continue
         if not patch:
             break
-        applied = apply_patch({"patch": patch}, mission)
+        try:
+            applied = apply_patch({"patch": patch}, mission)
+        except WorkspaceError as exc:
+            failure = "Specialist patch application failed: " + str(exc)
+            attempts.append({
+                "attempt": attempt, "summary": summary,
+                "changed_files": [], "validation_ok": False, "results": [],
+                "patch_error": str(exc),
+            })
+            _task_transition(
+                mission_id, task["id"], "running",
+                checkpoint={"phase": "patch_rejected", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "patch_error": str(exc)},
+            )
+            continue
         result = validate({"checks": ["worker_tests", "android_unit", "android_build"]}, mission)
         attempts.append({
             "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
