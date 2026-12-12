@@ -192,3 +192,30 @@ test("chat endpoint executes a model-planned two-step mission through the centra
     assert.equal(calls(), 1);
   });
 });
+
+
+test("chat Brain routes natural-language food formulation calculations to food.calculate", async () => {
+  const plan = {
+    choices: [{ message: { content: JSON.stringify({
+      steps: [{
+        tool: "food.calculate",
+        input: { operation: "mass_fraction_percent", ingredientMass: 25, totalMass: 500 },
+      }],
+    }) } }],
+    model: "fixture-food-specialist-planner",
+  };
+  await withMockFetch([plan], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat("What percentage of a 500 kg batch is 25 kg of ingredient?", env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.match(body.reply, /Food Science calculation/);
+    assert.match(body.reply, /5 %/);
+    assert.match(body.reply, /does not establish food safety/);
+    assert.equal(body.strategy, "brain-multi-tool-mission");
+    assert.equal(body.mission.completed, true);
+    assert.equal(body.mission.results[0].tool, "food.calculate");
+    assert.equal(body.mission.results[0].ok, true);
+    assert.equal(calls(), 1);
+  });
+});
