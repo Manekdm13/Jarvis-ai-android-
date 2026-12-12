@@ -173,16 +173,19 @@ class MainActivity : ComponentActivity() {
                         val type = remote.optString("type")
                         val kind = when (type) {
                             "task_started" -> TaskConversationEventStore.Kind.STARTED
-                            "task_finished" -> TaskConversationEventStore.Kind.COMPLETED
-                            "task_failed" -> TaskConversationEventStore.Kind.FAILED
+                            "task_finished", "self_improvement_completed" -> TaskConversationEventStore.Kind.COMPLETED
+                            "task_failed", "self_improvement_blocked" -> TaskConversationEventStore.Kind.FAILED
                             else -> TaskConversationEventStore.Kind.PROGRESS
                         }
-                        if (type !in setOf("task_started", "task_finished", "task_failed")) continue
+                        if (type !in setOf("task_started", "task_finished", "task_failed",
+                                "self_improvement_progress", "self_improvement_completed", "self_improvement_blocked")) continue
                         val details = remote.optJSONObject("details")?.toString().orEmpty()
                         val createdAt = remote.optString("created_at")
                         val message = when (type) {
                             "task_started" -> "The paired Termux agent has started this mission."
-                            "task_finished" -> "The paired Termux agent completed the mission. Result: $details"
+                            "task_finished", "self_improvement_completed" -> "The paired Termux agent completed the mission. Result: $details"
+                            "self_improvement_progress" -> "JARVIS self-improvement progress: $details"
+                            "self_improvement_blocked" -> "JARVIS self-improvement is blocked and needs review: $details"
                             else -> "The paired Termux agent reported a mission failure: $details"
                         }
                         val stableId = "$taskId|$type|$createdAt|$details"
@@ -192,7 +195,7 @@ class MainActivity : ComponentActivity() {
                     val status = task.optString("status")
                     if (status in setOf("completed", "failed")) {
                         val hasTerminalEvent = (0 until events.length()).any { index ->
-                            events.optJSONObject(index)?.optString("type") in setOf("task_finished", "task_failed")
+                            events.optJSONObject(index)?.optString("type") in setOf("task_finished", "task_failed", "self_improvement_completed", "self_improvement_blocked")
                         }
                         if (!hasTerminalEvent) {
                             val result = task.optJSONObject("result")?.toString().orEmpty()
