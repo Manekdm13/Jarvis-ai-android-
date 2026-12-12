@@ -206,6 +206,32 @@ test("memory specialist enforces consent, minimization, provenance, and truthful
   } finally { globalThis.fetch = original; }
 });
 
+test("agent specialist defines bounded lifecycle, checkpoint recovery, cancellation, and approval rules", async () => {
+  const original = globalThis.fetch;
+  let capturedSystem = "";
+  globalThis.fetch = async (_url, init) => {
+    capturedSystem = JSON.parse(String(init?.body || "{}")).system_instruction || "";
+    return response({ model: "gemini-agent-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I will plan the task with checkpoints." }] }] });
+  };
+  try {
+    const res = await worker.fetch(request({ message: "Execute a multi-step task safely", specialistId: "agent" }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.specialistId, "agent");
+    assert.match(capturedSystem, /explicit input, dependency, expected result, and verifiable completion condition/i);
+    assert.match(capturedSystem, /waiting_for_approval/i);
+    assert.match(capturedSystem, /resume from the last verified checkpoint/i);
+    assert.match(capturedSystem, /never continue after cancellation/i);
+    assert.match(capturedSystem, /fresh, specific user approval/i);
+    assert.match(capturedSystem, /revalidate permissions and external state before continuing/i);
+    assert.match(capturedSystem, /Never invent execution, persistence, recovery, or success/i);
+    assert.match(capturedSystem, /planned, ready, running, waiting_for_approval, blocked, retryable_failure, cancelled, and completed/i);
+    assert.match(capturedSystem, /idempotency/i);
+    assert.match(capturedSystem, /retry limits and backoff/i);
+    assert.match(capturedSystem, /deadlines/i);
+  } finally { globalThis.fetch = original; }
+});
+
 test("all 21 specialist IDs have distinct non-empty server-owned instructions", async () => {
   const original = globalThis.fetch;
   const expected = ["command", "brain", "voice", "memory", "agent", "phone", "communication", "research", "knowledge", "finance", "health", "fitness", "food", "education", "scholarships", "library", "productivity", "security", "developer", "tools", "improvement"];
