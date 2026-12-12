@@ -34,6 +34,8 @@ type D1Like = {
   batch(statements: any[]): Promise<any[]>;
 };
 
+const DEVICE_TASK_CLAIM_LEASE_MS = 10 * 60 * 1000;
+
 const DEVICE_EVENTS = new Set([
   "agent_started", "agent_stopped", "heartbeat", "task_started",
   "task_finished", "task_failed", "poll_error",
@@ -432,9 +434,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
     const now = new Date().toISOString();
-    const leaseCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
     const claimToken = crypto.randomUUID();
-    // Atomically claim queued work or reclaim a lease abandoned for 30 minutes.
+    // Atomically claim queued work or reclaim a lease abandoned for 10 minutes.
     // A fresh claim token prevents a late result from an expired worker being accepted.
     const task = await env.DEVICE_DB.prepare(
       "UPDATE device_tasks SET status = 'claimed', claimed_at = ?, claim_token = ? WHERE id = (" +
@@ -445,6 +447,27 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     let payload = {};
     try { payload = JSON.parse(String(task.payload_json || "{}")); } catch { payload = {}; }
     return json({ ok: true, task: { id: task.id, action: task.action, payload, created_at: task.created_at, claim_token: task.claim_token } });
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks/renew") {
+    const body = await readSmallJson(request, 4000);
+    if (!body || !validDeviceId(body.device_id) ||
+        typeof body.task_id !== "string" || !body.task_id.trim() || body.task_id.length > 80 ||
+        typeof body.claim_token !== "string" || body.claim_token.length < 32 || body.claim_token.length > 80) {
+      return json({ error: "Invalid task lease renewal payload." }, 400);
+    }
+    const renewedAt = new Date().toISOString();
+    const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
+    // Renewal is valid only while the original lease is still live and its
+    // device/task/claim-token tuple remains current. Expired claims cannot be revived.
+    const renewed = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET claimed_at = ? WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING id, claimed_at"
+    ).bind(renewedAt, body.task_id.trim(), body.device_id, body.claim_token, leaseCutoff).first();
+    if (!renewed) return json({ error: "Task claim is no longer owned by this device." }, 409);
+    await env.DEVICE_DB.prepare(
+      "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
+    ).bind(renewedAt, body.device_id).run();
+    return json({ ok: true, task_id: body.task_id.trim(), renewed_at: renewedAt });
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/result") {
@@ -459,8 +482,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       ? JSON.stringify(body.result).slice(0, 8000) : "{}";
     const now = new Date().toISOString();
     const updated = await env.DEVICE_DB.prepare(
-      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? RETURNING id, status"
-    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token).first();
+      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING id, status"
+    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token,
+      new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString()).first();
     if (!updated) return json({ error: "Task was not found or is no longer claimed by this device." }, 409);
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
