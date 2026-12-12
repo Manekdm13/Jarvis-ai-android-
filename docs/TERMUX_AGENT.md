@@ -47,6 +47,27 @@ python scripts/jarvis_termux_agent.py
 
 Keep Termux running and exempt it from Android battery optimization for reliable background polling. Android may still stop background processes under memory pressure.
 
+
+## Start automatically after Android reboot (Termux:Boot)
+
+This optional startup path does not install apps or change Android settings automatically.
+
+1. Install the Termux:Boot add-on from the same trusted source and signing family as Termux. Open Termux:Boot once.
+2. Keep the checkout at `$HOME/Jarvis-ai-android-`, or set `JARVIS_PROJECT_DIR` in the launcher for another path.
+3. From the repository root, install the launcher:
+
+   ```sh
+   mkdir -p ~/.termux/boot
+   cp termux/boot/10-jarvis-agent ~/.termux/boot/10-jarvis-agent
+   chmod 700 ~/.termux/boot/10-jarvis-agent
+   ```
+
+4. Run it once manually and inspect `~/.local/state/jarvis-termux-agent/logs/boot-agent.log`.
+5. In Android/HyperOS settings, allow Termux and Termux:Boot autostart where available, set battery use to unrestricted/no restrictions, and allow background activity. Menu names vary by version.
+6. Reboot and inspect the log and agent heartbeat/task status. Keep manual startup available as a recovery method.
+
+The launcher checks for an existing PID/process, uses an atomic startup lock, acquires a Termux wake lock when available, and stores output in a persistent log. It starts a bounded supervisor for the fixed Python companion agent. If the agent exits unexpectedly, the supervisor retries with exponential backoff (15 seconds up to 5 minutes), allows at most five consecutive restarts, and resets the retry budget after a stable 15-minute session. A local stop signal shuts down the child without restarting it. Invalid retry settings fail closed. CI tests exercise the supervisor with stub processes and **do not prove physical-device boot behavior**. Android/HyperOS may still stop background work. Redmi Note 13 4G reboot and crash-recovery acceptance remains a device test. The authenticated D1 task queue grants a 10-minute claim lease; while a task runs, the agent renews that claim every two minutes using its device credential and current claim token. If the process dies, the boot supervisor can restart the agent immediately, but the in-flight task remains leased until the 10-minute timeout; the next poll can then reclaim it with a fresh claim token. A replaced claim token prevents the old process from submitting a late result. This is at-least-once task delivery: actions that make changes must use durable mission checkpoints or otherwise be idempotent, because a crash after an external side effect but before result acknowledgement can cause a retry.
+ 
 ## Task format
 
 A task issue created by the repository owner uses a title such as `[JARVIS TASK] Check Termux toolchain` and a JSON body such as:
