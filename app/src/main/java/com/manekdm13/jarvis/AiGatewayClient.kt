@@ -104,7 +104,7 @@ internal object AiGatewayClient {
             }
             val reply = response?.optString("reply")?.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("The AI provider returned an empty reply.")
-            return GatewayChatResponse(reply, response.optJSONObject("capabilityAssessment"))
+            return GatewayChatResponse(reply, response?.optJSONObject("capabilityAssessment"))
         } finally {
             connection.disconnect()
         }
