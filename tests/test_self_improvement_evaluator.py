@@ -95,3 +95,30 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
         result = evaluator.evaluate_and_decide(mission, {})
         self.assertIsNone(result["selected"])
         self.assertEqual("dependency_unblock", result["decision_type"])
+
+    def test_completed_dependency_without_passing_evidence_is_not_ready(self):
+        cases = [
+            {"status": "completed", "evidence": []},
+            {"status": "completed", "evidence": [{"passed": False}]},
+            {"status": "completed", "evidence": [{"passed": True}, {"passed": False}]},
+            {"status": "running", "evidence": [{"passed": True}]},
+        ]
+        for prerequisite in cases:
+            with self.subTest(prerequisite=prerequisite):
+                mission = {"tasks": [
+                    {"id": "tools", **prerequisite, "depends_on": []},
+                    {"id": "brain", "status": "pending", "depends_on": ["tools"], "evidence": []},
+                ]}
+                result = evaluator.evaluate_and_decide(mission, {})
+                self.assertEqual("tools", result["selected"]["target_id"])
+                self.assertEqual(["brain"], result["dependency_waiting_task_ids"])
+
+    def test_nested_passing_evidence_unlocks_completed_dependency(self):
+        mission = {"tasks": [
+            {"id": "tools", "status": "completed", "depends_on": [],
+             "evidence": [{"run": {"passed": True, "revision": "a" * 40}}]},
+            {"id": "brain", "status": "pending", "depends_on": ["tools"], "evidence": []},
+        ]}
+        result = evaluator.evaluate_and_decide(mission, {})
+        self.assertEqual("brain", result["selected"]["target_id"])
+        self.assertEqual([], result["dependency_waiting_task_ids"])
