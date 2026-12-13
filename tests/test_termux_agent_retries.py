@@ -162,7 +162,7 @@ class DeviceTaskLeaseRenewalTests(unittest.TestCase):
 
         self.assertTrue(stop.is_set())
         heartbeat.join.assert_called_once_with(timeout=5)
-        run_task.assert_called_once_with("git_status", None)
+        run_task.assert_called_once_with("git_status", {})
         result_call = http_json.call_args
         self.assertEqual(result_call.args[0], "https://gateway.test/v1/device/tasks/result")
         self.assertEqual(result_call.args[3]["status"], "completed")
