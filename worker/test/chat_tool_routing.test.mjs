@@ -237,6 +237,14 @@ test("chat turns real-world execution requests into an explicit capability asses
     assert.equal(body.mission.completed, true);
     assert.equal(body.mission.results[0].tool, "capabilities.assess");
     assert.equal(body.mission.results[0].ok, true);
+    assert.equal(body.capabilityAssessment.goal, "Install Upwork, create an account, find clients, submit work and receive payment");
+    assert.deepEqual(body.capabilityAssessment.capabilityGaps.map((item) => item.capability), [
+      "Android app acquisition",
+      "External account lifecycle",
+      "Freelance marketplace workflow",
+      "External deliverable submission",
+      "Financial account and payout workflow",
+    ]);
     assert.match(body.reply, /Android app acquisition/);
     assert.match(body.reply, /Freelance marketplace workflow/);
     assert.match(body.reply, /Financial account and payout workflow/);
