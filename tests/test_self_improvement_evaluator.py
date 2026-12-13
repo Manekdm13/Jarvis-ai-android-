@@ -110,7 +110,11 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
                     {"id": "brain", "status": "pending", "depends_on": ["tools"], "evidence": []},
                 ]}
                 result = evaluator.evaluate_and_decide(mission, {})
-                self.assertEqual("tools", result["selected"]["target_id"])
+                if prerequisite["status"] == "running":
+                    self.assertIsNone(result["selected"])
+                    self.assertEqual("dependency_unblock", result["decision_type"])
+                else:
+                    self.assertEqual("tools", result["selected"]["target_id"])
                 self.assertEqual(["brain"], result["dependency_waiting_task_ids"])
 
     def test_nested_passing_evidence_unlocks_completed_dependency(self):
