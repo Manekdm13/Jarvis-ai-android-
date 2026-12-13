@@ -24,6 +24,64 @@ function setup() {
 
 const trusted = { grantedScopes: ["math:calculate"], requestId: "brain-req-1" };
 
+test("mission cancellation aborts the active specialist and prevents later steps", async () => {
+  const controller = new AbortController();
+  const registry = new ToolRegistry();
+  let downstreamCalls = 0;
+  registry.register({
+    name: "task.active",
+    version: "1.0.0",
+    description: "A cancellable active specialist.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async (_input, { signal }) => {
+      controller.abort();
+      if (signal.aborted) throw new Error("active specialist observed cancellation");
+      return { completed: true };
+    },
+  });
+  registry.register({
+    name: "task.downstream",
+    version: "1.0.0",
+    description: "Must not run after mission cancellation.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { downstreamCalls += 1; return { completed: true }; },
+  });
+  const router = new BrainToolRouter(registry, ["task.active", "task.downstream"]);
+  const result = await router.routeMission({
+    steps: [
+      { tool: "task.active", input: {} },
+      { tool: "task.downstream", input: {} },
+    ],
+  }, { grantedScopes: [], requestId: "cancel-mission-1", signal: controller.signal });
+
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, false);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].result.ok, false);
+  assert.match(result.results[0].result.error, /cancelled/i);
+  assert.equal(downstreamCalls, 0);
+});
+
+test("an already-cancelled mission never invokes its first specialist", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const { router, calls } = setup();
+  const result = await router.routeMission({
+    steps: [{ tool: "math.double", input: { value: 21 } }],
+  }, { grantedScopes: ["math:calculate"], signal: controller.signal });
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, false);
+  assert.equal(result.results[0].result.ok, false);
+  assert.match(result.results[0].result.error, /cancelled/i);
+  assert.equal(calls(), 0);
+});
+
 test("routes a valid model proposal only to a server-allowlisted registered tool", async () => {
   const { router, calls } = setup();
   const result = await router.route(JSON.stringify({ tool: "math.double", input: { value: 21 } }), trusted);
