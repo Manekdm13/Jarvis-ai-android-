@@ -28,6 +28,9 @@ export interface Env {
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
 
+// Keep task claiming and result acceptance on the same 30-minute lease.
+const DEVICE_TASK_CLAIM_LEASE_MS = 30 * 60 * 1000;
+
 async function searchPublicWeb(
   env: Env,
   query: string,
@@ -498,7 +501,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
     const now = new Date().toISOString();
-    const leaseCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
     const claimToken = crypto.randomUUID();
     // Atomically claim queued work or reclaim a lease abandoned for 30 minutes.
     // A fresh claim token prevents a late result from an expired worker being accepted.
@@ -524,9 +527,11 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const result = body.result && typeof body.result === "object" && !Array.isArray(body.result)
       ? JSON.stringify(body.result).slice(0, 8000) : "{}";
     const now = new Date().toISOString();
+    const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
+    // Reject late results even before another poll reclaims the expired task.
     const updated = await env.DEVICE_DB.prepare(
-      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? RETURNING id, status"
-    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token).first();
+      "UPDATE device_tasks SET status = ?, completed_at = ?, result_json = ?, claim_token = NULL WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING id, status"
+    ).bind(body.status, now, result, body.task_id.trim(), body.device_id, body.claim_token, leaseCutoff).first();
     if (!updated) return json({ error: "Task was not found or is no longer claimed by this device." }, 409);
     await env.DEVICE_DB.prepare(
       "INSERT INTO task_events (id, device_id, event_type, task_id, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
