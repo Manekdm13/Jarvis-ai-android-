@@ -24,7 +24,7 @@ class PreTestPatchReviewTests(unittest.TestCase):
         self.source.write_text("export const answer = 1;\n")
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "fixture"], cwd=self.root, check=True)
-        self.mission = {"id": "review-test", "allowed_paths": ["worker/src"]}
+        self.mission = {"id": "review-test", "allowed_paths": ["worker/src"]}\n        self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
 
     def tearDown(self):
         self.temp.cleanup()
