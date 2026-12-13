@@ -12,7 +12,7 @@ internal object JarvisTaskExecutionPolicy {
     )
 
     private val consequentialIntent = Regex(
-        """\b(install|download|create account|register|sign up|apply|submit|send|message|accept contract|withdraw|payout|payment|pay|transfer|upload|publish|purchase|buy|delete|book|reserve|call|change settings)\b""",
+        """\b(install|download|create account|register|sign up|apply|submit|send|message|accept (?:the )?contract|withdraw|payout|payment|pay|transfer|upload|publish|purchase|buy|delete|book|reserve|call|change settings)\b""",
         RegexOption.IGNORE_CASE
     )
 
