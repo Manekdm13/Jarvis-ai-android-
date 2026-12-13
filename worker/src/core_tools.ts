@@ -155,6 +155,6 @@ export function extractExplicitMathExpression(message: string): string | null {
   if (!expression || expression.length > 200) return null;
   // Natural-language food/science requests must reach the Brain tool selector,
   // not be misclassified as raw arithmetic expressions.
-  if (!/^[0-9eE+\\-*/().\\s]+$/.test(expression)) return null;
+  if (!/^[0-9eE+\-*/().\s]+$/.test(expression)) return null;
   return expression;
 }
