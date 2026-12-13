@@ -65,11 +65,11 @@ test("only explicit calculator commands are intercepted from ordinary chat", () 
 test("read-only web search is registered only when a trusted browser adapter is supplied", async () => {
   const withoutBrowser = new ToolRegistry();
   registerCoreTools(withoutBrowser);
-  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "capabilities.assess", "scholarships.evaluate"]);
+  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "freelance.evaluate", "freelance.proposal.draft", "capabilities.assess", "scholarships.evaluate"]);
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "freelance.discover", "scholarships.discover", "research.compare", "research.run", "capabilities.assess", "scholarships.evaluate"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "freelance.discover", "scholarships.discover", "research.compare", "research.run", "freelance.evaluate", "freelance.proposal.draft", "capabilities.assess", "scholarships.evaluate"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -340,7 +340,7 @@ test("capability assessment reports real registered tools and missing real-world
   assert.deepEqual(names, [
     "Android app acquisition",
     "External account lifecycle",
-    "Freelance marketplace actions",
+    "Freelance marketplace workflow",
     "External deliverable submission",
     "Financial account and payout workflow",
   ]);
@@ -357,7 +357,7 @@ test("capability assessment lists existing research tools when relevant", async 
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.ok(result.result.data.availableTools.some((item) => item.name === "research.run"));
-  assert.deepEqual(result.result.data.capabilityGaps, []);
+  assert.deepEqual(result.result.data.capabilityGaps.map((item) => item.capability), ["Freelance marketplace workflow"]);
 });
 
 test("capability assessment rejects malformed goals", async () => {
@@ -471,7 +471,7 @@ test("Freelance proposal drafting rejects missing listing or profile facts", asy
 });
 
 
-test("capability assessment does not label draft-only proposal preparation as missing", async () => {
+test("capability assessment keeps the incomplete marketplace workflow visible when proposal drafting exists", async () => {
   const router = createRouter();
   const result = await router.route({
     tool: "capabilities.assess",
