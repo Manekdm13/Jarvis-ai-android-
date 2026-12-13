@@ -108,6 +108,8 @@ export type ToolDefinition<I extends JsonValue = JsonValue, O extends JsonValue 
   retryDelayMs?: number;
   validate(input: unknown): input is I;
   execute(input: I, context: ToolContext): Promise<O>;
+  /** Deterministic postcondition check; a rejected or throwing verifier fails the tool closed. */
+  verify?(input: I, output: O): boolean;
   retryOn?(error: unknown): boolean;
 };
 
@@ -282,6 +284,11 @@ export class ToolRegistry {
         const execution = definition.execute(input, { signal: controller.signal, requestId, attempt });
         const data = await Promise.race([execution, timeout, cancellation]);
         if (options.signal?.aborted) return fail("Tool execution was cancelled.");
+        if (definition.verify) {
+          let verified = false;
+          try { verified = definition.verify(input, data); } catch { verified = false; }
+          if (!verified) return fail("Tool output failed verification; mission execution stopped.");
+        }
         if (cacheKey && definition.idempotent) {
           await this.idempotencyStore.put(cacheKey, { inputFingerprint, result: data });
           idempotency = "stored";
