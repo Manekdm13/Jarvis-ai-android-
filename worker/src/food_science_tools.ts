@@ -7,6 +7,10 @@ const REQUIRED_KEYS: Record<string, string[]> = {
   mass_fraction_percent: ["operation", "ingredientMass", "totalMass"],
   process_yield_percent: ["operation", "outputMass", "inputMass"],
   dilution_final_volume: ["operation", "stockConcentration", "stockVolume", "targetConcentration"],
+  moisture_content_wet_basis: ["operation", "wetMass", "dryMass"],
+  moisture_content_dry_basis: ["operation", "wetMass", "dryMass"],
+  total_solids_percent: ["operation", "dryMass", "sampleMass"],
+  batch_scale_ingredient_mass: ["operation", "ingredientMass", "currentBatchMass", "targetBatchMass"],
 };
 
 function validateFoodInput(value: unknown): value is FoodInput {
