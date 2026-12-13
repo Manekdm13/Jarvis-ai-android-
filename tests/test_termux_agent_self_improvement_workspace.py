@@ -131,6 +131,42 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(revisions[1], state["latest_revision"])
         self.assertIsNone(state["current_cycle_id"])
 
+    def test_cycle_with_changed_files_but_unchanged_revision_is_not_counted_as_improvement(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence={"passed": True},
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        workspace._save_continuous_state(self.mission["id"], {
+            "schema_version": 1, "cycle_count": 0, "improvement_count": 0,
+            "current_cycle_id": None, "latest_revision": self.base,
+            "last_cycle_completed_at_ms": 0,
+        })
+        with patch.object(workspace, "autonomous_improve", return_value={
+            "ok": True, "status": "completed", "revision": self.base,
+            "changed_files": ["worker/src/claimed_but_uncommitted.ts"],
+        }):
+            result = workspace.start_or_resume_mission(
+                {"base_revision": self.base}, self.mission
+            )
+        self.assertEqual("evaluated_no_change", result["progress"][0]["status"])
+        self.assertEqual(0, result["verified_improvement_count"])
+        state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual(1, state["cycle_count"])
+        self.assertEqual(0, state["improvement_count"])
+        self.assertEqual(self.base, state["latest_revision"])
+
     def test_continuous_improvement_cycle_respects_resource_cooldown(self):
         plan = workspace._ROADMAP.build_mission_plan()
         record = workspace._LEDGER.create_mission(
