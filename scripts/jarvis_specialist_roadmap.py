@@ -164,7 +164,10 @@ def build_specialist_tasks() -> list[dict]:
             raise ValueError("The specialist roadmap references an unknown specialist.")
         tasks.append({
             "id": ready["id"],
-            "title": ready["title"] + " — " + "; ".join(ready["acceptance"]),
+            # The durable ledger enforces a 300-character title. Keep the title
+            # concise; the executor retrieves the full acceptance contract from
+            # SPECIALIST_ROADMAP at execution time.
+            "title": ready["title"][:300],
             "depends_on": list(ready["depends_on"]),
         })
         completed.add(ready["id"])
