@@ -134,6 +134,30 @@ function validateWebSearchInput(value: unknown): value is { query: string } {
 }
 
 
+type FreelanceDiscoveryInput = { skills: string[]; workSummary: string };
+type FreelanceDiscoveryOutput = {
+  query: string; checkedAt: string; verification: "candidate_unverified";
+  results: WebSearchResult[]; limitation: string;
+};
+function validateFreelanceDiscoveryInput(value: unknown): value is FreelanceDiscoveryInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).length === 2 && Array.isArray(record.skills) &&
+    record.skills.length >= 1 && record.skills.length <= 12 &&
+    record.skills.every((skill) => typeof skill === "string" && skill.trim().length >= 2 && skill.length <= 60) &&
+    new Set(record.skills.map((skill) => (skill as string).trim().toLowerCase())).size === record.skills.length &&
+    typeof record.workSummary === "string" && record.workSummary.trim().length >= 10 && record.workSummary.length <= 300;
+}
+function trustedMarketplaceResults(value: unknown): WebSearchResult[] {
+  return trustedPublicResults(value).filter((item) => {
+    try {
+      const host = new URL(item.url).hostname.toLowerCase();
+      return host === "upwork.com" || host.endsWith(".upwork.com") ||
+        host === "freelancer.com" || host.endsWith(".freelancer.com");
+    } catch { return false; }
+  }).slice(0, 8);
+}
+
 type ScholarshipProfile = {
   nationality: string;
   degreeLevel: string;
@@ -354,6 +378,22 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       execute: async ({ query }, context) => {
         const result = await webSearch(query.trim(), context.signal);
         return { query: query.trim(), results: trustedPublicResults(result) };
+      },
+    });
+
+    registry.register<FreelanceDiscoveryInput, FreelanceDiscoveryOutput>({
+      name: "freelance.discover", version: "1.0.0",
+      description: "Freelance Marketplace specialist: discover public Upwork and Freelancer project candidates from supplied skills and experience. Returns unverified leads only; it never signs in, contacts clients, accepts work, or submits proposals.",
+      requiredScopes: [], timeoutMs: 25_000, idempotent: true, maxAttempts: 1,
+      validate: validateFreelanceDiscoveryInput,
+      execute: async ({ skills, workSummary }, context) => {
+        const query = 'site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects ' +
+          skills.map((skill) => skill.trim()).join(" ") + " " + workSummary.trim() +
+          " freelance project job posting client requirements";
+        const result = await webSearch(query, context.signal);
+        return { query, checkedAt: new Date().toISOString(), verification: "candidate_unverified",
+          results: trustedMarketplaceResults(result),
+          limitation: "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal." };
       },
     });
 

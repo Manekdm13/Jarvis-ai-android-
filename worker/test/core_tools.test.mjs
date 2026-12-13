@@ -69,7 +69,7 @@ test("read-only web search is registered only when a trusted browser adapter is 
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "scholarships.discover", "research.compare", "research.run", "capabilities.assess", "scholarships.evaluate"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "freelance.discover", "scholarships.discover", "research.compare", "research.run", "capabilities.assess", "scholarships.evaluate"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -364,4 +364,44 @@ test("capability assessment rejects malformed goals", async () => {
     assert.equal(result.routed, true);
     assert.equal(result.result.ok, false);
   }
+});
+
+
+test("Freelance Marketplace discovers only public Upwork and Freelancer leads and marks them unverified", async () => {
+  let observedQuery = "";
+  const router = createRouter(async (query) => {
+    observedQuery = query;
+    return { query, results: [
+      { title: "Food labeling project", url: "https://www.upwork.com/freelance-jobs/apply/food-labeling", snippet: "Prepare product labels." },
+      { title: "Data project", url: "https://www.freelancer.com/projects/data-entry/sample", snippet: "Public project listing." },
+      { title: "Unrelated job board", url: "https://example.org/jobs/food", snippet: "Must be filtered." },
+      { title: "Insecure listing", url: "http://www.upwork.com/jobs/unsafe", snippet: "Must be filtered." },
+    ] };
+  });
+  const result = await router.route({ tool: "freelance.discover",
+    input: { skills: ["Food Science", "Excel", "Quality Assurance"], workSummary: "Food labeling, quality checks and technical documentation" },
+  }, { grantedScopes: [], requestId: "freelance-discover-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.match(observedQuery, /site:upwork.com.*site:freelancer.com/s);
+  assert.equal(result.result.data.verification, "candidate_unverified");
+  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Food labeling project", "Data project"]);
+  assert.match(result.result.data.limitation, /has not signed in, contacted anyone/i);
+  assert.equal(result.result.provenance.requestId, "freelance-discover-1");
+});
+
+test("Freelance Marketplace rejects incomplete, oversized, duplicate and undeclared profile input before browsing", async () => {
+  let calls = 0;
+  const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
+  for (const input of [
+    { skills: [], workSummary: "A sufficiently long work summary" },
+    { skills: ["Food Science"], workSummary: "short" },
+    { skills: ["Food Science", "food science"], workSummary: "A sufficiently long work summary" },
+    { skills: ["Food Science"], workSummary: "A sufficiently long work summary", submit: true },
+  ]) {
+    const result = await router.route({ tool: "freelance.discover", input }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
+  assert.equal(calls, 0);
 });
