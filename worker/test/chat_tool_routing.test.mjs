@@ -218,3 +218,37 @@ test("chat routes natural-language food formulation calculations through the reg
     assert.equal(calls(), 1);
   });
 });
+
+
+test("chat turns real-world execution requests into an explicit capability assessment", async () => {
+  const proposal = {
+    choices: [{ message: { content: JSON.stringify({ steps: [{
+      tool: "capabilities.assess",
+      input: { goal: "Install Upwork, create an account, find clients, submit work and receive payment" },
+    }] }) } }],
+    model: "fixture-capability-gap-selector",
+  };
+  await withMockFetch([proposal], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat("Jarvis, help me install Upwork, find clients, deliver work and receive payments.", env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.strategy, "brain-multi-tool-mission");
+    assert.equal(body.mission.completed, true);
+    assert.equal(body.mission.results[0].tool, "capabilities.assess");
+    assert.equal(body.mission.results[0].ok, true);
+    assert.equal(body.capabilityAssessment.goal, "Install Upwork, create an account, find clients, submit work and receive payment");
+    assert.deepEqual(body.capabilityAssessment.capabilityGaps.map((item) => item.capability), [
+      "Android app acquisition",
+      "External account lifecycle",
+      "Freelance marketplace workflow",
+      "External deliverable submission",
+      "Financial account and payout workflow",
+    ]);
+    assert.match(body.reply, /Android app acquisition/);
+    assert.match(body.reply, /Freelance marketplace workflow/);
+    assert.match(body.reply, /Financial account and payout workflow/);
+    assert.match(body.reply, /no external action performed/i);
+    assert.equal(calls(), 1);
+  });
+});

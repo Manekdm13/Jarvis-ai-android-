@@ -65,11 +65,11 @@ test("only explicit calculator commands are intercepted from ordinary chat", () 
 test("read-only web search is registered only when a trusted browser adapter is supplied", async () => {
   const withoutBrowser = new ToolRegistry();
   registerCoreTools(withoutBrowser);
-  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "scholarships.evaluate"]);
+  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "capabilities.assess", "scholarships.evaluate"]);
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "scholarships.discover", "research.compare", "research.run", "scholarships.evaluate"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "scholarships.discover", "research.compare", "research.run", "capabilities.assess", "scholarships.evaluate"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -319,4 +319,49 @@ test("Scholarship Manager discovery rejects incomplete or extra profile fields",
     assert.equal(result.result.ok, false);
   }
   assert.equal(calls, 0);
+});
+
+
+test("capability assessment reports real registered tools and missing real-world integrations", async () => {
+  const router = createRouter();
+  const result = await router.route({
+    tool: "capabilities.assess",
+    input: { goal: "Install Upwork, create an account, find freelance clients, submit work and receive payment" },
+  }, { grantedScopes: [], requestId: "capability-gap-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  const data = result.result.data;
+  assert.equal(data.goal.startsWith("Install Upwork"), true);
+  assert.deepEqual(data.availableTools.map((tool) => tool.name), ["capabilities.assess", "scholarships.evaluate"]);
+  const names = data.capabilityGaps.map((item) => item.capability);
+  assert.deepEqual(names, [
+    "Android app acquisition",
+    "External account lifecycle",
+    "Freelance marketplace workflow",
+    "External deliverable submission",
+    "Financial account and payout workflow",
+  ]);
+  assert.ok(data.capabilityGaps.every((item) => item.status === "not_implemented" && item.nextStep.length > 10));
+  assert.match(data.boundary, /not execution or permission/i);
+});
+
+test("capability assessment lists existing research tools when relevant", async () => {
+  const router = createRouter(async (query) => ({ query, results: [] }));
+  const result = await router.route({
+    tool: "capabilities.assess",
+    input: { goal: "Research and compare available public marketplace platform API documentation" },
+  }, { grantedScopes: [] });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.ok(result.result.data.availableTools.some((item) => item.name === "research.run"));
+  assert.deepEqual(result.result.data.capabilityGaps, []);
+});
+
+test("capability assessment rejects malformed goals", async () => {
+  const router = createRouter();
+  for (const input of [{ goal: "" }, { goal: "ok" }, { goal: "Install apps", extra: true }, null]) {
+    const result = await router.route({ tool: "capabilities.assess", input }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
 });
