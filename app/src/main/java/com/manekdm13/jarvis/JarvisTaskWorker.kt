@@ -24,8 +24,9 @@ import kotlinx.coroutines.withContext
  * WorkManager persists the request; only an opaque task ID is placed in WorkManager
  * input data. The task goal and result stay in the Keystore-encrypted task ledger.
  *
- * This worker performs research synthesis, planning and drafting only. It does not
- * send messages, publish, delete, purchase, call, or control other apps.
+ * Executes safe registered Brain tools in the background and accepts completion only
+ * when the requested tool work returns a verifiable success. Consequential external
+ * actions remain blocked until a dedicated action adapter and exact approval exist.
  */
 internal class JarvisTaskWorker(
     appContext: Context,
@@ -98,13 +99,16 @@ internal class JarvisTaskWorker(
                 if (task.notes.isNotBlank()) append("Context: ").append(task.notes).append("\n")
                 append(
                     """
-                    Produce a useful, evidence-aware result for this task. This execution scope is
-                    limited to research synthesis, reasoning, planning and drafting. Do not send
-                    messages, submit forms, publish posts, delete data, purchase items, place calls,
-                    change settings, or claim to have changed any external system. If the goal
-                    requests one of those actions, prepare a draft/checklist and clearly state that
-                    the actual action requires a separate connected tool and fresh approval.
-                    Distinguish verified facts from assumptions and report missing access honestly.
+                    This is an execution request, not a request to merely explain how the user could do the work.
+                    Use JARVIS Brain's registered tools to perform safe, available work such as public research,
+                    scholarship discovery, deterministic evaluation, and food-science calculations. Use the
+                    smallest useful tool sequence and rely only on returned tool results. Do not invent tools,
+                    access, evidence, or completed actions. You may research, analyze, compare, calculate, and
+                    prepare local drafts. Never send messages, submit forms, publish, delete, purchase, pay,
+                    call, accept contracts, create external accounts, or change external data from this worker.
+                    If the goal needs an unsupported consequential action, use capabilities.assess when
+                    available and report the exact missing capability as BLOCKED. Do not describe a plan as
+                    execution. Distinguish tool-confirmed results from model-generated suggestions and assumptions.
                     """.trimIndent()
                 )
             }
@@ -116,6 +120,17 @@ internal class JarvisTaskWorker(
                 if (task.notes.isNotBlank()) append("\nContext: ").append(task.notes)
             }
             val targetUrl = extractResearchUrl(researchGoal)
+            if (JarvisTaskExecutionPolicy.requiresConsequentialAction(researchGoal)) {
+                throw IllegalStateException(
+                    JarvisTaskExecutionPolicy.blockedReason(
+                        goal = researchGoal,
+                        strategy = null,
+                        missionCompleted = null,
+                        missionTools = emptyList(),
+                        capabilityGaps = emptyList()
+                    )
+                )
+            }
             val requestStage = if (targetUrl != null) {
                 "I found a research link. I'm opening it and gathering the requested information now."
             } else {
@@ -128,9 +143,27 @@ internal class JarvisTaskWorker(
                 .build())
 
             val result = if (targetUrl != null) {
+                // A successful read-only browser response is itself the execution receipt.
                 AiGatewayClient.runWebAgent(gatewayUrl, targetUrl, researchGoal)
             } else {
-                AiGatewayClient.reply(gatewayUrl, prompt, "")
+                val response = AiGatewayClient.chat(gatewayUrl, prompt, "")
+                if (!JarvisTaskExecutionPolicy.isVerifiedCompletion(
+                        goal = researchGoal,
+                        strategy = response.strategy,
+                        missionCompleted = response.missionCompleted,
+                        missionTools = response.missionTools
+                    )
+                ) {
+                    val reason = JarvisTaskExecutionPolicy.blockedReason(
+                        goal = researchGoal,
+                        strategy = response.strategy,
+                        missionCompleted = response.missionCompleted,
+                        missionTools = response.missionTools,
+                        capabilityGaps = response.capabilityGaps
+                    )
+                    throw IllegalStateException(reason)
+                }
+                response.reply
             }
 
             publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS,

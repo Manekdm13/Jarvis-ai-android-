@@ -7,7 +7,11 @@ import java.net.URL
 /** Structured Worker response used when Brain identifies a missing capability. */
 internal data class GatewayChatResponse(
     val reply: String,
-    val capabilityAssessment: JSONObject?
+    val capabilityAssessment: JSONObject?,
+    val strategy: String?,
+    val missionCompleted: Boolean?,
+    val missionTools: List<String>,
+    val capabilityGaps: List<String>
 )
 
 /** HTTP failure returned by the AI gateway, with an explicit retry policy. */
@@ -104,7 +108,28 @@ internal object AiGatewayClient {
             }
             val reply = response?.optString("reply")?.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("The AI provider returned an empty reply.")
-            return GatewayChatResponse(reply, response?.optJSONObject("capabilityAssessment"))
+            val capabilityAssessment = response?.optJSONObject("capabilityAssessment")
+            val mission = response?.optJSONObject("mission")
+            val missionResults = mission?.optJSONArray("results")
+            val missionTools = missionResults?.let { results ->
+                (0 until results.length()).mapNotNull { index ->
+                    results.optJSONObject(index)?.takeIf { it.optBoolean("ok", false) }
+                        ?.optString("tool")?.takeIf { it.isNotBlank() }
+                }
+            }.orEmpty()
+            val capabilityGaps = capabilityAssessment?.optJSONArray("capabilityGaps")?.let { gaps ->
+                (0 until gaps.length()).mapNotNull { index ->
+                    gaps.optJSONObject(index)?.optString("capability")?.takeIf { it.isNotBlank() }
+                }
+            }.orEmpty()
+            return GatewayChatResponse(
+                reply = reply,
+                capabilityAssessment = capabilityAssessment,
+                strategy = response?.optString("strategy")?.takeIf { it.isNotBlank() },
+                missionCompleted = mission?.optBoolean("completed"),
+                missionTools = missionTools,
+                capabilityGaps = capabilityGaps
+            )
         } finally {
             connection.disconnect()
         }
