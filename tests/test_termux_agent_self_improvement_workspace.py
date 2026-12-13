@@ -766,10 +766,6 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                     self.fail("symlink-backed ledger directory must be rejected")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_cancelled_mission_cannot_be_resumed_without_fresh_approval(self):
         with tempfile.TemporaryDirectory() as directory:
             ledger_root = Path(directory)
@@ -793,3 +789,7 @@ if __name__ == "__main__":
             with patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_root):
                 with self.assertRaisesRegex(workspace.WorkspaceError, "cancelled.*fresh approval"):
                     workspace.ledger_start(mission, "a" * 40, "isolated-test-branch")
+
+
+if __name__ == "__main__":
+    unittest.main()
