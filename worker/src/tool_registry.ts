@@ -115,6 +115,7 @@ export type ExecuteToolOptions = {
   grantedScopes?: Iterable<string>;
   requestId?: string;
   idempotencyKey?: string;
+  signal?: AbortSignal;
 };
 
 function stableStringify(value: JsonValue): string {
@@ -237,6 +238,8 @@ export class ToolRegistry {
     const inputFingerprint = stableStringify(input as JsonValue);
 
     if (idempotencyKey && !cacheKey) return fail("Invalid idempotency key.");
+    if (options.signal?.aborted) return fail("Tool execution was cancelled.");
+
     if (cacheKey && definition.idempotent) {
       let previous: IdempotencyRecord | null;
       try {
@@ -258,29 +261,42 @@ export class ToolRegistry {
       attempts = attempt;
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let abortListener: (() => void) | undefined;
       try {
         const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            reject(new ToolExecutionError("Tool timed out.", true));
             controller.abort();
+            reject(new ToolExecutionError("Tool timed out.", true));
           }, definition.timeoutMs);
         });
+        const cancellation = new Promise<never>((_, reject) => {
+          if (!options.signal) return;
+          abortListener = () => {
+            controller.abort();
+            reject(new ToolExecutionError("Tool execution was cancelled."));
+          };
+          if (options.signal.aborted) abortListener();
+          else options.signal.addEventListener("abort", abortListener, { once: true });
+        });
         const execution = definition.execute(input, { signal: controller.signal, requestId, attempt });
-        const data = await Promise.race([execution, timeout]);
-        if (timer !== undefined) clearTimeout(timer);
+        const data = await Promise.race([execution, timeout, cancellation]);
+        if (options.signal?.aborted) return fail("Tool execution was cancelled.");
         if (cacheKey && definition.idempotent) {
           await this.idempotencyStore.put(cacheKey, { inputFingerprint, result: data });
           idempotency = "stored";
         }
         return { ok: true, data: data as T, provenance: provenance() };
       } catch (error) {
-        if (timer !== undefined) clearTimeout(timer);
         const retryable = definition.retryOn
           ? definition.retryOn(error)
           : error instanceof ToolExecutionError && error.retryable;
+        if (options.signal?.aborted) return fail("Tool execution was cancelled.");
         if (!retryable || attempt >= maxAttempts) return fail(safeMessage(error));
         const delay = Math.min(definition.retryDelayMs ?? 100, 1000);
         if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (abortListener) options.signal?.removeEventListener("abort", abortListener);
       }
     }
     return fail("Tool execution failed.");
