@@ -48,6 +48,8 @@ class JarvisSelfImprovementCommandTest {
         assertEquals("memory retrieval", JarvisSelfImprovementCommand.targetTopic("Improve your memory retrieval"))
         assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Improve my CV"))
         assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Jarvis, improve yourself"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Jarvis, improve yourself and become more capable"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Improve your own system"))
     }
 
     @Test
