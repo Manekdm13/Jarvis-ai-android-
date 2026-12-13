@@ -12,7 +12,7 @@ function router() {
 
 test("Education creates a weekly study plan with spaced review dates", async () => {
   const result = await router().route({
-    tool: "education.create_plan",
+    tool: "education.studyplan",
     input: {
       goal: "Prepare for food microbiology final exam",
       currentLevel: "Intermediate",
@@ -57,7 +57,7 @@ test("Education rejects malformed dates, duplicate topics, out-of-range workload
     { ...base, durationWeeks: 17 },
     { ...base, untrusted: true },
   ]) {
-    const result = await router().route({ tool: "education.create_plan", input }, { grantedScopes: [] });
+    const result = await router().route({ tool: "education.studyplan", input }, { grantedScopes: [] });
     assert.equal(result.routed, true);
     assert.equal(result.result.ok, false);
   }
@@ -65,7 +65,7 @@ test("Education rejects malformed dates, duplicate topics, out-of-range workload
 
 test("Education grades objective answers with points and tracks unanswered questions", async () => {
   const result = await router().route({
-    tool: "education.grade_quiz",
+    tool: "education.quizgrade",
     input: {
       questions: [
         { id: "q1", correctAnswer: "Mitochondria", points: 2 },
@@ -103,7 +103,7 @@ test("Education quiz grading rejects duplicate or unknown question IDs and extra
     { ...base, extra: true },
     { ...base, questions: [{ ...base.questions[0], points: 0 }] },
   ]) {
-    const result = await router().route({ tool: "education.grade_quiz", input }, { grantedScopes: [] });
+    const result = await router().route({ tool: "education.quizgrade", input }, { grantedScopes: [] });
     assert.equal(result.routed, true);
     assert.equal(result.result.ok, false);
   }
