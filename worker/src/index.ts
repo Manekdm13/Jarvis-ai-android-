@@ -28,8 +28,8 @@ export interface Env {
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
 
-// Keep task claiming and result acceptance on the same 30-minute lease.
-const DEVICE_TASK_CLAIM_LEASE_MS = 30 * 60 * 1000;
+// Keep task claiming, renewal, and result acceptance on the same 10-minute lease.
+const DEVICE_TASK_CLAIM_LEASE_MS = 10 * 60 * 1000;
 
 async function searchPublicWeb(
   env: Env,
@@ -503,7 +503,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const now = new Date().toISOString();
     const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
     const claimToken = crypto.randomUUID();
-    // Atomically claim queued work or reclaim a lease abandoned for 30 minutes.
+    // Atomically claim queued work or reclaim a lease abandoned for 10 minutes.
     // A fresh claim token prevents a late result from an expired worker being accepted.
     const task = await env.DEVICE_DB.prepare(
       "UPDATE device_tasks SET status = 'claimed', claimed_at = ?, claim_token = ? WHERE id = (" +
@@ -514,6 +514,26 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     let payload = {};
     try { payload = JSON.parse(String(task.payload_json || "{}")); } catch { payload = {}; }
     return json({ ok: true, task: { id: task.id, action: task.action, payload, created_at: task.created_at, claim_token: task.claim_token } });
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/device/tasks/renew") {
+    const body = await readSmallJson(request, 4000);
+    if (!body || !validDeviceId(body.device_id) ||
+        typeof body.task_id !== "string" || !body.task_id.trim() || body.task_id.length > 80 ||
+        typeof body.claim_token !== "string" || body.claim_token.length < 32 || body.claim_token.length > 80) {
+      return json({ error: "Invalid task lease renewal payload." }, 400);
+    }
+    const renewedAt = new Date().toISOString();
+    const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
+    // Renewal is valid only for the current device/task/token while the lease is live.
+    const renewed = await env.DEVICE_DB.prepare(
+      "UPDATE device_tasks SET claimed_at = ? WHERE id = ? AND device_id = ? AND status = 'claimed' AND claim_token = ? AND claimed_at > ? RETURNING id, claimed_at"
+    ).bind(renewedAt, body.task_id.trim(), body.device_id, body.claim_token, leaseCutoff).first();
+    if (!renewed) return json({ error: "Task claim is no longer owned by this device." }, 409);
+    await env.DEVICE_DB.prepare(
+      "UPDATE devices SET last_seen_at = ? WHERE device_id = ?"
+    ).bind(renewedAt, body.device_id).run();
+    return json({ ok: true, task_id: body.task_id.trim(), renewed_at: renewedAt });
   }
 
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/result") {
