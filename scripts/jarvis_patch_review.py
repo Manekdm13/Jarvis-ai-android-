@@ -40,15 +40,31 @@ def review_diff(diff: str, whitespace_errors: str = "") -> list[dict[str, str]]:
         })
 
     current_path = ""
+    test_path = False
     added_assertions = 0
     removed_assertions = 0
-    test_path_seen = False
+
+    def finish_test_file() -> None:
+        if test_path and removed_assertions > added_assertions:
+            findings.append({
+                "rule": "test_assertion_regression",
+                "path": current_path,
+                "line": "",
+                "detail": (
+                    "The patch removes more test assertions than it adds in this file; "
+                    "review or replace the lost coverage before running tests."
+                ),
+            })
+
     for line in diff.splitlines():
         if line.startswith("+++ b/"):
+            finish_test_file()
             current_path = line[6:]
-            test_path_seen = test_path_seen or bool(re.search(
-                r"(^|/)(test|tests|__tests__)(/|$)|\.(test|spec)\.[^.]+$", current_path
+            test_path = bool(re.search(
+                r"(^|/)(test|tests|__tests__)(/|$)|\\.(test|spec)\\.[^.]+$", current_path
             ))
+            added_assertions = 0
+            removed_assertions = 0
             continue
         if line.startswith(("diff --git ", "--- ", "index ", "@@")):
             continue
@@ -61,21 +77,19 @@ def review_diff(diff: str, whitespace_errors: str = "") -> list[dict[str, str]]:
                         "line": content.strip()[:160],
                         "detail": "Added code matched a pre-test safety rule.",
                     })
-            if test_path_seen and re.search(r"\b(?:assert|expect|should|verify)\b", content):
+            if test_path and re.search(r"\\b(?:assert|expect|should|verify)\\b", content):
                 added_assertions += 1
         elif line.startswith("-") and not line.startswith("---"):
             content = line[1:]
-            if test_path_seen and re.search(r"\b(?:assert|expect|should|verify)\b", content):
+            if test_path and re.search(r"\\b(?:assert|expect|should|verify)\\b", content):
                 removed_assertions += 1
 
-    if removed_assertions > added_assertions:
+    finish_test_file()
+    if not diff.strip():
         findings.append({
-            "rule": "test_assertion_regression",
+            "rule": "empty_review_diff",
             "path": "",
             "line": "",
-            "detail": (
-                "The patch removes more test assertions than it adds; "
-                "review or replace the lost coverage before running tests."
-            ),
+            "detail": "No changed-file diff was available for pre-test review.",
         })
     return findings
