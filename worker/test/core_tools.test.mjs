@@ -65,11 +65,11 @@ test("only explicit calculator commands are intercepted from ordinary chat", () 
 test("read-only web search is registered only when a trusted browser adapter is supplied", async () => {
   const withoutBrowser = new ToolRegistry();
   registerCoreTools(withoutBrowser);
-  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate"]);
+  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "scholarships.evaluate"]);
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "research.compare", "research.run"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "scholarships.evaluate", "web.search", "research.compare", "research.run"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -201,4 +201,76 @@ test("Research Lab comparison rejects invalid dimensions before browsing", async
     assert.equal(result.result.ok, false);
   }
   assert.equal(calls, 0);
+});
+
+
+test("Scholarship Manager screens supplied opportunities without inventing missing eligibility", async () => {
+  const router = createRouter();
+  const result = await router.route({
+    tool: "scholarships.evaluate",
+    input: {
+      profile: {
+        nationality: "Pakistan",
+        degreeLevel: "Master's",
+        field: "Food Science",
+        asOfDate: "2027-01-15",
+      },
+      opportunities: [
+        {
+          title: "Fully funded food science award",
+          officialUrl: "https://funding.example.org/award",
+          deadline: "2027-03-01",
+          eligibleNationalities: ["Pakistan", "Bangladesh"],
+          degreeLevels: ["Master's"],
+          fields: ["Food Science", "Agriculture"],
+          fundingCoverage: "full",
+        },
+        {
+          title: "Ineligible undergraduate award",
+          officialUrl: "https://funding.example.org/undergraduate",
+          deadline: "2027-04-01",
+          eligibleNationalities: ["Pakistan"],
+          degreeLevels: ["Bachelor's"],
+          fields: ["Food Science"],
+          fundingCoverage: "partial",
+        },
+        {
+          title: "Incomplete opportunity facts",
+          officialUrl: "https://funding.example.org/incomplete",
+          fundingCoverage: "unknown",
+        },
+      ],
+    },
+  }, { grantedScopes: [], requestId: "scholarship-screen-1" });
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  const [eligible, ineligible, unknown] = result.result.data.evaluations;
+  assert.equal(eligible.status, "matches_supplied_criteria");
+  assert.equal(eligible.fundingCoverage, "full");
+  assert.deepEqual(eligible.unknownCriteria, []);
+  assert.equal(ineligible.status, "ineligible_on_supplied_criteria");
+  assert.ok(ineligible.reasons.some((reason) => reason.includes("degree level does not match")));
+  assert.equal(unknown.status, "needs_verification");
+  assert.deepEqual(unknown.unknownCriteria, ["nationality", "degree level", "field of study", "deadline"]);
+  assert.equal(result.result.provenance.requestId, "scholarship-screen-1");
+});
+
+test("Scholarship Manager rejects insecure URLs, malformed dates, and unknown input fields", async () => {
+  const router = createRouter();
+  const base = {
+    profile: { nationality: "Pakistan", degreeLevel: "Master's", field: "Food Science", asOfDate: "2027-01-15" },
+    opportunities: [{ title: "Award", officialUrl: "https://funding.example.org/award" }],
+  };
+  const invalidInputs = [
+    { ...base, opportunities: [{ ...base.opportunities[0], officialUrl: "http://funding.example.org/award" }] },
+    { ...base, opportunities: [{ ...base.opportunities[0], deadline: "2027-02-30" }] },
+    { ...base, extra: true },
+    { ...base, profile: { ...base.profile, asOfDate: "not-a-date" } },
+  ];
+  for (const input of invalidInputs) {
+    const result = await router.route({ tool: "scholarships.evaluate", input }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
 });
