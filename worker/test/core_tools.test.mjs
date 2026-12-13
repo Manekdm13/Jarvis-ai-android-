@@ -357,7 +357,7 @@ test("capability assessment lists existing research tools when relevant", async 
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.ok(result.result.data.availableTools.some((item) => item.name === "research.run"));
-  assert.deepEqual(result.result.data.capabilityGaps.map((item) => item.capability), ["Freelance marketplace workflow"]);
+  assert.deepEqual(result.result.data.capabilityGaps, []);
 });
 
 test("capability assessment rejects malformed goals", async () => {
@@ -429,6 +429,21 @@ test("Freelance fit screening returns transparent text overlap and explicit list
   assert.equal(result.result.provenance.requestId, "freelance-fit-1");
 });
 
+test("Freelance fit screening does not count partial-word substring matches", async () => {
+  const router = createRouter();
+  const result = await router.route({ tool: "freelance.evaluate", input: {
+    jobTitle: "Content assistant",
+    jobDescription: "The role values excellent communication and careful attention to detail.",
+    profileSkills: ["Excel", "communication"],
+    profileSummary: "A profile summary with enough detail.",
+    relevantExperience: "",
+  } }, { grantedScopes: [], requestId: "freelance-fit-boundaries-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.deepEqual(result.result.data.matchedSkills, ["communication"]);
+  assert.deepEqual(result.result.data.unmatchedProfileSkills, ["Excel"]);
+});
+
 test("Freelance fit screening rejects malformed and duplicate profile skills before execution", async () => {
   const router = createRouter();
   const input = { jobTitle: "A suitable job", jobDescription: "A description that is long enough for validation.", profileSkills: ["Excel", " excel "], profileSummary: "A profile summary with enough detail.", relevantExperience: "" };
@@ -480,5 +495,5 @@ test("capability assessment keeps the incomplete marketplace workflow visible wh
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.ok(result.result.data.availableTools.some((item) => item.name === "freelance.proposal.draft"));
-  assert.deepEqual(result.result.data.capabilityGaps, []);
+  assert.deepEqual(result.result.data.capabilityGaps.map((item) => item.capability), ["Freelance marketplace workflow"]);
 });
