@@ -68,7 +68,7 @@ function validateStudyPlan(value: unknown): value is StudyPlanInput {
 }
 
 function normalizeAnswer(value: string): string {
-  return value.trim().replace(/\\s+/g, " ").toLocaleLowerCase();
+  return value.trim().replace(/\\s+/g, " ").toLowerCase();
 }
 
 function validateQuiz(value: unknown): value is QuizInput {
