@@ -207,8 +207,8 @@ test("chat routes natural-language food formulation calculations through the reg
     const response = await postChat("What percentage of a 500 kg batch is 25 kg of ingredient?", env);
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.match(body.reply, /food\.calculate/);
-    assert.match(body.reply, /"value":5/);
+    assert.match(body.reply, /Food Science calculation/);
+    assert.match(body.reply, / = 5 %/);
     assert.equal(body.strategy, "brain-multi-tool-mission");
     assert.equal(body.mission.completed, true);
     assert.equal(body.mission.plannedSteps, 1);
