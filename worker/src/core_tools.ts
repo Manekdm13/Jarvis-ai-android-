@@ -281,6 +281,50 @@ function evaluateScholarships(input: ScholarshipEvaluationInput): ScholarshipEva
   return { evaluations };
 }
 
+type CapabilityAssessmentInput = { goal: string };
+type CapabilityAssessmentOutput = {
+  goal: string;
+  assessedAt: string;
+  availableTools: Array<{ name: string; description: string; requiredScopes: string[] }>;
+  capabilityGaps: Array<{ capability: string; status: "not_implemented"; reason: string; nextStep: string }>;
+  boundary: string;
+};
+
+function validateCapabilityAssessmentInput(value: unknown): value is CapabilityAssessmentInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).length === 1 && typeof record.goal === "string" &&
+    record.goal.trim().length >= 3 && record.goal.length <= 500;
+}
+
+function assessCapabilityGoal(goal: string, tools: ReturnType<ToolRegistry["list"]>): CapabilityAssessmentOutput {
+  const normalized = goal.toLowerCase();
+  const gapDefinitions: Array<[RegExp, string, string, string]> = [
+    [/\b(?:install|download|play store|app store)\b/, "Android app acquisition", "No approved Play Store install or package-installer action is registered.", "Build package discovery and an owner-confirmed Android installer hand-off."],
+    [/\b(?:create|register|sign up|account|profile|login)\b/, "External account lifecycle", "No authenticated account-creation or management adapter is registered.", "Add official OAuth/API adapters; never collect passwords or bypass identity checks."],
+    [/\b(?:freelance|client|upwork|fiverr|proposal|contract)\b/, "Freelance marketplace workflow", "No marketplace adapter exists for compliant discovery, proposals, contracts or client messaging.", "Research official APIs and platform terms; add read-only discovery before approval-gated communication."],
+    [/\b(?:submit|deliver|upload|send work)\b/, "External deliverable submission", "No registered external submission action or verified delivery receipt exists.", "Add platform-specific submission with artifact review, explicit confirmation and receipt verification."],
+    [/\b(?:payment|payout|withdraw|bank|money|invoice)\b/, "Financial account and payout workflow", "No verified payout or financial transaction adapter is registered.", "Add provider-supported payout status and transaction confirmation; require approval for financial actions."],
+  ];
+  const capabilityGaps = gapDefinitions.filter(([pattern]) => pattern.test(normalized)).map(([, capability, reason, nextStep]) => ({
+    capability, status: "not_implemented" as const, reason, nextStep,
+  }));
+  const words = new Set(normalized.match(/[a-z0-9]{3,}/g) || []);
+  const availableTools = tools.map((tool) => {
+    const descriptionWords = new Set((tool.name + " " + tool.description).toLowerCase().match(/[a-z0-9]{3,}/g) || []);
+    let overlap = 0;
+    for (const word of words) if (descriptionWords.has(word)) overlap += 1;
+    return { tool, overlap };
+  }).filter((item) => item.overlap > 0).sort((a, b) => b.overlap - a.overlap)
+    .slice(0, 8).map(({ tool }) => ({
+      name: tool.name, description: tool.description, requiredScopes: [...tool.requiredScopes],
+    }));
+  return {
+    goal: goal.trim(), assessedAt: new Date().toISOString(), availableTools, capabilityGaps,
+    boundary: "This inventory is not execution or permission. Missing capabilities must be researched, implemented, tested and authorized before external side effects.",
+  };
+}
+
 export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchHandler): void {
   registry.register<MathInput, MathOutput>({
     name: "math.calculate",
@@ -377,6 +421,15 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
   // Deterministic eligibility screening over user-supplied opportunity facts.
   // Missing criteria remain unknown; this tool never invents eligibility or deadlines.
+  registry.register<CapabilityAssessmentInput, CapabilityAssessmentOutput>({
+    name: "capabilities.assess",
+    version: "1.0.0",
+    description: "Compare a user goal against the live registered tool catalog and identify missing integrations and safe next steps. Read-only; does not install apps, create accounts, contact clients, submit work or move money.",
+    requiredScopes: [], timeoutMs: 1_000, idempotent: true, maxAttempts: 1,
+    validate: validateCapabilityAssessmentInput,
+    execute: async ({ goal }) => assessCapabilityGoal(goal, registry.list()),
+  });
+
   registry.register<ScholarshipEvaluationInput, ScholarshipEvaluationOutput>({
     name: "scholarships.evaluate",
     version: "1.0.0",
