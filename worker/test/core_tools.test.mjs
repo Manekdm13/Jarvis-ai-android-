@@ -69,7 +69,7 @@ test("read-only web search is registered only when a trusted browser adapter is 
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "freelance.discover", "scholarships.discover", "research.compare", "research.run", "scholarships.evaluate"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "freelance.discover", "freelance.evaluate", "scholarships.discover", "research.compare", "research.run", "scholarships.evaluate"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -363,6 +363,35 @@ test("Freelance Marketplace rejects incomplete, oversized, duplicate and undecla
   assert.equal(calls, 0);
 });
 
+
+
+test("Freelance fit screening returns transparent text overlap and explicit listing requirements", async () => {
+  const router = createRouter();
+  const result = await router.route({ tool: "freelance.evaluate", input: {
+    jobTitle: "Food labeling and QA assistant",
+    jobDescription: "Must have experience with food labeling, HACCP and Excel. Required experience with supplier documentation.",
+    profileSkills: ["Food labeling", "HACCP", "Excel", "Python"],
+    profileSummary: "Food Science and Technology undergraduate with coursework in food safety and food analysis.",
+    relevantExperience: "",
+  } }, { grantedScopes: [], requestId: "freelance-fit-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.status, "screened_not_verified");
+  assert.equal(result.result.data.textMatchScore, 75);
+  assert.deepEqual(result.result.data.matchedSkills, ["Food labeling", "HACCP", "Excel"]);
+  assert.deepEqual(result.result.data.unmatchedProfileSkills, ["Python"]);
+  assert.ok(result.result.data.explicitRequirements.length >= 1);
+  assert.match(result.result.data.reviewWarnings.join(" "), /not proof of competence/i);
+  assert.equal(result.result.provenance.requestId, "freelance-fit-1");
+});
+
+test("Freelance fit screening rejects malformed and duplicate profile skills before execution", async () => {
+  const router = createRouter();
+  const input = { jobTitle: "A suitable job", jobDescription: "A description that is long enough for validation.", profileSkills: ["Excel", " excel "], profileSummary: "A profile summary with enough detail.", relevantExperience: "" };
+  const result = await router.route({ tool: "freelance.evaluate", input }, { grantedScopes: [] });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, false);
+});
 
 test("Freelance proposal drafting uses only supplied facts and requires review", async () => {
   const router = createRouter();
