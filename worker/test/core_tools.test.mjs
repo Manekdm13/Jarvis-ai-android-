@@ -360,3 +360,36 @@ test("Freelance Marketplace rejects incomplete, oversized, duplicate and undecla
   }
   assert.equal(calls, 0);
 });
+
+
+test("Freelance proposal drafting uses only supplied facts and requires review", async () => {
+  const router = createRouter();
+  const result = await router.route({ tool: "freelance.proposal.draft", input: {
+    jobTitle: "Food label review and formatting",
+    jobDescription: "Review ingredient declarations and format product labels to supplied requirements.",
+    profileSummary: "Food Science and Technology undergraduate with coursework in food safety, HACCP and food analysis.",
+    relevantExperience: "",
+  } }, { grantedScopes: [], requestId: "proposal-draft-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.status, "draft_for_user_review");
+  assert.match(result.result.data.proposal, /Food Science and Technology undergraduate/);
+  assert.match(result.result.data.proposal, /\[Add a real example/);
+  assert.doesNotMatch(result.result.data.proposal, /10 years|certified expert|completed 100 projects/i);
+  assert.match(result.result.data.safety, /Nothing has been sent/);
+  assert.equal(result.result.provenance.requestId, "proposal-draft-1");
+});
+
+test("Freelance proposal drafting rejects missing listing or profile facts", async () => {
+  const router = createRouter();
+  const invalid = [
+    { jobTitle: "A valid job", jobDescription: "This description is long enough to pass validation.", profileSummary: "A profile summary long enough.", relevantExperience: "", extra: true },
+    { jobTitle: "x", jobDescription: "This description is long enough to pass validation.", profileSummary: "A profile summary long enough.", relevantExperience: "" },
+    { jobTitle: "A valid job", jobDescription: "This description is long enough to pass validation.", profileSummary: " ", relevantExperience: "" },
+  ];
+  for (const input of invalid) {
+    const result = await router.route({ tool: "freelance.proposal.draft", input }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
+});
