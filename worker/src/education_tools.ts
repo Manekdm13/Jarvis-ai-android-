@@ -44,7 +44,7 @@ type QuizOutput = {
 };
 
 function isoDate(value: unknown): value is string {
-  return typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(value) &&
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     !Number.isNaN(Date.parse(value + "T00:00:00.000Z")) &&
     new Date(value + "T00:00:00.000Z").toISOString().slice(0, 10) === value;
 }
@@ -68,7 +68,7 @@ function validateStudyPlan(value: unknown): value is StudyPlanInput {
 }
 
 function normalizeAnswer(value: string): string {
-  return value.trim().replace(/\\s+/g, " ").toLowerCase();
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 function validateQuiz(value: unknown): value is QuizInput {
@@ -109,7 +109,6 @@ function addDays(date: string, days: number): string {
 }
 
 function createStudyPlan(input: StudyPlanInput): StudyPlanOutput {
-  const start = new Date(input.startDate + "T00:00:00.000Z");
   const topicsByWeek = Array.from({ length: input.durationWeeks }, () => [] as string[]);
   input.topics.forEach((topic, index) => {
     const week = Math.min(input.durationWeeks - 1, Math.floor(index * input.durationWeeks / input.topics.length));
