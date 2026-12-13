@@ -7,6 +7,7 @@ Requests are JSON objects supplied by the authenticated Termux task bridge.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -1449,6 +1451,44 @@ def publish_draft_pr(request, mission):
             "evidence": "Exact validated commit was pushed and a draft PR was created. No merge, deployment, or release was performed."}
 
 
+@contextmanager
+def mission_execution_lock(mission_id: str):
+    """Serialize every mutating CLI operation for one mission across processes.
+
+    The kernel releases flock automatically on process exit, so a crashed worker
+    cannot leave a permanent stale lease. A competing poll fails closed instead
+    of recovering a live task or sharing its isolated worktree.
+    """
+    if not isinstance(mission_id, str) or not MISSION_ID.fullmatch(mission_id):
+        raise WorkspaceError("Invalid mission ID for execution lock.")
+    MISSION_LEDGER_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if MISSION_LEDGER_ROOT.is_symlink():
+        raise WorkspaceError("Mission execution lock directory is unsafe.")
+    lock_path = MISSION_LEDGER_ROOT / (mission_id + ".execution.lock")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise WorkspaceError("Unable to open safe mission execution lock.") from exc
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "a+") as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise WorkspaceError(
+                    "This mission already has an active executor; concurrent poll was rejected."
+                ) from exc
+            yield
+    finally:
+        # fdopen owns and closes fd once entered; close explicitly only if setup
+        # failed before ownership transferred.
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
@@ -1459,7 +1499,12 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        result = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation](request, mission)
+        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation]
+        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"}:
+            with mission_execution_lock(mission["id"]):
+                result = operation(request, mission)
+        else:
+            result = operation(request, mission)
         print(json.dumps(result, separators=(",", ":")))
         return 0 if result.get("ok") else 2
     except (WorkspaceError, ValueError, OSError, json.JSONDecodeError) as exc:
