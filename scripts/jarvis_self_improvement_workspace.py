@@ -74,6 +74,15 @@ _EVALUATOR = importlib.util.module_from_spec(_EVALUATOR_SPEC)
 _EVALUATOR_SPEC.loader.exec_module(_EVALUATOR)
 
 
+_PATCH_REVIEW_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_patch_review", Path(__file__).with_name("jarvis_patch_review.py")
+)
+if _PATCH_REVIEW_SPEC is None or _PATCH_REVIEW_SPEC.loader is None:
+    raise RuntimeError("Pre-test patch review module is unavailable.")
+_PATCH_REVIEW = importlib.util.module_from_spec(_PATCH_REVIEW_SPEC)
+_PATCH_REVIEW_SPEC.loader.exec_module(_PATCH_REVIEW)
+
+
 def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
     mission_id = mission["id"]
     path = MISSION_LEDGER_ROOT / (mission_id + ".json")
@@ -800,6 +809,28 @@ def apply_patch(request: dict, mission: dict) -> dict:
             "evidence": "Patch was parsed, scope-checked, dry-run checked, and applied in the isolated worktree."}
 
 
+def review_before_tests(target: Path, mission: dict) -> dict:
+    """Review the complete isolated diff before any build or test command runs."""
+    # Intent-to-add makes newly-created patch files visible to git diff without
+    # staging their contents or committing anything.
+    git(target, "add", "-N", "--", *mission["allowed_paths"])
+    diff = git(target, "diff", "--no-ext-diff", "--unified=0", "HEAD", "--", *mission["allowed_paths"])
+    whitespace = run(
+        ["git", "diff", "--check", "HEAD", "--", *mission["allowed_paths"]],
+        target, 30,
+    )
+    findings = _PATCH_REVIEW.review_diff(diff, whitespace.stdout if whitespace.returncode else "")
+    return {
+        "ok": not findings,
+        "findings": findings,
+        "changed_files": sorted(set(
+            git(target, "diff", "--name-only", "HEAD", "--", *mission["allowed_paths"]).splitlines()
+            + git(target, "ls-files", "--others", "--exclude-standard", "--", *mission["allowed_paths"]).splitlines()
+        )),
+        "evidence": "Deterministic pre-test review inspected the full scoped diff and whitespace checks.",
+    }
+
+
 def validate(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -1092,9 +1123,22 @@ def autonomous_improve(request, mission):
                 {"passed": False, "attempt": number, "patch_error": str(exc)},
             )
             continue
+        review = review_before_tests(target, mission)
+        if not review["ok"]:
+            failure = "Pre-test review rejected patch: " + json.dumps(review["findings"], ensure_ascii=False)[:3500]
+            attempts.append({"attempt": number, "summary": summary,
+                             "changed_files": applied.get("paths", []),
+                             "validation_ok": False, "pretest_review": review,
+                             "validation": []})
+            ledger_checkpoint(mission["id"],
+                              {"phase": "pretest_review_rejected", "attempt": number,
+                               "workspace_revision": git(target, "rev-parse", "HEAD")},
+                              {"passed": False, "pretest_review": review})
+            continue
         ledger_checkpoint(mission["id"],
-                          {"phase": "patch_applied", "attempt": number,
+                          {"phase": "pretest_review_passed", "attempt": number,
                            "changed_files": applied.get("paths", []),
+                           "review": review,
                            "workspace_revision": git(target, "rev-parse", "HEAD")})
         minutes = max(1, int((deadline - time.monotonic()) / 60))
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
@@ -1295,10 +1339,25 @@ def execute_next_task(request, mission):
                 evidence={"passed": False, "attempt": attempt, "patch_error": str(exc)},
             )
             continue
+        review = review_before_tests(target, mission)
+        if not review["ok"]:
+            failure = "Pre-test review rejected patch: " + json.dumps(review["findings"], ensure_ascii=False)[:3500]
+            attempts.append({
+                "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
+                "validation_ok": False, "pretest_review": review, "results": [],
+            })
+            _task_transition(
+                mission_id, task["id"], "running",
+                checkpoint={"phase": "pretest_review_rejected", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "pretest_review": review},
+            )
+            continue
         result = validate({"checks": ["worker_tests", "android_unit", "android_build"]}, mission)
         attempts.append({
             "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
-            "validation_ok": bool(result.get("ok")), "results": result.get("results", []),
+            "validation_ok": bool(result.get("ok")), "pretest_review": review,
+            "results": result.get("results", []),
         })
         _task_transition(
             mission_id, task["id"], "running",
