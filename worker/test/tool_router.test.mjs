@@ -256,7 +256,7 @@ test("cross-specialist mission stops after a downstream validation failure and r
   assert.equal(mission.results[0].result.ok, true);
   assert.equal(mission.results[0].result.data.result, 32);
   assert.equal(mission.results[1].result.ok, false);
-  assert.match(mission.results[1].result.error, /cannot exceed totalMass/);
+  assert.match(mission.results[1].result.error, /schema validation/);
   assert.equal(laterToolCalls, 0);
 });
 
