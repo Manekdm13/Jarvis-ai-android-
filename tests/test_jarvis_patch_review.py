@@ -19,7 +19,7 @@ class PreTestPatchReviewTests(unittest.TestCase):
         subprocess.run(["git", "config", "user.email", "jarvis-test@example.invalid"], cwd=self.root, check=True)
         subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=self.root, check=True)
         self.source = self.root / "worker" / "src" / "sample.ts"
-        self.source.write_text("export const answer = 1;\\n")
+        self.source.write_text("export const answer = 1;\n")
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "fixture"], cwd=self.root, check=True)
         self.mission = {"id": "review-test", "allowed_paths": ["worker/src"]}
@@ -28,20 +28,20 @@ class PreTestPatchReviewTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_safe_patch_passes_pretest_review(self):
-        self.source.write_text("export const answer = 42;\\n")
+        self.source.write_text("export const answer = 42;\n")
         result = workspace.review_before_tests(self.root, self.mission)
         self.assertTrue(result["ok"], result["findings"])
         self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
 
     def test_dangerous_added_code_is_rejected_before_tests(self):
-        self.source.write_text("export const answer = " + "ev" + "al" + '("1 + 1");\\n')
+        self.source.write_text("export const answer = " + "ev" + "al" + '("1 + 1");\n')
         result = workspace.review_before_tests(self.root, self.mission)
         self.assertFalse(result["ok"])
         self.assertIn("dynamic_code_execution", {item["rule"] for item in result["findings"]})
 
     def test_untracked_files_are_included_in_review(self):
         new_file = self.root / "worker" / "src" / "network.ts"
-        new_file.write_text("const agent = { rejectUnauthorized: false };\\n")
+        new_file.write_text("const agent = { rejectUnauthorized: false };\n")
         result = workspace.review_before_tests(self.root, self.mission)
         self.assertFalse(result["ok"])
         self.assertIn("tls_verification_disabled", {item["rule"] for item in result["findings"]})
@@ -49,25 +49,25 @@ class PreTestPatchReviewTests(unittest.TestCase):
 
     def test_test_assertion_removal_is_rejected_per_file(self):
         diff = (
-            "diff --git a/tests/example.test.ts b/tests/example.test.ts\\n"
-            "--- a/tests/example.test.ts\\n"
-            "+++ b/tests/example.test.ts\\n"
-            "@@ -1,2 +1,1 @@\\n"
-            "-assert.equal(actual, expected);\\n"
-            "-expect(result).toBe(true);\\n"
-            "+expect(result).toBeTruthy();\\n"
+            "diff --git a/tests/example.test.ts b/tests/example.test.ts\n"
+            "--- a/tests/example.test.ts\n"
+            "+++ b/tests/example.test.ts\n"
+            "@@ -1,2 +1,1 @@\n"
+            "-assert.equal(actual, expected);\n"
+            "-expect(result).toBe(true);\n"
+            "+expect(result).toBeTruthy();\n"
         )
         findings = workspace._PATCH_REVIEW.review_diff(diff)
         self.assertIn("test_assertion_regression", {item["rule"] for item in findings})
 
     def test_security_rules_ignore_removed_lines(self):
         diff = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n"
-            '-const old = ' + "ev" + 'al("1");\\n'
-            "+export const answer = 2;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            '-const old = ' + "ev" + 'al("1");\n'
+            "+export const answer = 2;\n"
         )
         self.assertEqual([], workspace._PATCH_REVIEW.review_diff(diff))
 
