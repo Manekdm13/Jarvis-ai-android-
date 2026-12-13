@@ -30,10 +30,15 @@ class JarvisTaskExecutionPolicyTest {
 
     @Test fun consequentialActionsCannotBeMarkedCompleteByBackgroundWorker() {
         listOf("Apply for this job", "Send a client message", "Accept the contract", "Install the app").forEach { goal ->
+            assertTrue(JarvisTaskExecutionPolicy.requiresConsequentialAction(goal))
             assertFalse(JarvisTaskExecutionPolicy.isVerifiedCompletion(
                 goal, "brain-multi-tool-mission", true, listOf("capabilities.assess")
             ))
         }
+        // A URL must not turn an application or message request into a read-only task.
+        assertTrue(JarvisTaskExecutionPolicy.requiresConsequentialAction(
+            "Apply for this job at https://www.upwork.com/jobs/example"
+        ))
     }
 
     @Test fun failedToolMissionCannotBeMarkedComplete() {
