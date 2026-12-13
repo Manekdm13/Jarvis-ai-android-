@@ -174,7 +174,7 @@ function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
     typeof r.relevantExperience === "string" && r.relevantExperience.length <= 1000;
 }
 function normalizeSkillMatchText(value: string): string {
-  return value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim().replace(/\\s+/g, " ");
+  return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
 }
 
 function evaluateFreelanceFit(input: FreelanceFitInput): FreelanceFitOutput {
