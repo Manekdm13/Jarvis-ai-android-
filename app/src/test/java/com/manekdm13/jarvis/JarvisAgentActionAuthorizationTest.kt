@@ -181,4 +181,111 @@ class JarvisAgentActionAuthorizationTest {
             )
         }
     }
+
+    @Test
+    fun marketplaceApplyMessageContractAndWithdrawalRequireFreshExactApproval() {
+        val ledger = FakeApprovalLedger(mutableSetOf("mission-1|task-1|sha256:apply-listing-123"))
+        val apply = action(JarvisAgentActionKind.MARKETPLACE_APPLY, "marketplace.apply", "sha256:apply-listing-123")
+        assertEquals(
+            JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
+            JarvisAgentActionAuthorization.authorize(mission(tools = setOf("marketplace.apply")), apply, 100L, ledger).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+            JarvisAgentActionAuthorization.authorize(mission(tools = setOf("marketplace.apply")), apply, 101L, ledger).decision
+        )
+        listOf(
+            JarvisAgentActionKind.MARKETPLACE_MESSAGE,
+            JarvisAgentActionKind.ACCEPT_CONTRACT,
+            JarvisAgentActionKind.WITHDRAW_APPLICATION
+        ).forEach { kind ->
+            assertEquals(
+                kind.name,
+                JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+                JarvisAgentActionAuthorization.authorize(
+                    mission(tools = setOf("marketplace." + kind.name.lowercase())),
+                    action(kind, "marketplace.${kind.name.lowercase()}", "sha256:" + kind.name), 100L, ledger
+                ).decision
+            )
+        }
+    }
+
+    @Test
+    fun approvalForDifferentPayloadCannotAuthorizeAction() {
+        val ledger = FakeApprovalLedger(mutableSetOf("mission-1|task-1|sha256:other-action"))
+        val result = JarvisAgentActionAuthorization.authorize(
+            mission(), action(JarvisAgentActionKind.PUBLISH_CONTENT, "browser.read"), 100L, ledger
+        )
+        assertEquals(JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL, result.decision)
+    }
+
+    @Test
+    fun missionAndToolScopeFailuresDenyEvenIfActionIsReadOnly() {
+        val ledger = FakeApprovalLedger()
+        assertEquals(
+            JarvisActionAuthorizationDecision.DENY,
+            JarvisAgentActionAuthorization.authorize(
+                mission(approved = false), action(JarvisAgentActionKind.PUBLIC_RESEARCH), 100L, ledger
+            ).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.DENY,
+            JarvisAgentActionAuthorization.authorize(
+                mission(tools = setOf("files.create")),
+                action(JarvisAgentActionKind.PUBLIC_RESEARCH), 100L, ledger
+            ).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.DENY,
+            JarvisAgentActionAuthorization.authorize(
+                mission(), action(JarvisAgentActionKind.PUBLIC_RESEARCH, missionId = "other"), 100L, ledger
+            ).decision
+        )
+    }
+
+    @Test
+    fun expiredMissionAndUnknownOrMalformedActionsFailClosed() {
+        val ledger = FakeApprovalLedger()
+        assertEquals(
+            JarvisActionAuthorizationDecision.DENY,
+            JarvisAgentActionAuthorization.authorize(
+                mission(expiresAt = 100L), action(JarvisAgentActionKind.PUBLIC_RESEARCH), 100L, ledger
+            ).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.DENY,
+            JarvisAgentActionAuthorization.authorize(
+                mission(), action(JarvisAgentActionKind.UNKNOWN), 50L, ledger
+            ).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.DENY,
+            JarvisAgentActionAuthorization.authorize(
+                mission(), action(JarvisAgentActionKind.PUBLIC_RESEARCH, fingerprint = ""), 50L, ledger
+            ).decision
+        )
+    }
+
+    @Test
+    fun allExternalConsequentialKindsRequireApproval() {
+        val ledger = FakeApprovalLedger()
+        val consequential = JarvisAgentActionKind.entries - setOf(
+            JarvisAgentActionKind.PUBLIC_RESEARCH,
+            JarvisAgentActionKind.READ_USER_SELECTED_FILE,
+            JarvisAgentActionKind.CREATE_LOCAL_DRAFT,
+            JarvisAgentActionKind.CREATE_LOCAL_FILE,
+            JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM,
+            JarvisAgentActionKind.MODIFY_JARVIS_SYSTEM,
+            JarvisAgentActionKind.RUN_VALIDATION,
+            JarvisAgentActionKind.CREATE_DRAFT_BRANCH_OR_PR,
+            JarvisAgentActionKind.UNKNOWN
+        )
+        consequential.forEach { kind ->
+            assertEquals(
+                kind.name,
+                JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+                JarvisAgentActionAuthorization.authorize(mission(), action(kind), 100L, ledger).decision
+            )
+        }
+    }
 }
