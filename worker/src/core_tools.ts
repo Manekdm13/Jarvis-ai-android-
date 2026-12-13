@@ -133,6 +133,129 @@ function validateWebSearchInput(value: unknown): value is { query: string } {
     Object.keys(value as Record<string, unknown>).every((key) => key === "query"));
 }
 
+
+type ScholarshipProfile = {
+  nationality: string;
+  degreeLevel: string;
+  field: string;
+  asOfDate: string;
+};
+
+type ScholarshipOpportunity = {
+  title: string;
+  officialUrl: string;
+  deadline?: string;
+  eligibleNationalities?: string[];
+  degreeLevels?: string[];
+  fields?: string[];
+  fundingCoverage?: "full" | "partial" | "unknown";
+};
+
+type ScholarshipEvaluationInput = {
+  profile: ScholarshipProfile;
+  opportunities: ScholarshipOpportunity[];
+};
+
+type ScholarshipEvaluationOutput = {
+  evaluations: Array<{
+    title: string;
+    officialUrl: string;
+    status: "matches_supplied_criteria" | "ineligible_on_supplied_criteria" | "needs_verification";
+    fundingCoverage: "full" | "partial" | "unknown";
+    reasons: string[];
+    unknownCriteria: string[];
+    deadline: string | null;
+  }>;
+};
+
+function isIsoDate(value: unknown): value is string {
+  return typeof value === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(value) &&
+    !Number.isNaN(Date.parse(value + "T00:00:00Z")) &&
+    new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
+}
+
+function validateScholarshipEvaluationInput(value: unknown): value is ScholarshipEvaluationInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 2 || !record.profile || typeof record.profile !== "object" ||
+      Array.isArray(record.profile) || !Array.isArray(record.opportunities) ||
+      record.opportunities.length < 1 || record.opportunities.length > 30) return false;
+  const profile = record.profile as Record<string, unknown>;
+  if (Object.keys(profile).length !== 4 ||
+      !["nationality", "degreeLevel", "field", "asOfDate"].every((key) => Object.hasOwn(profile, key)) ||
+      !["nationality", "degreeLevel", "field"].every((key) =>
+        typeof profile[key] === "string" && (profile[key] as string).trim().length >= 2 &&
+        (profile[key] as string).length <= 100) || !isIsoDate(profile.asOfDate)) return false;
+
+  const allowed = new Set(["title", "officialUrl", "deadline", "eligibleNationalities",
+    "degreeLevels", "fields", "fundingCoverage"]);
+  return record.opportunities.every((candidate) => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
+    const item = candidate as Record<string, unknown>;
+    if (Object.keys(item).some((key) => !allowed.has(key)) ||
+        typeof item.title !== "string" || item.title.trim().length < 2 || item.title.length > 200 ||
+        typeof item.officialUrl !== "string" || item.officialUrl.length > 2048) return false;
+    try {
+      const url = new URL(item.officialUrl);
+      if (url.protocol !== "https:" || !url.hostname.includes(".") || url.username || url.password) return false;
+    } catch { return false; }
+    if (item.deadline !== undefined && !isIsoDate(item.deadline)) return false;
+    for (const key of ["eligibleNationalities", "degreeLevels", "fields"]) {
+      if (item[key] !== undefined && (!Array.isArray(item[key]) ||
+          (item[key] as unknown[]).length > 100 ||
+          !(item[key] as unknown[]).every((entry) =>
+            typeof entry === "string" && entry.trim().length >= 2 && entry.length <= 100))) return false;
+    }
+    return item.fundingCoverage === undefined ||
+      ["full", "partial", "unknown"].includes(String(item.fundingCoverage));
+  });
+}
+
+function evaluateScholarships(input: ScholarshipEvaluationInput): ScholarshipEvaluationOutput {
+  const profile = input.profile;
+  const evaluations = input.opportunities.map((item) => {
+    const reasons: string[] = [];
+    const unknownCriteria: string[] = [];
+    let rejected = false;
+    const checks: Array<[string, string, string[] | undefined]> = [
+      ["nationality", profile.nationality, item.eligibleNationalities],
+      ["degree level", profile.degreeLevel, item.degreeLevels],
+      ["field of study", profile.field, item.fields],
+    ];
+    for (const [label, actual, accepted] of checks) {
+      if (!accepted || accepted.length === 0) {
+        unknownCriteria.push(label);
+        continue;
+      }
+      const match = accepted.some((entry) => entry.trim().toLowerCase() === actual.trim().toLowerCase());
+      if (match) reasons.push(label + " matches the supplied eligibility list.");
+      else {
+        rejected = true;
+        reasons.push(label + " does not match the supplied eligibility list.");
+      }
+    }
+    if (!item.deadline) unknownCriteria.push("deadline");
+    else if (item.deadline < profile.asOfDate) {
+      rejected = true;
+      reasons.push("The supplied deadline is before the evaluation date.");
+    } else reasons.push("The supplied deadline has not passed as of " + profile.asOfDate + ".");
+    if (unknownCriteria.length > 0) {
+      reasons.push("Verify missing criteria directly on the official opportunity page before applying.");
+    }
+    return {
+      title: item.title.trim(),
+      officialUrl: item.officialUrl,
+      status: rejected ? "ineligible_on_supplied_criteria" as const :
+        unknownCriteria.length === 0 ? "matches_supplied_criteria" as const : "needs_verification" as const,
+      fundingCoverage: item.fundingCoverage || "unknown",
+      reasons,
+      unknownCriteria,
+      deadline: item.deadline || null,
+    };
+  });
+  return { evaluations };
+}
+
 export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchHandler): void {
   registry.register<MathInput, MathOutput>({
     name: "math.calculate",
@@ -200,10 +323,24 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
         const findings = trustedPublicResults(result);
         return { query: query.trim(), findings, sourceCount: findings.length };
       },
+
     });
   }
-}
 
+  // Deterministic eligibility screening over user-supplied opportunity facts.
+  // Missing criteria remain unknown; this tool never invents eligibility or deadlines.
+  registry.register<ScholarshipEvaluationInput, ScholarshipEvaluationOutput>({
+    name: "scholarships.evaluate",
+    version: "1.0.0",
+    description: "Screen up to 30 scholarship opportunities against supplied nationality, degree level, field, deadline and funding facts. Returns matched, excluded or needs-verification results with official URLs; does not discover or verify live awards.",
+    requiredScopes: [],
+    timeoutMs: 1_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: validateScholarshipEvaluationInput,
+    execute: async (input) => evaluateScholarships(input),
+  });
+}
 
 /** Match only explicit calculator commands; ordinary chat stays on the model path. */
 export function extractExplicitMathExpression(message: string): string | null {
