@@ -257,6 +257,45 @@ class JarvisSelfImprovementExecutionBridgeTest {
     }
 
     @Test(expected = IllegalStateException::class)
+    fun missionRevocationDuringInspectionStopsBeforeAnyRepositoryMutation() {
+        val store = approvedMissions()
+        var implementationCalls = 0
+        val workspace = object : JarvisSelfImprovementWorkspace {
+            override fun inspect(mission: JarvisSelfImprovementMission): JarvisRepositoryInspection {
+                assertTrue("The approved mission should be durably revoked.", store.revoke(mission.id))
+                return JarvisRepositoryInspection(
+                    "revoked123", listOf(finding()), "Mission was revoked during inspection."
+                )
+            }
+
+            override fun implementStep(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                step: JarvisImprovementStep,
+                baseRevision: String,
+                iteration: Int
+            ): JarvisImprovementStepExecution {
+                implementationCalls++
+                error("Implementation must not run after mission revocation.")
+            }
+
+            override fun validate(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                baseRevision: String,
+                iteration: Int
+            ): JarvisImprovementValidation =
+                error("Validation must not run after mission revocation.")
+        }
+
+        JarvisSelfImprovementExecutionBridge(
+            store, JarvisSelfImprovementCoordinator(context)
+        ).execute(
+            mission(), "finding-1", steps(), workspace, noExternalApprovals, nowMillis = 10L
+        )
+    }
+
+    @Test(expected = IllegalStateException::class)
     fun missionExpiryDuringInspectionStopsBeforeAnyRepositoryMutation() {
         var clockReads = 0
         val workspace = object : JarvisSelfImprovementWorkspace {
