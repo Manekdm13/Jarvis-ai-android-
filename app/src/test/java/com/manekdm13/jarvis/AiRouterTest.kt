@@ -20,6 +20,26 @@ class AiRouterTest {
         assertEquals(1, local.calls)
     }
 
+    @Test fun autoFallbackPreservesTheCompleteConversationPrompt() = runBlocking {
+        val conversationPrompt = """
+            SYSTEM: You are JARVIS.
+            USER PROFILE: prefers concise explanations.
+            CONVERSATION HISTORY:
+            User: My project is about food safety.
+            Assistant: We discussed HACCP.
+            CURRENT USER MESSAGE: Explain the next step.
+        """.trimIndent()
+        val online = FakeOnline(failure = IllegalStateException("network down"))
+        val local = FakeLocal("offline answer")
+
+        val response = AiRouter(online, local).generate(conversationPrompt, AiMode.AUTO)
+
+        assertEquals(AiResponseSource.LOCAL, response.source)
+        assertEquals(conversationPrompt, local.lastPrompt)
+        assertTrue(local.lastPrompt.orEmpty().contains("We discussed HACCP."))
+        assertTrue(local.lastPrompt.orEmpty().contains("CURRENT USER MESSAGE: Explain the next step."))
+    }
+
     @Test fun offlineOnlyNeverCallsOnlineProvider() = runBlocking {
         val online = FakeOnline("cloud answer"); val local = FakeLocal("local answer")
         val response = AiRouter(online, local).generate("hello", AiMode.OFFLINE_ONLY)
@@ -63,6 +83,7 @@ class AiRouterTest {
     }
     private class FakeLocal(private val response: String, override val status: LocalModelStatus = LocalModelStatus.READY) : LocalAiProvider {
         var calls = 0
-        override suspend fun generate(prompt: String): String { calls++; return response }
+        var lastPrompt: String? = null
+        override suspend fun generate(prompt: String): String { calls++; lastPrompt = prompt; return response }
     }
 }
