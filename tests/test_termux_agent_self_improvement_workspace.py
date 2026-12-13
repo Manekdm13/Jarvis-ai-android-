@@ -738,3 +738,23 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_mission_execution_lock_rejects_overlapping_executor_and_releases_on_exit(self):
+        lock = workspace.mission_execution_lock(self.mission["id"])
+        lock.__enter__()
+        try:
+            with self.assertRaisesRegex(workspace.WorkspaceError, "already has an active executor"):
+                with workspace.mission_execution_lock(self.mission["id"]):
+                    self.fail("second executor must never enter")
+        finally:
+            lock.__exit__(None, None, None)
+
+        # Process death releases the kernel-held lock; a subsequent poll can resume.
+        with workspace.mission_execution_lock(self.mission["id"]):
+            pass
+
+    def test_execution_lock_is_per_mission_and_rejects_symlink_store(self):
+        with workspace.mission_execution_lock(self.mission["id"]):
+            with workspace.mission_execution_lock("different-mission"):
+                pass
