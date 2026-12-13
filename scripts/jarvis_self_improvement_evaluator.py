@@ -128,7 +128,13 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
         # Historical retries are candidates only if their current ledger task
         # still exists and all prerequisites remain satisfied.
         current = tasks_by_id.get(target_id)
-        if current is None or not _dependencies_ready(current, tasks_by_id)[0]:
+        if current is None or current.get("status") not in ("failed", "blocked"):
+            # A historical failed cycle must never resurrect a specialist that
+            # has since completed or is currently owned by another executor.
+            continue
+        if not _dependencies_ready(current, tasks_by_id)[0]:
+            continue
+        if any(candidate["target_id"] == target_id for candidate in candidates):
             continue
         candidates.append({
             "target_id": target_id,
