@@ -2,6 +2,8 @@ import importlib.util
 import subprocess
 import tempfile
 import unittest
+import json
+from unittest.mock import patch
 from pathlib import Path
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_self_improvement_workspace.py"
@@ -59,6 +61,42 @@ class PreTestPatchReviewTests(unittest.TestCase):
         )
         findings = workspace._PATCH_REVIEW.review_diff(diff)
         self.assertIn("test_assertion_regression", {item["rule"] for item in findings})
+
+    def test_autonomous_executor_rejects_patch_before_starting_tests(self):
+        mission = {
+            "id": "review-gate-mission",
+            "approved_by_user": True,
+            "created_at_ms": int(__import__("time").time() * 1000) - 1000,
+            "expires_at_ms": int(__import__("time").time() * 1000) + 60000,
+            "max_changed_files": 2,
+            "max_build_minutes": 1,
+            "allowed_paths": ["worker/src"],
+            "goal": "Verify pre-test review blocks unsafe generated code",
+        }
+        unsafe = "ev" + "al"
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            '+export const answer = ' + unsafe + '("1 + 1");\n'
+        )
+        replies = [
+            json.dumps({"summary": "Unsafe fixture", "patch": patch_text}),
+            json.dumps({"summary": "No safe repair available", "patch": ""}),
+        ]
+        ledger_root = self.workspaces if hasattr(self, "workspaces") else self.root.parent / "ledger"
+        with patch.object(workspace, "ROOT", self.root), \\
+             patch.object(workspace, "WORKSPACES", self.root.parent / "workspaces"), \\
+             patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_root), \\
+             patch.object(workspace, "ask_model", side_effect=replies), \\
+             patch.object(workspace, "validate") as validator:
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+        validator.assert_not_called()
+        self.assertFalse(result["ok"])
+        self.assertIn("pretest_review", result["attempts"][0])
+        self.assertFalse(result["attempts"][0]["pretest_review"]["ok"])
 
     def test_security_rules_ignore_removed_lines(self):
         diff = (
