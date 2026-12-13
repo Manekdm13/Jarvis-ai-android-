@@ -256,4 +256,39 @@ class JarvisSelfImprovementExecutionBridgeTest {
         ).execute(altered, "finding-1", steps(), workspace, noExternalApprovals, nowMillis = 10L)
     }
 
+    @Test(expected = IllegalStateException::class)
+    fun missionExpiryDuringInspectionStopsBeforeAnyRepositoryMutation() {
+        var clockReads = 0
+        val workspace = object : JarvisSelfImprovementWorkspace {
+            override fun inspect(mission: JarvisSelfImprovementMission) =
+                JarvisRepositoryInspection("expiry123", listOf(finding()), "Inspected before expiry.")
+
+            override fun implementStep(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                step: JarvisImprovementStep,
+                baseRevision: String,
+                iteration: Int
+            ): JarvisImprovementStepExecution =
+                error("Implementation must not run after the mission expires.")
+
+            override fun validate(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                baseRevision: String,
+                iteration: Int
+            ): JarvisImprovementValidation =
+                error("Validation must not run after the mission expires.")
+        }
+        JarvisSelfImprovementExecutionBridge(
+            approvedMissions(), JarvisSelfImprovementCoordinator(context)
+        ).execute(
+            mission(), "finding-1", steps(), workspace, noExternalApprovals,
+            timeProvider = {
+                clockReads++
+                if (clockReads <= 2) 10L else 100_000L
+            }
+        )
+    }
+
 }
