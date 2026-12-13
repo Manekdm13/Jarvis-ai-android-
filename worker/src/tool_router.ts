@@ -178,7 +178,9 @@ export class BrainToolRouter {
     const results: BrainMissionStepResult[] = [];
     for (let index = 0; index < mission.steps.length; index += 1) {
       const step = mission.steps[index];
-      const base = this.executionOptions(trustedContext);
+      // Reuse the one-time trusted scope snapshot created before preflight.
+      // Re-reading a one-shot iterable here would yield no grants after preflight.
+      const base = trustedOptions;
       let resolvedInput: unknown;
       try {
         resolvedInput = resolveMissionInput(step.input, results, index);
