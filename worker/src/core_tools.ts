@@ -466,6 +466,10 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       expression,
       result: new ArithmeticParser(expression).parse(),
     }),
+    verify: (input, output) =>
+      output.expression === input.expression &&
+      Number.isFinite(output.result) &&
+      output.result === new ArithmeticParser(input.expression).parse(),
   });
 
   if (webSearch) {
