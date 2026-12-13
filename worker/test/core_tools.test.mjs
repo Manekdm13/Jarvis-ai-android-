@@ -357,7 +357,7 @@ test("capability assessment lists existing research tools when relevant", async 
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.ok(result.result.data.availableTools.some((item) => item.name === "research.run"));
-  assert.deepEqual(result.result.data.capabilityGaps.map((item) => item.capability), ["Freelance marketplace workflow"]);
+  assert.deepEqual(result.result.data.capabilityGaps, []);
 });
 
 test("capability assessment rejects malformed goals", async () => {
@@ -495,5 +495,5 @@ test("capability assessment keeps the incomplete marketplace workflow visible wh
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.ok(result.result.data.availableTools.some((item) => item.name === "freelance.proposal.draft"));
-  assert.deepEqual(result.result.data.capabilityGaps, []);
+  assert.deepEqual(result.result.data.capabilityGaps.map((item) => item.capability), ["Freelance marketplace workflow"]);
 });
