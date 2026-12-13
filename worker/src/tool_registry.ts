@@ -253,6 +253,11 @@ export class ToolRegistry {
         if (previous.inputFingerprint !== inputFingerprint) {
           return fail("Idempotency key was already used with different input.");
         }
+        if (definition.verify) {
+          let verified = false;
+          try { verified = definition.verify(input, previous.result); } catch { verified = false; }
+          if (!verified) return fail("Cached tool output failed verification; mission execution stopped.");
+        }
         idempotency = "hit";
         return { ok: true, data: previous.result as T, provenance: provenance() };
       }
