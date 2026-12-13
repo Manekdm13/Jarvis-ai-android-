@@ -23,7 +23,10 @@ class JarvisSelfImprovementCommandTest {
             "Jarvis make yourself more capable",
             "Jarvis, improve your reasoning",
             "Find your weaknesses and fix them",
-            "Self-improve"
+            "Self-improve",
+            "Jarvis improve food science",
+            "Jarvis, improve on voice recognition",
+            "Improve your memory retrieval"
         ).forEach { assertTrue("Expected direct approval: $it", JarvisSelfImprovementCommand.isDirectApproval(it)) }
     }
 
@@ -36,6 +39,15 @@ class JarvisSelfImprovementCommandTest {
             "Improve my CV",
             "Research ways to improve AI systems"
         ).forEach { assertFalse("Must not grant approval: $it", JarvisSelfImprovementCommand.isDirectApproval(it)) }
+    }
+
+    @Test
+    fun extractsTopicWithoutTreatingUserTasksAsJarvisApproval() {
+        assertEquals("food science", JarvisSelfImprovementCommand.targetTopic("Jarvis improve food science"))
+        assertEquals("voice recognition", JarvisSelfImprovementCommand.targetTopic("Jarvis, improve on voice recognition"))
+        assertEquals("memory retrieval", JarvisSelfImprovementCommand.targetTopic("Improve your memory retrieval"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Improve my CV"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Jarvis, improve yourself"))
     }
 
     @Test
