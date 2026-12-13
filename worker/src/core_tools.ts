@@ -173,9 +173,18 @@ function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
     typeof r.profileSummary === "string" && r.profileSummary.trim().length >= 10 && r.profileSummary.length <= 1000 &&
     typeof r.relevantExperience === "string" && r.relevantExperience.length <= 1000;
 }
+function normalizeSkillMatchText(value: string): string {
+  return value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim().replace(/\\s+/g, " ");
+}
+
 function evaluateFreelanceFit(input: FreelanceFitInput): FreelanceFitOutput {
-  const text = (input.jobTitle + " " + input.jobDescription).toLowerCase();
-  const matchedSkills = input.profileSkills.filter((skill) => text.includes(skill.trim().toLowerCase()));
+  // Normalize punctuation and whitespace, then match whole token phrases. Plain
+  // substring matching incorrectly treated "Excel" as present in "excellent".
+  const text = " " + normalizeSkillMatchText(input.jobTitle + " " + input.jobDescription) + " ";
+  const matchedSkills = input.profileSkills.filter((skill) => {
+    const phrase = normalizeSkillMatchText(skill);
+    return phrase.length > 0 && text.includes(" " + phrase + " ");
+  });
   const unmatchedProfileSkills = input.profileSkills.filter((skill) => !matchedSkills.includes(skill));
   const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirement[s]?|experience with|proficient in)\s+[^.\n;]{3,100}/gi) || []).map((s) => s.trim()).slice(0, 8))];
   const textMatchScore = Math.round((matchedSkills.length / input.profileSkills.length) * 100);
