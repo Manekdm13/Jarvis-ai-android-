@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -521,6 +522,14 @@ private fun JarvisApp(
     var rememberSearch by remember { mutableStateOf("") }
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
+    val researchTools = remember {
+        JarvisSpecialistToolset(browserResearch = { gateway, target, goal ->
+            AiGatewayClient.runWebAgent(gateway, target, goal)
+        })
+    }
+    DisposableEffect(researchTools) {
+        onDispose { researchTools.close() }
+    }
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
@@ -811,6 +820,57 @@ private fun JarvisApp(
                 record(question, "I have prepared that phone action. Please review and approve it before I proceed.")
             }
             prepared != null -> record(question, prepared.second)
+            activeSectionId == "research" -> {
+                if (gatewayUrl.isBlank()) {
+                    record(question, "Web research is unavailable until an HTTPS AI gateway is configured.")
+                } else {
+                    isThinking = true
+                    val history = buildString {
+                        if (activeUserProfile.isNotBlank()) {
+                            append("USER PROFILE (saved by the user):\\n")
+                            append(activeUserProfile.trim())
+                            append("\\n\\n")
+                        }
+                        append("RECENT CONVERSATION:\\n")
+                        append(messages.takeLast(20).joinToString("\\n"))
+                    }
+                    scope.launch {
+                        try {
+                            val result = try {
+                                withContext(Dispatchers.IO) {
+                                    researchTools.research(gatewayUrl, question)
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                JarvisToolResult(ok = false, error = error.message ?: "Browser research failed.")
+                            }
+                            val answer = if (!result.ok) {
+                                "I couldn't complete live web research: ${result.error ?: "unknown browser error"}. I have not treated this as verified research."
+                            } else {
+                                val evidence = result.output?.optString("research").orEmpty()
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        AiGatewayClient.reply(
+                                            gatewayUrl,
+                                            "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
+                                            history,
+                                            "research"
+                                        )
+                                    }
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\\n\\nRaw browser evidence:\\n$evidence"
+                                }
+                            }
+                            record(question, answer)
+                        } finally {
+                            isThinking = false
+                        }
+                    }
+                }
+            }
             else -> {
                 if (gatewayUrl.isBlank()) {
                     record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
