@@ -153,7 +153,7 @@ test("Brain preflights every mission tool before executing any step", async () =
   assert.equal(calls(), 0);
 });
 
-test("Brain halts a mission on the first failed step and preserves partial results", async () => {
+test("Brain rejects invalid first-step input during preflight without invoking tools", async () => {
   const { router, calls } = setup();
   const result = await router.routeMission({
     steps: [
@@ -161,10 +161,8 @@ test("Brain halts a mission on the first failed step and preserves partial resul
       { tool: "math.double", input: { value: 2 } },
     ],
   }, trusted);
-  assert.equal(result.routed, true);
-  assert.equal(result.completed, false);
-  assert.equal(result.results.length, 1);
-  assert.equal(result.results[0].result.ok, false);
+  assert.equal(result.routed, false);
+  assert.match(result.reason, /step 1 failed preflight.*schema validation/i);
   assert.equal(calls(), 0);
 });
 
@@ -298,4 +296,116 @@ test("cross-specialist output references reject missing paths without invoking t
   assert.equal(mission.results[1].result.ok, false);
   assert.match(mission.results[1].result.error, /path was not present/);
   assert.equal(consumerCalls, 0);
+});
+
+
+test("Brain preflights downstream schemas before an earlier side effect can run", async () => {
+  let sideEffects = 0;
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "audit.write",
+    version: "1.0.0",
+    description: "Test side effect that must not run if a later step is invalid.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: false,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { sideEffects += 1; return { written: true }; },
+  });
+  registry.register({
+    name: "math.double",
+    version: "1.0.0",
+    description: "Double a finite number.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: numberInput,
+    execute: async ({ value }) => ({ result: value * 2 }),
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.routeMission({
+    steps: [
+      { tool: "audit.write", input: { record: "first" } },
+      { tool: "math.double", input: { value: "not-a-number" } },
+    ],
+  }, { grantedScopes: [], requestId: "preflight-schema-1" });
+  assert.equal(result.routed, false);
+  assert.match(result.reason, /step 2 failed preflight.*schema validation/i);
+  assert.equal(sideEffects, 0);
+});
+
+test("Brain preflights every downstream permission before executing the mission", async () => {
+  let sideEffects = 0;
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "audit.write",
+    version: "1.0.0",
+    description: "Test side effect that must not run if a later permission is missing.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: false,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { sideEffects += 1; return { written: true }; },
+  });
+  registry.register({
+    name: "device.change",
+    version: "1.0.0",
+    description: "Permission-gated device change fixture.",
+    requiredScopes: ["device:write"],
+    timeoutMs: 500,
+    idempotent: false,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => ({ changed: true }),
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.routeMission({
+    steps: [
+      { tool: "audit.write", input: { record: "first" } },
+      { tool: "device.change", input: { setting: "example" } },
+    ],
+  }, { grantedScopes: [], requestId: "preflight-scope-1" });
+  assert.equal(result.routed, false);
+  assert.match(result.reason, /step 2 failed preflight.*authorization denied/i);
+  assert.equal(sideEffects, 0);
+});
+
+test("Brain rejects allowlisted names that are absent from the trusted registry before execution", async () => {
+  const { registry, calls } = setup();
+  const router = new BrainToolRouter(registry, ["math.double", "ghost.execute"]);
+  const result = await router.routeMission({
+    steps: [
+      { tool: "math.double", input: { value: 2 } },
+      { tool: "ghost.execute", input: {} },
+    ],
+  }, trusted);
+  assert.equal(result.routed, false);
+  assert.match(result.reason, /step 2 failed preflight.*not registered/i);
+  assert.equal(calls(), 0);
+});
+
+
+test("Brain preserves trusted permission scopes across every step when supplied as a one-shot iterable", async () => {
+  const registry = new ToolRegistry();
+  const executions = [];
+  registry.register({
+    name: "math.double",
+    version: "1.0.0",
+    description: "Double a finite number.",
+    requiredScopes: ["math:calculate"],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: numberInput,
+    execute: async ({ value }) => { executions.push(value); return { result: value * 2 }; },
+  });
+  const router = new BrainToolRouter(registry, ["math.double"]);
+  function* grantedOnce() { yield "math:calculate"; }
+  const result = await router.routeMission({
+    steps: [
+      { tool: "math.double", input: { value: 2 } },
+      { tool: "math.double", input: { value: 3 } },
+    ],
+  }, { grantedScopes: grantedOnce(), requestId: "one-shot-scope-iterable" });
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, true);
+  assert.deepEqual(executions, [2, 3]);
 });

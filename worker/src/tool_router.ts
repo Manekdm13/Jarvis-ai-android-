@@ -71,6 +71,14 @@ function parseMissionProposal(value: unknown): ModelMissionProposal | null {
   return { steps };
 }
 
+function containsResultReference(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(containsResultReference);
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  if (Object.hasOwn(record, "$ref")) return true;
+  return Object.values(record).some(containsResultReference);
+}
+
 function resolveMissionInput(
   value: unknown,
   previous: BrainMissionStepResult[],
@@ -144,16 +152,35 @@ export class BrainToolRouter {
     const mission = parseMissionProposal(modelProposal);
     if (!mission) return { routed: false, reason: "Model mission plan is malformed or exceeds the four-step limit." };
 
-    for (const step of mission.steps) {
+    // Preflight the entire plan before executing any step. This prevents a
+    // valid early tool from producing side effects when a later step is
+    // statically invalid or requires a permission the caller does not hold.
+    const trustedOptions = this.executionOptions(trustedContext);
+    for (let index = 0; index < mission.steps.length; index += 1) {
+      const step = mission.steps[index];
       if (!this.allowedTools.has(step.tool)) {
         return { routed: false, reason: "Mission contains a tool that is not enabled for Brain routing: " + step.tool };
+      }
+      const check = this.registry.preflight(
+        step.tool,
+        step.input,
+        trustedOptions,
+        containsResultReference(step.input),
+      );
+      if (!check.ok) {
+        return {
+          routed: false,
+          reason: "Mission step " + (index + 1) + " failed preflight: " + check.error,
+        };
       }
     }
 
     const results: BrainMissionStepResult[] = [];
     for (let index = 0; index < mission.steps.length; index += 1) {
       const step = mission.steps[index];
-      const base = this.executionOptions(trustedContext);
+      // Reuse the one-time trusted scope snapshot created before preflight.
+      // Re-reading a one-shot iterable here would yield no grants after preflight.
+      const base = trustedOptions;
       let resolvedInput: unknown;
       try {
         resolvedInput = resolveMissionInput(step.input, results, index);
@@ -196,7 +223,9 @@ export class BrainToolRouter {
 
   private executionOptions(context: TrustedBrainToolContext): ExecuteToolOptions {
     return {
-      grantedScopes: context.grantedScopes,
+      // Snapshot iterables once: a generator would otherwise be consumed by
+      // the first preflight/execution and silently lose scopes on later steps.
+      grantedScopes: Array.from(context.grantedScopes || []),
       ...(context.requestId ? { requestId: context.requestId } : {}),
       ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
     };

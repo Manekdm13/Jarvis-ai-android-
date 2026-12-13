@@ -169,6 +169,36 @@ export class ToolRegistry {
     }));
   }
 
+  /**
+   * Check a proposed tool call without running it. Mission orchestration uses
+   * this to validate every statically knowable step before the first side effect.
+   * Inputs containing prior-step result references defer schema validation until
+   * those references have been safely resolved.
+   */
+  preflight(
+    name: string,
+    input: unknown,
+    options: ExecuteToolOptions = {},
+    deferInputValidation = false,
+  ): { ok: true } | { ok: false; error: string } {
+    const definition = this.definitions.get(name);
+    if (!definition) return { ok: false, error: "Tool is not registered." };
+    if (!deferInputValidation) {
+      try {
+        if (!definition.validate(input)) {
+          return { ok: false, error: "Tool input failed schema validation." };
+        }
+      } catch {
+        return { ok: false, error: "Tool input failed schema validation." };
+      }
+    }
+    const granted = new Set(options.grantedScopes || []);
+    if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
+      return { ok: false, error: "Tool authorization denied: required permission is not granted." };
+    }
+    return { ok: true };
+  }
+
   async execute<T extends JsonValue = JsonValue>(
     name: string,
     input: unknown,
