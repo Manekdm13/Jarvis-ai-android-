@@ -184,7 +184,7 @@ function evaluateFreelanceFit(input: FreelanceFitInput): FreelanceFitOutput {
   const text = (input.jobTitle + " " + input.jobDescription).toLowerCase();
   const matchedSkills = input.profileSkills.filter((skill) => text.includes(skill.trim().toLowerCase()));
   const unmatchedProfileSkills = input.profileSkills.filter((skill) => !matchedSkills.includes(skill));
-  const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirement[s]?|experience with|proficient in)\\s+[^.\\n;]{3,100}/gi) || []).map((s) => s.trim()).slice(0, 8))];
+  const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirement[s]?|experience with|proficient in)\s+[^.\n;]{3,100}/gi) || []).map((s) => s.trim()).slice(0, 8))];
   const textMatchScore = Math.round((matchedSkills.length / input.profileSkills.length) * 100);
   const reviewWarnings = [
     "This is keyword overlap, not proof of competence, portfolio quality, client legitimacy, or likelihood of winning the project.",
