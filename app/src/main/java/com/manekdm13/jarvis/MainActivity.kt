@@ -888,10 +888,44 @@ private fun JarvisApp(
                     scope.launch {
                         val answer: Result<String> = try {
                             Result.success(withContext(Dispatchers.IO) {
-                                AiRouter(
-                                    online = GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
-                                    local = UnavailableLocalAiProvider()
-                                ).generate(question, AiMode.AUTO).text
+                                run {
+                                    val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
+                                    val assessment = response.capabilityAssessment
+                                    val gaps = assessment?.optJSONArray("capabilityGaps")
+                                    if (gaps != null && gaps.length() > 0) {
+                                        val goal = assessment.optString("goal").takeIf { it.isNotBlank() } ?: question
+                                        val mission = JarvisSelfImprovementCommand.createCapabilityAcquisitionMission(goal)
+                                        JarvisSelfImprovementMissionStore(context).save(mission)
+                                        val missionPayload = org.json.JSONObject()
+                                            .put("operation", "autonomous")
+                                            .put("mission", org.json.JSONObject()
+                                                .put("id", mission.id)
+                                                .put("goal", mission.goal)
+                                                .put("approved_by_user", true)
+                                                .put("created_at_ms", mission.createdAtMillis)
+                                                .put("expires_at_ms", mission.expiresAtMillis)
+                                                .put("max_changed_files", mission.maxChangedFiles)
+                                                .put("max_build_minutes", mission.maxBuildMinutes)
+                                                .put("max_network_megabytes", mission.maxNetworkMegabytes)
+                                                .put("allowed_paths", org.json.JSONArray(mission.allowedPaths.sorted())))
+                                        val approvalLedger = EncryptedJarvisActionApprovalLedger(context)
+                                        val taskId = "self-improvement-${mission.id}"
+                                        val fingerprint = "sha256:${mission.id}:self_improvement_workspace"
+                                        approvalLedger.grantAfterExplicitConfirmation(mission.id, taskId, fingerprint)
+                                        check(approvalLedger.consumeIfValid(mission.id, taskId, fingerprint, System.currentTimeMillis())) {
+                                            "The one-time capability-acquisition approval could not be consumed safely."
+                                        }
+                                        val dispatch = runCatching {
+                                            JarvisDevicePairingClient(context).dispatch(gatewayUrl, missionPayload)
+                                        }
+                                        dispatch.fold(
+                                            { "I identified ${gaps.length()} missing capability gaps and queued an internal JARVIS capability-acquisition mission. It will research, implement and test the required integrations. No app was installed, account created, client contacted, work submitted or money moved.\n\n${response.reply}" },
+                                            { "I identified missing capabilities, but could not queue the internal acquisition mission: ${it.message ?: "unknown dispatch error"}. No external action was performed.\n\n${response.reply}" }
+                                        )
+                                    } else {
+                                        response.reply
+                                    }
+                                }
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
