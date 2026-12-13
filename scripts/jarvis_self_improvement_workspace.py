@@ -1231,7 +1231,15 @@ def execute_next_task(request, mission):
     index_text = index_path.read_text(encoding="utf-8")
     if len(index_text) > 1000000:
         raise WorkspaceError("Persisted repository index exceeds the bounded executor context.")
+    roadmap_item = next(
+        (item for item in _ROADMAP.SPECIALIST_ROADMAP if item["id"] == task["id"]),
+        None,
+    )
     acceptance = task["title"]
+    if roadmap_item is not None:
+        acceptance += "\\nAcceptance requirements:\\n- " + "\\n- ".join(
+            str(item) for item in roadmap_item.get("acceptance", [])
+        )
     failure = ""
     attempts = []
     for attempt in range(1, 3):
