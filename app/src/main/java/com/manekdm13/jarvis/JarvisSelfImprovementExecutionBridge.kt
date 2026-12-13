@@ -83,26 +83,28 @@ internal class JarvisSelfImprovementExecutionBridge(
         steps: List<JarvisImprovementStep>,
         workspace: JarvisSelfImprovementWorkspace,
         approvals: JarvisActionApprovalLedger,
-        nowMillis: Long = System.currentTimeMillis(),
-        maxIterations: Int = DEFAULT_MAX_ITERATIONS
+        nowMillis: Long? = null,
+        maxIterations: Int = DEFAULT_MAX_ITERATIONS,
+        timeProvider: (() -> Long)? = null
     ): JarvisSelfImprovementExecutionResult {
+        val currentTimeMillis = timeProvider ?: { nowMillis ?: System.currentTimeMillis() }
         require(maxIterations in 1..MAX_ITERATIONS_LIMIT)
         require(steps.isNotEmpty())
         require(mission.approvedByUser) { "An explicitly approved mission is required." }
-        require(mission.createdAtMillis <= nowMillis && mission.expiresAtMillis > nowMillis) {
+        require(mission.createdAtMillis <= currentTimeMillis() && mission.expiresAtMillis > currentTimeMillis()) {
             "The self-improvement mission is not currently valid."
         }
 
         // Approval is a trust boundary: execution may consume only a mission that was
         // persisted by the explicit approval flow before this worker was started.
         // Never turn a caller-supplied approvedByUser flag into a new authorization grant.
-        val persisted = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
+        val persisted = missions.findRunnable(currentTimeMillis()).firstOrNull { it.id == mission.id }
             ?: error("An explicitly approved, persisted mission is required before execution.")
         require(persisted == mission) {
             "The requested mission does not exactly match its persisted approved authorization envelope."
         }
 
-        authorize(persisted, "self_improvement.repository.inspect", JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM, approvals, nowMillis)
+        authorize(persisted, "self_improvement.repository.inspect", JarvisAgentActionKind.INSPECT_JARVIS_SYSTEM, approvals, currentTimeMillis())
         val inspection = workspace.inspect(persisted)
         val finding = inspection.findings.firstOrNull { it.id == findingId }
             ?: error("The selected finding was not present in the inspected repository revision.")
@@ -121,7 +123,7 @@ internal class JarvisSelfImprovementExecutionBridge(
                     "self_improvement.repository.modify",
                     JarvisAgentActionKind.MODIFY_JARVIS_SYSTEM,
                     approvals,
-                    nowMillis
+                    currentTimeMillis()
                 )
                 val result = workspace.implementStep(
                     persisted, finding, step, inspection.revision, iteration
@@ -145,7 +147,7 @@ internal class JarvisSelfImprovementExecutionBridge(
                 "self_improvement.repository.validate",
                 JarvisAgentActionKind.RUN_VALIDATION,
                 approvals,
-                nowMillis
+                currentTimeMillis()
             )
             current = coordinator.beginValidation(current)
             val validation = workspace.validate(persisted, finding, inspection.revision, iteration)
@@ -181,6 +183,11 @@ internal class JarvisSelfImprovementExecutionBridge(
         approvals: JarvisActionApprovalLedger,
         nowMillis: Long
     ) {
+        val stillRunnable = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
+            ?: error("The self-improvement mission approval was revoked or expired during execution.")
+        require(stillRunnable == mission) {
+            "The persisted self-improvement authorization changed during execution."
+        }
         val action = JarvisAgentAction(
             missionId = mission.id,
             taskId = "self-improvement-${mission.id}",
