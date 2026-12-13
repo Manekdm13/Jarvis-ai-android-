@@ -736,9 +736,6 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                          [item["outcome"] for item in final_state["cycle_history"][-2:]])
         self.assertIsNone(final_state["current_cycle_id"])
 
-if __name__ == "__main__":
-    unittest.main()
-
 
     def test_mission_execution_lock_rejects_overlapping_executor_and_releases_on_exit(self):
         lock = workspace.mission_execution_lock(self.mission["id"])
@@ -758,3 +755,16 @@ if __name__ == "__main__":
         with workspace.mission_execution_lock(self.mission["id"]):
             with workspace.mission_execution_lock("different-mission"):
                 pass
+
+        ledger_target = self.workspaces / "real-ledger"
+        ledger_target.mkdir(parents=True)
+        ledger_link = self.workspaces / "ledger-link"
+        ledger_link.symlink_to(ledger_target, target_is_directory=True)
+        with patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_link):
+            with self.assertRaisesRegex(workspace.WorkspaceError, "directory is unsafe"):
+                with workspace.mission_execution_lock("symlink-mission"):
+                    self.fail("symlink-backed ledger directory must be rejected")
+
+
+if __name__ == "__main__":
+    unittest.main()
