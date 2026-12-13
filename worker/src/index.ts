@@ -28,6 +28,9 @@ export interface Env {
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
 
+// Keep task claiming and result acceptance on the same 30-minute lease.
+const DEVICE_TASK_CLAIM_LEASE_MS = 30 * 60 * 1000;
+
 async function searchPublicWeb(
   env: Env,
   query: string,
@@ -498,7 +501,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
     const now = new Date().toISOString();
-    const leaseCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
     const claimToken = crypto.randomUUID();
     // Atomically claim queued work or reclaim a lease abandoned for 30 minutes.
     // A fresh claim token prevents a late result from an expired worker being accepted.
