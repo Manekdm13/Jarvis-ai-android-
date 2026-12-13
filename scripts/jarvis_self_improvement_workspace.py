@@ -882,7 +882,7 @@ def model_context(target, mission, extra=""):
         path_text = relative.lower().replace("_", " ").replace("-", " ")
         source_text = source.lower()
         path_hits = sum(1 for term in topic_terms if term in path_text)
-        source_hits = sum(1 for term in topic_terms if re.search(r"\\b" + re.escape(term) + r"\\b", source_text))
+        source_hits = sum(1 for term in topic_terms if re.search(r"\b" + re.escape(term) + r"\b", source_text))
         score += path_hits * 12 + source_hits * 3
         files.append((score, relative, source))
     files.sort(key=lambda item: (-item[0], item[1]))
