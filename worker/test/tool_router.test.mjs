@@ -82,6 +82,64 @@ test("an already-cancelled mission never invokes its first specialist", async ()
   assert.equal(calls(), 0);
 });
 
+test("mission output verifier rejects an unfulfilled specialist postcondition and halts downstream tools", async () => {
+  const registry = new ToolRegistry();
+  let downstreamCalls = 0;
+  registry.register({
+    name: "task.commit",
+    version: "1.0.0",
+    description: "A specialist that must prove its commit result.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => ({ committed: false, receipt: null }),
+    verify: (_input, output) => output.committed === true && typeof output.receipt === "string",
+  });
+  registry.register({
+    name: "task.followup",
+    version: "1.0.0",
+    description: "Must not run after failed verification.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { downstreamCalls += 1; return { completed: true }; },
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const mission = await router.routeMission({
+    steps: [
+      { tool: "task.commit", input: {} },
+      { tool: "task.followup", input: {} },
+    ],
+  }, { grantedScopes: [], requestId: "verified-postcondition-1" });
+
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, false);
+  assert.equal(mission.results.length, 1);
+  assert.equal(mission.results[0].result.ok, false);
+  assert.match(mission.results[0].result.error, /failed verification/i);
+  assert.equal(downstreamCalls, 0);
+});
+
+test("mission output verifier exceptions fail closed rather than accepting tool output", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "task.inspect",
+    version: "1.0.0",
+    description: "A specialist with a failing verifier.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => ({ inspected: true }),
+    verify: () => { throw new Error("verifier crashed"); },
+  });
+  const result = await registry.execute("task.inspect", {}, { grantedScopes: [] });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /failed verification/i);
+});
+
 test("routes a valid model proposal only to a server-allowlisted registered tool", async () => {
   const { router, calls } = setup();
   const result = await router.route(JSON.stringify({ tool: "math.double", input: { value: 21 } }), trusted);
