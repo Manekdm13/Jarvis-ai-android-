@@ -1395,6 +1395,23 @@ export default {
                     lines.push(item.url);
                   });
                 });
+              } else if (step.tool === "capabilities.assess" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const assessment = data as { availableTools?: unknown; capabilityGaps?: unknown; boundary?: unknown };
+                const available = Array.isArray(assessment.availableTools) ? assessment.availableTools : [];
+                const gaps = Array.isArray(assessment.capabilityGaps) ? assessment.capabilityGaps : [];
+                lines.push("JARVIS capability assessment (inventory only; no external action performed):");
+                lines.push("Currently relevant registered tools: " + (available.length
+                  ? available.map((item: any) => item && typeof item.name === "string" ? item.name : "").filter(Boolean).join(", ")
+                  : "No direct tool match found."));
+                if (gaps.length) {
+                  lines.push("Capabilities not yet implemented:");
+                  gaps.forEach((item: any) => {
+                    if (!item || typeof item.capability !== "string") return;
+                    lines.push("- " + item.capability + ": " + String(item.reason || "Not available."));
+                    lines.push("  Acquisition path: " + String(item.nextStep || "Requires engineering work."));
+                  });
+                } else lines.push("No explicit acquisition gap matched this request; tool availability still requires validation.");
+                lines.push(String(assessment.boundary || "Assessment does not grant permissions or perform actions."));
               } else if (step.tool === "scholarships.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const discovery = data as { query?: unknown; checkedAt?: unknown; results?: unknown; limitation?: unknown };
                 const candidates = Array.isArray(discovery.results) ? discovery.results : [];
