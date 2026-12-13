@@ -1332,7 +1332,7 @@ export default {
     // Brain plans at most four sequential registered-tool steps. The router
     // preflights every tool name, resolves only prior-step output references,
     // and stops at the first failed step.
-    const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|freelance|upwork|freelancer|client|project listing|proposal|apply for|application\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
+    const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|freelance|upwork|freelancer|client|project listing|proposal|apply for|application)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
     const toolCatalog = coreToolRegistry.list();
     if (maybeToolTask && toolCatalog.length > 0) {
       const selectionSystem = [
