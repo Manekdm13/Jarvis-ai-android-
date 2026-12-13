@@ -55,6 +55,30 @@ internal object JarvisSelfImprovementCommand {
         )
     }
 
+    /**
+     * Converts a user goal with verified Worker capability gaps into an internal
+     * engineering mission. This authorizes repository work only; external actions
+     * remain separately permissioned and are never dispatched by this factory.
+     */
+    fun createCapabilityAcquisitionMission(
+        userGoal: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        lifetimeMillis: Long = DEFAULT_MISSION_LIFETIME_MILLIS
+    ): JarvisSelfImprovementMission {
+        val normalizedGoal = userGoal.trim()
+        require(normalizedGoal.length in 3..500) { "A bounded user goal is required for capability acquisition." }
+        require(lifetimeMillis in 60_000L..MAX_MISSION_LIFETIME_MILLIS)
+        return JarvisSelfImprovementMission(
+            id = UUID.randomUUID().toString(),
+            goal = "Acquire and verify the missing JARVIS capabilities needed to support this user goal: " +
+                normalizedGoal + ". Implement internal integrations only; do not perform external actions.",
+            approvedByUser = true,
+            createdAtMillis = nowMillis,
+            expiresAtMillis = nowMillis + lifetimeMillis,
+            allowedDomains = JarvisSelfImprovementDomain.entries.toSet()
+        )
+    }
+
     const val DEFAULT_MISSION_LIFETIME_MILLIS = 24L * 60L * 60L * 1000L
     const val MAX_MISSION_LIFETIME_MILLIS = 7L * 24L * 60L * 60L * 1000L
 }
