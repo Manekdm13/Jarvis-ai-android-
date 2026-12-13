@@ -819,7 +819,9 @@ def review_before_tests(target: Path, mission: dict) -> dict:
         ["git", "diff", "--check", "HEAD", "--", *mission["allowed_paths"]],
         target, 30,
     )
-    findings = _PATCH_REVIEW.review_diff(\n        diff, "\\n".join(part for part in (whitespace.stdout, whitespace.stderr) if part)\n    )
+    findings = _PATCH_REVIEW.review_diff(
+        diff, "\n".join(part for part in (whitespace.stdout, whitespace.stderr) if part)
+    )
     return {
         "ok": not findings,
         "findings": findings,
