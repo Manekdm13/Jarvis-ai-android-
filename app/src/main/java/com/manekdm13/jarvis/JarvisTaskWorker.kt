@@ -120,6 +120,17 @@ internal class JarvisTaskWorker(
                 if (task.notes.isNotBlank()) append("\nContext: ").append(task.notes)
             }
             val targetUrl = extractResearchUrl(researchGoal)
+            if (JarvisTaskExecutionPolicy.requiresConsequentialAction(researchGoal)) {
+                throw IllegalStateException(
+                    JarvisTaskExecutionPolicy.blockedReason(
+                        goal = researchGoal,
+                        strategy = null,
+                        missionCompleted = null,
+                        missionTools = emptyList(),
+                        capabilityGaps = emptyList()
+                    )
+                )
+            }
             val requestStage = if (targetUrl != null) {
                 "I found a research link. I'm opening it and gathering the requested information now."
             } else {
