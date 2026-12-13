@@ -893,7 +893,7 @@ private fun JarvisApp(
                                     val assessment = response.capabilityAssessment
                                     val gaps = assessment?.optJSONArray("capabilityGaps")
                                     if (gaps != null && gaps.length() > 0) {
-                                        val goal = assessment.optString("goal").takeIf { it.isNotBlank() } ?: question
+                                        val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
                                         val mission = JarvisSelfImprovementCommand.createCapabilityAcquisitionMission(goal)
                                         JarvisSelfImprovementMissionStore(context).save(mission)
                                         val missionPayload = org.json.JSONObject()
