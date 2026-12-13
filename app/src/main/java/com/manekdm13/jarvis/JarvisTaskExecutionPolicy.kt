@@ -16,13 +16,16 @@ internal object JarvisTaskExecutionPolicy {
         RegexOption.IGNORE_CASE
     )
 
+    fun requiresConsequentialAction(goal: String): Boolean =
+        consequentialIntent.containsMatchIn(goal)
+
     fun isVerifiedCompletion(
         goal: String,
         strategy: String?,
         missionCompleted: Boolean?,
         missionTools: List<String>
     ): Boolean {
-        if (consequentialIntent.containsMatchIn(goal)) return false
+        if (requiresConsequentialAction(goal)) return false
         if (strategy == "brain-multi-tool-mission" && missionCompleted != true) return false
         if (toolWorkIntent.containsMatchIn(goal)) {
             return strategy == "brain-multi-tool-mission" &&
@@ -39,7 +42,7 @@ internal object JarvisTaskExecutionPolicy {
         missionTools: List<String>,
         capabilityGaps: List<String>
     ): String {
-        if (consequentialIntent.containsMatchIn(goal)) {
+        if (requiresConsequentialAction(goal)) {
             return "Execution blocked: this task requires a consequential external action. The current background worker can research and prepare drafts, but cannot perform that action."
         }
         if (missionCompleted == false) {
