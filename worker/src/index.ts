@@ -1332,7 +1332,7 @@ export default {
     // Brain plans at most four sequential registered-tool steps. The router
     // preflights every tool name, resolves only prior-step output references,
     // and stops at the first failed step.
-    const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|freelance|upwork|freelancer|client|project listing)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
+    const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|freelance|upwork|freelancer|client|project listing|proposal|apply for|application\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
     const toolCatalog = coreToolRegistry.list();
     if (maybeToolTask && toolCatalog.length > 0) {
       const selectionSystem = [
@@ -1422,6 +1422,15 @@ export default {
                   lines.push(item.url);
                 });
                 lines.push(String(discovery.limitation || "Verify every listing and client on the marketplace before proceeding."));
+              } else if (step.tool === "freelance.proposal.draft" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const draft = data as { status?: unknown; proposal?: unknown; factsToConfirm?: unknown; safety?: unknown };
+                lines.push("Freelance proposal — draft for your review only:");
+                lines.push(String(draft.proposal || ""));
+                if (Array.isArray(draft.factsToConfirm)) {
+                  lines.push("Before sending:");
+                  draft.factsToConfirm.forEach((item: unknown) => { if (typeof item === "string") lines.push("- " + item); });
+                }
+                lines.push(String(draft.safety || "No external action has been taken."));
               } else if (step.tool === "freelance.proposal.draft" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const draft = data as { status?: unknown; proposal?: unknown; factsToConfirm?: unknown; safety?: unknown };
                 lines.push("Freelance proposal — draft for your review only:");
