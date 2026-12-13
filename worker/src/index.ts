@@ -1346,6 +1346,7 @@ export default {
         "For food formulation arithmetic, use food.calculate; arithmetic never establishes food safety, shelf life, or compliance.",
         "For scholarship screening, use scholarships.evaluate only with structured opportunity facts supplied by the user or a prior trusted result; treat missing criteria as unknown and never invent eligibility or deadlines.",
         "For scholarship searches, use scholarships.discover first to find public candidate links; label them unverified and never infer official status, eligibility, funding coverage, or deadlines from snippets. Use scholarships.evaluate only when structured criteria are explicitly present in trusted source content or supplied facts.",
+        "When the owner asks what JARVIS can sell as services, use business.services.discover with ownerName Faizan and the requested target market. Advertise only offers backed by registered specialist tools; distinguish a narrow implemented tool from proven end-to-end delivery. Keep every listing as a draft for owner review. Never publish, message clients, accept contracts or move money.",
         "For freelance job discovery, use freelance.discover with the user's supplied skills and concise experience summary. Treat results only as unverified public leads from Upwork or Freelancer; never claim a client is legitimate or a job is active from a search snippet. Do not sign in, contact clients, accept contracts, or submit proposals.",
                 "When evaluating a specific freelance listing, use freelance.evaluate with the exact supplied job title and description plus only the user-provided skills and experience. Explain its score as text overlap only, surface extracted requirements and warnings, and never treat it as proof of ability or client legitimacy.",
                 "When the user asks to prepare an application for a specific listing, use freelance.proposal.draft with the exact job description and only profile facts supplied by the user. Do not invent credentials, client history, portfolio work, prices or deadlines. Return the draft for review; never submit it.",
@@ -1443,6 +1444,24 @@ export default {
                   lines.push(item.url);
                 });
                 lines.push(String(discovery.limitation || "Verify every listing and client on the marketplace before proceeding."));
+              } else if (step.tool === "business.services.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const business = data as { owner?: unknown; market?: unknown; offers?: unknown; notYetSellable?: unknown; operatingBoundary?: unknown };
+                const offers = Array.isArray(business.offers) ? business.offers : [];
+                lines.push("JARVIS service-business capability assessment for " + String(business.owner || "the owner") + " — draft ideas only:");
+                lines.push("Target market: " + String(business.market || "unspecified"));
+                offers.forEach((offer: any) => {
+                  if (!offer || typeof offer.title !== "string") return;
+                  lines.push("\n" + offer.title + " [" + String(offer.listingStatus || "draft") + "]");
+                  lines.push(String(offer.description || ""));
+                  lines.push("Registered capability tools: " + (Array.isArray(offer.capabilityTools) ? offer.capabilityTools.join(", ") : "none"));
+                  lines.push("Delivery boundary: " + String(offer.deliveryBoundary || "Review required."));
+                  if (Array.isArray(offer.ownerApprovalRequired)) offer.ownerApprovalRequired.forEach((item: unknown) => { if (typeof item === "string") lines.push("- " + item); });
+                });
+                if (Array.isArray(business.notYetSellable)) {
+                  lines.push("\nCapabilities not ready to sell:");
+                  business.notYetSellable.forEach((gap: unknown) => { if (typeof gap === "string") lines.push("- " + gap); });
+                }
+                lines.push(String(business.operatingBoundary || "No external business action has been taken."));
               } else if (step.tool === "freelance.evaluate" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const fit = data as { textMatchScore?: unknown; recommendation?: unknown; matchedSkills?: unknown; unmatchedProfileSkills?: unknown; explicitRequirements?: unknown; reviewWarnings?: unknown };
                 lines.push("Freelance job-fit screen (text overlap only; not a verified ability score):");
