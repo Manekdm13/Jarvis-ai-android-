@@ -69,7 +69,7 @@ test("read-only web search is registered only when a trusted browser adapter is 
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "freelance.discover", "scholarships.discover", "research.compare", "research.run", "capabilities.assess", "scholarships.evaluate"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "freelance.discover", "scholarships.discover", "research.compare", "research.run", "freelance.evaluate", "freelance.proposal.draft", "capabilities.assess", "scholarships.evaluate"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -404,4 +404,66 @@ test("Freelance Marketplace rejects incomplete, oversized, duplicate and undecla
     assert.equal(result.result.ok, false);
   }
   assert.equal(calls, 0);
+});
+
+
+test("Freelance fit screening returns transparent text overlap and explicit listing requirements", async () => {
+  const router = createRouter();
+  const result = await router.route({ tool: "freelance.evaluate", input: {
+    jobTitle: "Food labeling and QA assistant",
+    jobDescription: "Must have experience with food labeling, HACCP and Excel. Required experience with supplier documentation.",
+    profileSkills: ["Food labeling", "HACCP", "Excel", "Python"],
+    profileSummary: "Food Science and Technology undergraduate with coursework in food safety and food analysis.",
+    relevantExperience: "",
+  } }, { grantedScopes: [], requestId: "freelance-fit-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.status, "screened_not_verified");
+  assert.equal(result.result.data.textMatchScore, 75);
+  assert.deepEqual(result.result.data.matchedSkills, ["Food labeling", "HACCP", "Excel"]);
+  assert.deepEqual(result.result.data.unmatchedProfileSkills, ["Python"]);
+  assert.ok(result.result.data.explicitRequirements.length >= 1);
+  assert.match(result.result.data.reviewWarnings.join(" "), /not proof of competence/i);
+  assert.equal(result.result.provenance.requestId, "freelance-fit-1");
+});
+
+test("Freelance fit screening rejects malformed and duplicate profile skills before execution", async () => {
+  const router = createRouter();
+  const input = { jobTitle: "A suitable job", jobDescription: "A description that is long enough for validation.", profileSkills: ["Excel", " excel "], profileSummary: "A profile summary with enough detail.", relevantExperience: "" };
+  const result = await router.route({ tool: "freelance.evaluate", input }, { grantedScopes: [] });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, false);
+});
+
+test("Freelance proposal drafting uses only supplied facts and requires review", async () => {
+  const router = createRouter();
+  const result = await router.route({ tool: "freelance.proposal.draft", input: {
+    jobTitle: "Food label review and formatting",
+    jobDescription: "Review ingredient declarations and format product labels to supplied requirements.",
+    profileSummary: "Food Science and Technology undergraduate with coursework in food safety, HACCP and food analysis.",
+    relevantExperience: "",
+  } }, { grantedScopes: [], requestId: "proposal-draft-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.status, "draft_for_user_review");
+  assert.match(result.result.data.proposal, /Food Science and Technology undergraduate/);
+  assert.match(result.result.data.proposal, /Review ingredient declarations/);
+  assert.match(result.result.data.proposal, /\[Add a real example/);
+  assert.doesNotMatch(result.result.data.proposal, /10 years|certified expert|completed 100 projects/i);
+  assert.match(result.result.data.safety, /Nothing has been sent/);
+  assert.equal(result.result.provenance.requestId, "proposal-draft-1");
+});
+
+test("Freelance proposal drafting rejects missing listing or profile facts", async () => {
+  const router = createRouter();
+  const invalid = [
+    { jobTitle: "A valid job", jobDescription: "This description is long enough to pass validation.", profileSummary: "A profile summary long enough.", relevantExperience: "", extra: true },
+    { jobTitle: "x", jobDescription: "This description is long enough to pass validation.", profileSummary: "A profile summary long enough.", relevantExperience: "" },
+    { jobTitle: "A valid job", jobDescription: "This description is long enough to pass validation.", profileSummary: " ", relevantExperience: "" },
+  ];
+  for (const input of invalid) {
+    const result = await router.route({ tool: "freelance.proposal.draft", input }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
 });
