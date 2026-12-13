@@ -59,10 +59,16 @@ class JarvisSelfImprovementCommandTest {
             nowMillis = 10_000L
         )
         assertTrue(mission.approvedByUser)
-        assertEquals("Jarvis, improve yourself and become more capable", mission.goal)
+        assertTrue(mission.goal.contains("highest-impact evidence-backed improvement"))
         assertEquals(10_000L, mission.createdAtMillis)
         assertEquals(10_000L + JarvisSelfImprovementCommand.DEFAULT_MISSION_LIFETIME_MILLIS, mission.expiresAtMillis)
         assertEquals(JarvisSelfImprovementDomain.entries.toSet(), mission.allowedDomains)
+    }
+
+    @Test
+    fun topicDirectedMissionUsesTheRequestedCapabilityAsItsGoal() {
+        val mission = JarvisSelfImprovementCommand.createApprovedMission("Jarvis, improve on food science")
+        assertEquals("Improve this JARVIS capability immediately: food science", mission.goal)
     }
 
     @Test(expected = IllegalArgumentException::class)
