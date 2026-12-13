@@ -50,6 +50,11 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         workspace._LEDGER.create_mission(
             self.mission["id"], plan["goal"], plan["tasks"],
             approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+            authorization={
+                "allowed_paths": self.mission["allowed_paths"],
+                "max_changed_files": self.mission["max_changed_files"],
+                "max_build_minutes": self.mission["max_build_minutes"],
+            },
         )
         first = workspace.execute_next_task({"base_revision": self.base}, self.mission)
         self.assertEqual("repo_intelligence", first["task_id"])
@@ -587,6 +592,136 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             self.assertEqual("approved-roadmap-c1", execute.call_args.args[1]["id"])
             self.assertEqual(decision, execute.call_args.args[1]["evaluation_decision"])
             self.assertTrue((ledger_root / "approved-roadmap-c1.repository-index.json").is_file())
+
+
+    def test_evaluator_dispatches_real_specialist_change_with_subprocess_validation_and_durable_evidence(self):
+        # Complete the prerequisite chain with explicit evidence, then leave Brain
+        # failed so the deterministic evaluator must select it over weaker gaps.
+        while True:
+            record = workspace._LEDGER.load_mission(
+                self.mission["id"], workspace.MISSION_LEDGER_ROOT
+            )
+            task = workspace._LEDGER.next_ready_task(record)
+            if task is None:
+                self.fail("Expected the Brain specialist to become dependency-ready.")
+            if task["id"] == "brain":
+                record = workspace._LEDGER.transition_task(
+                    self.mission["id"], "brain", "running",
+                    expected_revision=record["revision"],
+                    root=workspace.MISSION_LEDGER_ROOT,
+                )
+                workspace._LEDGER.transition_task(
+                    self.mission["id"], "brain", "failed",
+                    expected_revision=record["revision"],
+                    evidence={"passed": False, "reason": "fixture reproduces missing Brain acceptance evidence"},
+                    root=workspace.MISSION_LEDGER_ROOT,
+                )
+                break
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"],
+                root=workspace.MISSION_LEDGER_ROOT,
+            )
+            workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"],
+                evidence={"passed": True, "checks": [{"name": "prerequisite", "passed": True}]},
+                root=workspace.MISSION_LEDGER_ROOT,
+            )
+
+        # The repair executor must consume the same bounded, secret-filtered index
+        # and authorization scope as the approved standing mission.
+        workspace._persist_repository_index(self.mission["id"], {
+            "schema_version": 1,
+            "files": [{"path": "worker/src/sample.ts", "summary": "Existing sample module"}],
+        })
+        workspace._save_continuous_state(self.mission["id"], {
+            "schema_version": 1,
+            "cycle_count": 0,
+            "improvement_count": 0,
+            "current_cycle_id": None,
+            "latest_revision": self.base,
+            "last_cycle_completed_at_ms": 0,
+        })
+
+        first_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;\\n"
+        )
+        repair_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 42;\\n"
+            "+export const answer = 43;\\n"
+        )
+        replies = [
+            json.dumps({"summary": "Candidate Brain improvement", "patch": first_patch}),
+            json.dumps({"summary": "Repair after measured acceptance failure", "patch": repair_patch}),
+        ]
+        check_code = (
+            "from pathlib import Path; import sys; "
+            "sys.exit(0 if 'answer = 43' in Path('worker/src/sample.ts').read_text() else 7)"
+        )
+        real_checks = {
+            name: [[sys.executable, "-c", check_code]]
+            for name in ("worker_tests", "android_unit", "android_build")
+        }
+
+        with (
+            patch.object(workspace, "ask_model", side_effect=replies) as ask,
+            patch.object(workspace, "CHECKS", real_checks),
+        ):
+            result = workspace._run_continuous_improvement_cycle(
+                {"base_revision": self.base}, self.mission
+            )
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("paused", result["status"])
+        self.assertEqual("brain", result["evaluation"]["selected_target"])
+        self.assertEqual(1, result["verified_improvement_count"])
+        self.assertEqual(2, ask.call_count)
+
+        state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual(1, state["cycle_count"])
+        self.assertEqual(1, state["improvement_count"])
+        self.assertIsNone(state["current_cycle_id"])
+        self.assertEqual("improved", state["cycle_history"][-1]["outcome"])
+        self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
+        self.assertNotEqual(self.base, state["latest_revision"])
+
+        cycle_id = self.mission["id"] + "-c1"
+        cycle_record = workspace._LEDGER.load_mission(
+            cycle_id, workspace.MISSION_LEDGER_ROOT
+        )
+        cycle_task = next(item for item in cycle_record["tasks"] if item["id"] == "implement")
+        self.assertEqual("completed", cycle_task["status"])
+        self.assertTrue(cycle_task["evidence"][-1]["passed"])
+        self.assertEqual(state["latest_revision"], cycle_task["evidence"][-1]["revision"])
+        self.assertEqual(
+            self.mission["allowed_paths"],
+            cycle_record["authorization"]["allowed_paths"],
+        )
+        self.assertEqual(
+            self.mission["max_changed_files"],
+            cycle_record["authorization"]["max_changed_files"],
+        )
+
+        target = workspace.workspace_for(dict(self.mission, id=cycle_id))
+        self.assertIn("answer = 43", (target / "worker/src/sample.ts").read_text())
+        report = json.loads(
+            workspace.validation_report_path(dict(self.mission, id=cycle_id)).read_text()
+        )
+        self.assertEqual(state["latest_revision"], report["revision"])
+        self.assertTrue(all(item["exit_code"] == 0 for item in report["results"]))
+        self.assertEqual("", subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=target, text=True
+        ))
 
 
 if __name__ == "__main__":
