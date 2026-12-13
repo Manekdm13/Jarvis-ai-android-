@@ -164,6 +164,38 @@ function trustedMarketplaceResults(value: unknown, skills: string[]): FreelanceL
   }).sort((a, b) => b.relevanceScore - a.relevanceScore).slice(0, 8);
 }
 
+
+type FreelanceFitInput = { jobTitle: string; jobDescription: string; profileSkills: string[]; profileSummary: string; relevantExperience: string };
+type FreelanceFitOutput = { status: "screened_not_verified"; textMatchScore: number; matchedSkills: string[]; unmatchedProfileSkills: string[]; explicitRequirements: string[]; reviewWarnings: string[]; recommendation: "strong_text_match" | "partial_text_match" | "weak_text_match" };
+function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  const keys = ["jobTitle", "jobDescription", "profileSkills", "profileSummary", "relevantExperience"];
+  return Object.keys(r).length === keys.length && keys.every((key) => Object.hasOwn(r, key)) &&
+    typeof r.jobTitle === "string" && r.jobTitle.trim().length >= 3 && r.jobTitle.length <= 160 &&
+    typeof r.jobDescription === "string" && r.jobDescription.trim().length >= 20 && r.jobDescription.length <= 4000 &&
+    Array.isArray(r.profileSkills) && r.profileSkills.length >= 1 && r.profileSkills.length <= 20 &&
+    r.profileSkills.every((s) => typeof s === "string" && s.trim().length >= 2 && s.length <= 60) &&
+    new Set(r.profileSkills.map((s) => (s as string).trim().toLowerCase())).size === r.profileSkills.length &&
+    typeof r.profileSummary === "string" && r.profileSummary.trim().length >= 10 && r.profileSummary.length <= 1000 &&
+    typeof r.relevantExperience === "string" && r.relevantExperience.length <= 1000;
+}
+function evaluateFreelanceFit(input: FreelanceFitInput): FreelanceFitOutput {
+  const text = (input.jobTitle + " " + input.jobDescription).toLowerCase();
+  const matchedSkills = input.profileSkills.filter((skill) => text.includes(skill.trim().toLowerCase()));
+  const unmatchedProfileSkills = input.profileSkills.filter((skill) => !matchedSkills.includes(skill));
+  const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirement[s]?|experience with|proficient in)\\s+[^.\\n;]{3,100}/gi) || []).map((s) => s.trim()).slice(0, 8))];
+  const textMatchScore = Math.round((matchedSkills.length / input.profileSkills.length) * 100);
+  const reviewWarnings = [
+    "This is keyword overlap, not proof of competence, portfolio quality, client legitimacy, or likelihood of winning the project.",
+    "Manually verify every mandatory requirement, deliverable, budget, deadline, client history and platform terms before applying.",
+  ];
+  if (!input.relevantExperience.trim()) reviewWarnings.push("No relevant experience was supplied; do not claim prior client work or credentials.");
+  if (explicitRequirements.length === 0) reviewWarnings.push("No clearly phrased explicit requirements were extracted; inspect the full listing manually.");
+  return { status: "screened_not_verified", textMatchScore, matchedSkills, unmatchedProfileSkills, explicitRequirements, reviewWarnings,
+    recommendation: textMatchScore >= 70 ? "strong_text_match" : textMatchScore >= 35 ? "partial_text_match" : "weak_text_match" };
+}
+
 type FreelanceProposalInput = {
   jobTitle: string;
   jobDescription: string;
@@ -483,6 +515,15 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     });
   }
+
+
+    registry.register<FreelanceFitInput, FreelanceFitOutput>({
+      name: "freelance.evaluate", version: "1.0.0",
+      description: "Screen a supplied freelance listing against user-provided skills and experience using transparent text overlap. Returns review warnings and extracted requirements; not proof of ability or client legitimacy.",
+      requiredScopes: [], timeoutMs: 1_000, idempotent: true, maxAttempts: 1,
+      validate: validateFreelanceFitInput,
+      execute: async (input) => evaluateFreelanceFit(input),
+    });
 
     registry.register<FreelanceProposalInput, FreelanceProposalOutput>({
       name: "freelance.proposal.draft",
