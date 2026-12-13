@@ -768,3 +768,28 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_cancelled_mission_cannot_be_resumed_without_fresh_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger_root = Path(directory)
+            mission = {
+                "id": "cancelled-mission",
+                "goal": "Verify cancelled missions remain terminal",
+            }
+            record = workspace._LEDGER.create_mission(
+                mission["id"], mission["goal"],
+                [{"id": "implement", "title": mission["goal"]}],
+                approved_by_user=True, root=ledger_root,
+            )
+            record = workspace._LEDGER.transition_task(
+                mission["id"], "implement", "running",
+                expected_revision=record["revision"], root=ledger_root,
+            )
+            workspace._LEDGER.transition_task(
+                mission["id"], "implement", "cancelled",
+                expected_revision=record["revision"], root=ledger_root,
+            )
+            with patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_root):
+                with self.assertRaisesRegex(workspace.WorkspaceError, "cancelled.*fresh approval"):
+                    workspace.ledger_start(mission, "a" * 40, "isolated-test-branch")
