@@ -382,3 +382,30 @@ test("Brain rejects allowlisted names that are absent from the trusted registry 
   assert.match(result.reason, /step 2 failed preflight.*not registered/i);
   assert.equal(calls(), 0);
 });
+
+
+test("Brain preserves trusted permission scopes across every step when supplied as a one-shot iterable", async () => {
+  const registry = new ToolRegistry();
+  const executions = [];
+  registry.register({
+    name: "math.double",
+    version: "1.0.0",
+    description: "Double a finite number.",
+    requiredScopes: ["math:calculate"],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: numberInput,
+    execute: async ({ value }) => { executions.push(value); return { result: value * 2 }; },
+  });
+  const router = new BrainToolRouter(registry, ["math.double"]);
+  function* grantedOnce() { yield "math:calculate"; }
+  const result = await router.routeMission({
+    steps: [
+      { tool: "math.double", input: { value: 2 } },
+      { tool: "math.double", input: { value: 3 } },
+    ],
+  }, { grantedScopes: grantedOnce(), requestId: "one-shot-scope-iterable" });
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, true);
+  assert.deepEqual(executions, [2, 3]);
+});
