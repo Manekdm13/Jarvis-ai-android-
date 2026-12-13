@@ -125,6 +125,25 @@ function trustedPublicResults(value: unknown): WebSearchResult[] {
   }));
 }
 
+function verifyTrustedPublicResults(value: unknown): value is WebSearchOutput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const output = value as Record<string, unknown>;
+  if (typeof output.query !== "string" || !Array.isArray(output.results) || output.results.length > 8) return false;
+  return output.results.every((item) => {
+    if (!item || typeof item !== "object") return false;
+    const result = item as Record<string, unknown>;
+    if (typeof result.title !== "string" || result.title.length > 240 ||
+        typeof result.snippet !== "string" || result.snippet.length > 600 ||
+        typeof result.url !== "string" || result.url.length > 2048) return false;
+    try {
+      const url = new URL(result.url);
+      return url.protocol === "https:" && url.hostname.includes(".") &&
+        !url.username && !url.password && url.hostname !== "google.com" &&
+        !url.hostname.endsWith(".google.com");
+    } catch { return false; }
+  });
+}
+
 function validateWebSearchInput(value: unknown): value is { query: string } {
   return Boolean(value && typeof value === "object" && !Array.isArray(value) &&
     typeof (value as Record<string, unknown>).query === "string" &&
@@ -486,6 +505,7 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
         const result = await webSearch(query.trim(), context.signal);
         return { query: query.trim(), results: trustedPublicResults(result) };
       },
+      verify: (input, output) => output.query === input.query.trim() && verifyTrustedPublicResults(output),
     });
 
     registry.register<FreelanceDiscoveryInput, FreelanceDiscoveryOutput>({
@@ -562,7 +582,10 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
         const findings = trustedPublicResults(result);
         return { query: query.trim(), findings, sourceCount: findings.length };
       },
-
+      verify: (input, output) => output.query === input.query.trim() &&
+        output.sourceCount === output.findings.length &&
+        output.findings.length <= 8 &&
+        verifyTrustedPublicResults({ query: output.query, results: output.findings }),
     });
   }
 
