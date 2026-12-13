@@ -374,6 +374,7 @@ test("Freelance proposal drafting uses only supplied facts and requires review",
   assert.equal(result.result.ok, true);
   assert.equal(result.result.data.status, "draft_for_user_review");
   assert.match(result.result.data.proposal, /Food Science and Technology undergraduate/);
+  assert.match(result.result.data.proposal, /Review ingredient declarations/);
   assert.match(result.result.data.proposal, /\[Add a real example/);
   assert.doesNotMatch(result.result.data.proposal, /10 years|certified expert|completed 100 projects/i);
   assert.match(result.result.data.safety, /Nothing has been sent/);
