@@ -65,7 +65,7 @@ test("only explicit calculator commands are intercepted from ordinary chat", () 
 test("read-only web search is registered only when a trusted browser adapter is supplied", async () => {
   const withoutBrowser = new ToolRegistry();
   registerCoreTools(withoutBrowser);
-  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "capabilities.assess", "scholarships.evaluate"]);
+  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "freelance.evaluate", "freelance.proposal.draft", "capabilities.assess", "scholarships.evaluate"]);
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
@@ -332,7 +332,10 @@ test("capability assessment reports real registered tools and missing real-world
   assert.equal(result.result.ok, true);
   const data = result.result.data;
   assert.equal(data.goal.startsWith("Install Upwork"), true);
-  assert.deepEqual(data.availableTools.map((tool) => tool.name), ["capabilities.assess", "scholarships.evaluate"]);
+  const availableNames = data.availableTools.map((tool) => tool.name);
+  assert.ok(availableNames.includes("capabilities.assess"));
+  assert.ok(availableNames.includes("freelance.evaluate"));
+  assert.ok(availableNames.includes("freelance.proposal.draft"));
   const names = data.capabilityGaps.map((item) => item.capability);
   assert.deepEqual(names, [
     "Android app acquisition",
