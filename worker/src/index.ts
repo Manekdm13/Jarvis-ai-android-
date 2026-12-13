@@ -3,6 +3,7 @@ import { ToolRegistry } from "./tool_registry.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
+import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 
 export interface Env {
@@ -1262,6 +1263,7 @@ export default {
       env.BROWSER ? (query, signal) => searchPublicWeb(env, query, signal) : undefined,
     );
     registerFoodScienceTools(coreToolRegistry);
+    registerServiceBusinessTools(coreToolRegistry);
     const brainToolRouter = new BrainToolRouter(
       coreToolRegistry,
       coreToolRegistry.list().map((tool) => tool.name),
