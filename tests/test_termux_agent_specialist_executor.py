@@ -74,8 +74,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
     def test_topic_directed_context_prioritizes_relevant_source_over_unrelated_domain(self):
         mission = dict(self.mission, goal="Improve this JARVIS capability immediately: voice recognition")
         context = workspace.model_context(self.root, mission)
-        self.assertIn("--- worker/src/voice_recognition.ts ---", context)
-        self.assertNotIn("--- worker/src/food_science.ts ---", context)
+        voice_position = context.index("--- worker/src/voice_recognition.ts ---")
+        food_position = context.index("--- worker/src/food_science.ts ---")
+        self.assertLess(voice_position, food_position)
         self.assertIn("Mission focus: voice, recognition", context)
 
     def test_one_specialist_is_implemented_validated_committed_and_advanced(self):
