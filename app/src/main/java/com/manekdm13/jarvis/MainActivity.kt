@@ -696,7 +696,7 @@ private fun JarvisApp(
                     JarvisSelfImprovementMissionStore(context).save(mission)
                     val pairingClient = JarvisDevicePairingClient(context)
                     val missionPayload = org.json.JSONObject()
-                        .put("operation", "start_or_resume_mission")
+                        .put("operation", "autonomous")
                         .put("mission", org.json.JSONObject()
                             .put("id", mission.id)
                             .put("goal", mission.goal)

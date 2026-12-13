@@ -14,10 +14,25 @@ internal object JarvisSelfImprovementCommand {
         RegexOption.IGNORE_CASE
     )
 
+    /** Returns a user-named improvement target without confusing user tasks with JARVIS tasks. */
+    fun targetTopic(instruction: String): String? {
+        val normalized = instruction.trim()
+        if (normalized.length !in 8..500) return null
+        val match = Regex(
+            """^(?:(?:hey\s+)?jarvis[,:]?\s+)?(?:please\s+)?(?:improve|upgrade|strengthen|optimize)\s+(?:on\s+)?(?:your\s+)?(.+)$""",
+            RegexOption.IGNORE_CASE
+        ).matchEntire(normalized) ?: return null
+        val topic = match.groupValues[1].trim().trimEnd('.', '!', '?')
+        if (topic.isBlank() || topic.matches(Regex("""(?:yourself|own (?:system|capabilities|intelligence|reasoning)|system|capabilities|intelligence|reasoning)(?:\b.*)?""", RegexOption.IGNORE_CASE))) return null
+        if (topic.matches(Regex("""(?:my|me|our|the user's)\b.*""", RegexOption.IGNORE_CASE))) return null
+        return topic.takeIf { it.length in 2..180 }
+    }
+
     fun isDirectApproval(instruction: String): Boolean {
         val normalized = instruction.trim().lowercase(Locale.ROOT)
         return normalized in setOf("improve", "jarvis improve", "jarvis, improve") ||
-            (normalized.length in 4..500 && directIntent.containsMatchIn(normalized))
+            (normalized.length in 4..500 && directIntent.containsMatchIn(normalized)) ||
+            targetTopic(instruction) != null
     }
 
     fun createApprovedMission(
@@ -29,7 +44,8 @@ internal object JarvisSelfImprovementCommand {
         require(lifetimeMillis in 60_000L..MAX_MISSION_LIFETIME_MILLIS)
         return JarvisSelfImprovementMission(
             id = UUID.randomUUID().toString(),
-            goal = instruction.trim(),
+            goal = targetTopic(instruction)?.let { "Improve this JARVIS capability immediately: $it" }
+                ?: "Find and implement the highest-impact evidence-backed improvement across JARVIS intelligence, autonomous execution, evaluation, recovery, and tool integration.",
             approvedByUser = true,
             createdAtMillis = nowMillis,
             expiresAtMillis = nowMillis + lifetimeMillis,

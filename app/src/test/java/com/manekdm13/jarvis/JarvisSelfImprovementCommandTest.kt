@@ -23,7 +23,10 @@ class JarvisSelfImprovementCommandTest {
             "Jarvis make yourself more capable",
             "Jarvis, improve your reasoning",
             "Find your weaknesses and fix them",
-            "Self-improve"
+            "Self-improve",
+            "Jarvis improve food science",
+            "Jarvis, improve on voice recognition",
+            "Improve your memory retrieval"
         ).forEach { assertTrue("Expected direct approval: $it", JarvisSelfImprovementCommand.isDirectApproval(it)) }
     }
 
@@ -39,16 +42,33 @@ class JarvisSelfImprovementCommandTest {
     }
 
     @Test
+    fun extractsTopicWithoutTreatingUserTasksAsJarvisApproval() {
+        assertEquals("food science", JarvisSelfImprovementCommand.targetTopic("Jarvis improve food science"))
+        assertEquals("voice recognition", JarvisSelfImprovementCommand.targetTopic("Jarvis, improve on voice recognition"))
+        assertEquals("memory retrieval", JarvisSelfImprovementCommand.targetTopic("Improve your memory retrieval"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Improve my CV"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Jarvis, improve yourself"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Jarvis, improve yourself and become more capable"))
+        assertEquals(null, JarvisSelfImprovementCommand.targetTopic("Improve your own system"))
+    }
+
+    @Test
     fun createsBroadMissionBoundToTheExactInstructionAndBoundedLifetime() {
         val mission = JarvisSelfImprovementCommand.createApprovedMission(
             "Jarvis, improve yourself and become more capable",
             nowMillis = 10_000L
         )
         assertTrue(mission.approvedByUser)
-        assertEquals("Jarvis, improve yourself and become more capable", mission.goal)
+        assertTrue(mission.goal.contains("highest-impact evidence-backed improvement"))
         assertEquals(10_000L, mission.createdAtMillis)
         assertEquals(10_000L + JarvisSelfImprovementCommand.DEFAULT_MISSION_LIFETIME_MILLIS, mission.expiresAtMillis)
         assertEquals(JarvisSelfImprovementDomain.entries.toSet(), mission.allowedDomains)
+    }
+
+    @Test
+    fun topicDirectedMissionUsesTheRequestedCapabilityAsItsGoal() {
+        val mission = JarvisSelfImprovementCommand.createApprovedMission("Jarvis, improve on food science")
+        assertEquals("Improve this JARVIS capability immediately: food science", mission.goal)
     }
 
     @Test(expected = IllegalArgumentException::class)
