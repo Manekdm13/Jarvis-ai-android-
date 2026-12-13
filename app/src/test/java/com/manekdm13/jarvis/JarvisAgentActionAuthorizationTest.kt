@@ -103,6 +103,34 @@ class JarvisAgentActionAuthorizationTest {
         )
     }
 
+
+    @Test
+    fun marketplaceApplyMessageContractAndWithdrawalRequireFreshExactApproval() {
+        val ledger = FakeApprovalLedger(mutableSetOf("mission-1|task-1|sha256:apply-listing-123"))
+        val apply = action(JarvisAgentActionKind.MARKETPLACE_APPLY, "marketplace.apply", "sha256:apply-listing-123")
+        assertEquals(
+            JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
+            JarvisAgentActionAuthorization.authorize(mission(), apply, 100L, ledger).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+            JarvisAgentActionAuthorization.authorize(mission(), apply, 101L, ledger).decision
+        )
+        listOf(
+            JarvisAgentActionKind.MARKETPLACE_MESSAGE,
+            JarvisAgentActionKind.ACCEPT_CONTRACT,
+            JarvisAgentActionKind.WITHDRAW_APPLICATION
+        ).forEach { kind ->
+            assertEquals(
+                kind.name,
+                JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+                JarvisAgentActionAuthorization.authorize(
+                    mission(), action(kind, "marketplace.${kind.name.lowercase()}", "sha256:" + kind.name), 100L, ledger
+                ).decision
+            )
+        }
+    }
+
     @Test
     fun approvalForDifferentPayloadCannotAuthorizeAction() {
         val ledger = FakeApprovalLedger(mutableSetOf("mission-1|task-1|sha256:other-action"))

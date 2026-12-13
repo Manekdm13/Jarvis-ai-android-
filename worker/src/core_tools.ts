@@ -134,6 +134,131 @@ function validateWebSearchInput(value: unknown): value is { query: string } {
 }
 
 
+type FreelanceDiscoveryInput = { skills: string[]; workSummary: string };
+type FreelanceLead = WebSearchResult & { matchedSkills: string[]; relevanceScore: number };
+type FreelanceDiscoveryOutput = {
+  query: string; checkedAt: string; verification: "candidate_unverified";
+  results: FreelanceLead[]; limitation: string;
+};
+function validateFreelanceDiscoveryInput(value: unknown): value is FreelanceDiscoveryInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).length === 2 && Array.isArray(record.skills) &&
+    record.skills.length >= 1 && record.skills.length <= 12 &&
+    record.skills.every((skill) => typeof skill === "string" && skill.trim().length >= 2 && skill.length <= 60) &&
+    new Set(record.skills.map((skill) => (skill as string).trim().toLowerCase())).size === record.skills.length &&
+    typeof record.workSummary === "string" && record.workSummary.trim().length >= 10 && record.workSummary.length <= 300;
+}
+function trustedMarketplaceResults(value: unknown, skills: string[]): FreelanceLead[] {
+  const candidates = trustedPublicResults(value).filter((item) => {
+    try {
+      const host = new URL(item.url).hostname.toLowerCase();
+      return host === "upwork.com" || host.endsWith(".upwork.com") ||
+        host === "freelancer.com" || host.endsWith(".freelancer.com");
+    } catch { return false; }
+  });
+  return candidates.map((item) => {
+    const searchable = (item.title + " " + item.snippet).toLowerCase();
+    const matchedSkills = skills.filter((skill) => searchable.includes(skill.trim().toLowerCase()));
+    return { ...item, matchedSkills, relevanceScore: Math.round((matchedSkills.length / skills.length) * 100) };
+  }).sort((a, b) => b.relevanceScore - a.relevanceScore).slice(0, 8);
+}
+
+
+type FreelanceFitInput = { jobTitle: string; jobDescription: string; profileSkills: string[]; profileSummary: string; relevantExperience: string };
+type FreelanceFitOutput = { status: "screened_not_verified"; textMatchScore: number; matchedSkills: string[]; unmatchedProfileSkills: string[]; explicitRequirements: string[]; reviewWarnings: string[]; recommendation: "strong_text_match" | "partial_text_match" | "weak_text_match" };
+function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  const keys = ["jobTitle", "jobDescription", "profileSkills", "profileSummary", "relevantExperience"];
+  return Object.keys(r).length === keys.length && keys.every((key) => Object.hasOwn(r, key)) &&
+    typeof r.jobTitle === "string" && r.jobTitle.trim().length >= 3 && r.jobTitle.length <= 160 &&
+    typeof r.jobDescription === "string" && r.jobDescription.trim().length >= 20 && r.jobDescription.length <= 4000 &&
+    Array.isArray(r.profileSkills) && r.profileSkills.length >= 1 && r.profileSkills.length <= 20 &&
+    r.profileSkills.every((s) => typeof s === "string" && s.trim().length >= 2 && s.length <= 60) &&
+    new Set(r.profileSkills.map((s) => (s as string).trim().toLowerCase())).size === r.profileSkills.length &&
+    typeof r.profileSummary === "string" && r.profileSummary.trim().length >= 10 && r.profileSummary.length <= 1000 &&
+    typeof r.relevantExperience === "string" && r.relevantExperience.length <= 1000;
+}
+function evaluateFreelanceFit(input: FreelanceFitInput): FreelanceFitOutput {
+  const text = (input.jobTitle + " " + input.jobDescription).toLowerCase();
+  const matchedSkills = input.profileSkills.filter((skill) => text.includes(skill.trim().toLowerCase()));
+  const unmatchedProfileSkills = input.profileSkills.filter((skill) => !matchedSkills.includes(skill));
+  const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirement[s]?|experience with|proficient in)\s+[^.\n;]{3,100}/gi) || []).map((s) => s.trim()).slice(0, 8))];
+  const textMatchScore = Math.round((matchedSkills.length / input.profileSkills.length) * 100);
+  const reviewWarnings = [
+    "This is keyword overlap, not proof of competence, portfolio quality, client legitimacy, or likelihood of winning the project.",
+    "Manually verify every mandatory requirement, deliverable, budget, deadline, client history and platform terms before applying.",
+  ];
+  if (!input.relevantExperience.trim()) reviewWarnings.push("No relevant experience was supplied; do not claim prior client work or credentials.");
+  if (explicitRequirements.length === 0) reviewWarnings.push("No clearly phrased explicit requirements were extracted; inspect the full listing manually.");
+  return { status: "screened_not_verified", textMatchScore, matchedSkills, unmatchedProfileSkills, explicitRequirements, reviewWarnings,
+    recommendation: textMatchScore >= 70 ? "strong_text_match" : textMatchScore >= 35 ? "partial_text_match" : "weak_text_match" };
+}
+
+type FreelanceProposalInput = {
+  jobTitle: string;
+  jobDescription: string;
+  profileSummary: string;
+  relevantExperience: string;
+};
+type FreelanceProposalOutput = {
+  status: "draft_for_user_review";
+  proposal: string;
+  factsToConfirm: string[];
+  safety: string;
+};
+function validateFreelanceProposalInput(value: unknown): value is FreelanceProposalInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = ["jobTitle", "jobDescription", "profileSummary", "relevantExperience"];
+  return Object.keys(record).length === keys.length &&
+    keys.every((key) => Object.hasOwn(record, key) && typeof record[key] === "string") &&
+    (record.jobTitle as string).trim().length >= 3 && (record.jobTitle as string).length <= 160 &&
+    (record.jobDescription as string).trim().length >= 20 && (record.jobDescription as string).length <= 3000 &&
+    (record.profileSummary as string).trim().length >= 10 && (record.profileSummary as string).length <= 800 &&
+    (record.relevantExperience as string).length <= 800;
+}
+function draftFreelanceProposal(input: FreelanceProposalInput): FreelanceProposalOutput {
+  const experience = input.relevantExperience.trim();
+  const evidence = experience
+    ? "Relevant experience you supplied: " + experience
+    : "Relevant project examples: [Add a real example, or remove this line if you do not have one.]";
+  const proposal = [
+    "Hello,",
+    "",
+    "I reviewed your project, “" + input.jobTitle.trim() + ",” and would be interested in helping.",
+    "",
+    "My understanding of the requested work: " + input.jobDescription.trim().slice(0, 900),
+    "",
+    "My background: " + input.profileSummary.trim(),
+    evidence,
+    "",
+    "My proposed approach:",
+    "1. Confirm the deliverables, acceptance criteria, timeline and any required format.",
+    "2. Complete the work in clear stages and share a progress update before final delivery.",
+    "3. Review the result against your requirements and address agreed revisions.",
+    "",
+    "A few points I would like to confirm before starting:",
+    "- What is the expected final deliverable and preferred format?",
+    "- What deadline and budget range have you set?",
+    "- Are there reference files, standards or examples I should follow?",
+    "",
+    "Thank you for considering my proposal. I would be happy to discuss the scope.",
+  ].join("\n");
+  return {
+    status: "draft_for_user_review",
+    proposal,
+    factsToConfirm: [
+      "Confirm every profile and experience statement is accurate.",
+      "Add a specific, genuine portfolio example if available; do not invent client work or credentials.",
+      "Confirm price, delivery time, scope and revision terms before sending.",
+      "Check the marketplace listing and client details directly before applying.",
+    ],
+    safety: "Draft only. Nothing has been sent, submitted, accepted or agreed. User review and explicit approval are required before any external action.",
+  };
+}
+
 type ScholarshipProfile = {
   nationality: string;
   degreeLevel: string;
@@ -313,6 +438,22 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       },
     });
 
+    registry.register<FreelanceDiscoveryInput, FreelanceDiscoveryOutput>({
+      name: "freelance.discover", version: "1.0.0",
+      description: "Freelance Marketplace specialist: discover public Upwork and Freelancer project candidates from supplied skills and experience. Returns unverified leads only; it never signs in, contacts clients, accepts work, or submits proposals.",
+      requiredScopes: [], timeoutMs: 25_000, idempotent: true, maxAttempts: 1,
+      validate: validateFreelanceDiscoveryInput,
+      execute: async ({ skills, workSummary }, context) => {
+        const query = 'site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects ' +
+          skills.map((skill) => skill.trim()).join(" ") + " " + workSummary.trim() +
+          " freelance project job posting client requirements";
+        const result = await webSearch(query, context.signal);
+        return { query, checkedAt: new Date().toISOString(), verification: "candidate_unverified",
+          results: trustedMarketplaceResults(result, skills),
+          limitation: "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal." };
+      },
+    });
+
     registry.register<ScholarshipDiscoveryInput, ScholarshipDiscoveryOutput>({
       name: "scholarships.discover",
       version: "1.0.0",
@@ -374,6 +515,27 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     });
   }
+
+
+    registry.register<FreelanceFitInput, FreelanceFitOutput>({
+      name: "freelance.evaluate", version: "1.0.0",
+      description: "Screen a supplied freelance listing against user-provided skills and experience using transparent text overlap. Returns review warnings and extracted requirements; not proof of ability or client legitimacy.",
+      requiredScopes: [], timeoutMs: 1_000, idempotent: true, maxAttempts: 1,
+      validate: validateFreelanceFitInput,
+      execute: async (input) => evaluateFreelanceFit(input),
+    });
+
+    registry.register<FreelanceProposalInput, FreelanceProposalOutput>({
+      name: "freelance.proposal.draft",
+      version: "1.0.0",
+      description: "Draft a truthful, tailored freelance proposal from a supplied listing and user-provided profile facts. Returns a review-only draft; never submits or contacts a client.",
+      requiredScopes: [],
+      timeoutMs: 1_000,
+      idempotent: true,
+      maxAttempts: 1,
+      validate: validateFreelanceProposalInput,
+      execute: async (input) => draftFreelanceProposal(input),
+    });
 
   // Deterministic eligibility screening over user-supplied opportunity facts.
   // Missing criteria remain unknown; this tool never invents eligibility or deadlines.
