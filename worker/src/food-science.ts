@@ -50,6 +50,59 @@ export function calculateFoodMetric(input: FoodCalculationInput): FoodCalculatio
     };
   }
 
+
+  if (operation === "moisture_content_wet_basis") {
+    const wetMass = positiveFinite(input, "wetMass");
+    const dryMass = positiveFinite(input, "dryMass");
+    if (dryMass > wetMass) throw new TypeError("dryMass cannot exceed wetMass.");
+    return {
+      operation,
+      formula: "((wetMass - dryMass) / wetMass) × 100",
+      value: Number((((wetMass - dryMass) / wetMass) * 100).toFixed(6)),
+      unit: "% wet basis",
+      inputs: { wetMass, dryMass },
+    };
+  }
+
+  if (operation === "moisture_content_dry_basis") {
+    const wetMass = positiveFinite(input, "wetMass");
+    const dryMass = positiveFinite(input, "dryMass");
+    if (dryMass > wetMass) throw new TypeError("dryMass cannot exceed wetMass.");
+    return {
+      operation,
+      formula: "((wetMass - dryMass) / dryMass) × 100",
+      value: Number((((wetMass - dryMass) / dryMass) * 100).toFixed(6)),
+      unit: "% dry basis",
+      inputs: { wetMass, dryMass },
+    };
+  }
+
+  if (operation === "total_solids_percent") {
+    const dryMass = positiveFinite(input, "dryMass");
+    const sampleMass = positiveFinite(input, "sampleMass");
+    if (dryMass > sampleMass) throw new TypeError("dryMass cannot exceed sampleMass.");
+    return {
+      operation,
+      formula: "(dryMass / sampleMass) × 100",
+      value: Number(((dryMass / sampleMass) * 100).toFixed(6)),
+      unit: "% total solids",
+      inputs: { dryMass, sampleMass },
+    };
+  }
+
+  if (operation === "batch_scale_ingredient_mass") {
+    const ingredientMass = positiveFinite(input, "ingredientMass");
+    const currentBatchMass = positiveFinite(input, "currentBatchMass");
+    const targetBatchMass = positiveFinite(input, "targetBatchMass");
+    return {
+      operation,
+      formula: "(ingredientMass / currentBatchMass) × targetBatchMass",
+      value: Number(((ingredientMass / currentBatchMass) * targetBatchMass).toFixed(6)),
+      unit: "same mass unit as ingredientMass",
+      inputs: { ingredientMass, currentBatchMass, targetBatchMass },
+    };
+  }
+
   if (operation === "dilution_final_volume") {
     const stockConcentration = positiveFinite(input, "stockConcentration");
     const stockVolume = positiveFinite(input, "stockVolume");
