@@ -11,6 +11,7 @@ export type TrustedBrainToolContext = {
   grantedScopes: Iterable<string>;
   requestId?: string;
   idempotencyKey?: string;
+  signal?: AbortSignal;
 };
 
 export type BrainToolRouteResult =
@@ -228,6 +229,7 @@ export class BrainToolRouter {
       grantedScopes: Array.from(context.grantedScopes || []),
       ...(context.requestId ? { requestId: context.requestId } : {}),
       ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
+      ...(context.signal ? { signal: context.signal } : {}),
     };
   }
 }
