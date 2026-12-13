@@ -191,6 +191,8 @@ function draftFreelanceProposal(input: FreelanceProposalInput): FreelanceProposa
     "",
     "I reviewed your project, “" + input.jobTitle.trim() + ",” and would be interested in helping.",
     "",
+    "My understanding of the requested work: " + input.jobDescription.trim().slice(0, 900),
+    "",
     "My background: " + input.profileSummary.trim(),
     evidence,
     "",
@@ -414,18 +416,6 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       },
     });
 
-    registry.register<FreelanceProposalInput, FreelanceProposalOutput>({
-      name: "freelance.proposal.draft",
-      version: "1.0.0",
-      description: "Draft a truthful, tailored freelance proposal from a supplied listing and user-provided profile facts. Returns a review-only draft; never submits or contacts a client.",
-      requiredScopes: [],
-      timeoutMs: 1_000,
-      idempotent: true,
-      maxAttempts: 1,
-      validate: validateFreelanceProposalInput,
-      execute: async (input) => draftFreelanceProposal(input),
-    });
-
     registry.register<ScholarshipDiscoveryInput, ScholarshipDiscoveryOutput>({
       name: "scholarships.discover",
       version: "1.0.0",
@@ -487,6 +477,18 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     });
   }
+
+    registry.register<FreelanceProposalInput, FreelanceProposalOutput>({
+      name: "freelance.proposal.draft",
+      version: "1.0.0",
+      description: "Draft a truthful, tailored freelance proposal from a supplied listing and user-provided profile facts. Returns a review-only draft; never submits or contacts a client.",
+      requiredScopes: [],
+      timeoutMs: 1_000,
+      idempotent: true,
+      maxAttempts: 1,
+      validate: validateFreelanceProposalInput,
+      execute: async (input) => draftFreelanceProposal(input),
+    });
 
   // Deterministic eligibility screening over user-supplied opportunity facts.
   // Missing criteria remain unknown; this tool never invents eligibility or deadlines.
