@@ -87,10 +87,10 @@ class PreTestPatchReviewTests(unittest.TestCase):
             json.dumps({"summary": "No safe repair available", "patch": ""}),
         ]
         ledger_root = self.workspaces if hasattr(self, "workspaces") else self.root.parent / "ledger"
-        with patch.object(workspace, "ROOT", self.root), \\
-             patch.object(workspace, "WORKSPACES", self.root.parent / "workspaces"), \\
-             patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_root), \\
-             patch.object(workspace, "ask_model", side_effect=replies), \\
+        with patch.object(workspace, "ROOT", self.root), \
+             patch.object(workspace, "WORKSPACES", self.root.parent / "workspaces"), \
+             patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_root), \
+             patch.object(workspace, "ask_model", side_effect=replies), \
              patch.object(workspace, "validate") as validator:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         validator.assert_not_called()
