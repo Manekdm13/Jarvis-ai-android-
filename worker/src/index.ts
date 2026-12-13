@@ -1462,6 +1462,8 @@ export default {
                 lines.push(step.tool + ": " + JSON.stringify(data).slice(0, 1800));
               }
             }
+            const assessmentStep = routed.results.find((step) => step.tool === "capabilities.assess");
+            const capabilityAssessment = assessmentStep?.result.ok ? assessmentStep.result.data : null;
             return json({
               reply: (routed.completed ? "JARVIS completed the registered tool mission." : "JARVIS completed part of the mission, but stopped when a tool failed.") +
                 (lines.length ? "\n\n" + lines.join("\n") : ""),
@@ -1476,6 +1478,7 @@ export default {
               },
               selectionProvider: provider,
               selectionModel: proposal.model,
+              capabilityAssessment,
               specialistId: specialistId || null,
             });
           }
