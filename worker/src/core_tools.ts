@@ -92,6 +92,39 @@ export type WebSearchResult = { title: string; url: string; snippet: string };
 export type WebSearchOutput = { query: string; results: WebSearchResult[] };
 export type WebSearchHandler = (query: string, signal: AbortSignal) => Promise<WebSearchOutput>;
 
+export type ResearchOutput = { query: string; findings: WebSearchResult[]; sourceCount: number };
+
+export type ResearchComparisonOutput = {
+  comparisons: Array<{ dimension: string; findings: WebSearchResult[]; sourceCount: number }>;
+};
+
+function validateResearchComparisonInput(value: unknown): value is { dimensions: string[] } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).length === 1 && Array.isArray(record.dimensions) &&
+    record.dimensions.length >= 2 && record.dimensions.length <= 4 &&
+    record.dimensions.every((item) => typeof item === "string" && item.trim().length >= 2 && item.length <= 180) &&
+    new Set(record.dimensions.map((item) => (item as string).trim().toLowerCase())).size === record.dimensions.length;
+}
+
+function trustedPublicResults(value: unknown): WebSearchResult[] {
+  if (!value || typeof value !== "object" || !Array.isArray((value as WebSearchOutput).results)) {
+    throw new Error("Research provider returned an invalid result payload.");
+  }
+  return (value as WebSearchOutput).results.filter((item) => {
+    if (!item || typeof item.title !== "string" || typeof item.url !== "string" ||
+        typeof item.snippet !== "string") return false;
+    try {
+      const url = new URL(item.url);
+      return url.protocol === "https:" && url.hostname.includes(".") &&
+        !url.username && !url.password && url.hostname !== "google.com" &&
+        !url.hostname.endsWith(".google.com");
+    } catch { return false; }
+  }).slice(0, 8).map((item) => ({
+    title: item.title.slice(0, 240), url: item.url.slice(0, 2048), snippet: item.snippet.slice(0, 600),
+  }));
+}
+
 function validateWebSearchInput(value: unknown): value is { query: string } {
   return Boolean(value && typeof value === "object" && !Array.isArray(value) &&
     typeof (value as Record<string, unknown>).query === "string" &&
@@ -128,19 +161,44 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       validate: validateWebSearchInput,
       execute: async ({ query }, context) => {
         const result = await webSearch(query.trim(), context.signal);
-        if (!result || !Array.isArray(result.results)) {
-          throw new Error("Web search returned an invalid result payload.");
+        return { query: query.trim(), results: trustedPublicResults(result) };
+      },
+    });
+
+    registry.register<{ dimensions: string[] }, ResearchComparisonOutput>({
+      name: "research.compare",
+      version: "1.0.0",
+      description: "Research Lab comparison specialist: independently search two to four public dimensions and return separate source-backed evidence groups. Input schema: { dimensions: string[] }.",
+      requiredScopes: [],
+      timeoutMs: 90_000,
+      idempotent: true,
+      maxAttempts: 1,
+      validate: validateResearchComparisonInput,
+      execute: async ({ dimensions }, context) => {
+        const comparisons: ResearchComparisonOutput["comparisons"] = [];
+        for (const dimension of dimensions) {
+          const query = dimension.trim();
+          const result = await webSearch(query, context.signal);
+          const findings = trustedPublicResults(result);
+          comparisons.push({ dimension: query, findings, sourceCount: findings.length });
         }
-        const results = result.results.filter((item) => {
-          if (!item || typeof item.title !== "string" || typeof item.url !== "string" ||
-              typeof item.snippet !== "string") return false;
-          try {
-            const url = new URL(item.url);
-            return url.protocol === "https:" && url.hostname.includes(".") &&
-              !url.username && !url.password;
-          } catch { return false; }
-        }).slice(0, 8);
-        return { query: query.trim(), results };
+        return { comparisons };
+      },
+    });
+
+    registry.register<{ query: string }, ResearchOutput>({
+      name: "research.run",
+      version: "1.0.0",
+      description: "Research Lab specialist: investigate a public topic using read-only web search and return up to eight verified HTTPS source findings with snippets. Input schema: { query: string }.",
+      requiredScopes: [],
+      timeoutMs: 25_000,
+      idempotent: true,
+      maxAttempts: 1,
+      validate: validateWebSearchInput,
+      execute: async ({ query }, context) => {
+        const result = await webSearch(query.trim(), context.signal);
+        const findings = trustedPublicResults(result);
+        return { query: query.trim(), findings, sourceCount: findings.length };
       },
     });
   }
