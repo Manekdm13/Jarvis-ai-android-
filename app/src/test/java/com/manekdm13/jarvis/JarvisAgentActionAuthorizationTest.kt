@@ -110,11 +110,11 @@ class JarvisAgentActionAuthorizationTest {
         val apply = action(JarvisAgentActionKind.MARKETPLACE_APPLY, "marketplace.apply", "sha256:apply-listing-123")
         assertEquals(
             JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
-            JarvisAgentActionAuthorization.authorize(mission(), apply, 100L, ledger).decision
+            JarvisAgentActionAuthorization.authorize(mission(tools = setOf("marketplace.apply")), apply, 100L, ledger).decision
         )
         assertEquals(
             JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
-            JarvisAgentActionAuthorization.authorize(mission(), apply, 101L, ledger).decision
+            JarvisAgentActionAuthorization.authorize(mission(tools = setOf("marketplace.apply")), apply, 101L, ledger).decision
         )
         listOf(
             JarvisAgentActionKind.MARKETPLACE_MESSAGE,
@@ -125,7 +125,7 @@ class JarvisAgentActionAuthorizationTest {
                 kind.name,
                 JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
                 JarvisAgentActionAuthorization.authorize(
-                    mission(), action(kind, "marketplace.${kind.name.lowercase()}", "sha256:" + kind.name), 100L, ledger
+                    mission(tools = setOf("marketplace." + kind.name.lowercase())), action(kind, "marketplace.${kind.name.lowercase()}", "sha256:" + kind.name), 100L, ledger
                 ).decision
             )
         }
