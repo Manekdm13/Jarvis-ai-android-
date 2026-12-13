@@ -61,7 +61,7 @@ def review_diff(diff: str, whitespace_errors: str = "") -> list[dict[str, str]]:
             finish_test_file()
             current_path = line[6:]
             test_path = bool(re.search(
-                r"(^|/)(test|tests|__tests__)(/|$)|\\.(test|spec)\\.[^.]+$", current_path
+                r"(^|/)(test|tests|__tests__)(/|$)|\.(test|spec)\.[^.]+$", current_path
             ))
             added_assertions = 0
             removed_assertions = 0
@@ -77,11 +77,11 @@ def review_diff(diff: str, whitespace_errors: str = "") -> list[dict[str, str]]:
                         "line": content.strip()[:160],
                         "detail": "Added code matched a pre-test safety rule.",
                     })
-            if test_path and re.search(r"\\b(?:assert|expect|should|verify)\\b", content):
+            if test_path and re.search(r"\b(?:assert|expect|should|verify)\b", content):
                 added_assertions += 1
         elif line.startswith("-") and not line.startswith("---"):
             content = line[1:]
-            if test_path and re.search(r"\\b(?:assert|expect|should|verify)\\b", content):
+            if test_path and re.search(r"\b(?:assert|expect|should|verify)\b", content):
                 removed_assertions += 1
 
     finish_test_file()
