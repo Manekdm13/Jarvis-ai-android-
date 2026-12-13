@@ -1436,7 +1436,8 @@ export default {
                 lines.push("Checked at: " + String(discovery.checkedAt || "unknown"));
                 candidates.slice(0, 8).forEach((item: any, index: number) => {
                   if (!item || typeof item.title !== "string" || typeof item.url !== "string") return;
-                  lines.push((index + 1) + ". " + item.title + " — UNVERIFIED LEAD");
+                  lines.push((index + 1) + ". " + item.title + " — UNVERIFIED LEAD — text-match score: " + String(item.relevanceScore ?? 0) + "%");
+                  if (Array.isArray(item.matchedSkills) && item.matchedSkills.length) lines.push("Matched supplied skills: " + item.matchedSkills.join(", "));
                   if (typeof item.snippet === "string" && item.snippet) lines.push(item.snippet.slice(0, 420));
                   lines.push(item.url);
                 });
