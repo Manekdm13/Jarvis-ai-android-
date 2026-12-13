@@ -334,13 +334,13 @@ test("Freelance Marketplace discovers only public Upwork and Freelancer leads an
     ] };
   });
   const result = await router.route({ tool: "freelance.discover",
-    input: { skills: ["Food Science", "Excel", "Quality Assurance"], workSummary: "Food labeling, quality checks and technical documentation" },
+    input: { skills: ["food labeling", "Excel", "Quality Assurance"], workSummary: "Food labeling, quality checks and technical documentation" },
   }, { grantedScopes: [], requestId: "freelance-discover-1" });
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.match(observedQuery, /site:upwork.com.*site:freelancer.com/s);
   assert.equal(result.result.data.verification, "candidate_unverified");
-  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Food labeling project", "Data project"]);
+  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Food labeling project", "Data project"]);\n  assert.equal(result.result.data.results[0].relevanceScore, 33);\n  assert.deepEqual(result.result.data.results[0].matchedSkills, ["food labeling"]);
   assert.match(result.result.data.limitation, /has not signed in, contacted anyone/i);
   assert.equal(result.result.provenance.requestId, "freelance-discover-1");
 });
