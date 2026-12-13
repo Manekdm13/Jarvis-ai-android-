@@ -258,6 +258,7 @@ export class ToolRegistry {
     }
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (options.signal?.aborted) return fail("Tool execution was cancelled.");
       attempts = attempt;
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
