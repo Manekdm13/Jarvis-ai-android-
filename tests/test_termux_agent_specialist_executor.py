@@ -25,6 +25,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=self.root, check=True)
         (self.root / "worker" / "src").mkdir(parents=True)
         (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n", encoding="utf-8")
+        (self.root / "worker" / "src" / "voice_recognition.ts").write_text(
+            "export const voiceRecognition = 'wake word and speech recognition';\n", encoding="utf-8"
+        )
+        (self.root / "worker" / "src" / "food_science.ts").write_text(
+            "export const foodScience = 'HACCP and moisture analysis';\n", encoding="utf-8"
+        )
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "executor acceptance fixture"], cwd=self.root, check=True)
         self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
@@ -64,6 +70,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         for item in reversed(self.patches):
             item.stop()
         self.temp.cleanup()
+
+    def test_topic_directed_context_prioritizes_relevant_source_over_unrelated_domain(self):
+        mission = dict(self.mission, goal="Improve this JARVIS capability immediately: voice recognition")
+        context = workspace.model_context(self.root, mission)
+        voice_position = context.index("--- worker/src/voice_recognition.ts ---")
+        food_position = context.index("--- worker/src/food_science.ts ---")
+        self.assertLess(voice_position, food_position)
+        self.assertIn("Mission focus: voice, recognition", context)
 
     def test_one_specialist_is_implemented_validated_committed_and_advanced(self):
         patch_text = (

@@ -831,8 +831,26 @@ def redact_model_context(value):
     return value
 
 
+def _mission_topic_terms(mission):
+    """Extract bounded, non-generic terms from the approved improvement objective."""
+    goal = str(mission.get("goal") or "").lower()
+    ignored = {
+        "jarvis", "improve", "improvement", "capability", "capabilities",
+        "system", "yourself", "immediately", "this", "that", "with", "from",
+        "into", "make", "more", "better", "work", "topic", "implement",
+    }
+    terms = []
+    for term in re.findall(r"[a-z0-9_]{3,}", goal):
+        if term not in ignored and term not in terms:
+            terms.append(term)
+        if len(terms) == 16:
+            break
+    return terms
+
+
 def model_context(target, mission, extra=""):
     files = []
+    topic_terms = _mission_topic_terms(mission)
     for relative in git(target, "ls-files").splitlines():
         if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
             continue
@@ -858,6 +876,14 @@ def model_context(target, mission, extra=""):
             5 if relative.startswith(("worker/src/", "scripts/")) else
             3 if relative.startswith("app/src/main/") else 1
         )
+        # Static architecture priorities are useful for broad missions, but a
+        # topic-directed mission must inspect the actual implementation and tests
+        # for that topic before generic high-scoring files.
+        path_text = relative.lower().replace("_", " ").replace("-", " ")
+        source_text = source.lower()
+        path_hits = sum(1 for term in topic_terms if term in path_text)
+        source_hits = sum(1 for term in topic_terms if re.search(r"\b" + re.escape(term) + r"\b", source_text))
+        score += path_hits * 12 + source_hits * 3
         files.append((score, relative, source))
     files.sort(key=lambda item: (-item[0], item[1]))
     chunks, used = [], 0
@@ -868,7 +894,10 @@ def model_context(target, mission, extra=""):
             used += len(part)
         if len(chunks) == 12: break
     tree = "\n".join(item[1] for item in files[:80])
-    return ("Base: " + git(target, "rev-parse", "HEAD") + "\nApproved tracked paths:\n" + tree[:1800]
+    topic_header = ("Mission focus: " + ", ".join(topic_terms) + "\n"
+                    if topic_terms else "Mission focus: broad JARVIS-wide improvement\n")
+    return ("Base: " + git(target, "rev-parse", "HEAD") + "\n" + topic_header
+            + "Approved tracked paths:\n" + tree[:1800]
             + "\nStatus:\n" + git(target, "status", "--short")[:500] + "\n"
             + "\n".join(chunks) + "\n" + extra[:3500])[:11800]
 
