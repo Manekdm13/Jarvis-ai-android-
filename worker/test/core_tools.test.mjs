@@ -340,7 +340,9 @@ test("Freelance Marketplace discovers only public Upwork and Freelancer leads an
   assert.equal(result.result.ok, true);
   assert.match(observedQuery, /site:upwork.com.*site:freelancer.com/s);
   assert.equal(result.result.data.verification, "candidate_unverified");
-  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Food labeling project", "Data project"]);\n  assert.equal(result.result.data.results[0].relevanceScore, 33);\n  assert.deepEqual(result.result.data.results[0].matchedSkills, ["food labeling"]);
+  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Food labeling project", "Data project"]);
+  assert.equal(result.result.data.results[0].relevanceScore, 33);
+  assert.deepEqual(result.result.data.results[0].matchedSkills, ["food labeling"]);
   assert.match(result.result.data.limitation, /has not signed in, contacted anyone/i);
   assert.equal(result.result.provenance.requestId, "freelance-discover-1");
 });
