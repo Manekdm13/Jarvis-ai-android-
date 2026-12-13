@@ -286,7 +286,7 @@ class JarvisSelfImprovementExecutionBridgeTest {
             mission(), "finding-1", steps(), workspace, noExternalApprovals,
             timeProvider = {
                 clockReads++
-                if (clockReads <= 2) 10L else 100_000L
+                if (clockReads <= 4) 10L else 100_000L
             }
         )
     }
