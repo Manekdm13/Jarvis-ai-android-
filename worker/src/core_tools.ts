@@ -3,6 +3,7 @@
  * This calculator parses arithmetic directly; it never evaluates source code.
  */
 import { ToolRegistry } from "./tool_registry.ts";
+import { registerEducationTools } from "./education_tools.ts";
 
 type MathInput = { expression: string };
 type MathOutput = { expression: string; result: number };
@@ -388,6 +389,8 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
     validate: validateScholarshipEvaluationInput,
     execute: async (input) => evaluateScholarships(input),
   });
+
+  registerEducationTools(registry);
 }
 
 /** Match only explicit calculator commands; ordinary chat stays on the model path. */
