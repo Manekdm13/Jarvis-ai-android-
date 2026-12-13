@@ -49,8 +49,20 @@ def _task_signal(task: dict) -> tuple[int, str, list[str]]:
     return score, str(task.get("title") or task.get("id") or "specialist"), reasons
 
 
+def _has_passing_acceptance_evidence(task: dict) -> bool:
+    """A completed prerequisite must carry explicit, failure-free acceptance evidence."""
+    evidence = task.get("evidence")
+    if not isinstance(evidence, list) or not evidence:
+        return False
+    nodes = list(_walk(evidence))
+    return (
+        any(isinstance(item, dict) and item.get("passed") is True for item in nodes)
+        and not any(isinstance(item, dict) and item.get("passed") is False for item in nodes)
+    )
+
+
 def _dependencies_ready(task: dict, tasks_by_id: dict[str, dict]) -> tuple[bool, list[str]]:
-    """A task is eligible only after every declared prerequisite is completed."""
+    """A task is eligible only after every prerequisite is completed and evidence-backed."""
     dependencies = task.get("depends_on", [])
     if not isinstance(dependencies, list):
         return False, ["dependency list is malformed"]
@@ -58,7 +70,9 @@ def _dependencies_ready(task: dict, tasks_by_id: dict[str, dict]) -> tuple[bool,
     for dependency in dependencies:
         if not isinstance(dependency, str) or dependency not in tasks_by_id:
             waiting.append(str(dependency))
-        elif tasks_by_id[dependency].get("status") != "completed":
+            continue
+        prerequisite = tasks_by_id[dependency]
+        if prerequisite.get("status") != "completed" or not _has_passing_acceptance_evidence(prerequisite):
             waiting.append(dependency)
     return not waiting, waiting
 
