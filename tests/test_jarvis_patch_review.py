@@ -99,6 +99,22 @@ class PreTestPatchReviewTests(unittest.TestCase):
         self.assertIn("pretest_review", result["attempts"][0])
         self.assertFalse(result["attempts"][0]["pretest_review"]["ok"])
 
+    def test_whitespace_diagnostics_block_pretest_review(self):
+        findings = workspace._PATCH_REVIEW.review_diff(
+            "diff --git a/worker/src/a.ts b/worker/src/a.ts\n"
+            "--- a/worker/src/a.ts\n"
+            "+++ b/worker/src/a.ts\n"
+            "@@ -1 +1 @@\n"
+            "-const a = 1;\n"
+            "+const a = 2;\n",
+            "worker/src/a.ts:2: trailing whitespace.",
+        )
+        self.assertIn("diff_whitespace_error", {item["rule"] for item in findings})
+
+    def test_empty_diff_fails_closed(self):
+        findings = workspace._PATCH_REVIEW.review_diff("")
+        self.assertIn("empty_review_diff", {item["rule"] for item in findings})
+
     def test_security_rules_ignore_removed_lines(self):
         diff = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
