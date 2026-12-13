@@ -1,0 +1,62 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Bounded crash supervisor for the JARVIS Termux companion agent.
+# Usage: jarvis-agent-supervisor PYTHON_EXECUTABLE AGENT_SCRIPT
+set -u
+
+PYTHON="${1:?Python executable is required}"
+AGENT="${2:?Agent script is required}"
+MAX_RESTARTS="${JARVIS_AGENT_MAX_RESTARTS:-5}"
+BASE_DELAY="${JARVIS_AGENT_RESTART_DELAY:-15}"
+MAX_DELAY="${JARVIS_AGENT_MAX_DELAY:-300}"
+child_pid=""
+stopping=0
+
+for setting in "$MAX_RESTARTS" "$BASE_DELAY" "$MAX_DELAY"; do
+  case "$setting" in ''|*[!0-9]*) printf '%s\n' "Invalid supervisor retry configuration." >&2; exit 2 ;; esac
+done
+
+stop_child() {
+  stopping=1
+  if [ -n "$child_pid" ]; then
+    kill "$child_pid" 2>/dev/null || true
+  fi
+}
+trap 'stop_child' INT TERM HUP
+
+restarts=0
+while :; do
+  started_at="$(date +%s 2>/dev/null || printf '0')"
+  "$PYTHON" "$AGENT" &
+  child_pid=$!
+  wait "$child_pid"
+  exit_code=$?
+  child_pid=""
+
+  if [ "$stopping" -eq 1 ]; then
+    printf '%s\n' "Supervisor stopped by local shutdown." >&2
+    exit 0
+  fi
+
+  ended_at="$(date +%s 2>/dev/null || printf '0')"
+  if [ "$started_at" -gt 0 ] && [ "$ended_at" -ge "$started_at" ]; then
+    runtime=$((ended_at - started_at))
+    # A stable session earns a fresh bounded retry budget.
+    if [ "$runtime" -ge 900 ]; then restarts=0; fi
+  fi
+
+  if [ "$restarts" -ge "$MAX_RESTARTS" ]; then
+    printf 'Agent exited with status %s; restart budget exhausted (%s restarts).\n' "$exit_code" "$restarts" >&2
+    exit "$exit_code"
+  fi
+
+  restarts=$((restarts + 1))
+  delay="$BASE_DELAY"
+  step=1
+  while [ "$step" -lt "$restarts" ] && [ "$delay" -lt "$MAX_DELAY" ]; do
+    delay=$((delay * 2))
+    if [ "$delay" -gt "$MAX_DELAY" ]; then delay="$MAX_DELAY"; fi
+    step=$((step + 1))
+  done
+  printf 'Agent exited with status %s; restarting in %ss (restart %s/%s).\n' "$exit_code" "$delay" "$restarts" "$MAX_RESTARTS" >&2
+  sleep "$delay"
+done
