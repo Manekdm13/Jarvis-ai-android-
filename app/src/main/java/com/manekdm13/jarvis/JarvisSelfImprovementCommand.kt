@@ -44,7 +44,8 @@ internal object JarvisSelfImprovementCommand {
         require(lifetimeMillis in 60_000L..MAX_MISSION_LIFETIME_MILLIS)
         return JarvisSelfImprovementMission(
             id = UUID.randomUUID().toString(),
-            goal = instruction.trim(),
+            goal = targetTopic(instruction)?.let { "Improve this JARVIS capability immediately: $it" }
+                ?: "Find and implement the highest-impact evidence-backed improvement across JARVIS intelligence, autonomous execution, evaluation, recovery, and tool integration.",
             approvedByUser = true,
             createdAtMillis = nowMillis,
             expiresAtMillis = nowMillis + lifetimeMillis,
