@@ -65,11 +65,11 @@ test("only explicit calculator commands are intercepted from ordinary chat", () 
 test("read-only web search is registered only when a trusted browser adapter is supplied", async () => {
   const withoutBrowser = new ToolRegistry();
   registerCoreTools(withoutBrowser);
-  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "scholarships.evaluate"]);
+  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "scholarships.evaluate", "education.create_plan", "education.grade_quiz"]);
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "scholarships.discover", "research.compare", "research.run", "scholarships.evaluate"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "scholarships.discover", "research.compare", "research.run", "scholarships.evaluate", "education.create_plan", "education.grade_quiz"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
