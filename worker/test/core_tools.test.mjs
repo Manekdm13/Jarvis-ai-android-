@@ -326,7 +326,7 @@ test("capability assessment reports real registered tools and missing real-world
   const router = createRouter();
   const result = await router.route({
     tool: "capabilities.assess",
-    input: { goal: "Install Upwork, create an account, find freelance clients, submit work and receive payment" },
+    input: { goal: "Install Upwork, create an account, find freelance clients, apply for a job, submit work and receive payment" },
   }, { grantedScopes: [], requestId: "capability-gap-1" });
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
@@ -340,7 +340,7 @@ test("capability assessment reports real registered tools and missing real-world
   assert.deepEqual(names, [
     "Android app acquisition",
     "External account lifecycle",
-    "Freelance marketplace workflow",
+    "Freelance marketplace actions",
     "External deliverable submission",
     "Financial account and payout workflow",
   ]);
@@ -469,4 +469,17 @@ test("Freelance proposal drafting rejects missing listing or profile facts", asy
     assert.equal(result.routed, true);
     assert.equal(result.result.ok, false);
   }
+});
+
+
+test("capability assessment does not label draft-only proposal preparation as missing", async () => {
+  const router = createRouter();
+  const result = await router.route({
+    tool: "capabilities.assess",
+    input: { goal: "Draft a truthful proposal for a supplied freelance job" },
+  }, { grantedScopes: [], requestId: "proposal-capability-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.ok(result.result.data.availableTools.some((item) => item.name === "freelance.proposal.draft"));
+  assert.deepEqual(result.result.data.capabilityGaps, []);
 });
