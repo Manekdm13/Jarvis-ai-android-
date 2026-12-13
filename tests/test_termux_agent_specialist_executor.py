@@ -533,5 +533,61 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
                     )
 
 
+    def test_evaluator_selected_specialist_is_dispatched_to_real_executor(self):
+        ledger_root = self.workspaces / "dispatch-ledger"
+        ledger_root.mkdir(parents=True, exist_ok=True)
+        with patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_root):
+            root_index = ledger_root / "approved-roadmap.repository-index.json"
+            root_index.write_text('{"summary":{"indexed_files":3},"files":[]}', encoding="utf-8")
+            mission = {
+                "id": "approved-roadmap",
+                "allowed_paths": ["scripts", "tests", "worker/src"],
+                "max_changed_files": 3,
+                "max_build_minutes": 4,
+            }
+            root_record = {
+                "authorization": {
+                    "allowed_paths": mission["allowed_paths"],
+                    "max_changed_files": 3,
+                    "max_build_minutes": 4,
+                },
+                "tasks": [{
+                    "id": "brain",
+                    "title": "Implement AI Brain and conversational orchestration",
+                }],
+            }
+            decision = {
+                "objective": "Repair Brain routing evidence gap",
+                "selected": {"target_id": "brain", "target": "AI Brain", "reasons": ["failed routing test"]},
+            }
+            execution = {
+                "ok": True, "status": "completed", "task_id": "implement",
+                "revision": "b" * 40, "changed_files": ["worker/src/brain.ts"],
+                "attempts": [{"attempt": 1, "validation_ok": True}],
+                "evidence": "validated isolated specialist implementation",
+            }
+            with (
+                patch.object(workspace._LEDGER, "create_mission") as create_mission,
+                patch.object(workspace, "execute_next_task", return_value=execution) as execute,
+            ):
+                result = workspace._execute_evaluated_specialist_cycle(
+                    {"base_revision": self.base}, mission, root_record, decision,
+                    "approved-roadmap-c1", self.base,
+                )
+
+            self.assertTrue(result["ok"], result)
+            self.assertEqual("brain", result["specialist_target_id"])
+            self.assertEqual("completed", result["status"])
+            create_mission.assert_called_once()
+            created = create_mission.call_args
+            self.assertEqual("approved-roadmap-c1", created.args[0])
+            self.assertTrue(created.kwargs["approved_by_user"])
+            self.assertEqual(root_record["authorization"], created.kwargs["authorization"])
+            execute.assert_called_once()
+            self.assertEqual("approved-roadmap-c1", execute.call_args.args[1]["id"])
+            self.assertEqual(decision, execute.call_args.args[1]["evaluation_decision"])
+            self.assertTrue((ledger_root / "approved-roadmap-c1.repository-index.json").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

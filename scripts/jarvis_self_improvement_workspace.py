@@ -257,6 +257,77 @@ def _save_continuous_state(mission_id: str, state: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_record: dict,
+                                        decision: dict, cycle_id: str, base_revision: str) -> dict:
+    """Turn an evaluator-selected roadmap weakness into one real specialist execution."""
+    selected = decision.get("selected")
+    if not isinstance(selected, dict):
+        return autonomous_improve({"base_revision": base_revision}, dict(
+            mission, id=cycle_id, goal=decision["objective"], evaluation_decision=decision
+        ))
+
+    target_id = selected.get("target_id")
+    source_task = next((item for item in root_record.get("tasks", [])
+                        if isinstance(item, dict) and item.get("id") == target_id), None)
+    if source_task is None:
+        raise WorkspaceError("Evaluator selected a specialist that is absent from the durable roadmap ledger.")
+    title = str(source_task.get("title") or target_id)[:300]
+    goal = str(decision.get("objective") or "Repair evidence gap for specialist " + str(target_id))[:2000]
+    cycle_path = MISSION_LEDGER_ROOT / (cycle_id + ".json")
+    if cycle_path.exists():
+        cycle_record = _LEDGER.load_mission(cycle_id, MISSION_LEDGER_ROOT)
+        if cycle_record.get("goal") != goal:
+            raise WorkspaceError("Evaluator cycle ID is already bound to a different specialist objective.")
+        cycle_task = next((item for item in cycle_record.get("tasks", [])
+                           if item.get("id") == "implement"), None)
+        if cycle_task is None:
+            raise WorkspaceError("Existing specialist repair cycle has no implementation task.")
+        if cycle_task.get("status") in ("failed", "blocked"):
+            _LEDGER.transition_task(
+                cycle_id, "implement", "pending", expected_revision=cycle_record["revision"],
+                checkpoint={"resume_reason": "retry evaluator-selected specialist after failed validation"},
+                root=MISSION_LEDGER_ROOT,
+            )
+    else:
+        authorization = root_record.get("authorization")
+        if not isinstance(authorization, dict):
+            raise WorkspaceError("Standing specialist mission has no persisted approval scope.")
+        _LEDGER.create_mission(
+            cycle_id, goal,
+            [{"id": "implement", "title": ("Specialist " + str(target_id) + ": " + title +
+                                               ". Evaluator objective: " + goal)[:300]}],
+            approved_by_user=True, root=MISSION_LEDGER_ROOT, authorization=authorization,
+        )
+
+    # The canonical repository index is created by the approved 21-specialist
+    # mission. Reuse its bounded, secret-filtered output for the repair cycle.
+    source_index = MISSION_LEDGER_ROOT / (mission["id"] + ".repository-index.json")
+    if not source_index.is_file() or source_index.is_symlink():
+        raise WorkspaceError("The approved specialist mission has no safe persisted repository index.")
+    if source_index.stat().st_size > 1_000_000:
+        raise WorkspaceError("Persisted repository index exceeds the bounded executor context.")
+    try:
+        index = json.loads(source_index.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise WorkspaceError("Persisted repository index is unreadable.") from exc
+    _persist_repository_index(cycle_id, index)
+    cycle_mission = dict(mission, id=cycle_id, goal=goal,
+                         evaluation_decision=decision,
+                         specialist_target_id=str(target_id))
+    result = execute_next_task({"base_revision": base_revision}, cycle_mission)
+    return {
+        "ok": bool(result.get("ok")),
+        "status": result.get("status", "failed"),
+        "revision": result.get("revision"),
+        "changed_files": result.get("changed_files", []),
+        "attempts": result.get("attempts", []),
+        "summary": title,
+        "specialist_target_id": str(target_id),
+        "error": result.get("error"),
+        "evidence": result.get("evidence"),
+    }
+
+
 def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
     """After the 21 specialist DAG is complete, run one verified improvement cycle per poll."""
     state = _load_continuous_state(mission["id"])
@@ -330,9 +401,9 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         goal=decision["objective"],
         evaluation_decision=decision,
     )
-    result = autonomous_improve(
-        {"base_revision": maintenance_base},
-        cycle_mission,
+    result = _execute_evaluated_specialist_cycle(
+        {"base_revision": maintenance_base}, mission, root_record,
+        decision, cycle_id, maintenance_base,
     )
     if result.get("ok") and result.get("status") in ("completed", "no_change"):
         completed_revision = result.get("revision") or maintenance_base

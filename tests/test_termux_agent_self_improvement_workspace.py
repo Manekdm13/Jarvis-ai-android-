@@ -672,13 +672,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "selected": {"target_id": "brain", "target": "Brain", "score": 85},
         }
         with patch.object(workspace._EVALUATOR, "evaluate_and_decide", return_value=decision) as evaluate, \
-             patch.object(workspace, "autonomous_improve", return_value={
+             patch.object(workspace, "_execute_evaluated_specialist_cycle", return_value={
                  "ok": True, "status": "no_change", "revision": self.base, "changed_files": [],
-             }) as improve:
+             }) as dispatch:
             result = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
         evaluate.assert_called_once()
-        self.assertEqual(decision["objective"], improve.call_args.args[1]["goal"])
-        self.assertEqual(decision, improve.call_args.args[1]["evaluation_decision"])
+        self.assertEqual(decision, dispatch.call_args.args[3])
+        self.assertEqual(self.base, dispatch.call_args.args[5])
         self.assertEqual("brain", result["evaluation"]["selected_target"])
         state = workspace._load_continuous_state(self.mission["id"])
         self.assertEqual("evaluator-test-001", state["last_evaluation"]["evaluation_id"])
@@ -711,11 +711,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "selected": {"target_id": "brain", "target": "Brain", "score": 98},
         }
         with patch.object(workspace._EVALUATOR, "evaluate_and_decide", return_value=decision) as evaluate, \
-             patch.object(workspace, "autonomous_improve", side_effect=[
+             patch.object(workspace, "_execute_evaluated_specialist_cycle", side_effect=[
                  {"ok": False, "status": "failed", "error": "worker validation failed",
                   "revision": self.base, "evidence": "failed test output"},
                  {"ok": True, "status": "no_change", "revision": self.base, "changed_files": []},
-             ]) as improve:
+             ]) as dispatch:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
             state_after_failure = workspace._load_continuous_state(self.mission["id"])
             self.assertEqual("failed", state_after_failure["cycle_history"][-1]["outcome"])
@@ -727,10 +727,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertFalse(first["ok"])
         self.assertTrue(second["ok"])
         self.assertEqual(1, evaluate.call_count)
-        self.assertEqual(cycle_id, improve.call_args_list[0].args[1]["id"])
-        self.assertEqual(cycle_id, improve.call_args_list[1].args[1]["id"])
-        self.assertEqual(decision["objective"], improve.call_args_list[0].args[1]["goal"])
-        self.assertEqual(decision["objective"], improve.call_args_list[1].args[1]["goal"])
+        self.assertEqual(cycle_id, dispatch.call_args_list[0].args[4])
+        self.assertEqual(cycle_id, dispatch.call_args_list[1].args[4])
+        self.assertEqual(decision, dispatch.call_args_list[0].args[3])
+        self.assertEqual(decision, dispatch.call_args_list[1].args[3])
         final_state = workspace._load_continuous_state(self.mission["id"])
         self.assertEqual(["failed", "no_change"],
                          [item["outcome"] for item in final_state["cycle_history"][-2:]])
