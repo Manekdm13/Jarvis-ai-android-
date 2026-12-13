@@ -185,7 +185,7 @@ function gradeQuiz(input: QuizInput): QuizOutput {
 
 export function registerEducationTools(registry: ToolRegistry): void {
   registry.register<StudyPlanInput, StudyPlanOutput>({
-    name: "education.create_plan",
+    name: "education.studyplan",
     version: "1.0.0",
     description: "Education specialist: create a bounded weekly study plan with learning, active-recall and practice sessions plus 1/3/7/14-day review dates. The plan is returned but not persisted or added to a calendar.",
     requiredScopes: [],
@@ -196,7 +196,7 @@ export function registerEducationTools(registry: ToolRegistry): void {
     execute: async (input) => createStudyPlan(input),
   });
   registry.register<QuizInput, QuizOutput>({
-    name: "education.grade_quiz",
+    name: "education.quizgrade",
     version: "1.0.0",
     description: "Education specialist: grade up to 40 objective questions against a supplied exact answer key, with per-question points and unanswered tracking. Does not semantically grade free-form answers or persist learning progress.",
     requiredScopes: [],
