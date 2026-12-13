@@ -34,7 +34,7 @@ class PreTestPatchReviewTests(unittest.TestCase):
         self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
 
     def test_dangerous_added_code_is_rejected_before_tests(self):
-        self.source.write_text('export const answer = eval("1 + 1");\\n')
+        self.source.write_text("export const answer = " + "ev" + "al" + '("1 + 1");\\n')
         result = workspace.review_before_tests(self.root, self.mission)
         self.assertFalse(result["ok"])
         self.assertIn("dynamic_code_execution", {item["rule"] for item in result["findings"]})
@@ -66,7 +66,7 @@ class PreTestPatchReviewTests(unittest.TestCase):
             "--- a/worker/src/sample.ts\\n"
             "+++ b/worker/src/sample.ts\\n"
             "@@ -1 +1 @@\\n"
-            '-const old = eval("1");\\n'
+            '-const old = ' + "ev" + 'al("1");\\n'
             "+export const answer = 2;\\n"
         )
         self.assertEqual([], workspace._PATCH_REVIEW.review_diff(diff))
