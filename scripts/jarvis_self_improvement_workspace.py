@@ -88,6 +88,10 @@ def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
             raise WorkspaceError("Existing mission ledger has no compatible implementation task.")
         if task["status"] == "completed":
             raise WorkspaceError("This mission is already completed; use a new mission ID for new work.")
+        if task["status"] == "cancelled":
+            raise WorkspaceError(
+                "This mission was cancelled; create a new mission ID and obtain fresh approval."
+            )
         if task["status"] in ("running", "failed", "blocked"):
             resumed_after_interruption = task["status"] == "running"
             record = _LEDGER.transition_task(
