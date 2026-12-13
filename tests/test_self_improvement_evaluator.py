@@ -117,6 +117,34 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
                     self.assertEqual("tools", result["selected"]["target_id"])
                 self.assertEqual(["brain"], result["dependency_waiting_task_ids"])
 
+
+    def test_stale_failed_cycle_does_not_resurrect_completed_specialist(self):
+        mission = {"mission_id": "mission-stale-retry", "tasks": [
+            {"id": "brain", "title": "Brain", "status": "completed",
+             "depends_on": [], "evidence": [{"passed": True, "revision": "b" * 40}]},
+            {"id": "voice", "title": "Voice", "status": "completed",
+             "depends_on": [], "evidence": [{"passed": True, "revision": "c" * 40}]},
+        ]}
+        state = {"cycle_history": [
+            {"outcome": "failed", "target_id": "brain", "target": "Brain"},
+        ]}
+        result = evaluator.evaluate_and_decide(mission, state)
+        self.assertIsNone(result["selected"])
+        self.assertEqual("cross_specialist_integration", result["decision_type"])
+
+    def test_failed_cycle_can_retry_only_while_target_remains_failed(self):
+        mission = {"tasks": [
+            {"id": "brain", "title": "Brain", "status": "failed",
+             "depends_on": [], "evidence": [{"passed": False, "check": "routing"}]},
+        ]}
+        state = {"cycle_history": [
+            {"outcome": "failed", "target_id": "brain", "target": "Brain"},
+        ]}
+        result = evaluator.evaluate_and_decide(mission, state)
+        self.assertEqual("brain", result["selected"]["target_id"])
+        self.assertEqual(100, result["selected"]["score"])
+        self.assertEqual("mission_ledger", result["selected"]["source"])
+
     def test_nested_passing_evidence_unlocks_completed_dependency(self):
         mission = {"tasks": [
             {"id": "tools", "status": "completed", "depends_on": [],
