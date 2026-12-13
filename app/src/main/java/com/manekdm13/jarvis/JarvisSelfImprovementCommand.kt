@@ -23,7 +23,7 @@ internal object JarvisSelfImprovementCommand {
             RegexOption.IGNORE_CASE
         ).matchEntire(normalized) ?: return null
         val topic = match.groupValues[1].trim().trimEnd('.', '!', '?')
-        if (topic.isBlank() || topic.matches(Regex("""(?:yourself|own (?:system|capabilities|intelligence|reasoning)|system|capabilities|intelligence|reasoning)(?:\\b.*)?""", RegexOption.IGNORE_CASE))) return null
+        if (topic.isBlank() || topic.matches(Regex("""(?:yourself|own (?:system|capabilities|intelligence|reasoning)|system|capabilities|intelligence|reasoning)(?:\b.*)?""", RegexOption.IGNORE_CASE))) return null
         if (topic.matches(Regex("""(?:my|me|our|the user's)\b.*""", RegexOption.IGNORE_CASE))) return null
         return topic.takeIf { it.length in 2..180 }
     }
