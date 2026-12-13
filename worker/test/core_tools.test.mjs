@@ -65,7 +65,7 @@ test("only explicit calculator commands are intercepted from ordinary chat", () 
 test("read-only web search is registered only when a trusted browser adapter is supplied", async () => {
   const withoutBrowser = new ToolRegistry();
   registerCoreTools(withoutBrowser);
-  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "scholarships.evaluate"]);
+  assert.deepEqual(withoutBrowser.list().map((tool) => tool.name), ["math.calculate", "freelance.evaluate", "freelance.proposal.draft", "scholarships.evaluate"]);
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
