@@ -183,3 +183,119 @@ test("Brain rejects oversized mission plans and extra model-controlled metadata"
   assert.equal(tooMany.routed, false);
   assert.equal(calls(), 0);
 });
+
+
+import { registerCoreTools } from "../src/core_tools.ts";
+import { registerFoodScienceTools } from "../src/food_science_tools.ts";
+
+test("real registered Math and Food Science specialists hand off validated output in one Brain mission", async () => {
+  const registry = new ToolRegistry();
+  registerCoreTools(registry);
+  registerFoodScienceTools(registry);
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+
+  const mission = await router.routeMission({
+    steps: [
+      { tool: "math.calculate", input: { expression: "12.5 * 2" } },
+      {
+        tool: "food.calculate",
+        input: {
+          operation: "mass_fraction_percent",
+          ingredientMass: { "$ref": { step: 0, path: ["result"] } },
+          totalMass: 500,
+        },
+      },
+    ],
+  }, { grantedScopes: [], requestId: "cross-specialist-acceptance" });
+
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, true);
+  assert.deepEqual(mission.results.map((step) => step.tool), ["math.calculate", "food.calculate"]);
+  assert.deepEqual(mission.results[0].result.data, { expression: "12.5 * 2", result: 25 });
+  assert.equal(mission.results[1].result.data.value, 5);
+  assert.equal(mission.results[1].result.data.unit, "%");
+  assert.equal(mission.results[0].result.provenance.requestId, "cross-specialist-acceptance:step-0");
+  assert.equal(mission.results[1].result.provenance.requestId, "cross-specialist-acceptance:step-1");
+});
+
+test("cross-specialist mission stops after a downstream validation failure and retains verified partial output", async () => {
+  const registry = new ToolRegistry();
+  registerCoreTools(registry);
+  registerFoodScienceTools(registry);
+  let laterToolCalls = 0;
+  registry.register({
+    name: "audit.record",
+    version: "1.0.0",
+    description: "Test-only downstream marker.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { laterToolCalls += 1; return { recorded: true }; },
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+
+  const mission = await router.routeMission({
+    steps: [
+      { tool: "math.calculate", input: { expression: "8 * 4" } },
+      {
+        tool: "food.calculate",
+        input: {
+          operation: "mass_fraction_percent",
+          ingredientMass: { "$ref": { step: 0, path: ["result"] } },
+          totalMass: 10,
+        },
+      },
+      { tool: "audit.record", input: { marker: true } },
+    ],
+  }, { grantedScopes: [], requestId: "partial-progress-acceptance" });
+
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, false);
+  assert.equal(mission.results.length, 2);
+  assert.equal(mission.results[0].result.ok, true);
+  assert.equal(mission.results[0].result.data.result, 32);
+  assert.equal(mission.results[1].result.ok, false);
+  assert.match(mission.results[1].result.error, /cannot exceed totalMass/);
+  assert.equal(laterToolCalls, 0);
+});
+
+test("cross-specialist output references reject missing paths without invoking the consumer", async () => {
+  const registry = new ToolRegistry();
+  let consumerCalls = 0;
+  registry.register({
+    name: "source.lookup",
+    version: "1.0.0",
+    description: "Returns a bounded object.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: () => true,
+    execute: async () => ({ available: 17 }),
+  });
+  registry.register({
+    name: "consumer.accept",
+    version: "1.0.0",
+    description: "Counts consumer invocations.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: () => true,
+    execute: async () => { consumerCalls += 1; return { accepted: true }; },
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const mission = await router.routeMission({
+    steps: [
+      { tool: "source.lookup", input: {} },
+      { tool: "consumer.accept", input: { value: { "$ref": { step: 0, path: ["missing"] } } } },
+    ],
+  }, { grantedScopes: [], requestId: "invalid-handoff-acceptance" });
+
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, false);
+  assert.equal(mission.results.length, 2);
+  assert.equal(mission.results[0].result.ok, true);
+  assert.equal(mission.results[1].result.ok, false);
+  assert.match(mission.results[1].result.error, /path was not present/);
+  assert.equal(consumerCalls, 0);
+});
