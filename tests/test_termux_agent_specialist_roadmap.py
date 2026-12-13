@@ -23,6 +23,10 @@ class SpecialistRoadmapTests(unittest.TestCase):
             {task["id"] for task in plan["tasks"]},
         )
 
+    def test_all_durable_task_titles_respect_ledger_limit(self):
+        for task in roadmap.build_mission_plan()["tasks"]:
+            self.assertLessEqual(len(task["title"]), 300, task["id"])
+
     def test_tasks_are_topologically_ordered(self):
         tasks = roadmap.build_mission_plan()["tasks"]
         completed = set()
