@@ -56,3 +56,52 @@ test("food.calculate catalog declares arithmetic-only limits", () => {
   assert.ok(tool);
   assert.match(tool.description, /not food-safety, shelf-life, or regulatory-compliance validation/i);
 });
+
+
+test("food.calculate executes wet-basis and dry-basis moisture calculations", async () => {
+  const tools = registry();
+  const wet = await tools.execute("food.calculate", {
+    operation: "moisture_content_wet_basis", wetMass: 100, dryMass: 25,
+  }, { grantedScopes: [] });
+  const dry = await tools.execute("food.calculate", {
+    operation: "moisture_content_dry_basis", wetMass: 100, dryMass: 25,
+  }, { grantedScopes: [] });
+  assert.equal(wet.ok, true);
+  if (wet.ok) {
+    assert.equal(wet.data.value, 75);
+    assert.equal(wet.data.unit, "% wet basis");
+  }
+  assert.equal(dry.ok, true);
+  if (dry.ok) {
+    assert.equal(dry.data.value, 300);
+    assert.equal(dry.data.unit, "% dry basis");
+  }
+});
+
+test("food.calculate executes total-solids and batch-scale calculations", async () => {
+  const tools = registry();
+  const solids = await tools.execute("food.calculate", {
+    operation: "total_solids_percent", dryMass: 18, sampleMass: 60,
+  }, { grantedScopes: [] });
+  const scale = await tools.execute("food.calculate", {
+    operation: "batch_scale_ingredient_mass",
+    ingredientMass: 12, currentBatchMass: 80, targetBatchMass: 250,
+  }, { grantedScopes: [] });
+  assert.equal(solids.ok, true);
+  if (solids.ok) assert.equal(solids.data.value, 30);
+  assert.equal(scale.ok, true);
+  if (scale.ok) assert.equal(scale.data.value, 37.5);
+});
+
+test("food.calculate rejects impossible moisture and solids inputs", async () => {
+  const tools = registry();
+  for (const input of [
+    { operation: "moisture_content_wet_basis", wetMass: 20, dryMass: 25 },
+    { operation: "moisture_content_dry_basis", wetMass: 20, dryMass: 25 },
+    { operation: "total_solids_percent", dryMass: 80, sampleMass: 60 },
+    { operation: "batch_scale_ingredient_mass", ingredientMass: 10, currentBatchMass: 0, targetBatchMass: 20 },
+  ]) {
+    const result = await tools.execute("food.calculate", input, { grantedScopes: [] });
+    assert.equal(result.ok, false);
+  }
+});
