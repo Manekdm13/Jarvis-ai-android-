@@ -221,7 +221,9 @@ export class BrainToolRouter {
 
   private executionOptions(context: TrustedBrainToolContext): ExecuteToolOptions {
     return {
-      grantedScopes: context.grantedScopes,
+      // Snapshot iterables once: a generator would otherwise be consumed by
+      // the first preflight/execution and silently lose scopes on later steps.
+      grantedScopes: Array.from(context.grantedScopes || []),
       ...(context.requestId ? { requestId: context.requestId } : {}),
       ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
     };
