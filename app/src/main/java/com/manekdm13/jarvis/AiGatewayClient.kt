@@ -4,6 +4,12 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Structured Worker response used when Brain identifies a missing capability. */
+internal data class GatewayChatResponse(
+    val reply: String,
+    val capabilityAssessment: JSONObject?
+)
+
 /** HTTP failure returned by the AI gateway, with an explicit retry policy. */
 internal class AiGatewayHttpException(
     val statusCode: Int,
@@ -57,7 +63,11 @@ internal object AiGatewayClient {
         }
     }
 
-    fun reply(baseUrl: String, message: String, history: String, specialistId: String? = null): String {
+    fun reply(baseUrl: String, message: String, history: String, specialistId: String? = null): String =
+        chat(baseUrl, message, history, specialistId).reply
+
+    /** Preserves the structured capability inventory returned by Brain for approval-gated acquisition. */
+    fun chat(baseUrl: String, message: String, history: String, specialistId: String? = null): GatewayChatResponse {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val endpoint = if (cleanBase.endsWith("/v1/chat")) cleanBase else "$cleanBase/v1/chat"
@@ -92,8 +102,9 @@ internal object AiGatewayClient {
                     if (providerDetails != null) "$messageText ($providerDetails)" else messageText
                 )
             }
-            return response?.optString("reply")?.takeIf { it.isNotBlank() }
+            val reply = response?.optString("reply")?.takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("The AI provider returned an empty reply.")
+            return GatewayChatResponse(reply, response?.optJSONObject("capabilityAssessment"))
         } finally {
             connection.disconnect()
         }

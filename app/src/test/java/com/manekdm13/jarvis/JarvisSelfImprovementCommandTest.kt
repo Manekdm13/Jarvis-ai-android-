@@ -71,6 +71,30 @@ class JarvisSelfImprovementCommandTest {
         assertEquals("Improve this JARVIS capability immediately: food science", mission.goal)
     }
 
+    @Test
+    fun capabilityAcquisitionMissionIsBoundToTheUserGoalAndInternalOnly() {
+        val mission = JarvisSelfImprovementCommand.createCapabilityAcquisitionMission(
+            "Install Upwork, create an account and find clients",
+            nowMillis = 20_000L
+        )
+        assertTrue(mission.approvedByUser)
+        assertTrue(mission.goal.contains("Install Upwork, create an account and find clients"))
+        assertTrue(mission.goal.contains("Implement internal integrations only"))
+        assertEquals(20_000L, mission.createdAtMillis)
+        assertEquals(20_000L + JarvisSelfImprovementCommand.DEFAULT_MISSION_LIFETIME_MILLIS, mission.expiresAtMillis)
+        assertEquals(JarvisSelfImprovementDomain.entries.toSet(), mission.allowedDomains)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesAnEmptyCapabilityAcquisitionGoal() {
+        JarvisSelfImprovementCommand.createCapabilityAcquisitionMission(" ")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun refusesAnOversizedCapabilityAcquisitionGoal() {
+        JarvisSelfImprovementCommand.createCapabilityAcquisitionMission("x".repeat(501))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun refusesToCreateMissionFromNonApprovalText() {
         JarvisSelfImprovementCommand.createApprovedMission("How can I improve myself?")
