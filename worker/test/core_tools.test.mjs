@@ -69,7 +69,7 @@ test("read-only web search is registered only when a trusted browser adapter is 
 
   const withBrowser = new ToolRegistry();
   registerCoreTools(withBrowser, async (query) => ({ query, results: [] }));
-  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "research.compare", "research.run", "scholarships.evaluate"]);
+  assert.deepEqual(withBrowser.list().map((tool) => tool.name), ["math.calculate", "web.search", "scholarships.discover", "research.compare", "research.run", "scholarships.evaluate"]);
 });
 
 test("Brain routes web search through the trusted adapter and returns source-bearing results", async () => {
@@ -273,4 +273,50 @@ test("Scholarship Manager rejects insecure URLs, malformed dates, and unknown in
     assert.equal(result.routed, true);
     assert.equal(result.result.ok, false);
   }
+});
+
+
+test("Scholarship Manager discovers public candidates but labels them unverified", async () => {
+  let observedQuery = "";
+  const router = createRouter(async (query) => {
+    observedQuery = query;
+    return {
+      query,
+      results: [
+        { title: "University funding page", url: "https://university.example.edu/funding", snippet: "Graduate awards and application details." },
+        { title: "Insecure fake result", url: "http://university.example.edu/funding", snippet: "Must be filtered." },
+      ],
+    };
+  });
+  const result = await router.route({
+    tool: "scholarships.discover",
+    input: { nationality: "Pakistan", degreeLevel: "Master's", field: "Food Science" },
+  }, { grantedScopes: [], requestId: "scholarship-discover-1" });
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.match(observedQuery, /Pakistan.*Master's.*Food Science.*official/i);
+  assert.equal(result.result.data.verification, "candidate_unverified");
+  assert.equal(result.result.data.results.length, 1);
+  assert.equal(result.result.data.results[0].url, "https://university.example.edu/funding");
+  assert.match(result.result.data.limitation, /Confirm the awarding body/i);
+  assert.equal(result.result.provenance.requestId, "scholarship-discover-1");
+});
+
+test("Scholarship Manager discovery rejects incomplete or extra profile fields", async () => {
+  let calls = 0;
+  const router = createRouter(async (query) => {
+    calls += 1;
+    return { query, results: [] };
+  });
+  for (const input of [
+    { nationality: "Pakistan", degreeLevel: "Master's" },
+    { nationality: "Pakistan", degreeLevel: "Master's", field: "Food Science", extra: true },
+    { nationality: " ", degreeLevel: "Master's", field: "Food Science" },
+  ]) {
+    const result = await router.route({ tool: "scholarships.discover", input }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
+  assert.equal(calls, 0);
 });

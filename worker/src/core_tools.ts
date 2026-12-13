@@ -151,6 +151,31 @@ type ScholarshipOpportunity = {
   fundingCoverage?: "full" | "partial" | "unknown";
 };
 
+type ScholarshipDiscoveryInput = {
+  nationality: string;
+  degreeLevel: string;
+  field: string;
+};
+
+type ScholarshipDiscoveryOutput = {
+  query: string;
+  checkedAt: string;
+  verification: "candidate_unverified";
+  results: Array<{ title: string; url: string; snippet: string }>;
+  limitation: string;
+};
+
+function validateScholarshipDiscoveryInput(value: unknown): value is ScholarshipDiscoveryInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const allowed = ["nationality", "degreeLevel", "field"];
+  return Object.keys(record).length === allowed.length &&
+    allowed.every((key) => Object.hasOwn(record, key) &&
+      typeof record[key] === "string" &&
+      (record[key] as string).trim().length >= 2 &&
+      (record[key] as string).length <= 100);
+}
+
 type ScholarshipEvaluationInput = {
   profile: ScholarshipProfile;
   opportunities: ScholarshipOpportunity[];
@@ -285,6 +310,29 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       execute: async ({ query }, context) => {
         const result = await webSearch(query.trim(), context.signal);
         return { query: query.trim(), results: trustedPublicResults(result) };
+      },
+    });
+
+    registry.register<ScholarshipDiscoveryInput, ScholarshipDiscoveryOutput>({
+      name: "scholarships.discover",
+      version: "1.0.0",
+      description: "Scholarship Manager: discover public scholarship opportunity candidates using a trusted read-only web search adapter. Returns HTTPS result URLs and snippets explicitly marked unverified; it does not assert eligibility, funding, deadlines, or that a result is an official awarding body.",
+      requiredScopes: [],
+      timeoutMs: 25_000,
+      idempotent: true,
+      maxAttempts: 1,
+      validate: validateScholarshipDiscoveryInput,
+      execute: async ({ nationality, degreeLevel, field }, context) => {
+        const query = [nationality.trim(), degreeLevel.trim(), field.trim(),
+          "scholarship funding eligibility deadline official university government"].join(" ");
+        const result = await webSearch(query, context.signal);
+        return {
+          query,
+          checkedAt: new Date().toISOString(),
+          verification: "candidate_unverified",
+          results: trustedPublicResults(result).slice(0, 8),
+          limitation: "Search results are leads only. Confirm the awarding body, nationality and degree eligibility, full funding coverage, deadline, and application status on the linked official page before treating an opportunity as eligible.",
+        };
       },
     });
 
