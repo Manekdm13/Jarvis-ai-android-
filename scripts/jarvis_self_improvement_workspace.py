@@ -1151,6 +1151,7 @@ def autonomous_improve(request, mission):
             "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
             "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct every reported patch-format or validation error. "
+            "Every implementation change must include a relevant automated regression-test change; source-only patches are rejected. "
             "For EVERY changed file, emit a complete Git unified diff with all mandatory headers in this exact order: "
             "'diff --git a/PATH b/PATH', '--- a/PATH' (or '--- /dev/null' for a new file), "
             "'+++ b/PATH', then one or more valid hunks. Never omit the --- or +++ file headers. "
@@ -1216,6 +1217,23 @@ def autonomous_improve(request, mission):
                 {"phase": "patch_rejected", "attempt": number,
                  "workspace_revision": git(target, "rev-parse", "HEAD")},
                 {"passed": False, "attempt": number, "patch_error": str(exc)},
+            )
+            continue
+        if not _specialist_patch_has_source_and_test(applied.get("paths", [])):
+            failure = (
+                "Autonomous improvement acceptance rejected the patch: it must change at least one "
+                "production implementation file and one automated test file. Generic project "
+                "validation alone cannot establish improvement completion."
+            )
+            attempts.append({
+                "attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
+                "validation_ok": False, "acceptance_error": failure, "validation": [],
+            })
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "specialist_acceptance_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "attempt": number, "acceptance_error": failure},
             )
             continue
         checks = validation_checks_for_paths(applied.get("paths", []))
