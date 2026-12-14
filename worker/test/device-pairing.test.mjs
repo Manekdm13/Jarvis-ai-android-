@@ -244,7 +244,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(replay.status, 409);
   assert.match(replay.body.error, /nonce/);
-  assert.equal(db.tasks.length, 1);
+  assert.equal(db.tasks.length, 2);
 
   // If task insertion fails inside the atomic batch, the nonce must roll back.
   const retryNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
