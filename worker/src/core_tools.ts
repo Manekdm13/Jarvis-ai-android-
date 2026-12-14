@@ -522,6 +522,22 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
           results: trustedMarketplaceResults(result),
           limitation: "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal." };
       },
+      verify: (input, output) => {
+        const expectedQuery = 'site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects ' +
+          input.skills.map((skill) => skill.trim()).join(" ") + " " + input.workSummary.trim() +
+          " freelance project job posting client requirements";
+        return output.query === expectedQuery &&
+          output.verification === "candidate_unverified" &&
+          Number.isFinite(Date.parse(output.checkedAt)) &&
+          output.results.length <= 8 &&
+          output.results.every((item) => {
+            if (!verifyTrustedPublicResults({ query: output.query, results: [item] })) return false;
+            const host = new URL(item.url).hostname.toLowerCase();
+            return host === "upwork.com" || host.endsWith(".upwork.com") ||
+              host === "freelancer.com" || host.endsWith(".freelancer.com");
+          }) &&
+          output.limitation === "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal.";
+      },
     });
 
     registry.register<ScholarshipDiscoveryInput, ScholarshipDiscoveryOutput>({
@@ -545,6 +561,16 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
           limitation: "Search results are leads only. Confirm the awarding body, nationality and degree eligibility, full funding coverage, deadline, and application status on the linked official page before treating an opportunity as eligible.",
         };
       },
+      verify: (input, output) => {
+        const expectedQuery = [input.nationality.trim(), input.degreeLevel.trim(), input.field.trim(),
+          "scholarship funding eligibility deadline official university government"].join(" ");
+        return output.query === expectedQuery &&
+          output.verification === "candidate_unverified" &&
+          Number.isFinite(Date.parse(output.checkedAt)) &&
+          output.results.length <= 8 &&
+          verifyTrustedPublicResults({ query: output.query, results: output.results }) &&
+          output.limitation === "Search results are leads only. Confirm the awarding body, nationality and degree eligibility, full funding coverage, deadline, and application status on the linked official page before treating an opportunity as eligible.";
+      },
     });
 
     registry.register<{ dimensions: string[] }, ResearchComparisonOutput>({
@@ -566,6 +592,14 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
         }
         return { comparisons };
       },
+      verify: (input, output) => Array.isArray(output.comparisons) &&
+        output.comparisons.length === input.dimensions.length &&
+        output.comparisons.every((group, index) =>
+          group.dimension === input.dimensions[index].trim() &&
+          Array.isArray(group.findings) && group.findings.length <= 8 &&
+          group.sourceCount === group.findings.length &&
+          verifyTrustedPublicResults({ query: group.dimension, results: group.findings })
+        ),
     });
 
     registry.register<{ query: string }, ResearchOutput>({
@@ -595,6 +629,8 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       requiredScopes: [], timeoutMs: 1_000, idempotent: true, maxAttempts: 1,
       validate: validateFreelanceFitInput,
       execute: async (input) => evaluateFreelanceFit(input),
+      verify: (input, output) =>
+        JSON.stringify(output) === JSON.stringify(evaluateFreelanceFit(input)),
     });
 
     registry.register<FreelanceProposalInput, FreelanceProposalOutput>({
@@ -607,6 +643,8 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       maxAttempts: 1,
       validate: validateFreelanceProposalInput,
       execute: async (input) => draftFreelanceProposal(input),
+      verify: (input, output) =>
+        JSON.stringify(output) === JSON.stringify(draftFreelanceProposal(input)),
     });
 
   // Deterministic eligibility screening over user-supplied opportunity facts.
@@ -618,6 +656,14 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
     requiredScopes: [], timeoutMs: 1_000, idempotent: true, maxAttempts: 1,
     validate: validateCapabilityAssessmentInput,
     execute: async ({ goal }) => assessCapabilityGoal(goal, registry.list()),
+    verify: (input, output) => {
+      const expected = assessCapabilityGoal(input.goal, registry.list());
+      return output.goal === expected.goal &&
+        Number.isFinite(Date.parse(output.assessedAt)) &&
+        JSON.stringify(output.availableTools) === JSON.stringify(expected.availableTools) &&
+        JSON.stringify(output.capabilityGaps) === JSON.stringify(expected.capabilityGaps) &&
+        output.boundary === expected.boundary;
+    },
   });
 
   registry.register<ScholarshipEvaluationInput, ScholarshipEvaluationOutput>({
@@ -630,6 +676,8 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
     maxAttempts: 1,
     validate: validateScholarshipEvaluationInput,
     execute: async (input) => evaluateScholarships(input),
+    verify: (input, output) =>
+      JSON.stringify(output) === JSON.stringify(evaluateScholarships(input)),
   });
 }
 

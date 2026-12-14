@@ -114,12 +114,14 @@ export function registerServiceBusinessTools(registry: ToolRegistry): void {
     maxAttempts: 1,
     validate: validateInput,
     execute: async (input) => discoverSellableServiceDrafts(input, registry.list()),
-    verify: (input, output) => output.owner === input.ownerName.trim() &&
-      output.market === input.targetMarket.trim() &&
-      Array.isArray(output.offers) &&
-      output.offers.every((offer) => offer.listingStatus === "draft_for_owner_review" &&
-        offer.capabilityTools.length > 0 &&
-        offer.capabilityTools.every((tool) => registry.list().some((registered) => registered.name === tool))) &&
-      output.offers.every((offer) => offer.ownerApprovalRequired.length > 0),
+    verify: (input, output) => {
+      const expected = discoverSellableServiceDrafts(input, registry.list());
+      return output.owner === expected.owner &&
+        output.market === expected.market &&
+        Number.isFinite(Date.parse(output.assessedAt)) &&
+        JSON.stringify(output.offers) === JSON.stringify(expected.offers) &&
+        JSON.stringify(output.notYetSellable) === JSON.stringify(expected.notYetSellable) &&
+        output.operatingBoundary === expected.operatingBoundary;
+    },
   });
 }

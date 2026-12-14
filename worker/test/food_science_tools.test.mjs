@@ -54,6 +54,7 @@ test("food.calculate rejects impossible values, non-finite values, and unexpecte
 test("food.calculate catalog declares arithmetic-only limits", () => {
   const tool = registry().list().find((item) => item.name === "food.calculate");
   assert.ok(tool);
+  assert.equal(tool.hasPostconditionVerifier, true);
   assert.match(tool.description, /not food-safety, shelf-life, or regulatory-compliance validation/i);
 });
 

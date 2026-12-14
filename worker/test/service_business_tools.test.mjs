@@ -31,6 +31,7 @@ test("business service discovery drafts only offers backed by registered special
   }, { grantedScopes: [], requestId: "business-service-acceptance" });
 
   assert.equal(result.ok, true);
+  assert.equal(registry.list().find((tool) => tool.name === "business.services.discover").hasPostconditionVerifier, true);
   assert.equal(result.data.owner, "Faizan");
   assert.equal(result.data.offers.length, 4);
   assert.ok(result.data.offers.every((offer) => offer.listingStatus === "draft_for_owner_review"));
@@ -66,4 +67,25 @@ test("business service discovery rejects malformed owner and market inputs", asy
 
   assert.equal(result.ok, false);
   assert.match(result.error, /schema validation/i);
+});
+
+
+test("service discovery rejects a cached offer that exaggerates its registered capability", async () => {
+  let cached = null;
+  const store = {
+    async get() { return cached; },
+    async put(_key, value) { cached = value; },
+  };
+  const registry = new ToolRegistry(store);
+  registerCapability(registry, "research.run");
+  registerServiceBusinessTools(registry);
+  const input = { ownerName: "Faizan", targetMarket: "freelance marketplaces" };
+  const options = { grantedScopes: [], idempotencyKey: "service-offer-replay" };
+
+  const first = await registry.execute("business.services.discover", input, options);
+  assert.equal(first.ok, true);
+  cached.result.offers[0].title = "Full website and Android app development";
+  const replay = await registry.execute("business.services.discover", input, options);
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /cached tool output failed verification/i);
 });

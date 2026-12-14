@@ -497,3 +497,15 @@ test("capability assessment keeps the incomplete marketplace workflow visible wh
   assert.ok(result.result.data.availableTools.some((item) => item.name === "freelance.proposal.draft"));
   assert.deepEqual(result.result.data.capabilityGaps.map((item) => item.capability), ["Freelance marketplace workflow"]);
 });
+
+
+test("every registered production core specialist declares a postcondition verifier", () => {
+  for (const webSearch of [undefined, async (query) => ({ query, results: [] })]) {
+    const registry = new ToolRegistry();
+    registerCoreTools(registry, webSearch);
+    const missing = registry.list()
+      .filter((tool) => !tool.hasPostconditionVerifier)
+      .map((tool) => tool.name);
+    assert.deepEqual(missing, []);
+  }
+});
