@@ -393,7 +393,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
-        )
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n        )
         validation = {
             "ok": True,
             "results": [
