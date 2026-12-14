@@ -1149,6 +1149,23 @@ def autonomous_improve(request, mission):
                 {"passed": False, "attempt": number, "patch_error": str(exc)},
             )
             continue
+        if not _specialist_patch_has_source_and_test(applied["paths"]):
+            failure = (
+                "Specialist acceptance rejected the patch: it must change at least one "
+                "production implementation file and one automated test file. Generic "
+                "project validation alone cannot establish specialist completion."
+            )
+            attempts.append({
+                "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
+                "validation_ok": False, "acceptance_error": failure, "results": [],
+            })
+            _task_transition(
+                mission_id, task["id"], "running",
+                checkpoint={"phase": "specialist_acceptance_rejected", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "acceptance_error": failure},
+            )
+            continue
         review = review_before_tests(target, mission)
         if not review["ok"]:
             failure = "Pre-test review rejected patch: " + json.dumps(review["findings"], ensure_ascii=False)[:3500]
@@ -1226,6 +1243,26 @@ def _persist_repository_index(mission_id, index):
     finally:
         temporary.unlink(missing_ok=True)
     return path
+
+
+def _specialist_patch_has_source_and_test(paths):
+    """Require each specialist implementation patch to include source and test changes."""
+    normalized = [Path(str(path)).as_posix().lower() for path in paths if isinstance(path, str)]
+    test_changed = any(
+        path.startswith("tests/") or "/tests/" in path or
+        Path(path).name.startswith("test_") or ".test." in Path(path).name or
+        ".spec." in Path(path).name or Path(path).name.endswith("test.kt")
+        for path in normalized
+    )
+    source_suffixes = {".py", ".ts", ".tsx", ".js", ".jsx", ".kt", ".java", ".swift", ".go", ".rs"}
+    source_changed = any(
+        Path(path).suffix in source_suffixes and
+        not (path.startswith("tests/") or "/tests/" in path) and
+        not Path(path).name.startswith("test_") and
+        ".test." not in Path(path).name and ".spec." not in Path(path).name
+        for path in normalized
+    )
+    return source_changed and test_changed
 
 
 def execute_next_task(request, mission):
