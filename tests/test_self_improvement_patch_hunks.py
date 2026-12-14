@@ -20,7 +20,7 @@ class ModelPatchHunkCountTests(unittest.TestCase):
             root = Path(temporary)
             source = root / "worker" / "src" / "answer.py"
             source.parent.mkdir(parents=True)
-            source.write_text("answer = 1\\n", encoding="utf-8")
+            source.write_text("answer = 1\n", encoding="utf-8")
             subprocess.run(["git", "init", "-q", str(root)], check=True)
             subprocess.run(["git", "config", "user.email", "jarvis-test@example.invalid"], cwd=root, check=True)
             subprocess.run(["git", "config", "user.name", "JARVIS patch test"], cwd=root, check=True)
@@ -29,12 +29,12 @@ class ModelPatchHunkCountTests(unittest.TestCase):
 
             mission = {"allowed_paths": ["worker/src"]}
             patch = (
-                "diff --git a/worker/src/answer.py b/worker/src/answer.py\\n"
-                "--- a/worker/src/answer.py\\n"
-                "+++ b/worker/src/answer.py\\n"
-                "@@ -1,9 +1,7 @@\\n"
-                "-answer = 1\\n"
-                "+answer = 42\\n"
+                "diff --git a/worker/src/answer.py b/worker/src/answer.py\n"
+                "--- a/worker/src/answer.py\n"
+                "+++ b/worker/src/answer.py\n"
+                "@@ -1,9 +1,7 @@\n"
+                "-answer = 1\n"
+                "+answer = 42\n"
             )
             normalized = workspace.normalize_model_patch_headers(root, patch, mission)
             self.assertIn("@@ -1,1 +1,1 @@", normalized)
@@ -46,7 +46,7 @@ class ModelPatchHunkCountTests(unittest.TestCase):
                 ["git", "apply", "--recount", "-"],
                 cwd=root, input=normalized, text=True, check=True,
             )
-            self.assertEqual("answer = 42\\n", source.read_text(encoding="utf-8"))
+            self.assertEqual("answer = 42\n", source.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
