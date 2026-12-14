@@ -49,7 +49,7 @@ class JarvisSandboxAttemptSupervisorTest {
     fun unpersistedMissionCannotAuthorizeAttempt() {
         val other = mission.copy(id = "not-persisted")
         supervisor.create("supervised-2")
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(IllegalArgumentException::class.java) {
             supervisor.authorize("supervised-2", other)
         }
         assertEquals(JarvisSandboxAttemptState.Phase.CREATED, supervisor.load("supervised-2")?.phase)
@@ -87,7 +87,7 @@ class JarvisSandboxAttemptSupervisorTest {
         supervisor.create("supervised-3")
         supervisor.authorize("supervised-3", mission)
         assertTrue(missionStore.revoke(mission.id))
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(IllegalArgumentException::class.java) {
             supervisor.advance(
                 "supervised-3", mission, 1L,
                 JarvisSandboxAttemptState.Event.BeginStaging
