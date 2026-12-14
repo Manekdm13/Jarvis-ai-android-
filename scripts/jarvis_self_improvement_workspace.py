@@ -22,6 +22,7 @@ from contextlib import contextmanager
 import urllib.error
 import urllib.request
 from pathlib import Path
+import jarvis_developer_workspace as developer_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
@@ -1821,9 +1822,19 @@ def mission_execution_lock(mission_id: str):
             pass
 
 
+
+def execute_developer_operation(request: dict, mission: dict) -> dict:
+    payload = {"mission_id": mission["id"]}
+    if "files" in request:
+        payload["files"] = request["files"]
+    if "checks" in request:
+        payload["checks"] = request["checks"]
+    return developer_workspace.execute(request.get("operation", ""), payload)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -1831,8 +1842,8 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation]
-        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"}:
+        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr, "developer_create": execute_developer_operation, "developer_inspect": execute_developer_operation, "developer_write": execute_developer_operation, "developer_validate": execute_developer_operation}[args.operation]
+        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"}:
             with mission_execution_lock(mission["id"]):
                 result = operation(request, mission)
         else:
