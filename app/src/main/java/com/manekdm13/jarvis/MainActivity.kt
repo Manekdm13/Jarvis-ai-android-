@@ -654,6 +654,7 @@ private fun JarvisApp(
         if (question.isEmpty()) return
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
+        val developerRequest = JarvisDeveloperStudioCommand.parse(question)
         when {
             normalizedCommand.startsWith("pair device ") -> {
                 val parts = question.trim().split(Regex("\\s+"), limit = 4)
@@ -687,6 +688,62 @@ private fun JarvisApp(
                         { "JARVIS self-improvement has been paused. Existing code, commits, and mission evidence are preserved." },
                         { "I couldn't confirm the pause with the paired device: ${it.message ?: "unknown error"}. The agent may still be running; check its status before assuming it stopped." }
                     ))
+                }
+                return
+            }
+            developerRequest != null -> {
+                try {
+                    val now = System.currentTimeMillis()
+                    val mission = JarvisSelfImprovementMission(
+                        id = "developer-$now-${java.util.UUID.randomUUID().toString().take(8)}",
+                        goal = "Create local website project: ${developerRequest.projectName}",
+                        approvedByUser = true,
+                        createdAtMillis = now,
+                        expiresAtMillis = now + 60L * 60L * 1000L,
+                        maxChangedFiles = 20,
+                        maxBuildMinutes = 10,
+                        maxNetworkMegabytes = 64,
+                        allowedDomains = setOf(JarvisSelfImprovementDomain.DEVELOPER_STUDIO),
+                        allowedPaths = setOf("projects")
+                    )
+                    JarvisSelfImprovementMissionStore(context).save(mission)
+                    val taskId = "developer-studio-${mission.id}"
+                    val fingerprint = "sha256:${mission.id}:developer_studio.create_project:${developerRequest.projectName.lowercase(Locale.ROOT)}"
+                    val approvalLedger = EncryptedJarvisActionApprovalLedger(context)
+                    approvalLedger.grantAfterExplicitConfirmation(mission.id, taskId, fingerprint)
+                    check(approvalLedger.consumeIfValid(mission.id, taskId, fingerprint, System.currentTimeMillis())) {
+                        "The one-time Developer Studio approval could not be consumed safely."
+                    }
+                    val payload = org.json.JSONObject()
+                        .put("operation", "developer_project_create")
+                        .put("project_name", developerRequest.projectName)
+                        .put("brief", developerRequest.brief)
+                        .put("mission", org.json.JSONObject()
+                            .put("id", mission.id)
+                            .put("goal", mission.goal)
+                            .put("approved_by_user", true)
+                            .put("created_at_ms", mission.createdAtMillis)
+                            .put("expires_at_ms", mission.expiresAtMillis)
+                            .put("max_changed_files", mission.maxChangedFiles)
+                            .put("max_build_minutes", mission.maxBuildMinutes)
+                            .put("max_network_megabytes", mission.maxNetworkMegabytes)
+                            .put("allowed_paths", org.json.JSONArray(mission.allowedPaths.sorted())))
+                    scope.launch {
+                        val dispatch = runCatching {
+                            withContext(Dispatchers.IO) {
+                                JarvisDevicePairingClient(context).dispatch(gatewayUrl, payload)
+                            }
+                        }
+                        record(
+                            question,
+                            dispatch.fold(
+                                { "Developer Studio request queued for '${developerRequest.projectName}'. JARVIS will create a local website, run project and repository checks, and provide the verified ZIP path. Nothing will be published or deployed." },
+                                { error -> "The project request was approved and saved, but it was not queued: ${error.message ?: "unknown error"}. Pair the Termux device and repeat the request." }
+                            )
+                        )
+                    }
+                } catch (error: Exception) {
+                    record(question, "I could not safely prepare the Developer Studio project: ${error.message ?: "unknown storage error"}. No project task was dispatched.")
                 }
                 return
             }
