@@ -352,7 +352,7 @@ def run_task(action: str, payload=None):
             clear_active_mission()
             return {"ok": True, "operation": "pause_mission", "status": "paused",
                     "evidence": "Automatic self-improvement continuation was stopped. Existing code and mission evidence were preserved."}
-        if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"):
+        if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"):
             return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
         payload = dict(payload)
         if operation in ("inspect", "autonomous", "run_mission") and not payload.get("base_revision"):

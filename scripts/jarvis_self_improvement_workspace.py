@@ -22,6 +22,14 @@ from contextlib import contextmanager
 import urllib.error
 import urllib.request
 from pathlib import Path
+_DEVELOPER_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_developer_workspace", Path(__file__).with_name("jarvis_developer_workspace.py")
+)
+if _DEVELOPER_SPEC is None or _DEVELOPER_SPEC.loader is None:
+    raise RuntimeError("Developer Studio workspace module is unavailable.")
+_DEVELOPER_MODULE = importlib.util.module_from_spec(_DEVELOPER_SPEC)
+_DEVELOPER_SPEC.loader.exec_module(_DEVELOPER_MODULE)
+execute_developer_operation = _DEVELOPER_MODULE.execute
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
@@ -1823,7 +1831,7 @@ def mission_execution_lock(mission_id: str):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -1831,8 +1839,8 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation]
-        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"}:
+        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr, **{name: (lambda req, approved, op=name: execute_developer_operation(op, {"mission_id": approved["id"], "files": req.get("files"), "checks": req.get("checks")})) for name in ("developer_create", "developer_inspect", "developer_write", "developer_validate")}}[args.operation]
+        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"}:
             with mission_execution_lock(mission["id"]):
                 result = operation(request, mission)
         else:
