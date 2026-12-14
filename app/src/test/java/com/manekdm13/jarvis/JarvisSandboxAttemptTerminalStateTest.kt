@@ -10,6 +10,7 @@ class JarvisSandboxAttemptTerminalStateTest {
             .reduce(JarvisSandboxAttemptState.Event.BeginStaging)
             .reduce(JarvisSandboxAttemptState.Event.StagingCompleted("workspace"))
             .reduce(JarvisSandboxAttemptState.Event.LaunchAccepted("sandbox", "fence"))
+            .reduce(JarvisSandboxAttemptState.Event.ExecutionStarted)
             .reduce(JarvisSandboxAttemptState.Event.ExecutionFinished("fence", 0, "receipt", true))
             .reduce(JarvisSandboxAttemptState.Event.TeardownConfirmed)
 
