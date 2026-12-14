@@ -894,7 +894,7 @@ private fun JarvisApp(
                                     val gaps = assessment?.optJSONArray("capabilityGaps")
                                     if (gaps != null && gaps.length() > 0) {
                                         val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
-                                        "I identified \${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve \$goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n\${response.reply}"
+                                        "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
                                     } else {
                                         response.reply
                                     }
