@@ -284,6 +284,25 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   }, masterToken), env({ DEVICE_DB: projectDb }));
   assert.equal(project.status, 201);
 
+  for (const operation of ["plan_specialists", "execute_next_task", "run_mission"]) {
+    const operationDb = mockDb();
+    const response = await worker.fetch(req("/v1/device/tasks", {
+      device_id: "redmi-termux",
+      action: "self_improvement_workspace",
+      payload: { operation, mission, ...(operation === "run_mission" ? { max_tasks: 2 } : {}) },
+    }, masterToken), env({ DEVICE_DB: operationDb }));
+    assert.equal(response.status, 201, operation);
+  }
+
+  const disallowedPrefixDb = mockDb();
+  const disallowedPrefix = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "start_or_resume_mission", mission: { ...mission, allowed_paths: ["etc"] } },
+  }, masterToken), env({ DEVICE_DB: disallowedPrefixDb }));
+  assert.equal(disallowedPrefix.status, 400);
+  assert.equal(disallowedPrefixDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
   const pauseDb = mockDb();
   const pause = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
