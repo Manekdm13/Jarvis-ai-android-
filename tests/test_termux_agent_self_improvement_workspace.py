@@ -258,7 +258,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         first = workspace.ledger_start(self.mission, self.base, branch)
         self.assertEqual(1, first["tasks"][0]["attempts"])
         retained = target / "worker" / "src" / "interrupted.ts"
-        retained.write_text("export const checkpoint = true;\\n")
+        retained.write_text("export const checkpoint = true;\n")
         resumed_target, resumed_branch = workspace.ensure_worktree(self.mission, self.base)
         self.assertEqual(target, resumed_target)
         self.assertEqual(branch, resumed_branch)
@@ -390,14 +390,14 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
     def test_local_commit_uses_restricted_environment_and_disables_git_hooks(self):
         target, _branch = workspace.ensure_worktree(self.mission, self.base)
         new_file = target / "worker" / "src" / "generated-improvement.ts"
-        new_file.write_text("export const generated = true;\\n")
+        new_file.write_text("export const generated = true;\n")
 
         hooks_dir = Path(self.temp.name) / "configured-hooks"
         hooks_dir.mkdir()
         marker = Path(self.temp.name) / "hook-executed"
         for hook_name in ("pre-commit", "post-commit"):
             hook = hooks_dir / hook_name
-            hook.write_text("#!/bin/sh\\nprintf ran > '" + str(marker) + "'\\n")
+            hook.write_text("#!/bin/sh\nprintf ran > '" + str(marker) + "'\n")
             hook.chmod(0o755)
         subprocess.run(
             ["git", "config", "core.hooksPath", str(hooks_dir)],
@@ -631,7 +631,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
         adapter = self.root / "scripts" / "jarvis_self_improvement_workspace.py"
         adapter.parent.mkdir(parents=True, exist_ok=True)
-        adapter.write_text("# isolated adapter fixture\\n", encoding="utf-8")
+        adapter.write_text("# isolated adapter fixture\n", encoding="utf-8")
         agent_spec = importlib.util.spec_from_file_location("jarvis_termux_agent_bridge_test", agent_path)
         agent = importlib.util.module_from_spec(agent_spec)
         agent_spec.loader.exec_module(agent)
