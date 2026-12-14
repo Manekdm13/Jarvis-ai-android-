@@ -88,6 +88,8 @@ def _safe_relative(value: object) -> str:
         raise DeveloperWorkspaceError("File path must be a non-empty relative path under 240 characters.")
     if "\\" in value or value.startswith("/") or re.match(r"^[A-Za-z]:", value):
         raise DeveloperWorkspaceError("Absolute paths and backslash paths are not permitted.")
+    if any(part in ("", ".", "..") for part in value.split("/")):
+        raise DeveloperWorkspaceError("Path traversal and ambiguous path segments are not permitted.")
     path = PurePosixPath(value)
     if any(part in ("", ".", "..") for part in path.parts):
         raise DeveloperWorkspaceError("Path traversal and ambiguous path segments are not permitted.")
