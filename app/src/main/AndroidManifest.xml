@@ -26,6 +26,11 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
         <service
+            android:name=".JarvisIsolatedSandboxProbeService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":jarvis_sandbox_probe" />
+        <service
             android:name=".JarvisAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
