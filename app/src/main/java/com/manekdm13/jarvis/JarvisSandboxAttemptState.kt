@@ -167,5 +167,35 @@ class JarvisSandboxAttemptState private constructor(
     companion object {
         fun newAttempt(attemptId: String): JarvisSandboxAttemptState =
             JarvisSandboxAttemptState(attemptId = attemptId)
+
+        /** Rehydrate a trusted, authenticated ledger snapshot; callers cannot mutate fields. */
+        internal fun restore(
+            attemptId: String,
+            phase: Phase,
+            revision: Long,
+            approvalScopeDigest: String?,
+            stagedWorkspaceDigest: String?,
+            sandboxId: String?,
+            fencingToken: String?,
+            candidateExitCode: Int?,
+            candidateEvidenceDigest: String?,
+            requiredChecksPassed: Boolean,
+            terminationReason: String?
+        ): JarvisSandboxAttemptState {
+            require(revision >= 0L)
+            require(phase == Phase.CREATED || !approvalScopeDigest.isNullOrBlank() ||
+                phase == Phase.BLOCKED || phase == Phase.QUARANTINED)
+            require(phase !in setOf(Phase.READY, Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED) ||
+                !stagedWorkspaceDigest.isNullOrBlank())
+            require(phase !in setOf(Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED) ||
+                (!sandboxId.isNullOrBlank() && !fencingToken.isNullOrBlank()))
+            require(phase != Phase.SUCCEEDED ||
+                (candidateExitCode == 0 && requiredChecksPassed && !candidateEvidenceDigest.isNullOrBlank()))
+            return JarvisSandboxAttemptState(
+                attemptId, phase, revision, approvalScopeDigest, stagedWorkspaceDigest,
+                sandboxId, fencingToken, candidateExitCode, candidateEvidenceDigest,
+                requiredChecksPassed, terminationReason
+            )
+        }
     }
 }
