@@ -19,7 +19,7 @@ The Android mission store and action-approval ledger remain the authority for cr
 
 1. `inspect`: verifies the primary checkout is clean and the base SHA exists, then creates a fresh Git worktree and mission branch outside the primary checkout.
 2. `apply`: parses a patch, checks its paths against the mission allowlist and credential exclusions, enforces the file budget, runs `git apply --check`, and applies only inside the isolated worktree. Patch payloads are limited to 6 KiB to fit the current D1 device queue transport.
-3. `validate`: runs only the fixed `python_tests`, `worker_tests`, `android_unit`, and `android_build` check groups, bounded by the mission time budget. `python_tests` executes the repository's `tests/test_*.py` suite with the active Termux Python interpreter; Worker tests/typecheck and Android unit/build checks remain separate.
+3. `validate`: always runs the fixed `python_tests` and `worker_tests` groups. `python_tests` executes the repository's `tests/test_*.py` suite with the active Termux Python interpreter. Worker dependencies are installed from the declared package manifest only when missing or changed, with lifecycle scripts disabled. Android unit/build checks are added only when the patch changes Android app/build/workflow paths. If those paths change without a configured Android SDK, validation blocks and the task cannot be marked complete; non-Android specialist work is not blocked by an unavailable Android toolchain. All checks are fixed allowlisted commands bounded by the mission time budget.
 
 ## Deliberate exclusions
 
