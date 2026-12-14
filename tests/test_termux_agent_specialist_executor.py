@@ -134,6 +134,27 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             result["changed_files"],
         )
 
+    def test_validation_checks_follow_changed_project_paths(self):
+        base = ["python_tests", "worker_tests"]
+        self.assertEqual(
+            base,
+            workspace.validation_checks_for_paths([
+                "worker/src/brain.ts", "worker/test/brain.test.mjs",
+                "tests/test_specialist.py",
+            ]),
+        )
+        self.assertEqual(
+            base + ["android_unit", "android_build"],
+            workspace.validation_checks_for_paths([
+                "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt",
+                "app/src/test/java/com/manekdm13/jarvis/MainActivityTest.kt",
+            ]),
+        )
+        self.assertEqual(
+            base + ["android_unit", "android_build"],
+            workspace.validation_checks_for_paths(["gradle/wrapper/gradle-wrapper.properties"]),
+        )
+
     def test_topic_directed_context_prioritizes_relevant_source_over_unrelated_domain(self):
         mission = dict(self.mission, goal="Improve this JARVIS capability immediately: voice recognition")
         context = workspace.model_context(self.root, mission)
