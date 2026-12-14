@@ -432,11 +432,11 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
     def test_apply_patch_recounts_inaccurate_model_hunk_line_counts(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n"
-            "+++ b/worker/src/sample.ts\\n"
-            "@@ -1,99 +1,99 @@\\n"
-            "-export const answer = 1;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1,99 +1,99 @@\n"
+            "-export const answer = 1;\n"
             "+export const answer = 42;\\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
