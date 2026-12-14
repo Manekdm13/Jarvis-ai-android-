@@ -297,6 +297,20 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
 
+    def test_apply_patch_recounts_inaccurate_model_hunk_line_counts(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1,99 +1,99 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        self.assertIn("answer = 42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text())
+
     def test_autonomous_empty_repair_after_failed_validation_is_not_success(self):
         base = self.base
         self.mission["id"] = "autonomous-empty-repair"
