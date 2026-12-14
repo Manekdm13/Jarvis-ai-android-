@@ -38,7 +38,31 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
     }
 
     fun findRunnable(nowMillis: Long): List<JarvisSelfImprovementMission> =
-        loadAll().filter { it.approvedByUser && it.expiresAtMillis > nowMillis }
+        loadAll().filter {
+            it.approvedByUser && it.createdAtMillis <= nowMillis && it.expiresAtMillis > nowMillis
+        }
+
+    /**
+     * Hold the mission-ledger lock while the caller commits its corresponding attempt
+     * transition. This closes the revoke/check/advance race within this app process.
+     */
+    fun <T> withRunnableMission(
+        mission: JarvisSelfImprovementMission,
+        nowMillis: Long,
+        action: () -> T
+    ): T = synchronized(LOCK) {
+        require(mission.createdAtMillis <= nowMillis && mission.expiresAtMillis > nowMillis) {
+            "The self-improvement mission is not currently valid."
+        }
+        val persisted = findRunnable(nowMillis).firstOrNull { it.id == mission.id }
+        check(loadError == null) {
+            loadError ?: "Mission ledger is unavailable; refusing sandbox progress."
+        }
+        require(persisted == mission) {
+            "The requested mission is not the exact currently approved persisted mission."
+        }
+        action()
+    }
 
     fun save(mission: JarvisSelfImprovementMission) = synchronized(LOCK) {
         val existing = loadForMutation()
