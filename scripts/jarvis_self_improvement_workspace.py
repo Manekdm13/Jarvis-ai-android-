@@ -876,6 +876,32 @@ def apply_patch(request: dict, mission: dict) -> dict:
                 normalized.append(patch[cursor:next_position])
             cursor = next_position
         patch = "".join(normalized)
+    # Normalize a provider's indented, headerless subsequent-file separator
+    # before any diff-block parser runs. Accept only an exact allowed path and
+    # an existing regular non-symlink target, with a hunk immediately after it
+    # and an addition/deletion immediately before it.
+    patch_lines = patch.splitlines()
+    for separator_index, separator in enumerate(patch_lines):
+        if not separator.startswith(" diff --git a/"):
+            continue
+        candidate = separator[1:]
+        paths = candidate[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            continue
+        relative = paths[0]
+        source_path = target / relative
+        resolved = source_path.resolve()
+        root = target.resolve()
+        if (not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)
+                or source_path.is_symlink() or not source_path.is_file()
+                or root not in (resolved, *resolved.parents)
+                or separator_index == 0 or separator_index + 1 >= len(patch_lines)
+                or not patch_lines[separator_index + 1].startswith("@@")
+                or not patch_lines[separator_index - 1].startswith(("+", "-"))):
+            continue
+        patch_lines[separator_index] = candidate
+    patch = "\\n".join(patch_lines) + ("\\n" if patch.endswith("\\n") else "")
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
