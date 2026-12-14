@@ -137,10 +137,30 @@ def ledger_finish(mission_id: str, status: str, checkpoint: dict, evidence: dict
     )
 
 
+# Build/test subprocesses execute model-generated project code. Never inherit the
+# parent process environment wholesale: CI, gateway, cloud and package credentials
+# must not become ambient variables in that code. Keep only toolchain/runtime paths.
+_SUBPROCESS_ENV_KEYS = (
+    "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "CI",
+    "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_USER_HOME",
+    "ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "GRADLE_USER_HOME",
+)
+def _safe_subprocess_environment() -> dict[str, str]:
+    environment = {key: os.environ[key] for key in _SUBPROCESS_ENV_KEYS if os.environ.get(key)}
+    # Prevent inherited Git configuration and interactive credential helpers from
+    # silently supplying credentials to commands launched inside the worktree.
+    environment["GIT_CONFIG_NOSYSTEM"] = "1"
+    environment["GIT_CONFIG_GLOBAL"] = os.devnull
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    environment["GCM_INTERACTIVE"] = "Never"
+    return environment
+
+
 def run(args: list[str], cwd: Path, timeout: int = 120) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(args, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=timeout, check=False)
+                              stderr=subprocess.STDOUT, timeout=timeout, check=False,
+                              env=_safe_subprocess_environment())
     except subprocess.TimeoutExpired as exc:
         output = exc.stdout or ""
         if isinstance(output, bytes):
