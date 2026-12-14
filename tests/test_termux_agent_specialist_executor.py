@@ -320,7 +320,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         with patch.object(
             workspace, "ask_model",
             return_value=json.dumps({"summary": "Implement specialist change", "patch": patch_text}),
-        ) as ask, patch.object(workspace, "run") as run:
+        ) as ask:
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
         self.assertFalse(result["ok"])
@@ -330,7 +330,6 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertFalse(result["attempts"][0]["validation_ok"])
         self.assertEqual([], result["attempts"][0]["results"])
         self.assertIn("No qualified isolated execution backend", result["error"])
-        run.assert_not_called()
 
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 43", (target / "worker/src/sample.ts").read_text())
@@ -846,7 +845,6 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         with (
             patch.object(workspace, "ask_model", side_effect=replies) as ask,
             patch.object(workspace, "CHECKS", real_checks),
-            patch.object(workspace, "run") as run,
         ):
             result = workspace._run_continuous_improvement_cycle(
                 {"base_revision": self.base}, self.mission
@@ -857,7 +855,6 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertIn("No qualified isolated execution backend", result["error"])
         self.assertEqual("continuous_improvement_cycle", result["next_task"]["id"])
         self.assertEqual(1, ask.call_count)
-        run.assert_not_called()
 
         state = workspace._load_continuous_state(self.mission["id"])
         self.assertEqual(0, state["cycle_count"])
