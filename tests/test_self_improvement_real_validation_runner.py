@@ -119,6 +119,9 @@ class RealValidationRunnerTests(unittest.TestCase):
             self.log.read_text(encoding="utf-8").splitlines(),
         )
 
+    def test_validation_subprocess_disables_python_bytecode_artifacts(self):
+        self.assertEqual("1", workspace._safe_subprocess_environment()["PYTHONDONTWRITEBYTECODE"])
+
     def test_android_validation_blocks_closed_without_an_sdk(self):
         with patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}):
             result = workspace.validate(
