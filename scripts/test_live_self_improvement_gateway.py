@@ -116,8 +116,11 @@ def main() -> int:
         )
         if not python_result or "Ran 1 test" not in python_result.get("output", ""):
             raise RuntimeError("Live gateway did not execute the new regression test.")
-        if result.get("changed_files") != ["tests/test_answer.py", "worker/src/answer.py"]:
-            raise RuntimeError("Live gateway changed-file report does not match the source-and-test fixture.")
+        if set(result.get("changed_files", [])) != {"tests/test_answer.py", "worker/src/answer.py"}:
+            raise RuntimeError(
+                "Live gateway changed-file report does not match the source-and-test fixture: "
+                + repr(result.get("changed_files"))
+            )
         if not result["attempts"][-1].get("validation_ok"):
             raise RuntimeError("A live gateway attempt did not pass real validation.")
 
