@@ -12,6 +12,7 @@ class JarvisSandboxAttemptStateTest {
             .reduce(JarvisSandboxAttemptState.Event.BeginStaging)
             .reduce(JarvisSandboxAttemptState.Event.StagingCompleted("workspace-sha256"))
             .reduce(JarvisSandboxAttemptState.Event.LaunchAccepted("sandbox-uid-42", "fence-1"))
+            .reduce(JarvisSandboxAttemptState.Event.ExecutionStarted)
 
     @Test
     fun successRequiresSupervisorEvidenceRequiredChecksAndConfirmedTeardown() {
@@ -138,6 +139,17 @@ class JarvisSandboxAttemptStateTest {
         exited.reduce(JarvisSandboxAttemptState.Event.ExecutionFinished(
             "fence-1", 0, "duplicate-receipt", requiredChecksPassed = true
         ))
+    }
+
+
+    @Test(expected = IllegalArgumentException::class)
+    fun completionBeforeExecutionStartedIsRejected() {
+        JarvisSandboxAttemptState.newAttempt("launch-not-started")
+            .reduce(JarvisSandboxAttemptState.Event.Authorize(true, "scope", 1L, 9L))
+            .reduce(JarvisSandboxAttemptState.Event.BeginStaging)
+            .reduce(JarvisSandboxAttemptState.Event.StagingCompleted("workspace"))
+            .reduce(JarvisSandboxAttemptState.Event.LaunchAccepted("sandbox", "fence"))
+            .reduce(JarvisSandboxAttemptState.Event.ExecutionFinished("fence", 0, "receipt", true))
     }
 
 }
