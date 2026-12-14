@@ -55,7 +55,7 @@ def main() -> int:
         )
         checks = {
             name: [[sys.executable, "-c", validation_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
         patch_previews = []
         real_apply_patch = workspace.apply_patch
