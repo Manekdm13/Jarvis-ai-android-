@@ -300,14 +300,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         ).strip())
 
 
-    def test_real_subprocess_validation_fails_then_repairs_and_commits(self):
-        first_patch = (
+    def test_real_subprocess_validation_is_blocked_and_task_remains_blocked(self):
+        patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n"
             "+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
-            "+export const answer = 42;\n"
+            "+export const answer = 43;\n"
             "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
             "--- a/tests/test_specialist_acceptance.py\n"
             "+++ b/tests/test_specialist_acceptance.py\n"
@@ -315,65 +315,33 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "-def test_specialist_output_matches_implementation():\n"
             "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
             "+def test_specialist_output_matches_implementation():\n"
-            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
-        )
-        repair_patch = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
-            "--- a/worker/src/sample.ts\n"
-            "+++ b/worker/src/sample.ts\n"
-            "@@ -1 +1 @@\n"
-            "-export const answer = 42;\n"
-            "+export const answer = 43;\n"
-            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
-            "--- a/tests/test_specialist_acceptance.py\n"
-            "+++ b/tests/test_specialist_acceptance.py\n"
-            "@@ -1,2 +1,2 @@\n"
-            "-def test_specialist_output_matches_implementation():\n"
-            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
-            "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        replies = [
-            json.dumps({"summary": "Introduce an intentionally failing candidate", "patch": first_patch}),
-            json.dumps({"summary": "Repair candidate after real test failure", "patch": repair_patch}),
-        ]
-        # Each allowlisted validation stage launches a real child process. The child
-        # reads the isolated worktree and exits nonzero until the repair is applied.
-        check_code = (
-            "from pathlib import Path; import sys; "
-            "sys.exit(0 if 'answer = 43' in Path('worker/src/sample.ts').read_text() "
-            "and 'answer = 43' in Path('tests/test_specialist_acceptance.py').read_text() else 7)"
-        )
-        real_checks = {
-            name: [[sys.executable, "-c", check_code]]
-            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
-        }
-        with (
-            patch.object(workspace, "ask_model", side_effect=replies),
-            patch.object(workspace, "CHECKS", real_checks),
-        ):
+        with patch.object(
+            workspace, "ask_model",
+            return_value=json.dumps({"summary": "Implement specialist change", "patch": patch_text}),
+        ) as ask, patch.object(workspace, "run") as run:
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
-        self.assertTrue(result["ok"], result)
-        self.assertEqual("completed", result["status"])
-        self.assertEqual(2, len(result["attempts"]))
+        self.assertFalse(result["ok"])
+        self.assertEqual("blocked", result["status"])
+        self.assertEqual(1, ask.call_count)
+        self.assertEqual(1, len(result["attempts"]))
         self.assertFalse(result["attempts"][0]["validation_ok"])
-        self.assertTrue(result["attempts"][1]["validation_ok"])
-        self.assertTrue(all(item["exit_code"] != 0 for item in result["attempts"][0]["results"]))
-        self.assertTrue(all(item["exit_code"] == 0 for item in result["attempts"][1]["results"]))
+        self.assertEqual([], result["attempts"][0]["results"])
+        self.assertIn("No qualified isolated execution backend", result["error"])
+        run.assert_not_called()
+
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 43", (target / "worker/src/sample.ts").read_text())
-        self.assertEqual("", subprocess.check_output(
+        self.assertNotEqual("", subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=target, text=True
         ))
         record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
         task = next(item for item in record["tasks"] if item["id"] == "tools")
-        self.assertEqual("completed", task["status"])
-        self.assertTrue(task["evidence"][-1]["passed"])
-        self.assertEqual(result["revision"], task["evidence"][-1]["revision"])
-        report = json.loads(workspace.validation_report_path(self.mission).read_text(encoding="utf-8"))
-        self.assertEqual(result["revision"], report["revision"])
-        self.assertEqual(self.base, report["base_revision"])
+        self.assertEqual("blocked", task["status"])
+        self.assertFalse(task["evidence"][-1]["passed"])
+        self.assertFalse(workspace.validation_report_path(self.mission).exists())
 
     def test_parse_ai_patch_rejects_malformed_response_but_accepts_explicit_noop(self):
         with self.assertRaises(workspace.WorkspaceError):
