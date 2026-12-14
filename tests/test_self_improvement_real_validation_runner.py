@@ -28,6 +28,8 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.bin = root / "bin"
         self.bin.mkdir()
         self.log = root / "commands.log"
+        self.sdk = root / "android-sdk"
+        self.sdk.mkdir()
         subprocess.run(["git", "init", "-q", str(self.target)], check=True)
         subprocess.run(["git", "config", "user.email", "runner-test@example.invalid"], cwd=self.target, check=True)
         subprocess.run(["git", "config", "user.name", "Validation runner test"], cwd=self.target, check=True)
@@ -40,6 +42,7 @@ class RealValidationRunnerTests(unittest.TestCase):
             patch.dict(os.environ, {
                 "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
                 "VALIDATION_LOG": str(self.log),
+                "ANDROID_HOME": str(self.sdk),
             }),
         ]
         for item in self._patches:
@@ -93,6 +96,16 @@ class RealValidationRunnerTests(unittest.TestCase):
         )
         self.assertTrue(all("executed" in item["output"] for item in result["results"][1:]))
         self.assertIn("Ran 1 test", result["results"][0]["output"])
+
+    def test_android_validation_blocks_closed_without_an_sdk(self):
+        with patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}):
+            result = workspace.validate(
+                {"checks": ["android_unit", "android_build"]}, self.mission
+            )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("no configured Android SDK", result["error"])
+        self.assertEqual([], result["results"])
 
     def test_first_nonzero_exit_stops_the_validation_sequence(self):
         self._command("npm", exit_code=7)
