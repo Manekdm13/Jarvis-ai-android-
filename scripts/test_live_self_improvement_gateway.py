@@ -27,6 +27,7 @@ def main() -> int:
         temp = Path(temporary)
         root = temp / "fixture"
         (root / "worker" / "src").mkdir(parents=True)
+        (root / "tests").mkdir()
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         subprocess.run(["git", "config", "user.email", "jarvis-live-test@example.invalid"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.name", "JARVIS live gateway test"], cwd=root, check=True)
@@ -39,23 +40,22 @@ def main() -> int:
         now = int(time.time() * 1000)
         mission = {
             "id": "live-gateway-smoke",
-            "goal": "Update worker/src/answer.py so the exported answer is exactly 42. "
-                    "Do not change any other file. This is a temporary integration fixture.",
+            "goal": "Update worker/src/answer.py so the exported answer is exactly 42, and add a real Python unittest that verifies it. This is a temporary integration fixture.",
             "approved_by_user": True,
             "created_at_ms": now - 1000,
             "expires_at_ms": now + 10 * 60 * 1000,
-            "max_changed_files": 1,
+            "max_changed_files": 2,
             "max_build_minutes": 3,
-            "allowed_paths": ["worker/src"],
+            "allowed_paths": ["worker/src", "tests"],
         }
         validation_code = (
-            "from pathlib import Path; namespace = {}; "
-            "exec(Path('worker/src/answer.py').read_text(), namespace); "
-            "assert namespace.get('answer') == 42, 'expected answer == 42'"
+            "from pathlib import Path; "
+            "assert 'answer = 42' in Path('worker/src/answer.py').read_text(); "
+            "assert 'test_answer_is_42' in Path('tests/test_answer.py').read_text()"
         )
         checks = {
-            name: [[sys.executable, "-c", validation_code]]
-            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
+            "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
+            "worker_tests": [[sys.executable, "-c", validation_code]],
         }
         patch_previews = []
         real_apply_patch = workspace.apply_patch
@@ -102,12 +102,13 @@ def main() -> int:
         if git(target, "rev-parse", "HEAD^") != base:
             raise RuntimeError("Validated commit is not a direct child of the temporary fixture base.")
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
-        if "42" not in final_source or git(target, "status", "--porcelain"):
-            raise RuntimeError("Live gateway result did not produce the expected clean isolated commit.")
+        final_test = (target / "tests" / "test_answer.py").read_text(encoding="utf-8")
+        if "42" not in final_source or "test_answer_is_42" not in final_test or git(target, "status", "--porcelain"):
+            raise RuntimeError("Live gateway result did not produce the expected clean source-and-test commit.")
         if result.get("revision") == base or not result.get("attempts"):
             raise RuntimeError("Live gateway mission did not create a validated improvement commit.")
-        if result.get("changed_files") != ["worker/src/answer.py"]:
-            raise RuntimeError("Live gateway changed-file report does not match the single-file fixture.")
+        if result.get("changed_files") != ["tests/test_answer.py", "worker/src/answer.py"]:
+            raise RuntimeError("Live gateway changed-file report does not match the source-and-test fixture.")
         if not result["attempts"][-1].get("validation_ok"):
             raise RuntimeError("A live gateway attempt did not pass real validation.")
 
