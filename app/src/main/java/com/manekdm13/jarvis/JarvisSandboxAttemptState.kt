@@ -74,8 +74,8 @@ class JarvisSandboxAttemptState private constructor(
                 transitioned(phase = Phase.LAUNCHING, sandboxId = event.sandboxId, fencingToken = event.fencingToken)
             }
             Event.ExecutionStarted -> {
-                require(phase == Phase.RUNNING) { "No accepted sandbox launch exists." }
-                this
+                require(phase == Phase.LAUNCHING) { "No accepted sandbox launch is awaiting startup." }
+                transitioned(phase = Phase.RUNNING)
             }
             is Event.ExecutionFinished -> {
                 require(phase == Phase.RUNNING) { "Attempt is not running." }
@@ -92,7 +92,7 @@ class JarvisSandboxAttemptState private constructor(
                 require(phase in setOf(Phase.AUTHORIZED, Phase.STAGING, Phase.READY, Phase.LAUNCHING, Phase.RUNNING)) {
                     "Attempt cannot be cancelled from $phase."
                 }
-                if (phase == Phase.RUNNING)
+                if (phase == Phase.RUNNING || phase == Phase.LAUNCHING)
                     transitioned(phase = Phase.TERMINATING, terminationReason = "cancelled:" + event.reason)
                 else transitioned(phase = Phase.CANCELLED, terminationReason = event.reason)
             }
@@ -129,7 +129,7 @@ class JarvisSandboxAttemptState private constructor(
                 transitioned(phase = Phase.QUARANTINED, terminationReason = "teardown_unconfirmed:" + event.reason)
             }
             is Event.SupervisorLost -> {
-                require(phase == Phase.RUNNING || phase == Phase.TERMINATING) {
+                require(phase == Phase.LAUNCHING || phase == Phase.RUNNING || phase == Phase.TERMINATING) {
                     "Supervisor loss is only meaningful for a launched attempt."
                 }
                 require(event.reason.isNotBlank())
