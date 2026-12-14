@@ -529,6 +529,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         with patch.object(workspace, "ask_model", return_value=model_reply), \
              patch.object(workspace, "validate",
                           return_value={"ok": True, "results": [
+                              {"exit_code": 0, "check": "python_tests"},
                               {"exit_code": 0, "check": "worker_tests"},
                               {"exit_code": 0, "check": "worker_tests"},
                               {"exit_code": 0, "check": "android_unit"},
@@ -568,6 +569,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         validations = [
             {"ok": False, "results": [{"check": "worker_tests", "exit_code": 1, "output": "assertion failed"}]},
             {"ok": True, "results": [
+                {"check": "python_tests", "exit_code": 0},
                 {"check": "worker_tests", "exit_code": 0},
                 {"check": "worker_tests", "exit_code": 0},
                 {"check": "android_unit", "exit_code": 0},
