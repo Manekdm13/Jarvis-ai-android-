@@ -256,11 +256,11 @@ test("Brain coordinates a bounded multi-tool mission sequentially and returns pr
   assert.equal(result.results[1].result.provenance.requestId, "mission-e2e-1:step-1");
 });
 
-test("Brain preflights every mission tool before executing any step", async () => {
+test("Brain preflights all eight mission steps before executing the first tool", async () => {
   const { router, calls } = setup();
   const result = await router.routeMission({
     steps: [
-      { tool: "math.double", input: { value: 2 } },
+      ...Array.from({ length: 7 }, () => ({ tool: "math.double", input: { value: 2 } })),
       { tool: "device.message.send", input: { text: "not allowed" } },
     ],
   }, trusted);
