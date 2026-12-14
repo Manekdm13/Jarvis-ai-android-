@@ -162,6 +162,9 @@ function validateSelfImprovementPayload(value: unknown): string | null {
         allowedPrefixes.some(prefix => path === prefix || path.startsWith(prefix + "/")))) {
     return "Mission must declare safe repository-relative allowed_paths within approved project prefixes.";
   }
+  if (operation.startsWith("developer_") && !paths.includes("developer_workspace")) {
+    return "Developer Studio operations require explicit developer_workspace mission scope.";
+  }
   if (["inspect", "autonomous", "run_mission", "start_or_resume_mission"].includes(operation) &&
       payload.base_revision !== undefined &&
       (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
