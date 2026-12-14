@@ -10,8 +10,9 @@ import java.security.MessageDigest
  * encrypted mission ledger and is currently runnable. Workload execution remains
  * disabled until a real OS-enforced sandbox runtime is supplied.
  *
- * All time decisions use the injected trusted clock; callers cannot backdate or
- * extend a mission by supplying their own timestamp.
+ * Time decisions are centralized behind an injected app-process clock so API callers
+ * cannot supply timestamps. The default wall clock is not tamper-resistant or a trusted
+ * time authority; expiry is defense-in-depth until a trusted lease/time source exists.
  */
 internal class JarvisSandboxAttemptSupervisor(
     context: Context,
@@ -125,12 +126,6 @@ internal class JarvisSandboxAttemptSupervisor(
     ): JarvisSandboxAttemptState = control(
         attemptId, expectedRevision, JarvisSandboxAttemptState.Event.SupervisorLost(reason)
     )
-
-    private fun requireMissionCurrent(mission: JarvisSelfImprovementMission, nowMillis: Long) {
-        require(mission.createdAtMillis <= nowMillis && mission.expiresAtMillis > nowMillis) {
-            "The self-improvement mission is not currently valid."
-        }
-    }
 
     private fun control(
         attemptId: String,
