@@ -1039,16 +1039,20 @@ def commit_isolated_changes(target, mission, summary):
         if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
             raise WorkspaceError("Refusing to commit a path outside the approved self-improvement scope.")
     git(target, "add", "--", *mission["allowed_paths"])
-    env = os.environ.copy()
+    # Keep the commit subprocess under the same credential-minimizing policy as
+    # validation commands. Disable repository-configured hooks and signing too:
+    # a worktree shares Git configuration, and hooks are executable code.
+    env = _safe_subprocess_environment()
     env["GIT_AUTHOR_NAME"] = "JARVIS Self-Improvement"
     env["GIT_AUTHOR_EMAIL"] = "jarvis-self-improvement@local.invalid"
     env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
     env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
-    message = "JARVIS self-improvement: " + re.sub(r"\s+", " ", summary).strip()[:100]
+    message = "JARVIS self-improvement: " + re.sub(r"\\s+", " ", summary).strip()[:100]
     result = subprocess.run(
-        ["git", "commit", "-m", message], cwd=target, env=env,
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        timeout=120, check=False
+        ["git", "-c", "core.hooksPath=" + os.devnull,
+         "-c", "commit.gpgsign=false", "commit", "-m", message],
+        cwd=target, env=env, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, timeout=120, check=False
     )
     if result.returncode:
         raise WorkspaceError("Could not create the local isolated improvement commit: " + result.stdout[-1800:])
