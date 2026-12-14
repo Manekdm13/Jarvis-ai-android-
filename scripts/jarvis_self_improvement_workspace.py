@@ -899,6 +899,44 @@ def apply_patch(request: dict, mission: dict) -> dict:
             continue
         patch_lines[separator_index] = candidate
     patch = chr(10).join(patch_lines) + (chr(10) if patch.endswith(chr(10)) else "")
+    # Explicitly restore omitted ---/+++ headers on a later existing-file block.
+    # Do this before generic block parsing so each file is independently parseable.
+    patch_lines = patch.splitlines()
+    repaired_lines = []
+    for line_index, line in enumerate(patch_lines):
+        if not line.startswith("diff --git a/"):
+            repaired_lines.append(line)
+            continue
+        paths = line[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            repaired_lines.append(line)
+            continue
+        relative = paths[0]
+        next_index = line_index + 1
+        while next_index < len(patch_lines) and patch_lines[next_index].startswith(("index ", "new file mode ")):
+            next_index += 1
+        block_end = next_index
+        while block_end < len(patch_lines) and not patch_lines[block_end].startswith("diff --git "):
+            block_end += 1
+        block = patch_lines[next_index:block_end]
+        has_old_header = any(item == "--- a/" + relative for item in block)
+        has_new_header = any(item == "+++ b/" + relative for item in block)
+        source_path = target / relative
+        resolved = source_path.resolve()
+        root = target.resolve()
+        safe_existing_file = (
+            allowed_path(relative, mission["allowed_paths"])
+            and not PROTECTED.search(relative)
+            and not source_path.is_symlink()
+            and source_path.is_file()
+            and root in (resolved, *resolved.parents)
+        )
+        if (safe_existing_file and not has_old_header and not has_new_header
+                and block and block[0].startswith("@@")):
+            repaired_lines.extend((line, "--- a/" + relative, "+++ b/" + relative))
+        else:
+            repaired_lines.append(line)
+    patch = chr(10).join(repaired_lines) + (chr(10) if patch.endswith(chr(10)) else "")
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
