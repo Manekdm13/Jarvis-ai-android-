@@ -714,7 +714,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         agent = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(agent)
         active_file = self.workspaces / "active_mission.json"
-        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file):
+        with (
+            patch.object(agent, "ACTIVE_MISSION_FILE", active_file),
+            patch.object(agent, "PROJECT", self.root),
+        ):
             agent.save_active_mission({"mission": self.mission})
             saved = agent.load_active_mission()
             self.assertEqual("active", saved["state"])
@@ -727,8 +730,43 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             self.assertTrue(active_file.exists())
             self.assertEqual("start_or_resume_mission", run_task.call_args.args[1]["operation"])
             report.assert_called_once()
-            agent.clear_active_mission()
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                agent.clear_active_mission("different-mission")
+            self.assertTrue(active_file.exists())
+            wrong_pause = agent.run_task("self_improvement_workspace", {
+                "operation": "pause_mission", "mission": {"id": "different-mission"},
+            })
+            self.assertFalse(wrong_pause["ok"])
+            self.assertTrue(active_file.exists())
+            pause = agent.run_task("self_improvement_workspace", {
+                "operation": "pause_mission", "mission": {"id": self.mission["id"]},
+            })
+            self.assertTrue(pause["ok"], pause)
             self.assertIsNone(agent.load_active_mission())
+
+    def test_stale_mission_completion_cannot_clear_a_newer_active_mission(self):
+        agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
+        spec = importlib.util.spec_from_file_location("jarvis_termux_agent_stale_completion_test", agent_path)
+        agent = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(agent)
+        active_file = self.workspaces / "active_mission.json"
+        newer_mission = dict(self.mission, id="mission-newer")
+        with (
+            patch.object(agent, "ACTIVE_MISSION_FILE", active_file),
+            patch.object(agent, "PROJECT", self.root),
+        ):
+            agent.save_active_mission({"mission": self.mission})
+
+            def complete_old_mission(*_args, **_kwargs):
+                agent.save_active_mission({"mission": newer_mission})
+                return {"ok": True, "status": "completed"}
+
+            with patch.object(agent, "run_task", side_effect=complete_old_mission):
+                with self.assertRaisesRegex(RuntimeError, "does not match"):
+                    agent.continue_active_mission({"device_id": "termux-test"})
+
+            current = agent.load_active_mission()
+            self.assertEqual("mission-newer", current["mission"]["id"])
 
     def test_termux_agent_does_not_resume_a_blocked_standing_mission(self):
         agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"

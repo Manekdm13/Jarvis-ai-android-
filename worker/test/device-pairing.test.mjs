@@ -148,13 +148,14 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   const now = Date.now();
   const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const payload = {
-    operation: "inspect",
+    operation: "start_or_resume_mission",
     mission: {
       id: "mission-123", goal: "Improve JARVIS", approved_by_user: true,
       created_at_ms: now - 1000, expires_at_ms: now + 60_000,
       max_changed_files: 10, max_build_minutes: 10,
       allowed_paths: ["app/src/main", "worker/src"],
     },
+    max_tasks: 2,
   };
   const dispatchId = "mission-123";
   const signedObject = { device_id: deviceId, action: "self_improvement_workspace", dispatch_id: dispatchId, payload };
@@ -172,6 +173,28 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.match(first.body.task_id, /^dispatch-[a-f0-9]{40}$/);
   assert.equal(first.body.dispatch_id, dispatchId);
 
+  const pausePayload = { operation: "pause_mission", mission: { id: "mission-123" } };
+  const pauseDispatchId = "pause-mission-123";
+  const pauseSignedObject = {
+    device_id: deviceId, action: "self_improvement_workspace",
+    dispatch_id: pauseDispatchId, payload: pausePayload,
+  };
+  const pauseTimestamp = Date.now();
+  const pauseNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const pauseCanonical = String(pauseTimestamp) + "." + pauseNonce + "." + JSON.stringify(pauseSignedObject);
+  const pauseSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(pauseCanonical),
+  ));
+  const pauseDispatch = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", {
+      ...pauseSignedObject, timestamp: pauseTimestamp, nonce: pauseNonce, signature: pauseSignature,
+    }), env,
+  ));
+  assert.equal(pauseDispatch.status, 201);
+  assert.equal(pauseDispatch.body.status, "queued");
+  assert.equal(db.tasks.length, 2);
+  assert.deepEqual(JSON.parse(db.tasks[1][3]), pausePayload);
+
   // A fresh signed nonce with the same stable dispatch ID and payload must
   // resolve to the original task rather than enqueue duplicate work.
   const retryDispatchNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
@@ -185,7 +208,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(sameDispatchRetry.status, 201);
   assert.equal(sameDispatchRetry.body.task_id, first.body.task_id);
-  assert.equal(db.tasks.length, 1);
+  assert.equal(db.tasks.length, 2);
 
   db.events.push({
     event_type: "self_improvement_progress",
@@ -221,7 +244,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(replay.status, 409);
   assert.match(replay.body.error, /nonce/);
-  assert.equal(db.tasks.length, 1);
+  assert.equal(db.tasks.length, 2);
 
   // If task insertion fails inside the atomic batch, the nonce must roll back.
   const retryNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
@@ -242,7 +265,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(failedQueue.status, 503);
   assert.equal(db.nonces.has(deviceId + ":" + retryNonce), false);
-  assert.equal(db.tasks.length, 1);
+  assert.equal(db.tasks.length, 2);
 
   // Retrying the exact same signed request succeeds because the nonce was rolled back.
   db.failTaskInsert = false;
@@ -251,7 +274,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(retriedQueue.status, 201);
   assert.equal(db.nonces.has(deviceId + ":" + retryNonce), true);
-  assert.equal(db.tasks.length, 2);
+  assert.equal(db.tasks.length, 3);
 
   // Android Keystore ECDSA signatures are ASN.1 DER encoded; verify that
   // the Worker accepts the DER representation as well as WebCrypto's raw form.
@@ -275,7 +298,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
     makeRequest("/v1/device/tasks/signed", derEnvelope), env,
   ));
   assert.equal(derDispatch.status, 201);
-  assert.equal(db.tasks.length, 3);
+  assert.equal(db.tasks.length, 4);
 });
 
 test("pairing completion rejects a wrong code and never accepts private JWK material", async () => {

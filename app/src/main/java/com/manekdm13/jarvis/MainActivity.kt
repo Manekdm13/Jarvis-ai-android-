@@ -675,17 +675,26 @@ private fun JarvisApp(
                 scope.launch {
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
+                            val store = JarvisSelfImprovementMissionStore(context)
+                            val activeCandidate = store.findRunnable(System.currentTimeMillis())
+                                .maxByOrNull { it.createdAtMillis }
+                            check(store.loadError == null) {
+                                store.loadError ?: "The encrypted mission ledger is unavailable."
+                            }
+                            val mission = requireNotNull(activeCandidate) {
+                                "No unexpired approved self-improvement mission is saved on this device."
+                            }
                             JarvisDevicePairingClient(context).dispatch(
                                 gatewayUrl,
                                 org.json.JSONObject()
                                     .put("operation", "pause_mission")
-                                    .put("mission", org.json.JSONObject().put("id", "pause-self-improvement-${System.currentTimeMillis()}"))
+                                    .put("mission", org.json.JSONObject().put("id", mission.id))
                             )
                         }
                     }
                     record(question, result.fold(
-                        { "JARVIS self-improvement has been paused. Existing code, commits, and mission evidence are preserved." },
-                        { "I couldn't confirm the pause with the paired device: ${it.message ?: "unknown error"}. The agent may still be running; check its status before assuming it stopped." }
+                        { "Pause request queued for the latest approved mission. The paired Termux device must confirm it before I can report that execution has stopped." },
+                        { "I couldn't queue a safe pause request: ${it.message ?: "unknown error"}. The agent may still be running; check its status before assuming it stopped." }
                     ))
                 }
                 return

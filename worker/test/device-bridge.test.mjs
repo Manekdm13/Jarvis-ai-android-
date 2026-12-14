@@ -251,6 +251,79 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
     mission,
     base_revision: "b".repeat(40),
   });
+
+  const startDb = mockDb();
+  const start = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "start_or_resume_mission", mission, max_tasks: 2 },
+  }, masterToken), env({ DEVICE_DB: startDb }));
+  assert.equal(start.status, 201);
+  const startInsert = startDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+  assert.deepEqual(JSON.parse(startInsert.values[3]), {
+    operation: "start_or_resume_mission",
+    mission,
+    max_tasks: 2,
+  });
+
+  const invalidBatchDb = mockDb();
+  const invalidBatch = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "start_or_resume_mission", mission, max_tasks: 5 },
+  }, masterToken), env({ DEVICE_DB: invalidBatchDb }));
+  assert.equal(invalidBatch.status, 400);
+  assert.equal(invalidBatchDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
+  const projectMission = { ...mission, allowed_paths: ["projects"] };
+  const projectDb = mockDb();
+  const project = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "start_or_resume_mission", mission: projectMission, max_tasks: 1 },
+  }, masterToken), env({ DEVICE_DB: projectDb }));
+  assert.equal(project.status, 201);
+
+  for (const operation of ["plan_specialists", "execute_next_task", "run_mission"]) {
+    const operationDb = mockDb();
+    const response = await worker.fetch(req("/v1/device/tasks", {
+      device_id: "redmi-termux",
+      action: "self_improvement_workspace",
+      payload: { operation, mission, ...(operation === "run_mission" ? { max_tasks: 2 } : {}) },
+    }, masterToken), env({ DEVICE_DB: operationDb }));
+    assert.equal(response.status, 201, operation);
+  }
+
+  const disallowedPrefixDb = mockDb();
+  const disallowedPrefix = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "start_or_resume_mission", mission: { ...mission, allowed_paths: ["etc"] } },
+  }, masterToken), env({ DEVICE_DB: disallowedPrefixDb }));
+  assert.equal(disallowedPrefix.status, 400);
+  assert.equal(disallowedPrefixDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
+  const pauseDb = mockDb();
+  const pause = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "pause_mission", mission: { id: "mission-123" } },
+  }, masterToken), env({ DEVICE_DB: pauseDb }));
+  assert.equal(pause.status, 201);
+  const pauseInsert = pauseDb.calls.find((call) => call.sql.includes("INSERT INTO device_tasks"));
+  assert.deepEqual(JSON.parse(pauseInsert.values[3]), {
+    operation: "pause_mission",
+    mission: { id: "mission-123" },
+  });
+
+  const invalidPauseDb = mockDb();
+  const invalidPause = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "pause_mission", mission: {} },
+  }, masterToken), env({ DEVICE_DB: invalidPauseDb }));
+  assert.equal(invalidPause.status, 400);
+  assert.equal(invalidPauseDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
 });
 
 test("a device credential cannot claim another device's tasks", async () => {
