@@ -661,6 +661,21 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
         lines.pop(0)
     while lines and lines[-1] == "":
         lines.pop()
+    # Some model responses indent the next file header by one context-space.
+    # Normalize it only when the following unprefixed ---/+++ pair confirms
+    # that this is a file header, not a source line inside a hunk.
+    for index, line in enumerate(lines):
+        if not line.startswith(" diff --git a/"):
+            continue
+        candidate = line[1:]
+        paths = candidate[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            continue
+        relative = paths[0]
+        if (index + 2 < len(lines)
+                and lines[index + 1] == "--- a/" + relative
+                and lines[index + 2] == "+++ b/" + relative):
+            lines[index] = candidate
     output = []
     index = 0
     while index < len(lines):
@@ -709,7 +724,8 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
                     block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+    # Git's patch parser requires the final hunk line to be newline-terminated.
+    return chr(10).join(output) + chr(10)
 
 
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
