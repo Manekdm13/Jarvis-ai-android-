@@ -34,7 +34,32 @@ PROTECTED = re.compile(
     r"\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$",
     re.IGNORECASE,
 )
-REQUIRED_VALIDATION_CHECKS = ["python_tests", "worker_tests", "android_unit", "android_build"]
+BASE_VALIDATION_CHECKS = ["python_tests", "worker_tests"]
+ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
+
+
+def validation_checks_for_paths(paths):
+    """Run Android checks only when the changed paths belong to the Android build."""
+    normalized = [Path(str(path)).as_posix() for path in paths if isinstance(path, str)]
+    android_changed = any(
+        path.startswith(("app/", "gradle/", "buildSrc/")) or
+        path in {
+            "gradlew", "build.gradle", "build.gradle.kts",
+            "settings.gradle", "settings.gradle.kts",
+            ".github/workflows/android.yml",
+        }
+        for path in normalized
+    )
+    return BASE_VALIDATION_CHECKS + (ANDROID_VALIDATION_CHECKS if android_changed else [])
+
+
+def android_sdk_configured():
+    return any(
+        os.environ.get(key) and Path(os.environ[key]).is_dir()
+        for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT")
+    )
+
+
 CHECKS = {
     # Run the repository's Python regression suite in the same isolated worktree.
     "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
@@ -863,8 +888,44 @@ def validate(request: dict, mission: dict) -> dict:
     checks = request.get("checks")
     if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
         raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
+    if any(check in ANDROID_VALIDATION_CHECKS for check in checks) and not android_sdk_configured():
+        return {
+            "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+            "results": [],
+            "error": (
+                "Android project files changed, but this environment has no configured Android SDK. "
+                "The task is blocked and cannot be marked complete without Android unit tests and a build."
+            ),
+            "evidence": "Fail-closed: Android validation was not available; no success was recorded.",
+        }
     deadline = time.monotonic() + mission["max_build_minutes"] * 60
     results = []
+    worker_dir = target / "worker"
+    worker_package = worker_dir / "package.json"
+    worker_modules = worker_dir / "node_modules"
+    if "worker_tests" in checks and worker_package.is_file():
+        if worker_modules.is_symlink():
+            raise WorkspaceError("Worker node_modules must not be a symbolic link.")
+        package_changed = bool(git(target, "diff", "--name-only", "HEAD", "--", "worker/package.json", "worker/package-lock.json"))
+        if not worker_modules.is_dir() or package_changed:
+            remaining = int(deadline - time.monotonic())
+            if remaining <= 0:
+                raise WorkspaceError("Mission build-time budget exhausted before Worker dependency setup.")
+            install_command = [
+                "npm", "--prefix", "worker", "install", "--no-package-lock",
+                "--no-audit", "--no-fund", "--ignore-scripts",
+            ]
+            install = run(install_command, target, min(remaining, 900))
+            results.append({
+                "check": "worker_install", "command": " ".join(install_command),
+                "exit_code": install.returncode, "output": install.stdout[-6000:],
+            })
+            if install.returncode:
+                return {
+                    "ok": False, "operation": "validate", "mission_id": mission["id"],
+                    "results": results,
+                    "evidence": "Worker dependency installation failed; no test or success state was reported.",
+                }
     for check_name in checks:
         for command in CHECKS[check_name]:
             remaining = int(deadline - time.monotonic())
