@@ -72,13 +72,18 @@ class RealValidationRunnerTests(unittest.TestCase):
         )
         gradle.chmod(0o755)
 
+        (self.target / "tests").mkdir()
+        (self.target / "tests" / "test_validation_smoke.py").write_text(
+            "import unittest\nclass Smoke(unittest.TestCase):\n    def test_python_runner_executes(self): self.assertTrue(True)\n",
+            encoding="utf-8",
+        )
         result = workspace.validate(
-            {"checks": ["worker_tests", "android_unit", "android_build"]},
+            {"checks": ["python_tests", "worker_tests", "android_unit", "android_build"]},
             self.mission,
         )
 
         self.assertTrue(result["ok"])
-        self.assertEqual(4, len(result["results"]))
+        self.assertEqual(5, len(result["results"]))
         self.assertTrue(all(item["exit_code"] == 0 for item in result["results"]))
         self.assertEqual(
             ["--prefix worker test", "--prefix worker run typecheck",
@@ -87,6 +92,7 @@ class RealValidationRunnerTests(unittest.TestCase):
             self.log.read_text(encoding="utf-8").splitlines(),
         )
         self.assertTrue(all("executed" in item["output"] for item in result["results"]))
+        self.assertIn("Ran 1 test", result["results"][0]["output"])
 
     def test_first_nonzero_exit_stops_the_validation_sequence(self):
         self._command("npm", exit_code=7)
