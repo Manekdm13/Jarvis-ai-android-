@@ -599,7 +599,7 @@ def workspace_for(mission: dict) -> Path:
     return WORKSPACES / mission["id"]
 
 
-def ensure_worktree(mission: dict, base_revision: str) -> tuple[Path, str]:
+def ensure_worktree(mission: dict, base_revision: str, branch_prefix: str = "jarvis/self-improve/") -> tuple[Path, str]:
     if not re.fullmatch(r"[0-9a-f]{40}", base_revision):
         raise WorkspaceError("A full base commit SHA is required.")
     if not ROOT.is_dir() or not (ROOT / ".git").exists():
@@ -610,7 +610,9 @@ def ensure_worktree(mission: dict, base_revision: str) -> tuple[Path, str]:
     if actual != base_revision:
         raise WorkspaceError("Base revision could not be verified.")
     target = workspace_for(mission)
-    branch = "jarvis/self-improve/" + mission["id"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9/-]{0,40}/", branch_prefix):
+        raise WorkspaceError("Workspace branch prefix is invalid.")
+    branch = branch_prefix + mission["id"]
     if target.exists():
         if target.is_symlink() or not target.is_dir():
             raise WorkspaceError("Existing mission workspace is not a safe directory.")
@@ -1391,7 +1393,7 @@ def _specialist_patch_has_source_and_test(paths):
         ".spec." in Path(path).name or Path(path).name.endswith("test.kt")
         for path in normalized
     )
-    source_suffixes = {".py", ".ts", ".tsx", ".js", ".jsx", ".kt", ".java", ".swift", ".go", ".rs"}
+    source_suffixes = {".py", ".ts", ".tsx", ".js", ".jsx", ".html", ".css", ".svg", ".vue", ".svelte", ".astro", ".kt", ".java", ".swift", ".go", ".rs"}
     source_changed = any(
         Path(path).suffix in source_suffixes and
         not (path.startswith("tests/") or "/tests/" in path) and
