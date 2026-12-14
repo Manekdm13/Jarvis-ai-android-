@@ -21,6 +21,75 @@ class DeveloperWorkspaceTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def static_site_files(self):
+        return {
+            "index.html": """<!doctype html>
+<html lang="en">
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sample Project</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <h1>Sample Project</h1>
+    <button id="toggle" type="button">Toggle details</button>
+    <p id="details">Project details</p>
+    <img src="assets/mark.svg" alt="Project mark">
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
+""",
+            "styles.css": "body { font-family: sans-serif; } @media (max-width: 600px) { main { padding: 1rem; } }",
+            "app.js": "document.querySelector('#toggle').addEventListener('click', () => document.body.classList.toggle('active'));",
+            "README.md": "Preview this website with: python -m http.server 8000",
+            "assets/mark.svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='4'/></svg>",
+            "tests/test_site.py": "import unittest\\nclass SiteTest(unittest.TestCase):\\n    def test_page_exists(self):\\n        self.assertTrue(True)\\n",
+        }
+
+    def test_static_website_checks_pass_without_executing_project_code(self):
+        files = self.static_site_files()
+        files["tests/test_site.py"] = (
+            "from pathlib import Path\\n"
+            "(Path(__file__).parent / 'executed.marker').write_text('should not run')\\n"
+            "import unittest\\n"
+            "class SiteTest(unittest.TestCase):\\n"
+            "    def test_page_exists(self):\\n"
+            "        self.assertTrue(True)\\n"
+        )
+        developer.write_files(self.mission, files)
+        result = developer.validate_static_website(self.mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("static_checks_passed_runtime_not_executed", result["status"])
+        self.assertFalse(result["runtime_executed"])
+        self.assertFalse((self.workspace / "tests" / "executed.marker").exists())
+
+    def test_static_website_rejects_remote_assets_and_missing_alt_text(self):
+        files = self.static_site_files()
+        files["index.html"] = files["index.html"].replace(
+            'src="assets/mark.svg" alt="Project mark"',
+            'src="https://example.invalid/mark.svg"',
+        )
+        developer.write_files(self.mission, files)
+        result = developer.validate_static_website(self.mission)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("Remote or unsafe" in error or "alt text" in error for error in result["errors"]))
+
+    def test_static_website_rejects_invalid_test_syntax_and_symlinks(self):
+        files = self.static_site_files()
+        files["tests/test_site.py"] = "class Broken(unittest.TestCase):\\n    def test_broken(:\\n        pass\\n"
+        developer.write_files(self.mission, files)
+        result = developer.validate_static_website(self.mission)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("invalid Python syntax" in error for error in result["errors"]))
+
+        outside = Path(self.temp.name) / "outside.svg"
+        outside.write_text("<svg/>")
+        (self.workspace / "linked.svg").symlink_to(outside)
+        with self.assertRaises(developer.DeveloperWorkspaceError):
+            developer.validate_static_website(self.mission)
+
     def test_create_inspect_and_write_multiple_project_files(self):
         result = developer.write_files(self.mission, {
             "package.json": '{"scripts":{"test":"node --test"}}',
