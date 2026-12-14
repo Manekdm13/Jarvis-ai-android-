@@ -650,6 +650,41 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
+    """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
+    lines = patch.splitlines()
+    output = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("diff --git a/"):
+            output.append(line)
+            index += 1
+            continue
+        paths = line[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            return patch
+        relative = paths[0]
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            return patch
+        block_end = index + 1
+        while block_end < len(lines) and not lines[block_end].startswith("diff --git "):
+            block_end += 1
+        block = lines[index + 1:block_end]
+        source_path = target / relative
+        is_new_file = (
+            not source_path.exists()
+            and "--- /dev/null" in block
+            and "+++ b/" + relative in block
+        )
+        output.append(line)
+        if is_new_file and not any(item.startswith("new file mode ") for item in block):
+            output.append("new file mode 100644")
+        output.extend(block)
+        index = block_end
+    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+
+
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""
     lines = patch.splitlines()
@@ -802,6 +837,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
                 normalized.append(patch[cursor:next_position])
             cursor = next_position
         patch = "".join(normalized)
+    patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
