@@ -97,6 +97,28 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertTrue(all("executed" in item["output"] for item in result["results"][1:]))
         self.assertIn("Ran 1 test", result["results"][0]["output"])
 
+    def test_missing_worker_dependencies_install_without_lifecycle_scripts(self):
+        worker = self.target / "worker"
+        worker.mkdir()
+        (worker / "package.json").write_text('{"name":"validation-fixture"}', encoding="utf-8")
+        self._command("npm")
+
+        result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(3, len(result["results"]))
+        self.assertEqual("worker_install", result["results"][0]["check"])
+        self.assertIn("--ignore-scripts", result["results"][0]["command"])
+        self.assertIn("--no-package-lock", result["results"][0]["command"])
+        self.assertEqual(
+            [
+                "--prefix worker install --no-package-lock --no-audit --no-fund --ignore-scripts",
+                "--prefix worker test",
+                "--prefix worker run typecheck",
+            ],
+            self.log.read_text(encoding="utf-8").splitlines(),
+        )
+
     def test_android_validation_blocks_closed_without_an_sdk(self):
         with patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}):
             result = workspace.validate(
