@@ -685,10 +685,10 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
             if len(hunk_positions) == 1:
                 hunk_index = hunk_positions[0]
                 hunk_header = block[hunk_index]
-                header_match = re.match(r"^@@(?: -0,0 \\+1(?:,\\d+)? @@)?(.*)$", hunk_header)
+                header_match = re.match(r"^@@(?: -0,0 \+1(?:,\d+)? @@)?(.*)$", hunk_header)
                 hunk_body = block[hunk_index + 1:]
                 body_is_additions = all(
-                    item.startswith("+") or item.startswith("\\\\ No newline at end of file")
+                    item.startswith("+") or item.startswith("\\ No newline at end of file")
                     for item in hunk_body
                 )
                 added_lines = sum(1 for item in hunk_body if item.startswith("+"))
