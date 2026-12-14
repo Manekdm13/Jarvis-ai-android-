@@ -148,13 +148,14 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   const now = Date.now();
   const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const payload = {
-    operation: "inspect",
+    operation: "start_or_resume_mission",
     mission: {
       id: "mission-123", goal: "Improve JARVIS", approved_by_user: true,
       created_at_ms: now - 1000, expires_at_ms: now + 60_000,
       max_changed_files: 10, max_build_minutes: 10,
       allowed_paths: ["app/src/main", "worker/src"],
     },
+    max_tasks: 2,
   };
   const dispatchId = "mission-123";
   const signedObject = { device_id: deviceId, action: "self_improvement_workspace", dispatch_id: dispatchId, payload };
