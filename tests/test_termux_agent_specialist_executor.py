@@ -429,7 +429,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
 
-    def test_apply_patch_accepts_canonical_multiple_file_diffs(self):
+    def test_apply_patch_normalizes_bare_separator_between_multiple_file_diffs(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = "\\n".join([
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts",
@@ -438,6 +438,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1,1 +1,1 @@",
             "-export const answer = 1;",
             "+export const answer = 42;",
+            "",
             "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py",
             "--- a/tests/test_specialist_acceptance.py",
             "+++ b/tests/test_specialist_acceptance.py",
