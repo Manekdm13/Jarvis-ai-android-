@@ -118,12 +118,21 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "A self-improvement payload object is required.";
   const payload = value as Record<string, unknown>;
   const operation = payload.operation;
-  if (!["inspect", "apply", "validate", "autonomous", "publish_draft_pr"].includes(String(operation))) return "Unsupported self-improvement operation.";
+  const allowedOperations = new Set([
+    "inspect", "apply", "validate", "autonomous", "publish_draft_pr",
+    "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "pause_mission",
+  ]);
+  if (typeof operation !== "string" || !allowedOperations.has(operation)) return "Unsupported self-improvement operation.";
+
   const mission = payload.mission;
-  if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "An approved mission envelope is required.";
+  if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "A mission envelope is required.";
   const envelope = mission as Record<string, unknown>;
-  if (envelope.approved_by_user !== true) return "The mission must carry explicit user approval.";
   if (typeof envelope.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(envelope.id)) return "Invalid mission ID.";
+
+  // Pausing is a cancellation-only action: the signed paired-device request and mission ID are sufficient.
+  if (operation === "pause_mission") return null;
+
+  if (envelope.approved_by_user !== true) return "The mission must carry explicit user approval.";
   const created = envelope.created_at_ms;
   const expires = envelope.expires_at_ms;
   const now = Date.now();
@@ -135,21 +144,33 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   const maxFiles = envelope.max_changed_files ?? 1;
   const maxMinutes = envelope.max_build_minutes ?? 10;
   const maxNetworkMegabytes = envelope.max_network_megabytes ?? 512;
-  if (!Number.isInteger(maxFiles) || Number(maxFiles) < 1 || Number(maxFiles) > 500 ||
-      !Number.isInteger(maxMinutes) || Number(maxMinutes) < 1 || Number(maxMinutes) > 240 ||
-      !Number.isInteger(maxNetworkMegabytes) || Number(maxNetworkMegabytes) < 1 || Number(maxNetworkMegabytes) > 10240) {
+  if (!Number.isInteger(maxFiles) || Number(maxFiles) < 1 || Number(maxFiles) > 100 ||
+      !Number.isInteger(maxMinutes) || Number(maxMinutes) < 1 || Number(maxMinutes) > 60 ||
+      !Number.isInteger(maxNetworkMegabytes) || Number(maxNetworkMegabytes) < 1 || Number(maxNetworkMegabytes) > 512) {
     return "Mission resource budgets are outside the allowed range.";
   }
+  const allowedPrefixes = [
+    "app/src/main", "app/src/test", "app/src/androidTest",
+    "worker/src", "worker/test", "scripts", "tests", "docs", "projects",
+  ];
   const paths = envelope.allowed_paths;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 32 ||
       !paths.every(path => typeof path === "string" && path.length > 0 &&
-        path.length <= 180 && !path.startsWith("/") && !path.includes("\\\\") &&
-        !path.split("/").some(part => part === ".." || part === "." || part === ""))) {
-    return "Mission must declare safe repository-relative allowed_paths.";
+        path.length <= 180 && !path.startsWith("/") && !path.includes("\\") &&
+        !path.split("/").some(part => part === ".." || part === "." || part === "") &&
+        allowedPrefixes.some(prefix => path === prefix || path.startsWith(prefix + "/")))) {
+    return "Mission must declare safe repository-relative allowed_paths within approved project prefixes.";
   }
-  if (["inspect", "autonomous"].includes(String(operation)) && payload.base_revision !== undefined &&
+  if (["inspect", "autonomous", "run_mission", "start_or_resume_mission"].includes(operation) &&
+      payload.base_revision !== undefined &&
       (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision))) {
-    return "Inspect base_revision must be a full verified commit SHA when supplied.";
+    return "base_revision must be a full verified commit SHA when supplied.";
+  }
+  if (["run_mission", "start_or_resume_mission"].includes(operation)) {
+    const maxTasks = payload.max_tasks ?? 2;
+    if (!Number.isInteger(maxTasks) || Number(maxTasks) < 1 || Number(maxTasks) > 4) {
+      return "Mission batch size must be between one and four tasks.";
+    }
   }
   if (operation === "publish_draft_pr") {
     const approvedAt = envelope.publish_draft_pr_approved_at_ms;
