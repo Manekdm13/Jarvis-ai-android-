@@ -102,9 +102,12 @@ def main() -> int:
             raise RuntimeError("Self-improvement did not fail closed at the sandbox boundary: " + repr(result))
         if "No qualified isolated execution backend" not in result.get("error", ""):
             raise RuntimeError("Mission was blocked for an unexpected reason: " + repr(result))
-        if len(result.get("attempts", [])) != 1:
-            raise RuntimeError("Expected exactly one gateway patch attempt before the sandbox gate.")
-        attempt = result["attempts"][0]
+        attempts = result.get("attempts", [])
+        if not 1 <= len(attempts) <= 3:
+            raise RuntimeError("Gateway repair attempts must remain within the three-attempt bound: " + repr(attempts))
+        # A malformed provider patch may be repaired by the bounded retry loop;
+        # the final staged attempt must contain the complete scoped source+test change.
+        attempt = attempts[-1]
         expected = {"tests/test_answer.py", "worker/src/answer.py"}
         if set(attempt.get("changed_files", [])) != expected:
             raise RuntimeError("Live gateway did not produce the expected source-and-test patch: " + repr(attempt))
