@@ -140,6 +140,7 @@ class JarvisSandboxAttemptState private constructor(
     }
 
     private fun transitioned(
+        revision: Long = this.revision,
         phase: Phase = this.phase,
         approvalScopeDigest: String? = this.approvalScopeDigest,
         stagedWorkspaceDigest: String? = this.stagedWorkspaceDigest,
