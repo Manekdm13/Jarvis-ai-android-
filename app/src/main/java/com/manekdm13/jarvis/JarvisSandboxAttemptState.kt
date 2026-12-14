@@ -6,7 +6,7 @@ package com.manekdm13.jarvis
  * The supervisor must persist each returned state before acknowledging the event.
  * Unknown teardown state is quarantined; success is impossible until teardown is confirmed.
  */
-data class JarvisSandboxAttemptState(
+class JarvisSandboxAttemptState private constructor(
     val attemptId: String,
     val phase: Phase = Phase.CREATED,
     val revision: Long = 0L,
@@ -55,23 +55,23 @@ data class JarvisSandboxAttemptState(
                 require(event.approvalVerified) { "Explicit user approval is required." }
                 require(event.scopeDigest.isNotBlank()) { "Approval scope digest is required." }
                 require(event.expiresAtMillis > event.nowMillis) { "Approval has expired." }
-                copy(phase = Phase.AUTHORIZED, approvalScopeDigest = event.scopeDigest)
+                transitioned(phase = Phase.AUTHORIZED, approvalScopeDigest = event.scopeDigest)
             }
             Event.BeginStaging -> {
                 require(phase == Phase.AUTHORIZED) { "Attempt is not authorized for staging." }
-                copy(phase = Phase.STAGING)
+                transitioned(phase = Phase.STAGING)
             }
             is Event.StagingCompleted -> {
                 require(phase == Phase.STAGING) { "Attempt is not staging." }
                 require(event.workspaceDigest.isNotBlank()) { "Staged workspace digest is required." }
-                copy(phase = Phase.READY, stagedWorkspaceDigest = event.workspaceDigest)
+                transitioned(phase = Phase.READY, stagedWorkspaceDigest = event.workspaceDigest)
             }
             is Event.LaunchAccepted -> {
                 require(phase == Phase.READY) { "Attempt is not ready to launch." }
                 require(event.sandboxId.isNotBlank() && event.fencingToken.isNotBlank()) {
                     "Runtime identity and fencing token are required."
                 }
-                copy(phase = Phase.RUNNING, sandboxId = event.sandboxId, fencingToken = event.fencingToken)
+                transitioned(phase = Phase.RUNNING, sandboxId = event.sandboxId, fencingToken = event.fencingToken)
             }
             Event.ExecutionStarted -> {
                 require(phase == Phase.RUNNING) { "No accepted sandbox launch exists." }
@@ -81,7 +81,7 @@ data class JarvisSandboxAttemptState(
                 require(phase == Phase.RUNNING) { "Attempt is not running." }
                 require(event.fencingToken == fencingToken) { "Stale or foreign sandbox fencing token." }
                 require(event.evidenceDigest.isNotBlank()) { "Supervisor execution evidence is required." }
-                copy(phase = Phase.TERMINATING, candidateExitCode = event.exitCode,
+                transitioned(phase = Phase.TERMINATING, candidateExitCode = event.exitCode,
                     candidateEvidenceDigest = event.evidenceDigest,
                     requiredChecksPassed = event.requiredChecksPassed,
                     terminationReason = if (event.exitCode == 0 && event.requiredChecksPassed)
@@ -93,51 +93,75 @@ data class JarvisSandboxAttemptState(
                     "Attempt cannot be cancelled from $phase."
                 }
                 if (phase == Phase.RUNNING)
-                    copy(phase = Phase.TERMINATING, terminationReason = "cancelled:" + event.reason)
-                else copy(phase = Phase.CANCELLED, terminationReason = event.reason)
+                    transitioned(phase = Phase.TERMINATING, terminationReason = "cancelled:" + event.reason)
+                else transitioned(phase = Phase.CANCELLED, terminationReason = event.reason)
             }
             is Event.TimedOut -> {
                 require(phase == Phase.RUNNING || phase == Phase.TERMINATING) {
                     "Only an active attempt can time out."
                 }
                 require(event.reason.isNotBlank())
-                copy(phase = Phase.TERMINATING, terminationReason = "timeout:" + event.reason)
+                transitioned(phase = Phase.TERMINATING, terminationReason = "timeout:" + event.reason)
             }
             is Event.Blocked -> {
                 require(phase in setOf(Phase.CREATED, Phase.AUTHORIZED, Phase.STAGING, Phase.READY)) {
                     "A launched attempt cannot be marked blocked without teardown."
                 }
                 require(event.reason.isNotBlank())
-                copy(phase = Phase.BLOCKED, terminationReason = event.reason)
+                transitioned(phase = Phase.BLOCKED, terminationReason = event.reason)
             }
             Event.TeardownConfirmed -> {
                 require(phase == Phase.TERMINATING) { "No active teardown is pending." }
                 val reason = terminationReason.orEmpty()
                 when {
                     reason.startsWith("cancelled:") ->
-                        copy(phase = Phase.CANCELLED, terminationReason = reason.removePrefix("cancelled:"))
+                        transitioned(phase = Phase.CANCELLED, terminationReason = reason.removePrefix("cancelled:"))
                     reason.startsWith("timeout:") ->
-                        copy(phase = Phase.FAILED, terminationReason = reason.removePrefix("timeout:"))
+                        transitioned(phase = Phase.FAILED, terminationReason = reason.removePrefix("timeout:"))
                     candidateExitCode == 0 && requiredChecksPassed && !candidateEvidenceDigest.isNullOrBlank() ->
-                        copy(phase = Phase.SUCCEEDED, terminationReason = "execution_and_teardown_verified")
-                    else -> copy(phase = Phase.FAILED, terminationReason = "execution_or_required_checks_failed")
+                        transitioned(phase = Phase.SUCCEEDED, terminationReason = "execution_and_teardown_verified")
+                    else -> transitioned(phase = Phase.FAILED, terminationReason = "execution_or_required_checks_failed")
                 }
             }
             is Event.TeardownFailed -> {
                 require(phase == Phase.TERMINATING) { "No active teardown is pending." }
                 require(event.reason.isNotBlank())
-                copy(phase = Phase.QUARANTINED, terminationReason = "teardown_unconfirmed:" + event.reason)
+                transitioned(phase = Phase.QUARANTINED, terminationReason = "teardown_unconfirmed:" + event.reason)
             }
             is Event.SupervisorLost -> {
                 require(phase == Phase.RUNNING || phase == Phase.TERMINATING) {
                     "Supervisor loss is only meaningful for a launched attempt."
                 }
                 require(event.reason.isNotBlank())
-                copy(phase = Phase.QUARANTINED, terminationReason = event.reason)
+                transitioned(phase = Phase.QUARANTINED, terminationReason = event.reason)
             }
         }
-        return next.copy(revision = revision + 1L)
+        return next.transitioned(revision = revision + 1L)
     }
+
+    private fun transitioned(
+        phase: Phase = this.phase,
+        approvalScopeDigest: String? = this.approvalScopeDigest,
+        stagedWorkspaceDigest: String? = this.stagedWorkspaceDigest,
+        sandboxId: String? = this.sandboxId,
+        fencingToken: String? = this.fencingToken,
+        candidateExitCode: Int? = this.candidateExitCode,
+        candidateEvidenceDigest: String? = this.candidateEvidenceDigest,
+        requiredChecksPassed: Boolean = this.requiredChecksPassed,
+        terminationReason: String? = this.terminationReason
+    ): JarvisSandboxAttemptState = JarvisSandboxAttemptState(
+        attemptId = attemptId,
+        phase = phase,
+        revision = revision,
+        approvalScopeDigest = approvalScopeDigest,
+        stagedWorkspaceDigest = stagedWorkspaceDigest,
+        sandboxId = sandboxId,
+        fencingToken = fencingToken,
+        candidateExitCode = candidateExitCode,
+        candidateEvidenceDigest = candidateEvidenceDigest,
+        requiredChecksPassed = requiredChecksPassed,
+        terminationReason = terminationReason
+    )
 
     companion object {
         fun newAttempt(attemptId: String): JarvisSandboxAttemptState =
