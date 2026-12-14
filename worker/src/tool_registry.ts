@@ -249,6 +249,9 @@ export class ToolRegistry {
       } catch {
         return fail("Idempotency storage is unavailable; tool execution was not started.");
       }
+      // Cancellation may happen while durable idempotency storage is being read.
+      // Never report a cached success after the owning mission has been cancelled.
+      if (options.signal?.aborted) return fail("Tool execution was cancelled.");
       if (previous) {
         if (previous.inputFingerprint !== inputFingerprint) {
           return fail("Idempotency key was already used with different input.");
@@ -258,6 +261,7 @@ export class ToolRegistry {
           try { verified = definition.verify(input, previous.result); } catch { verified = false; }
           if (!verified) return fail("Cached tool output failed verification; mission execution stopped.");
         }
+        if (options.signal?.aborted) return fail("Tool execution was cancelled.");
         idempotency = "hit";
         return { ok: true, data: previous.result as T, provenance: provenance() };
       }
@@ -296,8 +300,10 @@ export class ToolRegistry {
         }
         if (cacheKey && definition.idempotent) {
           await this.idempotencyStore.put(cacheKey, { inputFingerprint, result: data });
+          if (options.signal?.aborted) return fail("Tool execution was cancelled.");
           idempotency = "stored";
         }
+        if (options.signal?.aborted) return fail("Tool execution was cancelled.");
         return { ok: true, data: data as T, provenance: provenance() };
       } catch (error) {
         const retryable = definition.retryOn
