@@ -227,22 +227,26 @@ def validate_workspace(mission_id: object, checks: object) -> dict:
     # A fixed command name is not a sandbox: npm scripts, Python tests and Gradle
     # plugins execute project-controlled code. Until a real OS/container sandbox
     # is available on the target device, fail closed and do not start subprocesses.
-    _workspace(mission_id)
+    workspace = _workspace(mission_id)
     if not isinstance(checks, list) or not checks or len(checks) > 4:
         raise DeveloperWorkspaceError("Select between 1 and 4 fixed validation checks.")
     if any(not isinstance(check, str) or check not in CHECKS for check in checks):
         raise DeveloperWorkspaceError("Validation contains a command outside the fixed allowlist.")
+    static_validation = None
+    if (workspace / "index.html").is_file():
+        static_validation = validate_static_website(mission_id)
     return {
         "ok": False,
         "status": "blocked_sandbox_unavailable",
         "mission_id": str(mission_id),
+        "static_validation": static_validation,
         "results": [{
             "check": check,
             "ok": False,
             "skipped": True,
             "error": "Project code was not executed. A genuine OS-level sandbox runtime is not yet implemented for this device.",
         } for check in checks],
-        "note": "No project command ran; no dependency installation, network access or deployment occurred.",
+        "note": "Static checks may run without executing project code. Runtime tests, dependency scripts and builds remain blocked; no network access or deployment occurred.",
     }
 
 
