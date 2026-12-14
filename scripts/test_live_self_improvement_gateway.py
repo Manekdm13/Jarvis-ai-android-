@@ -89,7 +89,7 @@ def main() -> int:
             patch.object(workspace, "apply_patch", side_effect=capture_apply_patch),
             patch.object(workspace, "ROOT", root),
             patch.object(workspace, "WORKSPACES", temp / "workspaces"),
-            patch.object(workspace, "MISSION_LEDGER_ROOT", temp / "ledger"),
+            patch.object(workspace, "MISSION_LEDGER_ROOT", ledger_root),
             patch.object(workspace, "CHECKS", checks),
         ):
             result = workspace.autonomous_improve({"base_revision": base}, mission)
@@ -119,7 +119,7 @@ def main() -> int:
             raise RuntimeError("Gateway patch was not applied to both source and regression test.")
         if git(target, "status", "--porcelain") == "":
             raise RuntimeError("Unvalidated patch was unexpectedly committed.")
-        record = workspace._LEDGER.load_mission(mission["id"], workspace.MISSION_LEDGER_ROOT)
+        # The patch context manager has restored module globals; read the same\n        # temporary ledger root that autonomous_improve wrote inside the context.\n        record = workspace._LEDGER.load_mission(mission["id"], ledger_root)
         task = next(item for item in record["tasks"] if item["id"] == "implement")
         if task["status"] != "blocked" or task["evidence"][-1].get("passed") is not False:
             raise RuntimeError("Mission ledger did not durably record the blocked validation outcome.")
