@@ -5,6 +5,7 @@ Android test execution; those remain covered by the repository CI jobs.
 """
 import importlib.util
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -54,7 +55,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         path = self.bin / name
         path.write_text(
             "#!/bin/sh\n"
-            'printf "%s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            `printf "%s\\n" "$*" >> ${shlex.quote(str(self.log))}\n`
             f'echo "executed {name}"\nexit {exit_code}\n',
             encoding="utf-8",
         )
@@ -65,7 +66,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         gradle = self.target / "gradlew"
         gradle.write_text(
             "#!/bin/sh\n"
-            'printf "gradlew %s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            `printf "gradlew %s\\n" "$*" >> ${shlex.quote(str(self.log))}\n`
             'echo "executed gradlew"\nexit 0\n',
             encoding="utf-8",
         )
