@@ -312,6 +312,16 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   }, masterToken), env({ DEVICE_DB: developerWriteDb }));
   assert.equal(developerWrite.status, 201);
 
+  const developerBudgetDb = mockDb();
+  const developerBudget = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "developer_write", mission: { ...mission, max_changed_files: 1 },
+      files: { "index.html": "one", "styles.css": "two" } },
+  }, masterToken), env({ DEVICE_DB: developerBudgetDb }));
+  assert.equal(developerBudget.status, 400);
+  assert.equal(developerBudgetDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
   const developerTraversalDb = mockDb();
   const developerTraversal = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
