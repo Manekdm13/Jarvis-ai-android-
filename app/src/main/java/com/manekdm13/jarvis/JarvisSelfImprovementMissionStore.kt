@@ -18,10 +18,18 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * A mission is runnable only when its explicit user approval is persisted and its
  * expiry is still in the future. Corrupt data is preserved and mutations fail closed.
+ * A separate encrypted high-water mark rejects wall-clock rollback across app restarts.
+ * This is rollback detection, not a trusted time source: a rooted device or deletion of
+ * app data/keys remains outside this local control-plane guarantee.
  */
 internal class JarvisSelfImprovementMissionStore(context: Context) {
-    private val preferences = context.applicationContext
-        .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val observedClock = JarvisEncryptedPreferences(
+        context = appContext,
+        preferencesName = CLOCK_PREFERENCES_NAME,
+        keyAlias = CLOCK_KEY_ALIAS
+    )
 
     var loadError: String? = null
         private set
@@ -44,13 +52,21 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
 
     /**
      * Hold the mission-ledger lock while the caller commits its corresponding attempt
-     * transition. This closes the revoke/check/advance race within this app process.
-     */
+     * transition. The encrypted high-water mark prevents a backward wall-clock adjustment
+     * from extending a persisted approval after the app has observed a later time.
+         */
     fun <T> withRunnableMission(
         mission: JarvisSelfImprovementMission,
         nowMillis: Long,
         action: () -> T
     ): T = synchronized(LOCK) {
+        require(nowMillis >= 0L) { "The local clock returned an invalid timestamp." }
+        val lastObserved = observedClock.getString(KEY_LAST_OBSERVED_MILLIS, null)?.let {
+            it.toLongOrNull() ?: throw IllegalStateException("The encrypted clock high-water mark is invalid.")
+        }
+        require(lastObserved == null || nowMillis >= lastObserved) {
+            "The device clock moved backwards; refusing self-improvement authorization or progress."
+        }
         require(mission.createdAtMillis <= nowMillis && mission.expiresAtMillis > nowMillis) {
             "The self-improvement mission is not currently valid."
         }
@@ -60,6 +76,9 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         }
         require(persisted == mission) {
             "The requested mission is not the exact currently approved persisted mission."
+        }
+        check(observedClock.putStrings(mapOf(KEY_LAST_OBSERVED_MILLIS to nowMillis.toString()))) {
+            "Could not persist the encrypted clock high-water mark; refusing sandbox progress."
         }
         action()
     }
@@ -182,6 +201,9 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         const val PREFERENCES_NAME = "jarvis_self_improvement_missions"
         const val KEY_CIPHERTEXT = "missions_ciphertext_v1"
         const val KEY_ALIAS = "jarvis_self_improvement_missions_v1"
+        const val CLOCK_PREFERENCES_NAME = "jarvis_self_improvement_clock"
+        const val CLOCK_KEY_ALIAS = "jarvis_self_improvement_clock_v1"
+        const val KEY_LAST_OBSERVED_MILLIS = "last_observed_millis_v1"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_LENGTH = 12
