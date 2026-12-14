@@ -117,3 +117,7 @@ Until all gates pass, the adapter must remain disabled and report `blocked_sandb
 - PRs #241–#243 provide the proposed encrypted approval/attempt control plane but remain unmerged.
 - The 21-specialist roadmap and real sandbox-backed self-improvement execution remain incomplete.
 - No sandbox runtime has been created or deployed by this design; no merge, APK release, installation, or deployment has occurred.
+
+## Integration dependency
+
+This design is intentionally stacked on `feat/brain-expanded-mission-execution` (PR #244), rather than directly on `main`. The live gateway integration run on the original `main` base exercised the older patch-normalization implementation and failed with corrupt multi-file patches. PR #244 contains the normalization regression fix and its live self-improvement integration run passed. Re-run the full PR validation on this stacked base before treating the design as ready for review. PR #244 must land first; this documentation PR remains draft and introduces no runtime execution capability.
