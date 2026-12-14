@@ -1838,7 +1838,7 @@ def execute_developer_operation(request: dict, mission: dict) -> dict:
         files = request.get("files")
         if not isinstance(files, dict) or not files:
             raise WorkspaceError("Developer write requires a non-empty files object.")
-        if len(files) > mission["max_changed_files"]:
+        if len(files) > mission.get("max_changed_files", 1):
             raise WorkspaceError("Developer write exceeds the approved mission file-change budget.")
         payload["files"] = files
     if operation == "developer_validate":
