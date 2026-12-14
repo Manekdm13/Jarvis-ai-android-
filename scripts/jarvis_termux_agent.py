@@ -181,9 +181,13 @@ def load_active_mission():
         raise RuntimeError("Standing mission state is invalid; refusing automatic execution.")
     return state
 
-def clear_active_mission():
+def clear_active_mission(expected_mission_id=None):
     if ACTIVE_MISSION_FILE.is_symlink():
         raise RuntimeError("Refusing to remove a symbolic-link mission state.")
+    if expected_mission_id is not None:
+        state = load_active_mission()
+        if state is None or state["mission"].get("id") != expected_mission_id:
+            raise RuntimeError("Pause request does not match the currently active mission.")
     ACTIVE_MISSION_FILE.unlink(missing_ok=True)
 
 def device_auth_token(config):
@@ -349,9 +353,16 @@ def run_task(action: str, payload=None):
             return {"ok": False, "error": "Project directory not found"}
         operation = payload.get("operation")
         if operation == "pause_mission":
-            clear_active_mission()
+            mission = payload.get("mission")
+            mission_id = mission.get("id") if isinstance(mission, dict) else None
+            if not isinstance(mission_id, str) or not mission_id:
+                return {"ok": False, "operation": "pause_mission", "error": "A mission ID is required to pause the active mission."}
+            try:
+                clear_active_mission(mission_id)
+            except RuntimeError as exc:
+                return {"ok": False, "operation": "pause_mission", "error": str(exc)}
             return {"ok": True, "operation": "pause_mission", "status": "paused",
-                    "evidence": "Automatic self-improvement continuation was stopped. Existing code and mission evidence were preserved."}
+                    "evidence": "The matching active mission was paused. Existing code and mission evidence were preserved."}
         if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"):
             return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
         payload = dict(payload)
@@ -561,8 +572,6 @@ def process_device_task(config, task):
                             "max_tasks": 2, "last_error": str(result.get("error") or "Mission blocked")[:500],
                             "updated_at_ms": int(time.time() * 1000),
                         })
-            elif operation == "pause_mission":
-                clear_active_mission()
     except Exception as exc:
         result = {"ok": False, "error": redact(str(exc))}
         status = "failed"
