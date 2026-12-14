@@ -86,11 +86,13 @@ class DeveloperWorkspaceTest(unittest.TestCase):
         self.assertIn("OS-level sandbox", result["results"][0]["error"])
 
 
-    def test_validation_reports_missing_project_manifest_without_running_commands(self):
+    def test_validation_never_executes_even_when_project_manifest_exists(self):
+        (self.workspace / "package.json").write_text('{"scripts":{"build":"node build.js"}}')
         result = developer.validate_workspace(self.mission, ["node_build"])
         self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "blocked_sandbox_unavailable")
         self.assertTrue(result["results"][0]["skipped"])
-        self.assertIn("package.json", result["results"][0]["error"])
+        self.assertIn("Project code was not executed", result["results"][0]["error"])
 
 
 if __name__ == "__main__":
