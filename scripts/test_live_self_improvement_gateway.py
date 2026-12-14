@@ -232,18 +232,6 @@ def main() -> int:
         }, separators=(",", ":")))
         return 0
 
-        print(json.dumps({
-            "ok": True,
-            "stage": "live_gateway_autonomous_repair",
-            "base_revision": base,
-            "validated_revision": result["revision"],
-            "changed_files": result["changed_files"],
-            "attempts": len(result["attempts"]),
-            "validation_commands_per_attempt": sum(len(item.get("validation", [])) for item in result["attempts"]),
-            "evidence": "Real gateway response parsed as a scoped patch; real child-process checks passed; commit exists only in a temporary isolated worktree.",
-        }, separators=(",", ":")))
-        return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
