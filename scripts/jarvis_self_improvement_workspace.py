@@ -177,6 +177,7 @@ def _safe_subprocess_environment() -> dict[str, str]:
     environment = {key: os.environ[key] for key in _SUBPROCESS_ENV_KEYS if os.environ.get(key)}
     # Prevent inherited Git configuration and interactive credential helpers from
     # silently supplying credentials to commands launched inside the worktree.
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment["GIT_CONFIG_NOSYSTEM"] = "1"
     environment["GIT_CONFIG_GLOBAL"] = os.devnull
     environment["GIT_TERMINAL_PROMPT"] = "0"
