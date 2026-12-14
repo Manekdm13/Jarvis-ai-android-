@@ -437,7 +437,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+++ b/worker/src/sample.ts\n"
             "@@ -1,99 +1,99 @@\n"
             "-export const answer = 1;\n"
-            "+export const answer = 42;\\n"
+            "+export const answer = 42;\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertEqual(["worker/src/sample.ts"], result["paths"])
