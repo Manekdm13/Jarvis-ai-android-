@@ -83,6 +83,16 @@ class DeveloperWorkspaceTest(unittest.TestCase):
         self.assertFalse(result["static_validation"]["runtime_executed"])
         self.assertFalse((self.workspace / "tests" / "executed.marker").exists())
 
+    def test_execute_reports_runtime_sandbox_block_as_processed_not_passed(self):
+        developer.write_files(self.mission, self.static_site_files())
+        result = developer.execute("developer_validate", {
+            "mission_id": self.mission, "checks": ["node_test"],
+        })
+        self.assertTrue(result["ok"])
+        self.assertEqual("blocked_sandbox_unavailable", result["status"])
+        self.assertFalse(result["validation_passed"])
+        self.assertTrue(result["static_validation_passed"])
+
     def test_static_website_rejects_remote_assets_and_missing_alt_text(self):
         files = self.static_site_files()
         files["index.html"] = files["index.html"].replace(
