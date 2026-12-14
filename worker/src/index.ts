@@ -205,7 +205,10 @@ function validateSelfImprovementPayload(value: unknown): string | null {
     const files = payload.files;
     if (!files || typeof files !== "object" || Array.isArray(files)) return "Developer write requires a files object.";
     const entries = Object.entries(files);
-    if (entries.length < 1 || entries.length > 20) return "Developer write must contain between one and twenty files.";
+    const missionFileBudget = envelope.max_changed_files ?? 1;
+    if (entries.length < 1 || entries.length > 20 || entries.length > Number(missionFileBudget)) {
+      return "Developer write exceeds the approved mission file-change budget.";
+    }
     let totalBytes = 0;
     const protectedPath = /(^|\/)(?:\.git|\.jarvis|\.ssh|\.aws|\.config|secrets?|credentials?|private|node_modules)(\/|$)|(^|\/)\.env(\.|$)|\.(?:pem|key|p12|pfx|jks)$/i;
     for (const [path, content] of entries) {
