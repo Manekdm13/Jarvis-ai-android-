@@ -119,4 +119,25 @@ class JarvisSandboxAttemptStateTest {
         assertEquals(2L, staged.revision)
         assertTrue(staged.revision > initial.revision)
     }
+
+    @Test
+    fun timeoutCannotBecomeSuccessEvenIfAnEarlierExitLookedSuccessful() {
+        val exited = readyAttempt().reduce(JarvisSandboxAttemptState.Event.ExecutionFinished(
+            "fence-1", 0, "receipt-sha256", requiredChecksPassed = true
+        ))
+        val timedOut = exited.reduce(JarvisSandboxAttemptState.Event.TimedOut("teardown_deadline"))
+        assertEquals(JarvisSandboxAttemptState.Phase.FAILED,
+            timedOut.reduce(JarvisSandboxAttemptState.Event.TeardownConfirmed).phase)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun duplicateCompletionCallbackIsRejectedAfterFirstExit() {
+        val exited = readyAttempt().reduce(JarvisSandboxAttemptState.Event.ExecutionFinished(
+            "fence-1", 0, "receipt-sha256", requiredChecksPassed = true
+        ))
+        exited.reduce(JarvisSandboxAttemptState.Event.ExecutionFinished(
+            "fence-1", 0, "duplicate-receipt", requiredChecksPassed = true
+        ))
+    }
+
 }
