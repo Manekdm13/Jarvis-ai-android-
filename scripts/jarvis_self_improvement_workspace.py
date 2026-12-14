@@ -901,7 +901,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
                 or not patch_lines[separator_index - 1].startswith(("+", "-"))):
             continue
         patch_lines[separator_index] = candidate
-    patch = "\\n".join(patch_lines) + ("\\n" if patch.endswith("\\n") else "")
+    patch = chr(10).join(patch_lines) + (chr(10) if patch.endswith(chr(10)) else "")
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
