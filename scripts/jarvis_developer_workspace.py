@@ -336,13 +336,13 @@ def validate_static_website(mission_id: object) -> dict:
             errors.append("Local " + kind + " resource escapes the workspace: " + value[:120])
     if "@media" not in css:
         errors.append("CSS must include a responsive media query.")
-    if re.search(r"@import\\s+url\\s*\\(|url\\s*\\(\\s*['\"]?https?://", css, re.IGNORECASE):
+    if re.search(r"@import\s+url\s*\\(|url\s*\\(\s*['\"]?https?://", css, re.IGNORECASE):
         errors.append("CSS must not load remote assets.")
-    if re.search(r"\\bfetch\\s*\\(\\s*['\"]https?://|XMLHttpRequest", js, re.IGNORECASE):
+    if re.search(r"\bfetch\s*\\(\s*['\"]https?://|XMLHttpRequest", js, re.IGNORECASE):
         errors.append("Static website JavaScript must not make remote requests.")
-    if not re.search(r"addEventListener|on(click|change|input)\\s*=", js):
+    if not re.search(r"addEventListener|on(click|change|input)\s*=", js):
         errors.append("app.js must define a real user interaction handler.")
-    if re.search(r"lorem ipsum|coming soon|todo|fixme", html + "\\n" + css + "\\n" + js, re.IGNORECASE):
+    if re.search(r"lorem ipsum|coming soon|todo|fixme", html + "\n" + css + "\n" + js, re.IGNORECASE):
         errors.append("Website source still contains placeholder or unfinished content.")
     if "python -m http.server" not in readme:
         errors.append("README must explain how to preview the website locally.")
