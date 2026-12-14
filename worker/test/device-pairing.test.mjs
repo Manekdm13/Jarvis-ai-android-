@@ -193,7 +193,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.equal(pauseDispatch.status, 201);
   assert.equal(pauseDispatch.body.status, "queued");
   assert.equal(db.tasks.length, 2);
-  assert.deepEqual(db.tasks[1].payload, pausePayload);
+  assert.deepEqual(JSON.parse(db.tasks[1][3]), pausePayload);
 
   // A fresh signed nonce with the same stable dispatch ID and payload must
   // resolve to the original task rather than enqueue duplicate work.
