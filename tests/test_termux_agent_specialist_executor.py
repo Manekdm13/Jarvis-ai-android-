@@ -31,6 +31,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         (self.root / "worker" / "src" / "food_science.ts").write_text(
             "export const foodScience = 'HACCP and moisture analysis';\n", encoding="utf-8"
         )
+        (self.root / "tests").mkdir(parents=True)
+        (self.root / "tests" / "test_specialist_acceptance.py").write_text(
+            'def test_specialist_output_matches_implementation():\n'
+            '    assert "answer = 1" in open("worker/src/sample.ts", encoding="utf-8").read()\n',
+            encoding="utf-8",
+        )
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "executor acceptance fixture"], cwd=self.root, check=True)
         self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
@@ -50,7 +56,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "expires_at_ms": now + 3_600_000,
             "max_changed_files": 2,
             "max_build_minutes": 1,
-            "allowed_paths": ["worker/src"],
+            "allowed_paths": ["worker/src", "tests"],
         }
         plan = workspace._ROADMAP.build_mission_plan()
         workspace._LEDGER.create_mission(
@@ -71,6 +77,13 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
+    def test_specialist_acceptance_requires_source_and_test_changes(self):
+        self.assertFalse(workspace._specialist_patch_has_source_and_test(["worker/src/brain.ts"]))
+        self.assertFalse(workspace._specialist_patch_has_source_and_test(["tests/test_brain.py"]))
+        self.assertTrue(workspace._specialist_patch_has_source_and_test([
+            "worker/src/brain.ts", "tests/test_brain.py"
+        ]))
+
     def test_topic_directed_context_prioritizes_relevant_source_over_unrelated_domain(self):
         mission = dict(self.mission, goal="Improve this JARVIS capability immediately: voice recognition")
         context = workspace.model_context(self.root, mission)
@@ -87,6 +100,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         model_reply = json.dumps({"summary": "Implement a verified tools specialist slice", "patch": patch_text})
         validation = {
@@ -107,7 +128,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("tools", result["task_id"])
         self.assertEqual("completed", result["status"])
-        self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["worker/src/sample.ts", "tests/test_specialist_acceptance.py"], result["changed_files"])
         self.assertNotEqual(self.base, result["revision"])
         self.assertEqual("42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\n"))
         self.assertEqual("", subprocess.check_output(
@@ -201,6 +222,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 42;\n"
             "+export const answer = 43;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         replies = [
             json.dumps({"summary": "Introduce an intentionally failing candidate", "patch": first_patch}),
