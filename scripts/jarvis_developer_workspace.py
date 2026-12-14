@@ -33,7 +33,7 @@ MAX_INSPECT_FILES = 300
 MAX_COMMAND_SECONDS = 180
 
 CHECKS = {
-    "node_test": ["npm", "test", "--", "--runInBand"],
+    "node_test": ["npm", "test"],
     "node_build": ["npm", "run", "build"],
     "node_typecheck": ["npm", "run", "typecheck"],
     "python_unittest": ["python", "-m", "unittest", "discover", "-v"],
