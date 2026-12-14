@@ -33,7 +33,7 @@ class DeveloperWorkspaceTest(unittest.TestCase):
                          {"package.json", "src/index.js"})
 
     def test_rejects_absolute_traversal_and_backslash_paths(self):
-        for path in ("/tmp/escape", "../escape", "src/../../escape", "src\\escape", "C:/escape"):
+        for path in ("/tmp/escape", "../escape", "src/../../escape", "src//escape", "src/./escape", "src\\escape", "C:/escape"):
             with self.subTest(path=path):
                 with self.assertRaises(developer.DeveloperWorkspaceError):
                     developer.write_files(self.mission, {path: "unsafe"})
