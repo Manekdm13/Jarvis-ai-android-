@@ -714,7 +714,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         agent = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(agent)
         active_file = self.workspaces / "active_mission.json"
-        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file):
+        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file), \
+             patch.object(agent, "PROJECT", self.root):
             agent.save_active_mission({"mission": self.mission})
             saved = agent.load_active_mission()
             self.assertEqual("active", saved["state"])
