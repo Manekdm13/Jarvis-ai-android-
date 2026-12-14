@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ToolRegistry } from "../src/tool_registry.ts";
+import { ToolRegistry, ToolExecutionError } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
 
 const numberInput = (value) => value && typeof value === "object" &&
@@ -23,6 +23,122 @@ function setup() {
 }
 
 const trusted = { grantedScopes: ["math:calculate"], requestId: "brain-req-1" };
+
+test("mission cancellation aborts the active specialist and prevents later steps", async () => {
+  const controller = new AbortController();
+  const registry = new ToolRegistry();
+  let downstreamCalls = 0;
+  registry.register({
+    name: "task.active",
+    version: "1.0.0",
+    description: "A cancellable active specialist.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async (_input, { signal }) => {
+      controller.abort();
+      if (signal.aborted) throw new Error("active specialist observed cancellation");
+      return { completed: true };
+    },
+  });
+  registry.register({
+    name: "task.downstream",
+    version: "1.0.0",
+    description: "Must not run after mission cancellation.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { downstreamCalls += 1; return { completed: true }; },
+  });
+  const router = new BrainToolRouter(registry, ["task.active", "task.downstream"]);
+  const result = await router.routeMission({
+    steps: [
+      { tool: "task.active", input: {} },
+      { tool: "task.downstream", input: {} },
+    ],
+  }, { grantedScopes: [], requestId: "cancel-mission-1", signal: controller.signal });
+
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, false);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].result.ok, false);
+  assert.match(result.results[0].result.error, /cancelled/i);
+  assert.equal(downstreamCalls, 0);
+});
+
+test("an already-cancelled mission never invokes its first specialist", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const { router, calls } = setup();
+  const result = await router.routeMission({
+    steps: [{ tool: "math.double", input: { value: 21 } }],
+  }, { grantedScopes: ["math:calculate"], signal: controller.signal });
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, false);
+  assert.equal(result.results[0].result.ok, false);
+  assert.match(result.results[0].result.error, /cancelled/i);
+  assert.equal(calls(), 0);
+});
+
+test("mission output verifier rejects an unfulfilled specialist postcondition and halts downstream tools", async () => {
+  const registry = new ToolRegistry();
+  let downstreamCalls = 0;
+  registry.register({
+    name: "task.commit",
+    version: "1.0.0",
+    description: "A specialist that must prove its commit result.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => ({ committed: false, receipt: null }),
+    verify: (_input, output) => output.committed === true && typeof output.receipt === "string",
+  });
+  registry.register({
+    name: "task.followup",
+    version: "1.0.0",
+    description: "Must not run after failed verification.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { downstreamCalls += 1; return { completed: true }; },
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const mission = await router.routeMission({
+    steps: [
+      { tool: "task.commit", input: {} },
+      { tool: "task.followup", input: {} },
+    ],
+  }, { grantedScopes: [], requestId: "verified-postcondition-1" });
+
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, false);
+  assert.equal(mission.results.length, 1);
+  assert.equal(mission.results[0].result.ok, false);
+  assert.match(mission.results[0].result.error, /failed verification/i);
+  assert.equal(downstreamCalls, 0);
+});
+
+test("mission output verifier exceptions fail closed rather than accepting tool output", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "task.inspect",
+    version: "1.0.0",
+    description: "A specialist with a failing verifier.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => ({ inspected: true }),
+    verify: () => { throw new Error("verifier crashed"); },
+  });
+  const result = await registry.execute("task.inspect", {}, { grantedScopes: [] });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /failed verification/i);
+});
 
 test("routes a valid model proposal only to a server-allowlisted registered tool", async () => {
   const { router, calls } = setup();
@@ -408,4 +524,95 @@ test("Brain preserves trusted permission scopes across every step when supplied 
   assert.equal(result.routed, true);
   assert.equal(result.completed, true);
   assert.deepEqual(executions, [2, 3]);
+});
+
+
+test("mission recovers from a retryable specialist failure and safely hands verified output to the next specialist", async () => {
+  const registry = new ToolRegistry();
+  let attempts = 0;
+  const order = [];
+  registry.register({
+    name: "internet.lookup",
+    version: "1.0.0",
+    description: "Fetch a source-backed numeric fact with bounded retry.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 2,
+    retryDelayMs: 0,
+    validate: (input) => input && typeof input === "object" && typeof input.query === "string",
+    execute: async ({ query }) => {
+      attempts += 1;
+      order.push("lookup-" + attempts);
+      if (attempts === 1) throw new ToolExecutionError("Temporary provider failure", true);
+      return { query, amount: 12, source: "https://example.org/report" };
+    },
+    verify: (input, output) => output.query === input.query &&
+      Number.isFinite(output.amount) && output.amount > 0 &&
+      output.source === "https://example.org/report",
+  });
+  registry.register({
+    name: "math.total",
+    version: "1.0.0",
+    description: "Calculate a total from the verified lookup result.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object" &&
+      typeof input.amount === "number" && Number.isFinite(input.amount),
+    execute: async ({ amount }) => {
+      order.push("math");
+      return { total: amount * 5 };
+    },
+    verify: (input, output) => output.total === input.amount * 5,
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const mission = await router.routeMission({
+    steps: [
+      { tool: "internet.lookup", input: { query: "verified market statistic" } },
+      { tool: "math.total", input: { amount: { "$ref": { step: 0, path: ["amount"] } } } },
+    ],
+  }, { grantedScopes: [], requestId: "retry-recovery-chain" });
+
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, true);
+  assert.equal(attempts, 2);
+  assert.deepEqual(order, ["lookup-1", "lookup-2", "math"]);
+  assert.equal(mission.results[0].result.provenance.attempts, 2);
+  assert.deepEqual(mission.results[1].result.data, { total: 60 });
+});
+
+test("idempotent replay re-verifies cached specialist output and rejects corrupted cached data", async () => {
+  let stored = null;
+  let executions = 0;
+  const store = {
+    async get() { return stored; },
+    async put(_key, value) { stored = value; },
+  };
+  const registry = new ToolRegistry(store);
+  registry.register({
+    name: "task.receipt",
+    version: "1.0.0",
+    description: "Produce a verified receipt.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input && typeof input === "object",
+    execute: async () => { executions += 1; return { receipt: "valid" }; },
+    verify: (_input, output) => output.receipt === "valid",
+  });
+
+  const first = await registry.execute("task.receipt", {}, {
+    grantedScopes: [], idempotencyKey: "receipt-replay-check",
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.provenance.idempotency, "stored");
+  stored.result = { receipt: "tampered" };
+
+  const replay = await registry.execute("task.receipt", {}, {
+    grantedScopes: [], idempotencyKey: "receipt-replay-check",
+  });
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /cached tool output failed verification/i);
+  assert.equal(executions, 1);
 });

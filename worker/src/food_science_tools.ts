@@ -40,5 +40,13 @@ export function registerFoodScienceTools(registry: ToolRegistry): void {
     maxAttempts: 1,
     validate: validateFoodInput,
     execute: async (input) => calculateFoodMetric(input),
+    verify: (input, output) => {
+      const expected = calculateFoodMetric(input);
+      return output.operation === expected.operation &&
+        output.formula === expected.formula &&
+        output.value === expected.value &&
+        output.unit === expected.unit &&
+        JSON.stringify(output.inputs) === JSON.stringify(expected.inputs);
+    },
   });
 }
