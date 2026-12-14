@@ -935,70 +935,38 @@ def review_before_tests(target: Path, mission: dict) -> dict:
 
 
 def validate(request: dict, mission: dict) -> dict:
+    """Fail closed until a separately qualified remote execution backend exists.
+
+    A Git worktree and a reduced subprocess environment are not a sandbox.
+    Running repository-controlled tests, build scripts, package managers, or
+    compiler plugins here would execute hostile code on the Termux/device host.
+    Do not add an environment-variable bypass: only a reviewed remote adapter
+    with provider-enforced isolation may replace this blocker.
+    """
     target = workspace_for(mission)
     if not target.is_dir():
         raise WorkspaceError("Mission workspace does not exist.")
     checks = request.get("checks")
     if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
         raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
-    if any(check in ANDROID_VALIDATION_CHECKS for check in checks) and not android_sdk_configured():
-        return {
-            "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
-            "results": [],
-            "error": (
-                "Android project files changed, but this environment has no configured Android SDK. "
-                "The task is blocked and cannot be marked complete without Android unit tests and a build."
-            ),
-            "evidence": "Fail-closed: Android validation was not available; no success was recorded.",
-        }
-    deadline = time.monotonic() + mission["max_build_minutes"] * 60
-    results = []
-    worker_dir = target / "worker"
-    worker_package = worker_dir / "package.json"
-    worker_modules = worker_dir / "node_modules"
-    if worker_dir.is_symlink() or worker_package.is_symlink():
-        raise WorkspaceError("Worker package paths must not be symbolic links.")
-    if "worker_tests" in checks and worker_package.is_file():
-        if worker_modules.is_symlink():
-            raise WorkspaceError("Worker node_modules must not be a symbolic link.")
-        package_changed = bool(
-            git(target, "diff", "--name-only", "HEAD", "--", "worker/package.json", "worker/package-lock.json")
-            or git(target, "ls-files", "--others", "--exclude-standard", "--", "worker/package.json", "worker/package-lock.json")
-        )
-        if not worker_modules.is_dir() or package_changed:
-            remaining = int(deadline - time.monotonic())
-            if remaining <= 0:
-                raise WorkspaceError("Mission build-time budget exhausted before Worker dependency setup.")
-            install_command = [
-                "npm", "--prefix", "worker", "install", "--no-package-lock",
-                "--no-audit", "--no-fund", "--ignore-scripts",
-            ]
-            install = run(install_command, target, min(remaining, 900))
-            results.append({
-                "check": "worker_install", "command": " ".join(install_command),
-                "exit_code": install.returncode, "output": install.stdout[-6000:],
-            })
-            if install.returncode:
-                return {
-                    "ok": False, "operation": "validate", "mission_id": mission["id"],
-                    "results": results,
-                    "evidence": "Worker dependency installation failed; no test or success state was reported.",
-                }
-    for check_name in checks:
-        for command in CHECKS[check_name]:
-            remaining = int(deadline - time.monotonic())
-            if remaining <= 0:
-                raise WorkspaceError("Mission build-time budget exhausted.")
-            result = run(command, target, min(remaining, 900))
-            results.append({"check": check_name, "command": " ".join(command),
-                            "exit_code": result.returncode, "output": result.stdout[-6000:]})
-            if result.returncode:
-                return {"ok": False, "operation": "validate", "mission_id": mission["id"],
-                        "results": results, "evidence": "Validation failed; no success state was reported."}
-    return {"ok": True, "operation": "validate", "mission_id": mission["id"],
-            "revision": git(target, "rev-parse", "HEAD"), "results": results,
-            "evidence": "Every requested allowlisted validation command exited successfully."}
-
+    return {
+        "ok": False,
+        "blocked": True,
+        "status": "blocked_sandbox_unavailable",
+        "operation": "validate",
+        "mission_id": mission["id"],
+        "results": [],
+        "error": (
+            "No qualified isolated execution backend is available. Refusing to run "
+            "repository-controlled tests, package scripts, or build commands on the "
+            "Termux/device host. A Git worktree and sanitized environment are not a sandbox."
+        ),
+        "evidence": (
+            "Fail-closed: no validation subprocess was started and no success was recorded. "
+            "Resume only after a reviewed remote executor proves per-attempt isolation, "
+            "resource/PID limits, network denial, and confirmed teardown."
+        ),
+    }
 def redact_model_context(value):
     value = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}", r"\1[REDACTED]", value)
     value = re.sub(r"(?i)((?:api[_-]?key|token|password|secret)\s*[:=]\s*)['\"]?[^'\"\s,;]{8,}", r"\1[REDACTED]", value)
