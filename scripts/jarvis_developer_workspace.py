@@ -198,44 +198,26 @@ def _safe_environment() -> dict[str, str]:
 
 
 def validate_workspace(mission_id: object, checks: object) -> dict:
-    workspace = _workspace(mission_id)
+    # A fixed command name is not a sandbox: npm scripts, Python tests and Gradle
+    # plugins execute project-controlled code. Until a real OS/container sandbox
+    # is available on the target device, fail closed and do not start subprocesses.
+    _workspace(mission_id)
     if not isinstance(checks, list) or not checks or len(checks) > 4:
         raise DeveloperWorkspaceError("Select between 1 and 4 fixed validation checks.")
     if any(not isinstance(check, str) or check not in CHECKS for check in checks):
         raise DeveloperWorkspaceError("Validation contains a command outside the fixed allowlist.")
-    results = []
-    for check in checks:
-        command = CHECKS[check]
-        if check.startswith("node_") and not (workspace / "package.json").is_file():
-            results.append({"check": check, "ok": False, "skipped": True,
-                            "error": "package.json is missing."})
-            continue
-        if check.startswith("python_") and not any((workspace / name).exists() for name in ("pyproject.toml", "setup.cfg", "tests")):
-            results.append({"check": check, "ok": False, "skipped": True,
-                            "error": "No Python project or tests directory was found."})
-            continue
-        if check.startswith("android_") and not (workspace / "gradlew").is_file():
-            results.append({"check": check, "ok": False, "skipped": True,
-                            "error": "Gradle wrapper is missing."})
-            continue
-        try:
-            completed = subprocess.run(
-                command, cwd=workspace, env=_safe_environment(), text=True,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                timeout=MAX_COMMAND_SECONDS, check=False, shell=False,
-            )
-            output = completed.stdout[-6000:]
-            results.append({"check": check, "ok": completed.returncode == 0,
-                            "exit_code": completed.returncode, "output": output})
-        except subprocess.TimeoutExpired as exc:
-            output = exc.stdout or ""
-            if isinstance(output, bytes):
-                output = output.decode("utf-8", errors="replace")
-            results.append({"check": check, "ok": False, "timed_out": True,
-                            "output": output[-6000:]})
-    return {"ok": bool(results) and all(item["ok"] for item in results),
-            "mission_id": str(mission_id), "results": results,
-            "note": "Only fixed commands ran. Dependencies were not installed and no deployment occurred."}
+    return {
+        "ok": False,
+        "status": "blocked_sandbox_unavailable",
+        "mission_id": str(mission_id),
+        "results": [{
+            "check": check,
+            "ok": False,
+            "skipped": True,
+            "error": "Project code was not executed. A genuine OS-level sandbox runtime is not yet implemented for this device.",
+        } for check in checks],
+        "note": "No project command ran; no dependency installation, network access or deployment occurred.",
+    }
 
 
 def execute(operation: str, request: dict) -> dict:
