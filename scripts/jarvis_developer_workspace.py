@@ -7,11 +7,14 @@ validate an authenticated, explicitly approved mission envelope.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
 import subprocess
 import tempfile
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 from pathlib import Path, PurePosixPath
 
 WORKSPACE_ROOT = Path(os.environ.get(
@@ -219,6 +222,164 @@ def validate_workspace(mission_id: object, checks: object) -> dict:
         "note": "No project command ran; no dependency installation, network access or deployment occurred.",
     }
 
+
+
+class _StaticWebsiteParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.lang = ""
+        self.title = ""
+        self.h1 = ""
+        self.has_main = False
+        self.has_viewport = False
+        self.in_title = False
+        self.in_h1 = False
+        self.resources = []
+        self.images_without_alt = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "html":
+            self.lang = str(attrs.get("lang") or "").strip()
+        elif tag == "title":
+            self.in_title = True
+        elif tag == "h1":
+            self.in_h1 = True
+        elif tag == "main":
+            self.has_main = True
+        elif tag == "meta" and str(attrs.get("name") or "").lower() == "viewport":
+            self.has_viewport = bool(attrs.get("content"))
+        elif tag == "script" and attrs.get("src"):
+            self.resources.append(("script", str(attrs["src"])))
+        elif tag == "link" and attrs.get("href") and "stylesheet" in str(attrs.get("rel") or "").lower().split():
+            self.resources.append(("stylesheet", str(attrs["href"])))
+        elif tag == "img":
+            if not str(attrs.get("alt") or "").strip():
+                self.images_without_alt.append(str(attrs.get("src") or "(missing src)"))
+            if attrs.get("src"):
+                self.resources.append(("image", str(attrs["src"])))
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
+        elif tag == "h1":
+            self.in_h1 = False
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title += data
+        if self.in_h1:
+            self.h1 += data
+
+
+def validate_static_website(mission_id: object) -> dict:
+    """Perform non-executing static checks; never run generated project code."""
+    workspace = _workspace(mission_id)
+    required = ("index.html", "styles.css", "app.js", "README.md", "tests/test_site.py")
+    contents = {}
+    file_list = []
+    total_bytes = 0
+    for path in sorted(workspace.rglob("*")):
+        relative = path.relative_to(workspace).as_posix()
+        if path.is_symlink():
+            raise DeveloperWorkspaceError("Static website contains a symbolic link; validation stopped safely.")
+        if not path.is_file():
+            continue
+        if PROTECTED.search(relative) or relative.startswith(".git/"):
+            raise DeveloperWorkspaceError("Static website contains a protected path.")
+        size = path.stat().st_size
+        if size > MAX_FILE_BYTES:
+            raise DeveloperWorkspaceError("Static website file exceeds the configured size limit.")
+        total_bytes += size
+        file_list.append(relative)
+        if len(file_list) > MAX_FILES or total_bytes > MAX_TOTAL_BYTES:
+            raise DeveloperWorkspaceError("Static website exceeds the file-count or total-size limit.")
+        try:
+            contents[relative] = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise DeveloperWorkspaceError("Static website files must be UTF-8 text.") from exc
+
+    missing = [name for name in required if name not in contents]
+    if missing:
+        return {"ok": False, "status": "static_validation_failed", "errors": ["Missing required project files: " + ", ".join(missing)],
+                "files": sorted(file_list), "runtime_executed": False}
+
+    html = contents["index.html"]
+    css = contents["styles.css"]
+    js = contents["app.js"]
+    readme = contents["README.md"]
+    parser = _StaticWebsiteParser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception as exc:
+        return {"ok": False, "status": "static_validation_failed", "errors": ["HTML parsing failed: " + str(exc)[:300]],
+                "files": sorted(file_list), "runtime_executed": False}
+
+    errors = []
+    if not parser.lang or not parser.title.strip() or not parser.h1.strip() or not parser.has_main or not parser.has_viewport:
+        errors.append("HTML requires lang, title, viewport metadata, a main landmark, and a non-empty h1.")
+    if parser.images_without_alt:
+        errors.append("Every image must have descriptive alt text.")
+    for kind, value in parser.resources:
+        parsed = urlsplit(value)
+        if parsed.scheme or parsed.netloc or value.startswith("//") or not parsed.path or parsed.path.startswith("/") or ".." in Path(parsed.path).parts:
+            errors.append("Remote or unsafe " + kind + " resource is not permitted: " + value[:120])
+            continue
+        resource = workspace / parsed.path
+        if resource.is_symlink() or not resource.is_file():
+            errors.append("Local " + kind + " resource does not exist: " + value[:120])
+            continue
+        try:
+            resource.resolve().relative_to(workspace.resolve())
+        except ValueError:
+            errors.append("Local " + kind + " resource escapes the workspace: " + value[:120])
+    if "@media" not in css:
+        errors.append("CSS must include a responsive media query.")
+    if re.search(r"@import\\s+url\\s*\\(|url\\s*\\(\\s*['\"]?https?://", css, re.IGNORECASE):
+        errors.append("CSS must not load remote assets.")
+    if re.search(r"\\bfetch\\s*\\(\\s*['\"]https?://|XMLHttpRequest", js, re.IGNORECASE):
+        errors.append("Static website JavaScript must not make remote requests.")
+    if not re.search(r"addEventListener|on(click|change|input)\\s*=", js):
+        errors.append("app.js must define a real user interaction handler.")
+    if re.search(r"lorem ipsum|coming soon|todo|fixme", html + "\\n" + css + "\\n" + js, re.IGNORECASE):
+        errors.append("Website source still contains placeholder or unfinished content.")
+    if "python -m http.server" not in readme:
+        errors.append("README must explain how to preview the website locally.")
+
+    try:
+        test_tree = ast.parse(contents["tests/test_site.py"], filename="tests/test_site.py")
+    except SyntaxError as exc:
+        errors.append("Project regression test has invalid Python syntax: " + str(exc)[:240])
+        test_tree = None
+    if test_tree is not None:
+        test_classes = [
+            node for node in ast.walk(test_tree)
+            if isinstance(node, ast.ClassDef) and any(
+                (isinstance(base, ast.Name) and base.id == "TestCase") or
+                (isinstance(base, ast.Attribute) and base.attr == "TestCase")
+                for base in node.bases
+            )
+        ]
+        has_test_method = any(
+            isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+            for cls in test_classes for node in cls.body
+        )
+        if not test_classes or not has_test_method:
+            errors.append("tests/test_site.py must define unittest.TestCase with at least one test_ method.")
+
+    return {
+        "ok": not errors,
+        "status": "static_checks_passed_runtime_not_executed" if not errors else "static_validation_failed",
+        "errors": errors,
+        "files": sorted(file_list),
+        "runtime_executed": False,
+        "evidence": (
+            "HTML structure, local assets, responsive CSS, JavaScript interaction markers, README, and test syntax were checked without executing project code."
+            if not errors else "Static checks found issues; no project code was executed."
+        ),
+        "next_step": "A real isolated runtime sandbox is still required before executing project tests, builds, or dependency scripts.",
+    }
 
 def execute(operation: str, request: dict) -> dict:
     if not isinstance(request, dict):
