@@ -390,7 +390,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
             "diff --git a/worker/src/new.ts b/worker/src/new.ts\n"
-            "new file mode 100644\n"
+
             "--- /dev/null\n"
             "+++ b/worker/src/new.ts\n"
             "@@ -0,0 +1 @@\n"
