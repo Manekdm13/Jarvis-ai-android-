@@ -123,7 +123,9 @@ def main() -> int:
             raise RuntimeError("Gateway patch was not applied to both source and regression test.")
         if git(target, "status", "--porcelain") == "":
             raise RuntimeError("Unvalidated patch was unexpectedly committed.")
-        # The patch context manager has restored module globals; read the same\n        # temporary ledger root that autonomous_improve wrote inside the context.\n        record = workspace._LEDGER.load_mission(mission["id"], ledger_root)
+        # The patch context manager has restored module globals; read the same
+        # temporary ledger root that autonomous_improve wrote inside the context.
+        record = workspace._LEDGER.load_mission(mission["id"], ledger_root)
         task = next(item for item in record["tasks"] if item["id"] == "implement")
         if task["status"] != "blocked" or task["evidence"][-1].get("passed") is not False:
             raise RuntimeError("Mission ledger did not durably record the blocked validation outcome.")
@@ -135,7 +137,7 @@ def main() -> int:
             "stage": "live_gateway_patch_generation_blocked_before_execution",
             "base_revision": base,
             "changed_files": sorted(expected),
-            "attempts": 1,
+            "attempts": len(attempts),
             "validation_commands_started": 0,
             "ledger_status": task["status"],
             "evidence": "Live gateway produced a scoped source+test patch; fail-closed validator blocked execution, recorded blocked ledger evidence, and created no success report or commit.",
