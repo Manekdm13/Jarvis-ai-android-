@@ -467,16 +467,24 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("", patch_text)
 
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 99;\n"
+            "diff --git a/tests/test_sample.py b/tests/test_sample.py\n"
+            "--- /dev/null\n+++ b/tests/test_sample.py\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+import unittest\n+from pathlib import Path\n"
+            "+class SampleTests(unittest.TestCase):\n"
+            "+    def test_answer_is_99(self):\n"
+            "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
              patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}):
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertTrue(result["ok"])
-        self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
         self.assertIn("not pushed", result["evidence"])
         self.assertNotEqual(self.base, result["revision"])
@@ -520,10 +528,18 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                 workspace.publish_draft_pr({"base_revision": self.base}, approved)
 
     def test_autonomous_success_persists_revision_bound_validation_evidence(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 77;\n"
+            "diff --git a/tests/test_evidence.py b/tests/test_evidence.py\n"
+            "--- /dev/null\n+++ b/tests/test_evidence.py\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+import unittest\n+from pathlib import Path\n"
+            "+class EvidenceTests(unittest.TestCase):\n"
+            "+    def test_answer_is_77(self):\n"
+            "+        self.assertIn(\"answer = 77\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         model_reply = '{"summary":"Evidence fixture","patch":' + __import__("json").dumps(patch_text) + '}'
         with patch.object(workspace, "ask_model", return_value=model_reply), \
@@ -531,15 +547,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                           return_value={"ok": True, "results": [
                               {"exit_code": 0, "check": "python_tests"},
                               {"exit_code": 0, "check": "worker_tests"},
-                              {"exit_code": 0, "check": "worker_tests"},
-                              {"exit_code": 0, "check": "android_unit"},
-                              {"exit_code": 0, "check": "android_build"},
                           ]}):
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertTrue(result["ok"])
-        report = __import__("json").loads(workspace.validation_report_path(self.mission).read_text())
+        report = __import__("json").loads(workspace.validation_report_path(mission).read_text())
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
+        self.assertEqual(["python_tests", "worker_tests"], report["checks"])
 
 
     def test_worker_validation_targets_the_actual_worker_package(self):
