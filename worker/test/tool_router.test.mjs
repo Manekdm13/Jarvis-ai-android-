@@ -616,3 +616,63 @@ test("idempotent replay re-verifies cached specialist output and rejects corrupt
   assert.match(replay.error, /cached tool output failed verification/i);
   assert.equal(executions, 1);
 });
+
+
+test("cancellation during idempotency lookup cannot return a cached success", async () => {
+  const controller = new AbortController();
+  let executions = 0;
+  const store = {
+    async get() {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      return { inputFingerprint: "{}", result: { receipt: "cached" } };
+    },
+    async put() {},
+  };
+  const registry = new ToolRegistry(store);
+  registry.register({
+    name: "task.cached",
+    version: "1.0.0",
+    description: "A cached operation that must honor mission cancellation.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+    execute: async () => { executions += 1; return { receipt: "fresh" }; },
+    verify: (_input, output) => typeof output.receipt === "string",
+  });
+  const result = await registry.execute("task.cached", {}, {
+    grantedScopes: [], idempotencyKey: "cancel-during-cache-read", signal: controller.signal,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /cancelled/i);
+  assert.equal(executions, 0);
+});
+
+test("cancellation while persisting a verified result cannot be reported as mission success", async () => {
+  const controller = new AbortController();
+  const store = {
+    async get() { return null; },
+    async put() {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+    },
+  };
+  const registry = new ToolRegistry(store);
+  registry.register({
+    name: "task.persist",
+    version: "1.0.0",
+    description: "A verified operation with cancellable result persistence.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    validate: (input) => input !== null && typeof input === "object" && !Array.isArray(input),
+    execute: async () => ({ committed: true }),
+    verify: (_input, output) => output.committed === true,
+  });
+  const result = await registry.execute("task.persist", {}, {
+    grantedScopes: [], idempotencyKey: "cancel-during-cache-write", signal: controller.signal,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /cancelled/i);
+});
