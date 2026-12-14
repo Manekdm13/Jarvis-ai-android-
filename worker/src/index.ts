@@ -118,7 +118,29 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "A self-improvement payload object is required.";
   const payload = value as Record<string, unknown>;
   const operation = payload.operation;
-  if (!["inspect", "apply", "validate", "autonomous", "publish_draft_pr"].includes(String(operation))) return "Unsupported self-improvement operation.";
+  if (!["inspect", "apply", "validate", "autonomous", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"].includes(String(operation))) return "Unsupported self-improvement operation.";
+  if (["developer_write"].includes(String(operation))) {
+    const files = payload.files;
+    if (!files || typeof files !== "object" || Array.isArray(files) ||
+        Object.keys(files).length < 1 || Object.keys(files).length > 20 ||
+        Object.entries(files).some(([path, content]) => typeof path !== "string" ||
+          path.length < 1 || path.length > 180 || typeof content !== "string" ||
+          content.length > 5000 || path.startsWith("/") || path.includes("\\\\") ||
+          path.split("/").some(part => part === ".." || part === "." || part === "") ||
+          /(^|\\/)(\\.git|\\.env([^/]*)?|secrets?([^/]*)?|credentials?([^/]*)?|local\\.properties|gradle\\.properties|google-services\\.json)(\\/|$)|\\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$/i.test(path))) {
+      return "Developer Studio file writes must contain 1–20 safe relative text files, each no larger than 5 KB.";
+    }
+  }
+  if (["developer_validate"].includes(String(operation))) {
+    const checks = payload.checks;
+    const allowed = new Set(["node_test", "node_build", "node_typecheck", "python_unittest", "python_pytest", "android_unit", "android_build"]);
+    if (!Array.isArray(checks) || checks.length < 1 || checks.length > 4 ||
+        !checks.every(check => typeof check === "string" && allowed.has(check))) {
+      return "Developer Studio validation requires 1–4 fixed allowlisted check names.";
+    }
+  }
+  const serializedPayload = JSON.stringify(value);
+  if (serializedPayload.length > 7900) return "Task payload exceeds the safe transport limit.";
   const mission = payload.mission;
   if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "An approved mission envelope is required.";
   const envelope = mission as Record<string, unknown>;
