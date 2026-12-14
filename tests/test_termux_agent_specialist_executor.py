@@ -79,6 +79,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
     def test_specialist_acceptance_requires_source_and_test_changes(self):
         self.assertFalse(workspace._specialist_patch_has_source_and_test(["worker/src/brain.ts"]))
+        self.assertFalse(workspace._specialist_patch_has_source_and_test(["tests/README.md"]))
         self.assertFalse(workspace._specialist_patch_has_source_and_test(["tests/test_brain.py"]))
         self.assertTrue(workspace._specialist_patch_has_source_and_test([
             "worker/src/brain.ts", "tests/test_brain.py"
