@@ -1,4 +1,5 @@
 import json
+import os
 import importlib.util
 import subprocess
 import tempfile
@@ -764,6 +765,29 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(workspace.WorkspaceError, "directory is unsafe"):
                 with workspace.mission_execution_lock("symlink-mission"):
                     self.fail("symlink-backed ledger directory must be rejected")
+
+
+    def test_command_runner_does_not_inherit_secret_environment(self):
+        completed = subprocess.CompletedProcess(["echo", "safe"], 0, "safe")
+        with patch.dict("os.environ", {
+            "PATH": "/usr/bin", "HOME": "/tmp/jarvis-home",
+            "GITHUB_TOKEN": "must-not-leak", "OPENAI_API_KEY": "must-not-leak",
+            "AWS_SECRET_ACCESS_KEY": "must-not-leak", "SUPABASE_SERVICE_ROLE_KEY": "must-not-leak",
+            "JAVA_HOME": "/opt/java",
+        }, clear=True):
+            with patch.object(workspace.subprocess, "run", return_value=completed) as mocked:
+                result = workspace.run(["echo", "safe"], self.root)
+        self.assertEqual(result.returncode, 0)
+        child_env = mocked.call_args.kwargs["env"]
+        self.assertEqual(child_env["PATH"], "/usr/bin")
+        self.assertEqual(child_env["JAVA_HOME"], "/opt/java")
+        self.assertEqual(child_env["HOME"], "/tmp/jarvis-home")
+        for secret_name in ("GITHUB_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY",
+                            "SUPABASE_SERVICE_ROLE_KEY", "SSH_AUTH_SOCK"):
+            self.assertNotIn(secret_name, child_env)
+        self.assertEqual(child_env["GIT_CONFIG_NOSYSTEM"], "1")
+        self.assertEqual(child_env["GIT_CONFIG_GLOBAL"], os.devnull)
+        self.assertEqual(child_env["GIT_TERMINAL_PROMPT"], "0")
 
 
     def test_cancelled_mission_cannot_be_resumed_without_fresh_approval(self):
