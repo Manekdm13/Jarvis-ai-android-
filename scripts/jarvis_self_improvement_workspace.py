@@ -34,7 +34,10 @@ PROTECTED = re.compile(
     r"\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$",
     re.IGNORECASE,
 )
+REQUIRED_VALIDATION_CHECKS = ["python_tests", "worker_tests", "android_unit", "android_build"]
 CHECKS = {
+    # Run the repository's Python regression suite in the same isolated worktree.
+    "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
     "worker_tests": [["npm", "--prefix", "worker", "test"],
@@ -1066,7 +1069,7 @@ def autonomous_improve(request, mission):
     ledger_start(mission, base, branch)
     deadline = time.monotonic() + mission["max_build_minutes"] * 60
     goal = str(mission.get("goal") or "Find and implement the highest-value safe JARVIS improvement.")
-    checks = ["worker_tests", "android_unit", "android_build"]
+    checks = REQUIRED_VALIDATION_CHECKS
     attempts, failure, summary = [], "", ""
     for number in range(1, 4):
         if time.monotonic() >= deadline: break
@@ -1416,7 +1419,7 @@ def execute_next_task(request, mission):
                 evidence={"passed": False, "attempt": attempt, "pretest_review": review},
             )
             continue
-        result = validate({"checks": ["worker_tests", "android_unit", "android_build"]}, mission)
+        result = validate({"checks": REQUIRED_VALIDATION_CHECKS}, mission)
         attempts.append({
             "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
             "validation_ok": bool(result.get("ok")), "pretest_review": review,
@@ -1530,7 +1533,7 @@ def record_validation_evidence(target, mission, summary, results, revision, base
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
-        "checks": ["worker_tests", "android_unit", "android_build"],
+        "checks": REQUIRED_VALIDATION_CHECKS,
         "results": results, "validated_at_ms": int(time.time() * 1000),
     }
     path = validation_report_path(mission)
@@ -1575,10 +1578,10 @@ def publish_draft_pr(request, mission):
         raise WorkspaceError("The validation evidence report is unreadable.")
     if (report.get("mission_id") != mission["id"] or report.get("revision") != head
             or report.get("base_revision") != base
-            or report.get("checks") != ["worker_tests", "android_unit", "android_build"]
+            or report.get("checks") != REQUIRED_VALIDATION_CHECKS
             or not isinstance(report.get("results"), list) or not report["results"]
             or any(item.get("exit_code") != 0 for item in report["results"])
-            or not {"worker_tests", "android_unit", "android_build"}.issubset(
+            or not set(REQUIRED_VALIDATION_CHECKS).issubset(
                 {item.get("check") for item in report["results"]})):
         raise WorkspaceError("Validation evidence does not match the exact committed revision.")
     changed = git(target, "diff", "--name-only", base + ".." + head).splitlines()
