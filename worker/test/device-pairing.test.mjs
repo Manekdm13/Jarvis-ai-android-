@@ -173,6 +173,28 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   assert.match(first.body.task_id, /^dispatch-[a-f0-9]{40}$/);
   assert.equal(first.body.dispatch_id, dispatchId);
 
+  const pausePayload = { operation: "pause_mission", mission: { id: "mission-123" } };
+  const pauseDispatchId = "pause-mission-123";
+  const pauseSignedObject = {
+    device_id: deviceId, action: "self_improvement_workspace",
+    dispatch_id: pauseDispatchId, payload: pausePayload,
+  };
+  const pauseTimestamp = Date.now();
+  const pauseNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const pauseCanonical = String(pauseTimestamp) + "." + pauseNonce + "." + JSON.stringify(pauseSignedObject);
+  const pauseSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(pauseCanonical),
+  ));
+  const pauseDispatch = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", {
+      ...pauseSignedObject, timestamp: pauseTimestamp, nonce: pauseNonce, signature: pauseSignature,
+    }), env,
+  ));
+  assert.equal(pauseDispatch.status, 201);
+  assert.equal(pauseDispatch.body.status, "queued");
+  assert.equal(db.tasks.length, 2);
+  assert.deepEqual(db.tasks[1].payload, pausePayload);
+
   // A fresh signed nonce with the same stable dispatch ID and payload must
   // resolve to the original task rather than enqueue duplicate work.
   const retryDispatchNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
