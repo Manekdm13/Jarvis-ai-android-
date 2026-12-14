@@ -45,18 +45,18 @@ class DeveloperWorkspaceTest(unittest.TestCase):
             "app.js": "document.querySelector('#toggle').addEventListener('click', () => document.body.classList.toggle('active'));",
             "README.md": "Preview this website with: python -m http.server 8000",
             "assets/mark.svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='4'/></svg>",
-            "tests/test_site.py": "import unittest\\nclass SiteTest(unittest.TestCase):\\n    def test_page_exists(self):\\n        self.assertTrue(True)\\n",
+            "tests/test_site.py": "import unittest\nclass SiteTest(unittest.TestCase):\n    def test_page_exists(self):\n        self.assertTrue(True)\n",
         }
 
     def test_static_website_checks_pass_without_executing_project_code(self):
         files = self.static_site_files()
         files["tests/test_site.py"] = (
-            "from pathlib import Path\\n"
-            "(Path(__file__).parent / 'executed.marker').write_text('should not run')\\n"
-            "import unittest\\n"
-            "class SiteTest(unittest.TestCase):\\n"
-            "    def test_page_exists(self):\\n"
-            "        self.assertTrue(True)\\n"
+            "from pathlib import Path\n"
+            "(Path(__file__).parent / 'executed.marker').write_text('should not run')\n"
+            "import unittest\n"
+            "class SiteTest(unittest.TestCase):\n"
+            "    def test_page_exists(self):\n"
+            "        self.assertTrue(True)\n"
         )
         developer.write_files(self.mission, files)
         result = developer.validate_static_website(self.mission)
@@ -78,7 +78,7 @@ class DeveloperWorkspaceTest(unittest.TestCase):
 
     def test_static_website_rejects_invalid_test_syntax_and_symlinks(self):
         files = self.static_site_files()
-        files["tests/test_site.py"] = "class Broken(unittest.TestCase):\\n    def test_broken(:\\n        pass\\n"
+        files["tests/test_site.py"] = "class Broken(unittest.TestCase):\n    def test_broken(:\n        pass\n"
         developer.write_files(self.mission, files)
         result = developer.validate_static_website(self.mission)
         self.assertFalse(result["ok"])
