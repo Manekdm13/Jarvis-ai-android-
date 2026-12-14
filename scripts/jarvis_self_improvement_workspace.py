@@ -788,7 +788,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
         handle.write(patch)
         patch_path = Path(handle.name)
     try:
-        parsed = run(["git", "apply", "--numstat", str(patch_path)], target, 30)
+        parsed = run(["git", "apply", "--numstat", "--recount", str(patch_path)], target, 30)
         if parsed.returncode:
             raise WorkspaceError("Patch is invalid: " + parsed.stdout[-2000:])
         paths = []
@@ -808,10 +808,10 @@ def apply_patch(request: dict, mission: dict) -> dict:
             resolved_parent = candidate.parent.resolve()
             if root not in (resolved_parent, *resolved_parent.parents):
                 raise WorkspaceError("Patch path resolves outside the isolated worktree.")
-        dry_run = run(["git", "apply", "--check", str(patch_path)], target, 30)
+        dry_run = run(["git", "apply", "--check", "--recount", str(patch_path)], target, 30)
         if dry_run.returncode:
             raise WorkspaceError("Patch does not apply cleanly: " + dry_run.stdout[-2000:])
-        applied = run(["git", "apply", "--whitespace=error", str(patch_path)], target, 30)
+        applied = run(["git", "apply", "--recount", "--whitespace=error", str(patch_path)], target, 30)
         if applied.returncode:
             raise WorkspaceError("Patch application failed: " + applied.stdout[-2000:])
     finally:
