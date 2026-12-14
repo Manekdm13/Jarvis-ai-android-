@@ -294,6 +294,50 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
     assert.equal(response.status, 201, operation);
   }
 
+  for (const operation of ["developer_create", "developer_inspect"]) {
+    const operationDb = mockDb();
+    const response = await worker.fetch(req("/v1/device/tasks", {
+      device_id: "redmi-termux",
+      action: "self_improvement_workspace",
+      payload: { operation, mission },
+    }, masterToken), env({ DEVICE_DB: operationDb }));
+    assert.equal(response.status, 201, operation);
+  }
+
+  const developerWriteDb = mockDb();
+  const developerWrite = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "developer_write", mission, files: { "index.html": "<main><h1>Draft</h1></main>" } },
+  }, masterToken), env({ DEVICE_DB: developerWriteDb }));
+  assert.equal(developerWrite.status, 201);
+
+  const developerTraversalDb = mockDb();
+  const developerTraversal = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "developer_write", mission, files: { "../escape.txt": "no" } },
+  }, masterToken), env({ DEVICE_DB: developerTraversalDb }));
+  assert.equal(developerTraversal.status, 400);
+  assert.equal(developerTraversalDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
+  const developerValidateDb = mockDb();
+  const developerValidate = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "developer_validate", mission, checks: ["node_test"] },
+  }, masterToken), env({ DEVICE_DB: developerValidateDb }));
+  assert.equal(developerValidate.status, 201);
+
+  const developerInvalidCheckDb = mockDb();
+  const developerInvalidCheck = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux",
+    action: "self_improvement_workspace",
+    payload: { operation: "developer_validate", mission, checks: ["sh -c id"] },
+  }, masterToken), env({ DEVICE_DB: developerInvalidCheckDb }));
+  assert.equal(developerInvalidCheck.status, 400);
+  assert.equal(developerInvalidCheckDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
+
   const disallowedPrefixDb = mockDb();
   const disallowedPrefix = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
