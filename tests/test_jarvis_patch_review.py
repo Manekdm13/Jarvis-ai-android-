@@ -85,7 +85,7 @@ class PreTestPatchReviewTests(unittest.TestCase):
             "diff --git a/tests/test_pretest_review.py b/tests/test_pretest_review.py\n"
             "--- /dev/null\n"
             "+++ b/tests/test_pretest_review.py\n"
-            "@@ -0,0 +1,3 @@\n"
+            "@@ -0,0 +1,2 @@\n"
             "+def test_pretest_review_fixture():\n"
             "+    assert True\n"
         )
