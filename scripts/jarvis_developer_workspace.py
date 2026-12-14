@@ -57,8 +57,14 @@ def _mission_id(value: object) -> str:
 
 
 def _root() -> Path:
-    root = WORKSPACE_ROOT.resolve()
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    configured = WORKSPACE_ROOT.expanduser()
+    for parent in (configured, *configured.parents):
+        if parent.exists() and parent.is_symlink():
+            raise DeveloperWorkspaceError("Developer workspace root must not traverse symbolic links.")
+    configured.mkdir(parents=True, exist_ok=True, mode=0o700)
+    root = configured.resolve()
+    if not root.is_dir():
+        raise DeveloperWorkspaceError("Developer workspace root is not a regular directory.")
     try:
         root.chmod(0o700)
     except OSError:
@@ -165,6 +171,23 @@ def write_files(mission_id: object, files: object) -> dict:
         prepared.append((relative, encoded))
     if total > MAX_TOTAL_BYTES:
         raise DeveloperWorkspaceError("The project write exceeds the 1 MB mission limit.")
+    replacing = {relative for relative, _ in prepared}
+    existing_count = 0
+    existing_bytes = 0
+    for existing in workspace.rglob("*"):
+        if existing.is_symlink():
+            raise DeveloperWorkspaceError("Workspace contains a symbolic link; write stopped safely.")
+        if not existing.is_file():
+            continue
+        relative = existing.relative_to(workspace).as_posix()
+        if relative in replacing:
+            continue
+        existing_count += 1
+        existing_bytes += existing.stat().st_size
+    if existing_count + len(prepared) > MAX_FILES:
+        raise DeveloperWorkspaceError("The complete workspace would exceed the 100-file mission limit.")
+    if existing_bytes + total > MAX_TOTAL_BYTES:
+        raise DeveloperWorkspaceError("The complete workspace would exceed the 1 MB mission limit.")
     # Validate every path before changing any file, then stage and atomically replace.
     targets = [(relative, _target(workspace, relative)) for relative, _ in prepared]
     written = []
