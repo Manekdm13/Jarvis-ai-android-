@@ -425,7 +425,7 @@ def continue_active_mission(config):
                {"status": "paused", "completed_in_batch": result.get("completed_in_batch", 0),
                 "next_task": (result.get("next_task") or {}).get("id")})
     elif mission_status == "completed":
-        clear_active_mission()
+        clear_active_mission(mission.get("id"))
         report(config, "self_improvement_completed", mission.get("id"),
                {"status": "completed", "evidence": result.get("evidence", "")})
     else:
@@ -562,7 +562,9 @@ def process_device_task(config, task):
                 if result.get("ok") and mission_status == "paused":
                     save_active_mission(task_payload)
                 elif mission_status == "completed":
-                    clear_active_mission()
+                    mission = task_payload.get("mission")
+                    mission_id = mission.get("id") if isinstance(mission, dict) else None
+                    clear_active_mission(mission_id)
                 elif not result.get("ok") or mission_status in ("failed", "blocked"):
                     mission = task_payload.get("mission")
                     if isinstance(mission, dict) and mission.get("approved_by_user") is True:
