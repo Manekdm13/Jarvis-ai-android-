@@ -1235,7 +1235,6 @@ def _specialist_patch_has_source_and_test(paths):
     """Require each specialist implementation patch to include source and test changes."""
     normalized = [Path(str(path)).as_posix().lower() for path in paths if isinstance(path, str)]
     test_changed = any(
-        path.startswith("tests/") or "/tests/" in path or
         Path(path).name.startswith("test_") or ".test." in Path(path).name or
         ".spec." in Path(path).name or Path(path).name.endswith("test.kt")
         for path in normalized
