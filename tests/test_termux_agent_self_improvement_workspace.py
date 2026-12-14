@@ -387,6 +387,56 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertNotEqual(self.base, revision)
         self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=target, text=True))
 
+    def test_local_commit_uses_restricted_environment_and_disables_git_hooks(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        new_file = target / "worker" / "src" / "generated-improvement.ts"
+        new_file.write_text("export const generated = true;\\n")
+
+        hooks_dir = Path(self.temp.name) / "configured-hooks"
+        hooks_dir.mkdir()
+        marker = Path(self.temp.name) / "hook-executed"
+        for hook_name in ("pre-commit", "post-commit"):
+            hook = hooks_dir / hook_name
+            hook.write_text("#!/bin/sh\\nprintf ran > '" + str(marker) + "'\\n")
+            hook.chmod(0o755)
+        subprocess.run(
+            ["git", "config", "core.hooksPath", str(hooks_dir)],
+            cwd=self.root, check=True,
+        )
+
+        isolated_home = Path(self.temp.name) / "isolated-home"
+        isolated_home.mkdir()
+        original_run = subprocess.run
+        captured = {}
+
+        def capture_commit(args, *positional, **kwargs):
+            if isinstance(args, (list, tuple)) and "commit" in args:
+                captured["args"] = list(args)
+                captured["env"] = dict(kwargs.get("env") or {})
+            return original_run(args, *positional, **kwargs)
+
+        with patch.dict(os.environ, {
+            "PATH": os.environ.get("PATH", "/usr/bin"),
+            "HOME": str(isolated_home),
+            "GITHUB_TOKEN": "must-not-leak",
+            "OPENAI_API_KEY": "must-not-leak",
+            "AWS_SECRET_ACCESS_KEY": "must-not-leak",
+        }, clear=True):
+            with patch.object(workspace.subprocess, "run", side_effect=capture_commit):
+                changed, revision = workspace.commit_isolated_changes(
+                    target, self.mission, "Add generated improvement"
+                )
+
+        self.assertEqual(["worker/src/generated-improvement.ts"], changed)
+        self.assertTrue(revision)
+        self.assertIn("core.hooksPath=" + os.devnull, captured["args"])
+        self.assertIn("commit.gpgsign=false", captured["args"])
+        self.assertEqual("1", captured["env"]["GIT_CONFIG_NOSYSTEM"])
+        self.assertEqual(os.devnull, captured["env"]["GIT_CONFIG_GLOBAL"])
+        for secret_name in ("GITHUB_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK"):
+            self.assertNotIn(secret_name, captured["env"])
+        self.assertFalse(marker.exists(), "Repository-configured hooks must not execute during autonomous commits.")
+
     def test_ai_gateway_retries_transient_mobile_dns_failure(self):
         import json
         import socket
