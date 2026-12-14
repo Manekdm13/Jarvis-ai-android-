@@ -292,10 +292,29 @@ test("Brain rejects oversized mission plans and extra model-controlled metadata"
   assert.equal(result.routed, false);
   assert.equal(calls(), 0);
   const tooMany = await router.routeMission({
-    steps: Array.from({ length: 5 }, () => ({ tool: "math.double", input: { value: 1 } })),
+    steps: Array.from({ length: 9 }, () => ({ tool: "math.double", input: { value: 1 } })),
   }, trusted);
   assert.equal(tooMany.routed, false);
   assert.equal(calls(), 0);
+});
+
+test("Brain executes an eight-step dependency chain with verified provenance", async () => {
+  const { router } = setup();
+  const steps = Array.from({ length: 8 }, (_, index) => ({
+    tool: "math.double",
+    input: index === 0
+      ? { value: 1 }
+      : { value: { "$ref": { step: index - 1, path: ["result"] } } },
+  }));
+  const result = await router.routeMission({ steps }, trusted);
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, true);
+  assert.equal(result.results.length, 8);
+  assert.equal(result.results[7].result.data.result, 256);
+  assert.deepEqual(
+    result.results.map((item) => item.result.provenance.requestId),
+    Array.from({ length: 8 }, (_, index) => "brain-req-1:step-" + index),
+  );
 });
 
 
