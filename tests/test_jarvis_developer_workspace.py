@@ -68,28 +68,23 @@ class DeveloperWorkspaceTest(unittest.TestCase):
             developer.validate_workspace(self.mission, ["node_test", "node_build", "node_typecheck",
                                                         "python_unittest", "android_build"])
 
-    def test_fixed_validation_command_does_not_use_a_shell(self):
+    def test_validation_fails_closed_without_an_os_sandbox(self):
         (self.workspace / "package.json").write_text('{"scripts":{"test":"node --test"}}')
         original = developer.subprocess.run
-        observed = {}
 
-        def fake_run(command, **kwargs):
-            observed["command"] = command
-            observed["kwargs"] = kwargs
-            class Result:
-                returncode = 0
-                stdout = "tests passed"
-            return Result()
+        def forbidden_run(*args, **kwargs):
+            raise AssertionError("Untrusted project code must not run without an OS sandbox.")
 
-        developer.subprocess.run = fake_run
+        developer.subprocess.run = forbidden_run
         try:
             result = developer.validate_workspace(self.mission, ["node_test"])
         finally:
             developer.subprocess.run = original
-        self.assertTrue(result["ok"])
-        self.assertFalse(observed["kwargs"]["shell"])
-        self.assertEqual(observed["command"], developer.CHECKS["node_test"])
-        self.assertNotIn("API_KEY", observed["kwargs"]["env"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "blocked_sandbox_unavailable")
+        self.assertTrue(result["results"][0]["skipped"])
+        self.assertIn("OS-level sandbox", result["results"][0]["error"])
+
 
     def test_validation_reports_missing_project_manifest_without_running_commands(self):
         result = developer.validate_workspace(self.mission, ["node_build"])
