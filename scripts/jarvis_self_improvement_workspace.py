@@ -653,9 +653,29 @@ def inspect(request: dict, mission: dict) -> dict:
 
 def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
     """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
-    # Unified diffs encode blank file lines with a prefix ("+", "-", or space).
-    # Bare empty separator lines between model-generated file blocks are invalid.
-    lines = [line for line in patch.splitlines() if line != ""]
+    # Unified diffs encode blank source lines with a prefix ("+", "-", or space).
+    # Bare blank lines between file blocks are model formatting noise and are
+    # removed only at the boundary immediately before the next diff header.
+    lines = patch.splitlines()
+    while lines and lines[0] == "":
+        lines.pop(0)
+    while lines and lines[-1] == "":
+        lines.pop()
+    # Some model responses indent the next file header by one context-space.
+    # Normalize it only when the following unprefixed ---/+++ pair confirms
+    # that this is a file header, not a source line inside a hunk.
+    for index, line in enumerate(lines):
+        if not line.startswith(" diff --git a/"):
+            continue
+        candidate = line[1:]
+        paths = candidate[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            continue
+        relative = paths[0]
+        if (index + 2 < len(lines)
+                and lines[index + 1] == "--- a/" + relative
+                and lines[index + 2] == "+++ b/" + relative):
+            lines[index] = candidate
     output = []
     index = 0
     while index < len(lines):
@@ -664,6 +684,11 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
             output.append(line)
             index += 1
             continue
+        # Git's canonical multi-file patch format places the next diff header
+        # immediately after the preceding hunk. Drop only a bare separator;
+        # source blank lines retain their unified-diff prefix and stay intact.
+        while output and output[-1] == "":
+            output.pop()
         paths = line[len("diff --git a/"):].split(" b/", 1)
         if len(paths) != 2 or paths[0] != paths[1]:
             return patch
@@ -699,7 +724,8 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
                     block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+    # Git's patch parser requires the final hunk line to be newline-terminated.
+    return chr(10).join(output) + chr(10)
 
 
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:

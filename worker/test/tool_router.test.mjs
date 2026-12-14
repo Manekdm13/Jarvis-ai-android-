@@ -256,11 +256,11 @@ test("Brain coordinates a bounded multi-tool mission sequentially and returns pr
   assert.equal(result.results[1].result.provenance.requestId, "mission-e2e-1:step-1");
 });
 
-test("Brain preflights every mission tool before executing any step", async () => {
+test("Brain preflights all eight mission steps before executing the first tool", async () => {
   const { router, calls } = setup();
   const result = await router.routeMission({
     steps: [
-      { tool: "math.double", input: { value: 2 } },
+      ...Array.from({ length: 7 }, () => ({ tool: "math.double", input: { value: 2 } })),
       { tool: "device.message.send", input: { text: "not allowed" } },
     ],
   }, trusted);
@@ -292,15 +292,70 @@ test("Brain rejects oversized mission plans and extra model-controlled metadata"
   assert.equal(result.routed, false);
   assert.equal(calls(), 0);
   const tooMany = await router.routeMission({
-    steps: Array.from({ length: 5 }, () => ({ tool: "math.double", input: { value: 1 } })),
+    steps: Array.from({ length: 9 }, () => ({ tool: "math.double", input: { value: 1 } })),
   }, trusted);
   assert.equal(tooMany.routed, false);
   assert.equal(calls(), 0);
 });
 
+test("Brain executes an eight-step dependency chain with verified provenance", async () => {
+  const { router } = setup();
+  const steps = Array.from({ length: 8 }, (_, index) => ({
+    tool: "math.double",
+    input: index === 0
+      ? { value: 1 }
+      : { value: { "$ref": { step: index - 1, path: ["result"] } } },
+  }));
+  const result = await router.routeMission({ steps }, trusted);
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, true);
+  assert.equal(result.results.length, 8);
+  assert.equal(result.results[7].result.data.result, 256);
+  assert.deepEqual(
+    result.results.map((item) => item.result.provenance.requestId),
+    Array.from({ length: 8 }, (_, index) => "brain-req-1:step-" + index),
+  );
+});
+
 
 import { registerCoreTools } from "../src/core_tools.ts";
 import { registerFoodScienceTools } from "../src/food_science_tools.ts";
+
+test("Brain completes an eight-step real Math-to-Food specialist dependency chain", async () => {
+  const registry = new ToolRegistry();
+  registerCoreTools(registry);
+  registerFoodScienceTools(registry);
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const steps = [
+    { tool: "math.calculate", input: { expression: "12.5 * 2" } },
+    ...Array.from({ length: 7 }, (_, index) => ({
+      tool: "food.calculate",
+      input: {
+        operation: "mass_fraction_percent",
+        ingredientMass: { "$ref": { step: index === 0 ? 0 : index, path: [index === 0 ? "result" : "value"] } },
+        totalMass: 500,
+      },
+    })),
+  ];
+  const mission = await router.routeMission({ steps }, {
+    grantedScopes: [],
+    requestId: "eight-step-real-specialists",
+  });
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, true);
+  assert.equal(mission.results.length, 8);
+  assert.deepEqual(
+    mission.results.map((step) => step.tool),
+    ["math.calculate", ...Array(7).fill("food.calculate")],
+  );
+  assert.equal(mission.results[0].result.data.result, 25);
+  assert.equal(mission.results[1].result.data.value, 5);
+  assert.ok(Math.abs(mission.results[7].result.data.value - 0.00032) < 1e-12);
+  assert.deepEqual(
+    mission.results.map((step) => step.result.provenance.requestId),
+    Array.from({ length: 8 }, (_, index) => "eight-step-real-specialists:step-" + index),
+  );
+});
 
 test("real registered Math and Food Science specialists hand off validated output in one Brain mission", async () => {
   const registry = new ToolRegistry();

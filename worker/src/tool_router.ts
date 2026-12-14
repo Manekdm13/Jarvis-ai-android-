@@ -57,7 +57,7 @@ function parseMissionProposal(value: unknown): ModelMissionProposal | null {
     const single = parseProposal(record);
     return single ? { steps: [single] } : null;
   }
-  if (!Array.isArray(record.steps) || record.steps.length < 1 || record.steps.length > 4 ||
+  if (!Array.isArray(record.steps) || record.steps.length < 1 || record.steps.length > 8 ||
       Object.keys(record).some((key) => key !== "steps")) return null;
   const steps: ModelToolProposal[] = [];
   for (const raw of record.steps) {
@@ -151,7 +151,7 @@ export class BrainToolRouter {
     trustedContext: TrustedBrainToolContext,
   ): Promise<BrainMissionRouteResult> {
     const mission = parseMissionProposal(modelProposal);
-    if (!mission) return { routed: false, reason: "Model mission plan is malformed or exceeds the four-step limit." };
+    if (!mission) return { routed: false, reason: "Model mission plan is malformed or exceeds the eight-step limit." };
 
     // Preflight the entire plan before executing any step. This prevents a
     // valid early tool from producing side effects when a later step is
