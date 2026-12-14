@@ -169,7 +169,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
       payload.patch.trim().length === 0 || new TextEncoder().encode(payload.patch).byteLength > 6000)) {
     return "Apply requires a non-empty patch no larger than 6 KiB.";
   }
-  const allowedChecks = new Set(["worker_tests", "android_unit", "android_build"]);
+  const allowedChecks = new Set(["python_tests", "worker_tests", "android_unit", "android_build"]);
   if (operation === "validate" && (!Array.isArray(payload.checks) || payload.checks.length < 1 ||
       !payload.checks.every(check => typeof check === "string" && allowedChecks.has(check)))) {
     return "Validate requires one or more fixed allowlisted check groups.";
