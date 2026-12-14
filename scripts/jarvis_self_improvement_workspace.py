@@ -1047,7 +1047,7 @@ def commit_isolated_changes(target, mission, summary):
     env["GIT_AUTHOR_EMAIL"] = "jarvis-self-improvement@local.invalid"
     env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
     env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
-    message = "JARVIS self-improvement: " + re.sub(r"\\s+", " ", summary).strip()[:100]
+    message = "JARVIS self-improvement: " + re.sub(r"\s+", " ", summary).strip()[:100]
     result = subprocess.run(
         ["git", "-c", "core.hooksPath=" + os.devnull,
          "-c", "commit.gpgsign=false", "commit", "-m", message],
