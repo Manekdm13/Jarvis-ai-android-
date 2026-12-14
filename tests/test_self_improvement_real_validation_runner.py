@@ -1,5 +1,6 @@
 """Prove validation fails closed until a qualified remote sandbox exists."""
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,9 +60,14 @@ class ValidationSandboxGateTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_no_environment_flag_can_enable_host_execution(self):
-        with patch.object(workspace, "run") as run:
+        with patch.dict(os.environ, {
+            "JARVIS_SELF_IMPROVEMENT_ALLOW_HOST_VALIDATION": "1",
+            "JARVIS_ALLOW_UNSAFE_HOST_VALIDATION": "1",
+            "JARVIS_VALIDATION_SANDBOX": "host",
+        }), patch.object(workspace, "run") as run:
             result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
             self.assertEqual("blocked_sandbox_unavailable", result["status"])
+            self.assertTrue(result["blocked"])
             run.assert_not_called()
 
 
