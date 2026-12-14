@@ -705,6 +705,28 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""
     lines = patch.splitlines()
+    # Some live providers indent a later file separator by one context-space
+    # and omit that file's ---/+++ headers. Recover only a narrowly proven
+    # headerless hunk: the path must be allowed, unprotected, an existing
+    # regular non-symlink file, the next line must be a hunk header, and the
+    # preceding line must be an addition/deletion (not ordinary context).
+    for separator_index, separator in enumerate(lines):
+        if not separator.startswith(" diff --git a/"):
+            continue
+        candidate = separator[1:]
+        paths = candidate[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            continue
+        relative = paths[0]
+        source_path = target / relative
+        if (not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)
+                or source_path.is_symlink() or not source_path.is_file()
+                or separator_index == 0 or separator_index + 1 >= len(lines)
+                or not lines[separator_index + 1].startswith("@@")
+                or not lines[separator_index - 1].startswith(("+", "-"))):
+            continue
+        lines[separator_index] = candidate
     output = []
     index = 0
     while index < len(lines):
