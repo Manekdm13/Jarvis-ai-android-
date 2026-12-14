@@ -54,14 +54,14 @@ class SiteParser(HTMLParser):
         elif tag == "meta" and str(attrs.get("name") or "").lower() == "viewport":
             self.viewport = bool(attrs.get("content"))
         elif tag == "script" and attrs.get("src"):
-            self.resources.append(("script", str(attrs["src"]))
+            self.resources.append(("script", str(attrs["src"])))
         elif tag == "link" and attrs.get("href") and "stylesheet" in str(attrs.get("rel") or "").lower().split():
-            self.resources.append(("stylesheet", str(attrs["href"]))
+            self.resources.append(("stylesheet", str(attrs["href"])))
         elif tag == "img":
             if not str(attrs.get("alt") or "").strip():
                 self.missing_alt.append(str(attrs.get("src") or "(missing src)"))
             if attrs.get("src"):
-                self.resources.append(("image", str(attrs["src"]))
+                self.resources.append(("image", str(attrs["src"])))
 
     def handle_endtag(self, tag):
         if tag == "title":
@@ -151,9 +151,9 @@ def validate_site(target: Path, relative: str, mission: dict) -> dict:
             resource.resolve().relative_to(root.resolve())
         except ValueError:
             return {"ok": False, "error": f"Local {kind} resource escapes the project: {value[:120]}", "results": []}
-    if re.search(r"@import\s+url\s*\(|url\s*\(\s*['""]?https?://", css, re.IGNORECASE):
+    if re.search(r"""@import\s+url\s*\(|url\s*\(\s*['"]?https?://""", css, re.IGNORECASE):
         return {"ok": False, "error": "CSS must not load remote assets.", "results": []}
-    if re.search(r"\bfetch\s*\(\s*['""]https?://|XMLHttpRequest", js, re.IGNORECASE):
+    if re.search(r"""\bfetch\s*\(\s*['"]https?://|XMLHttpRequest""", js, re.IGNORECASE):
         return {"ok": False, "error": "Static project JavaScript must not make remote requests.", "results": []}
     if re.search(r"lorem ipsum|coming soon|todo|fixme", html + "\n" + css + "\n" + js, re.IGNORECASE):
         return {"ok": False, "error": "Project still contains placeholder or unfinished content.", "results": []}
