@@ -257,7 +257,8 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         # reads the isolated worktree and exits nonzero until the repair is applied.
         check_code = (
             "from pathlib import Path; import sys; "
-            "sys.exit(0 if 'answer = 43' in Path('worker/src/sample.ts').read_text() else 7)"
+            "sys.exit(0 if 'answer = 43' in Path('worker/src/sample.ts').read_text() "
+            "and 'answer = 43' in Path('tests/test_specialist_acceptance.py').read_text() else 7)"
         )
         real_checks = {
             name: [[sys.executable, "-c", check_code]]
@@ -738,6 +739,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         repair_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
@@ -746,6 +755,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 42;\n"
             "+export const answer = 43;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         replies = [
             json.dumps({"summary": "Candidate Brain improvement", "patch": first_patch}),
