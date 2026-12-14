@@ -38,7 +38,18 @@ data class JarvisSelfImprovementMission(
     fun authorizationScope(): JarvisAgentMissionScope = JarvisAgentMissionScope(
         missionId = id,
         approved = approvedByUser,
-        allowedToolIds = if (approvedByUser) setOf("self_improvement.*") else emptySet(),
+        allowedToolIds = if (!approvedByUser) {
+            emptySet()
+        } else {
+            buildSet {
+                if (allowedDomains.any { it != JarvisSelfImprovementDomain.DEVELOPER_STUDIO }) {
+                    add("self_improvement.*")
+                }
+                if (JarvisSelfImprovementDomain.DEVELOPER_STUDIO in allowedDomains) {
+                    add("developer_studio.create_project")
+                }
+            }
+        },
         expiresAtMillis = expiresAtMillis
     )
 
@@ -77,5 +88,6 @@ enum class JarvisSelfImprovementDomain {
     USER_INTERFACE,
     TASK_RECOVERY,
     SECURITY,
-    BUILD_AND_TEST_TOOLING
+    BUILD_AND_TEST_TOOLING,
+    DEVELOPER_STUDIO
 }
