@@ -1833,6 +1833,8 @@ def mission_execution_lock(mission_id: str):
 
 def execute_developer_operation(request: dict, mission: dict) -> dict:
     operation = request.get("operation", "")
+    if "developer_workspace" not in mission.get("allowed_paths", []):
+        raise WorkspaceError("Mission approval must explicitly include the developer_workspace scope.")
     payload = {"mission_id": mission["id"]}
     if operation == "developer_write":
         files = request.get("files")
