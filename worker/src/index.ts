@@ -125,9 +125,9 @@ function validateSelfImprovementPayload(value: unknown): string | null {
         Object.keys(files).length < 1 || Object.keys(files).length > 20 ||
         Object.entries(files).some(([path, content]) => typeof path !== "string" ||
           path.length < 1 || path.length > 180 || typeof content !== "string" ||
-          content.length > 5000 || path.startsWith("/") || path.includes("\\\\") ||
+          content.length > 5000 || path.startsWith("/") || path.includes(String.fromCharCode(92)) ||
           path.split("/").some(part => part === ".." || part === "." || part === "") ||
-          /(^|\\/)(\\.git|\\.env([^/]*)?|secrets?([^/]*)?|credentials?([^/]*)?|local\\.properties|gradle\\.properties|google-services\\.json)(\\/|$)|\\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$/i.test(path))) {
+          /(^|\\/)(\\.git|\\.env([^/]*)?|\\.npmrc|\\.pypirc|\\.netrc|\\.git-credentials|secrets?([^/]*)?|credentials?([^/]*)?|local\\.properties|gradle\\.properties|google-services\\.json|id_rsa|id_ed25519|authorized_keys)(\\/|$)|\\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$/i.test(path))) {
       return "Developer Studio file writes must contain 1–20 safe relative text files, each no larger than 5 KB.";
     }
   }
