@@ -53,20 +53,20 @@ class ModelPatchHunkCountTests(unittest.TestCase):
             root = Path(temporary)
             source = root / "worker" / "src" / "answer.py"
             source.parent.mkdir(parents=True)
-            source.write_text("answer = 1\\n", encoding="utf-8")
+            source.write_text("answer = 1\n", encoding="utf-8")
             mission = {"allowed_paths": ["worker/src"]}
             header = "@@ -1,1 +1,1 @@ keep-header-context"
             patch = (
-                "diff --git a/worker/src/answer.py b/worker/src/answer.py\\n"
-                "--- a/worker/src/answer.py\\n"
-                "+++ b/worker/src/answer.py\\n"
-                + header + "\\n"
-                "-answer = 1\\n"
-                "+answer = 42\\n"
+                "diff --git a/worker/src/answer.py b/worker/src/answer.py\n"
+                "--- a/worker/src/answer.py\n"
+                "+++ b/worker/src/answer.py\n"
+                + header + "\n"
+                "-answer = 1\n"
+                "+answer = 42\n"
             )
             normalized = workspace.normalize_model_patch_headers(root, patch, mission)
-            self.assertIn(header + "\\n", normalized)
-            self.assertNotIn("@@ -1,1 +1,1 @@\\n", normalized.replace(header + "\\n", ""))
+            self.assertIn(header + "\n", normalized)
+            self.assertNotIn("@@ -1,1 +1,1 @@\n", normalized.replace(header + "\n", ""))
 
 
 if __name__ == "__main__":
