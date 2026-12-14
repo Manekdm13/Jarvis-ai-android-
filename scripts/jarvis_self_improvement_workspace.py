@@ -670,8 +670,10 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
             index += 1
             continue
         # Git's canonical multi-file patch format places the next diff header
-        # immediately after the preceding hunk; a bare blank line is parsed as
-        # an invalid unprefixed hunk line. Preserve source blank lines verbatim.
+        # immediately after the preceding hunk. Drop only a bare separator;
+        # source blank lines retain their unified-diff prefix and stay intact.
+        while output and output[-1] == "":
+            output.pop()
         paths = line[len("diff --git a/"):].split(" b/", 1)
         if len(paths) != 2 or paths[0] != paths[1]:
             return patch
