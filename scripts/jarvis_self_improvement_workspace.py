@@ -662,8 +662,10 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
     while lines and lines[-1] == "":
         lines.pop()
     # Some model responses indent the next file header by one context-space.
-    # Normalize it only when the following unprefixed ---/+++ pair confirms
-    # that this is a file header, not a source line inside a hunk.
+    # Prefer the explicit ---/+++ pair. A known existing, in-scope file may also
+    # omit both file headers and begin directly with @@; accept that form only
+    # when the preceding hunk ends in an addition/deletion, so a normal context
+    # line that happens to contain "diff --git" is not reinterpreted as metadata.
     for index, line in enumerate(lines):
         if not line.startswith(" diff --git a/"):
             continue
@@ -672,9 +674,23 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
         if len(paths) != 2 or paths[0] != paths[1]:
             continue
         relative = paths[0]
-        if (index + 2 < len(lines)
-                and lines[index + 1] == "--- a/" + relative
-                and lines[index + 2] == "+++ b/" + relative):
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            continue
+        source_path = target / relative
+        if source_path.is_symlink() or not source_path.is_file():
+            continue
+        explicit_headers = (
+            index + 2 < len(lines)
+            and lines[index + 1] == "--- a/" + relative
+            and lines[index + 2] == "+++ b/" + relative
+        )
+        headerless_hunk = (
+            index > 0
+            and index + 1 < len(lines)
+            and lines[index + 1].startswith("@@")
+            and lines[index - 1].startswith(("+", "-"))
+        )
+        if explicit_headers or headerless_hunk:
             lines[index] = candidate
     output = []
     index = 0
