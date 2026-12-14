@@ -59,7 +59,7 @@ def _mission_id(value: object) -> str:
 def _root() -> Path:
     configured = WORKSPACE_ROOT.expanduser()
     for parent in (configured, *configured.parents):
-        if parent.exists() and parent.is_symlink():
+        if parent.is_symlink():
             raise DeveloperWorkspaceError("Developer workspace root must not traverse symbolic links.")
     configured.mkdir(parents=True, exist_ok=True, mode=0o700)
     root = configured.resolve()
