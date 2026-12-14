@@ -846,6 +846,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         with (
             patch.object(workspace, "ask_model", side_effect=replies) as ask,
             patch.object(workspace, "CHECKS", real_checks),
+            patch.object(workspace, "run") as run,
         ):
             result = workspace._run_continuous_improvement_cycle(
                 {"base_revision": self.base}, self.mission
