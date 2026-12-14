@@ -747,7 +747,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             self.assertTrue((ledger_root / "approved-roadmap-c1.repository-index.json").is_file())
 
 
-    def test_evaluator_dispatches_real_specialist_change_with_subprocess_validation_and_durable_evidence(self):
+    def test_evaluator_specialist_cycle_stays_blocked_without_qualified_sandbox(self):
         # Complete the prerequisite chain with explicit evidence, then leave Brain
         # failed so the deterministic evaluator must select it over weaker gaps.
         while True:
