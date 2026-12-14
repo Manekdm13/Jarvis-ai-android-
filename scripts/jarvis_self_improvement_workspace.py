@@ -1618,11 +1618,11 @@ def validation_report_path(mission):
     return WORKSPACES / (mission["id"] + ".validation.json")
 
 
-def record_validation_evidence(target, mission, summary, results, revision, base_revision):
+def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision):
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
-        "checks": REQUIRED_VALIDATION_CHECKS,
+        "checks": checks,
         "results": results, "validated_at_ms": int(time.time() * 1000),
     }
     path = validation_report_path(mission)
@@ -1658,6 +1658,10 @@ def publish_draft_pr(request, mission):
     ancestor = run(["git", "merge-base", "--is-ancestor", base, head], target, 30)
     if ancestor.returncode:
         raise WorkspaceError("The approved base revision is not an ancestor of the improvement commit.")
+    changed = git(target, "diff", "--name-only", base + ".." + head).splitlines()
+    if not changed or any(not allowed_path(path, mission["allowed_paths"]) for path in changed):
+        raise WorkspaceError("Committed changes are empty or outside the approved mission scope.")
+    expected_checks = validation_checks_for_paths(changed)
     report_path = validation_report_path(mission)
     if not report_path.is_file():
         raise WorkspaceError("No successful autonomous validation report exists for this mission.")
@@ -1667,15 +1671,12 @@ def publish_draft_pr(request, mission):
         raise WorkspaceError("The validation evidence report is unreadable.")
     if (report.get("mission_id") != mission["id"] or report.get("revision") != head
             or report.get("base_revision") != base
-            or report.get("checks") != REQUIRED_VALIDATION_CHECKS
+            or report.get("checks") != expected_checks
             or not isinstance(report.get("results"), list) or not report["results"]
             or any(item.get("exit_code") != 0 for item in report["results"])
-            or not set(REQUIRED_VALIDATION_CHECKS).issubset(
+            or not set(expected_checks).issubset(
                 {item.get("check") for item in report["results"]})):
         raise WorkspaceError("Validation evidence does not match the exact committed revision.")
-    changed = git(target, "diff", "--name-only", base + ".." + head).splitlines()
-    if not changed or any(not allowed_path(path, mission["allowed_paths"]) for path in changed):
-        raise WorkspaceError("Committed changes are empty or outside the approved mission scope.")
     remote = git(target, "remote", "get-url", "origin")
     if not re.search(r"(?:github\.com[:/])Manekdm13/Jarvis-ai-android-(?:\.git)?$", remote, re.IGNORECASE):
         raise WorkspaceError("Origin is not the exact approved JARVIS GitHub repository.")
@@ -1691,7 +1692,7 @@ def publish_draft_pr(request, mission):
         "## JARVIS autonomous improvement\n\n"
         + str(report.get("summary") or "Validated improvement")[:500]
         + "\n\n## Validation evidence\n"
-        + "- Worker tests: passed\n- Android unit tests: passed\n- Android build: passed"
+        + "\\n".join("- " + check + ": passed" for check in expected_checks)
         + "\n\nMission: " + mission["id"]
         + "\nBase: " + base + "\nCommit: " + head
         + "\n\nThis is a draft for human review. It has not been merged or deployed."
