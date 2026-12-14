@@ -721,6 +721,11 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
             output.append(line)
             index += 1
             continue
+        # Some model responses put a bare blank separator between file diffs.
+        # A true blank source line has a context/add/remove prefix, so remove
+        # only the unprefixed separator immediately before a new diff header.
+        while output and output[-1] == "":
+            output.pop()
         paths = line[len("diff --git a/"):].split(" b/", 1)
         if len(paths) != 2 or paths[0] != paths[1]:
             return patch
