@@ -727,7 +727,18 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             self.assertTrue(active_file.exists())
             self.assertEqual("start_or_resume_mission", run_task.call_args.args[1]["operation"])
             report.assert_called_once()
-            agent.clear_active_mission()
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                agent.clear_active_mission("different-mission")
+            self.assertTrue(active_file.exists())
+            wrong_pause = agent.run_task("self_improvement_workspace", {
+                "operation": "pause_mission", "mission": {"id": "different-mission"},
+            })
+            self.assertFalse(wrong_pause["ok"])
+            self.assertTrue(active_file.exists())
+            pause = agent.run_task("self_improvement_workspace", {
+                "operation": "pause_mission", "mission": {"id": self.mission["id"]},
+            })
+            self.assertTrue(pause["ok"], pause)
             self.assertIsNone(agent.load_active_mission())
 
     def test_termux_agent_does_not_resume_a_blocked_standing_mission(self):
