@@ -678,8 +678,22 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
             and "+++ b/" + relative in block
         )
         output.append(line)
-        if is_new_file and not any(item.startswith("new file mode ") for item in block):
-            output.append("new file mode 100644")
+        if is_new_file:
+            if not any(item.startswith("new file mode ") for item in block):
+                output.append("new file mode 100644")
+            hunk_positions = [i for i, item in enumerate(block) if item.startswith("@@")]
+            if len(hunk_positions) == 1:
+                hunk_index = hunk_positions[0]
+                hunk_header = block[hunk_index]
+                header_match = re.match(r"^@@(?: -0,0 \\+1(?:,\\d+)? @@)?(.*)$", hunk_header)
+                hunk_body = block[hunk_index + 1:]
+                body_is_additions = all(
+                    item.startswith("+") or item.startswith("\\\\ No newline at end of file")
+                    for item in hunk_body
+                )
+                added_lines = sum(1 for item in hunk_body if item.startswith("+"))
+                if header_match and body_is_additions and added_lines:
+                    block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
