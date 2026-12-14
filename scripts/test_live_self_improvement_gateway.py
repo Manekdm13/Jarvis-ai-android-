@@ -51,7 +51,9 @@ def main() -> int:
         validation_code = (
             "from pathlib import Path; "
             "assert 'answer = 42' in Path('worker/src/answer.py').read_text(); "
-            "assert 'test_answer_is_42' in Path('tests/test_answer.py').read_text()"
+            "test = Path('tests/test_answer.py').read_text(); "
+            "assert 'unittest.TestCase' in test and 'test_answer_is_42' in test; "
+            "assert 'assert' in test"
         )
         checks = {
             "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
@@ -107,6 +109,13 @@ def main() -> int:
             raise RuntimeError("Live gateway result did not produce the expected clean source-and-test commit.")
         if result.get("revision") == base or not result.get("attempts"):
             raise RuntimeError("Live gateway mission did not create a validated improvement commit.")
+        successful_attempt = result["attempts"][-1]
+        python_result = next(
+            (item for item in successful_attempt.get("validation", []) if item.get("check") == "python_tests"),
+            None,
+        )
+        if not python_result or "Ran 1 test" not in python_result.get("output", ""):
+            raise RuntimeError("Live gateway did not execute the new regression test.")
         if result.get("changed_files") != ["tests/test_answer.py", "worker/src/answer.py"]:
             raise RuntimeError("Live gateway changed-file report does not match the source-and-test fixture.")
         if not result["attempts"][-1].get("validation_ok"):
