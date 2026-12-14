@@ -903,10 +903,15 @@ def validate(request: dict, mission: dict) -> dict:
     worker_dir = target / "worker"
     worker_package = worker_dir / "package.json"
     worker_modules = worker_dir / "node_modules"
+    if worker_dir.is_symlink() or worker_package.is_symlink():
+        raise WorkspaceError("Worker package paths must not be symbolic links.")
     if "worker_tests" in checks and worker_package.is_file():
         if worker_modules.is_symlink():
             raise WorkspaceError("Worker node_modules must not be a symbolic link.")
-        package_changed = bool(git(target, "diff", "--name-only", "HEAD", "--", "worker/package.json", "worker/package-lock.json"))
+        package_changed = bool(
+            git(target, "diff", "--name-only", "HEAD", "--", "worker/package.json", "worker/package-lock.json")
+            or git(target, "ls-files", "--others", "--exclude-standard", "--", "worker/package.json", "worker/package-lock.json")
+        )
         if not worker_modules.is_dir() or package_changed:
             remaining = int(deadline - time.monotonic())
             if remaining <= 0:
