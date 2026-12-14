@@ -143,6 +143,75 @@ class JarvisSandboxAttemptStateTest {
 
 
     @Test(expected = IllegalArgumentException::class)
+    fun negativeExecutionExitCodeIsRejected() {
+        readyAttempt().reduce(JarvisSandboxAttemptState.Event.ExecutionFinished(
+            "fence-1", -1, "receipt-sha256", requiredChecksPassed = false
+        ))
+    }
+
+    @Test
+    fun restoreRejectsLaunchedStateWithoutSandboxFence() {
+        val running = readyAttempt()
+        assertThrows(IllegalArgumentException::class.java) {
+            JarvisSandboxAttemptState.restore(
+                attemptId = running.attemptId,
+                phase = JarvisSandboxAttemptState.Phase.RUNNING,
+                revision = running.revision,
+                approvalScopeDigest = running.approvalScopeDigest,
+                stagedWorkspaceDigest = running.stagedWorkspaceDigest,
+                sandboxId = running.sandboxId,
+                fencingToken = null,
+                candidateExitCode = null,
+                candidateEvidenceDigest = null,
+                requiredChecksPassed = false,
+                terminationReason = null
+            )
+        }
+    }
+
+    @Test
+    fun restoreRejectsQuarantineWithoutWorkspaceEvidenceAndReason() {
+        val running = readyAttempt()
+        assertThrows(IllegalArgumentException::class.java) {
+            JarvisSandboxAttemptState.restore(
+                attemptId = running.attemptId,
+                phase = JarvisSandboxAttemptState.Phase.QUARANTINED,
+                revision = running.revision,
+                approvalScopeDigest = running.approvalScopeDigest,
+                stagedWorkspaceDigest = null,
+                sandboxId = running.sandboxId,
+                fencingToken = running.fencingToken,
+                candidateExitCode = null,
+                candidateEvidenceDigest = null,
+                requiredChecksPassed = false,
+                terminationReason = null
+            )
+        }
+    }
+
+    @Test
+    fun restoreAcceptsAConsistentSuccessfulSnapshot() {
+        val success = readyAttempt().reduce(JarvisSandboxAttemptState.Event.ExecutionFinished(
+            "fence-1", 0, "receipt-sha256", requiredChecksPassed = true
+        )).reduce(JarvisSandboxAttemptState.Event.TeardownConfirmed)
+        val restored = JarvisSandboxAttemptState.restore(
+            attemptId = success.attemptId,
+            phase = success.phase,
+            revision = success.revision,
+            approvalScopeDigest = success.approvalScopeDigest,
+            stagedWorkspaceDigest = success.stagedWorkspaceDigest,
+            sandboxId = success.sandboxId,
+            fencingToken = success.fencingToken,
+            candidateExitCode = success.candidateExitCode,
+            candidateEvidenceDigest = success.candidateEvidenceDigest,
+            requiredChecksPassed = success.requiredChecksPassed,
+            terminationReason = success.terminationReason
+        )
+        assertEquals(JarvisSandboxAttemptState.Phase.SUCCEEDED, restored.phase)
+        assertEquals(success.revision, restored.revision)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun completionBeforeExecutionStartedIsRejected() {
         JarvisSandboxAttemptState.newAttempt("launch-not-started")
             .reduce(JarvisSandboxAttemptState.Event.Authorize(true, "scope", 1L, 9L))
