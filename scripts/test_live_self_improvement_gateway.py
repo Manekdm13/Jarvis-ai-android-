@@ -12,10 +12,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 import jarvis_self_improvement_workspace as workspace
+import jarvis_developer_studio as developer_studio
 
 
 def git(root: Path, *args: str) -> str:
@@ -138,6 +140,97 @@ def main() -> int:
             )
         if not result["attempts"][-1].get("validation_ok"):
             raise RuntimeError("A live gateway attempt did not pass real validation.")
+
+        # A second real-provider mission verifies the Developer Studio vertical
+        # slice: project generation, source+test acceptance, local validation,
+        # isolated commit, and ZIP packaging. It uses the same temporary fixture.
+        developer_mission = {
+            "id": "live-developer-studio",
+            "goal": "Create a local static website for a small neighborhood bakery.",
+            "approved_by_user": True,
+            "created_at_ms": now - 1000,
+            "expires_at_ms": now + 10 * 60 * 1000,
+            "max_changed_files": 20,
+            "max_build_minutes": 3,
+            "max_network_megabytes": 64,
+            "allowed_paths": ["projects"],
+        }
+        developer_request = {
+            "mission": developer_mission,
+            "project_name": "Neighborhood Bakery",
+            "brief": "Create a polished, warm, accessible website for a neighborhood bakery. Include a hero, menu highlights, opening hours, location/contact section, responsive layout, and a small interactive menu or contact behavior. Use local assets only.",
+            "base_revision": base,
+        }
+        developer_checks = {
+            "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
+            "worker_tests": [[sys.executable, "-c", "from pathlib import Path; assert Path('worker/src/answer.py').is_file()"]],
+        }
+        with (
+            patch.object(workspace, "ROOT", root),
+            patch.object(workspace, "WORKSPACES", temp / "workspaces"),
+            patch.object(workspace, "MISSION_LEDGER_ROOT", temp / "ledger"),
+            patch.object(workspace, "CHECKS", developer_checks),
+            patch.object(developer_studio, "ARTIFACTS", temp / "artifacts"),
+        ):
+            validated_developer_mission = workspace.validate_mission(developer_request)
+            developer_result = developer_studio.create_static_site(developer_request, validated_developer_mission)
+            developer_target = workspace.workspace_for(validated_developer_mission)
+
+        if not developer_result.get("ok"):
+            raise RuntimeError(
+                "Live Developer Studio project creation failed: "
+                + json.dumps(developer_result, ensure_ascii=False)[:7000]
+            )
+        developer_target = developer_target.resolve()
+        if (temp / "workspaces").resolve() not in developer_target.parents:
+            raise RuntimeError("Developer Studio workspace escaped the temporary integration directory.")
+        if git(developer_target, "rev-parse", "HEAD") != developer_result.get("revision"):
+            raise RuntimeError("Developer Studio reported a revision different from its isolated worktree HEAD.")
+        if git(developer_target, "rev-parse", "HEAD^") != base:
+            raise RuntimeError("Developer Studio project commit is not based on the approved fixture revision.")
+        if git(developer_target, "status", "--porcelain"):
+            raise RuntimeError("Developer Studio left uncommitted files in the isolated project worktree.")
+        expected_prefix = "projects/neighborhood-bakery/"
+        if not developer_result.get("changed_files") or any(
+            not path.startswith(expected_prefix) for path in developer_result["changed_files"]
+        ):
+            raise RuntimeError("Developer Studio changed files outside its project directory.")
+        successful_project_attempt = developer_result["attempts"][-1]
+        project_test = next(
+            (item for item in successful_project_attempt.get("results", []) if item.get("check") == "project_tests"),
+            None,
+        )
+        if not project_test or "Ran 1 test" not in project_test.get("output", ""):
+            raise RuntimeError("Developer Studio did not execute its generated project regression test.")
+        artifact_path = Path(developer_result["artifact_path"])
+        if not artifact_path.is_file() or artifact_path.is_symlink():
+            raise RuntimeError("Developer Studio did not create a safe ZIP artifact.")
+        with zipfile.ZipFile(artifact_path) as archive:
+            artifact_names = set(archive.namelist())
+        required_artifacts = {
+            "neighborhood-bakery/index.html",
+            "neighborhood-bakery/styles.css",
+            "neighborhood-bakery/app.js",
+            "neighborhood-bakery/README.md",
+            "neighborhood-bakery/tests/test_site.py",
+        }
+        if not required_artifacts.issubset(artifact_names):
+            raise RuntimeError("Developer Studio ZIP is missing required website files: " + repr(sorted(required_artifacts - artifact_names)))
+
+        print(json.dumps({
+            "ok": True,
+            "stage": "live_gateway_and_developer_studio",
+            "base_revision": base,
+            "validated_revision": result["revision"],
+            "changed_files": result["changed_files"],
+            "repair_attempts": len(result["attempts"]),
+            "developer_project_revision": developer_result["revision"],
+            "developer_project_files": developer_result["changed_files"],
+            "developer_project_attempts": len(developer_result["attempts"]),
+            "developer_project_artifact": str(artifact_path),
+            "evidence": "Real gateway repaired a source+test change, then generated a static website in a second isolated worktree; global and project checks passed, and a local ZIP was packaged. No deployment or publication occurred.",
+        }, separators=(",", ":")))
+        return 0
 
         print(json.dumps({
             "ok": True,
