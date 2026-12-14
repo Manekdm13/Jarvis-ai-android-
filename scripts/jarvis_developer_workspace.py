@@ -419,7 +419,16 @@ def execute(operation: str, request: dict) -> dict:
     if operation == "developer_write":
         return write_files(mission_id, request.get("files"))
     if operation == "developer_validate":
-        return validate_workspace(mission_id, request.get("checks"))
+        result = validate_workspace(mission_id, request.get("checks"))
+        result["operation"] = "developer_validate"
+        result["validation_passed"] = False
+        result["static_validation_passed"] = bool(
+            isinstance(result.get("static_validation"), dict)
+            and result["static_validation"].get("ok") is True
+        )
+        # The request was processed safely, but runtime validation remains blocked.
+        result["ok"] = True
+        return result
     raise DeveloperWorkspaceError("Unsupported Developer Studio operation.")
 
 
