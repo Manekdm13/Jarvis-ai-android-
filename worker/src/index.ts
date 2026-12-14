@@ -207,9 +207,9 @@ function validateSelfImprovementPayload(value: unknown): string | null {
     const entries = Object.entries(files);
     if (entries.length < 1 || entries.length > 20) return "Developer write must contain between one and twenty files.";
     let totalBytes = 0;
-    const protectedPath = /(^|\\/)(?:\\.git|\\.jarvis|\\.ssh|\\.aws|\\.config|secrets?|credentials?|private|node_modules)(?:\\/|$)|(^|\\/)\\.env(?:\\.|$)|\\.(?:pem|key|p12|pfx|jks)$/i;
+    const protectedPath = /(^|\/)(?:\.git|\.jarvis|\.ssh|\.aws|\.config|secrets?|credentials?|private|node_modules)(\/|$)|(^|\/)\.env(\.|$)|\.(?:pem|key|p12|pfx|jks)$/i;
     for (const [path, content] of entries) {
-      if (typeof path !== "string" || path.length < 1 || path.length > 180 || path.startsWith("/") ||
+          path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..") ||
           path.includes("\\\\") || path.split("/").some(part => !part || part === "." || part === "..") ||
           protectedPath.test(path) || typeof content !== "string") {
         return "Developer write contains an unsafe path or non-text file.";
