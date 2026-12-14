@@ -95,59 +95,46 @@ def main() -> int:
             result = workspace.autonomous_improve({"base_revision": base}, mission)
             target = workspace.workspace_for(mission)
 
-        if not result.get("ok"):
-            print(json.dumps({
-                "ok": False,
-                "stage": "live_gateway_autonomous_repair",
-                "error": result.get("error", "The live mission did not complete."),
-                "attempts": result.get("attempts", []),
-                "patch_previews": patch_previews,
-            }, separators=(",", ":")))
-            return 1
-
-        # Verify that the runner's reported commit is the actual HEAD of the
-        # mission worktree under this temporary test root—not the default checkout.
+        # The live gateway must still produce a real scoped source+test patch, but
+        # execution must stop before running any repository-controlled code.
+        if result.get("ok") or result.get("status") != "blocked":
+            raise RuntimeError("Self-improvement did not fail closed at the sandbox boundary: " + repr(result))
+        if "No qualified isolated execution backend" not in result.get("error", ""):
+            raise RuntimeError("Mission was blocked for an unexpected reason: " + repr(result))
+        if len(result.get("attempts", [])) != 1:
+            raise RuntimeError("Expected exactly one gateway patch attempt before the sandbox gate.")
+        attempt = result["attempts"][0]
+        expected = {"tests/test_answer.py", "worker/src/answer.py"}
+        if set(attempt.get("changed_files", [])) != expected:
+            raise RuntimeError("Live gateway did not produce the expected source-and-test patch: " + repr(attempt))
+        if attempt.get("validation_ok") or attempt.get("validation") != []:
+            raise RuntimeError("Untrusted code was executed or validation was reported as successful.")
         target = target.resolve()
         isolated_root = (temp / "workspaces").resolve()
         if isolated_root not in target.parents:
             raise RuntimeError("Mission workspace escaped the temporary integration directory.")
-        if Path(git(target, "rev-parse", "--show-toplevel")).resolve() != target:
-            raise RuntimeError("Resolved Git worktree root does not match the mission workspace.")
-        actual_revision = git(target, "rev-parse", "HEAD")
-        if actual_revision != result.get("revision"):
-            raise RuntimeError("Runner-reported revision does not match the isolated worktree HEAD.")
-        if git(target, "rev-parse", "HEAD^") != base:
-            raise RuntimeError("Validated commit is not a direct child of the temporary fixture base.")
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
         final_test = (target / "tests" / "test_answer.py").read_text(encoding="utf-8")
-        if "42" not in final_source or "test_answer_is_42" not in final_test or git(target, "status", "--porcelain"):
-            raise RuntimeError("Live gateway result did not produce the expected clean source-and-test commit.")
-        if result.get("revision") == base or not result.get("attempts"):
-            raise RuntimeError("Live gateway mission did not create a validated improvement commit.")
-        successful_attempt = result["attempts"][-1]
-        python_result = next(
-            (item for item in successful_attempt.get("validation", []) if item.get("check") == "python_tests"),
-            None,
-        )
-        if not python_result or "Ran 1 test" not in python_result.get("output", ""):
-            raise RuntimeError("Live gateway did not execute the new regression test.")
-        if set(result.get("changed_files", [])) != {"tests/test_answer.py", "worker/src/answer.py"}:
-            raise RuntimeError(
-                "Live gateway changed-file report does not match the source-and-test fixture: "
-                + repr(result.get("changed_files"))
-            )
-        if not result["attempts"][-1].get("validation_ok"):
-            raise RuntimeError("A live gateway attempt did not pass real validation.")
+        if "answer = 42" not in final_source or "answer = 42" not in final_test:
+            raise RuntimeError("Gateway patch was not applied to both source and regression test.")
+        if git(target, "status", "--porcelain") == "":
+            raise RuntimeError("Unvalidated patch was unexpectedly committed.")
+        record = workspace._LEDGER.load_mission(mission["id"], workspace.MISSION_LEDGER_ROOT)
+        task = next(item for item in record["tasks"] if item["id"] == "implement")
+        if task["status"] != "blocked" or task["evidence"][-1].get("passed") is not False:
+            raise RuntimeError("Mission ledger did not durably record the blocked validation outcome.")
+        if workspace.validation_report_path(mission).exists():
+            raise RuntimeError("A successful validation report exists despite the sandbox blocker.")
 
         print(json.dumps({
             "ok": True,
-            "stage": "live_gateway_autonomous_repair",
+            "stage": "live_gateway_patch_generation_blocked_before_execution",
             "base_revision": base,
-            "validated_revision": result["revision"],
-            "changed_files": result["changed_files"],
-            "attempts": len(result["attempts"]),
-            "validation_commands_per_attempt": sum(len(item.get("validation", [])) for item in result["attempts"]),
-            "evidence": "Real gateway response parsed as a scoped patch; real child-process checks passed; commit exists only in a temporary isolated worktree.",
+            "changed_files": sorted(expected),
+            "attempts": 1,
+            "validation_commands_started": 0,
+            "ledger_status": task["status"],
+            "evidence": "Live gateway produced a scoped source+test patch; fail-closed validator blocked execution, recorded blocked ledger evidence, and created no success report or commit.",
         }, separators=(",", ":")))
         return 0
 
