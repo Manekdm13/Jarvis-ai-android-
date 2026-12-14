@@ -1352,7 +1352,7 @@ export default {
       return json({ error: "No AI provider is configured. Add a Gemini, Groq, Grok, or OpenRouter Worker secret, or enable the Cloudflare Workers AI binding." }, 503);
     }
 
-    // Brain plans at most four sequential registered-tool steps. The router
+    // Brain plans at most eight sequential registered-tool steps. The router
     // preflights every tool name, resolves only prior-step output references,
     // and stops at the first failed step.
     const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|improv|capabilit|install|download|play store|account|register|freelance|client|upwork|fiverr|freelancer|project listing|apply for|application|proposal|contract|submit|deliver|upload|payment|payout|withdraw|bank)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
@@ -1360,7 +1360,7 @@ export default {
     if (maybeToolTask && toolCatalog.length > 0) {
       const selectionSystem = [
         "You are JARVIS Brain mission planner. Return exactly one JSON object and no markdown.",
-        "Plan the user goal as at most four registered tool steps: {\"steps\":[{\"tool\":\"registered.name\",\"input\":{...}}]}.",
+        "Plan the user goal as at most eight registered tool steps: {\"steps\":[{\"tool\":\"registered.name\",\"input\":{...}}]}.",
         "Use only tools in the server-provided catalog. Never invent tools, results, permissions, or arguments.",
         "Use multiple steps only when the goal genuinely needs them. Keep the plan minimal and ordered by dependency.",
         "For public-topic investigation, prefer research.run (Research Lab); for comparisons across distinct dimensions, use research.compare and keep each evidence group separate.",
