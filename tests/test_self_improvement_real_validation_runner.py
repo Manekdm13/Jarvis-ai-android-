@@ -55,7 +55,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         path = self.bin / name
         path.write_text(
             "#!/bin/sh\n"
-            `printf "%s\\n" "$*" >> ${shlex.quote(str(self.log))}\n`
+            f'printf "%s\\n" "$*" >> {shlex.quote(str(self.log))}\n'
             f'echo "executed {name}"\nexit {exit_code}\n',
             encoding="utf-8",
         )
@@ -66,7 +66,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         gradle = self.target / "gradlew"
         gradle.write_text(
             "#!/bin/sh\n"
-            `printf "gradlew %s\\n" "$*" >> ${shlex.quote(str(self.log))}\n`
+            f'printf "gradlew %s\\n" "$*" >> {shlex.quote(str(self.log))}\n'
             'echo "executed gradlew"\nexit 0\n',
             encoding="utf-8",
         )
