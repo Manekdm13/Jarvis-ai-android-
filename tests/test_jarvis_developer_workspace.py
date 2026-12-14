@@ -65,6 +65,24 @@ class DeveloperWorkspaceTest(unittest.TestCase):
         self.assertFalse(result["runtime_executed"])
         self.assertFalse((self.workspace / "tests" / "executed.marker").exists())
 
+    def test_validate_workspace_reports_static_checks_but_still_blocks_runtime_execution(self):
+        files = self.static_site_files()
+        files["tests/test_site.py"] = (
+            "from pathlib import Path\n"
+            "(Path(__file__).parent / 'executed.marker').write_text('should not run')\n"
+            "import unittest\n"
+            "class SiteTest(unittest.TestCase):\n"
+            "    def test_page_exists(self):\n"
+            "        self.assertTrue(True)\n"
+        )
+        developer.write_files(self.mission, files)
+        result = developer.validate_workspace(self.mission, ["node_test"])
+        self.assertFalse(result["ok"])
+        self.assertEqual("blocked_sandbox_unavailable", result["status"])
+        self.assertTrue(result["static_validation"]["ok"], result["static_validation"])
+        self.assertFalse(result["static_validation"]["runtime_executed"])
+        self.assertFalse((self.workspace / "tests" / "executed.marker").exists())
+
     def test_static_website_rejects_remote_assets_and_missing_alt_text(self):
         files = self.static_site_files()
         files["index.html"] = files["index.html"].replace(
