@@ -369,6 +369,29 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue((workspace.workspace_for(self.mission) / "worker/src/new.ts").is_file())
 
 
+    def test_apply_patch_recovers_indented_headerless_second_file_block(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = "\n".join([
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts",
+            "--- a/worker/src/sample.ts",
+            "+++ b/worker/src/sample.ts",
+            "@@ -1,1 +1,1 @@",
+            "-export const answer = 1;",
+            "+export const answer = 42;",
+            " diff --git a/worker/src/voice_recognition.ts b/worker/src/voice_recognition.ts",
+            "@@ -1,1 +1,1 @@",
+            "-export const voiceRecognition = 'wake word and speech recognition';",
+            "+export const voiceRecognition = 'wake word and speech recognition v2';",
+        ])
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual(
+            ["worker/src/sample.ts", "worker/src/voice_recognition.ts"],
+            sorted(result["paths"]),
+        )
+        target = workspace.workspace_for(self.mission)
+        self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
+        self.assertIn("recognition v2", (target / "worker/src/voice_recognition.ts").read_text())
+
     def test_apply_patch_normalizes_double_escaped_hunk_line_breaks(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
