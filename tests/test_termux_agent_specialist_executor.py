@@ -134,6 +134,19 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             result["changed_files"],
         )
 
+    def test_android_improve_command_dispatches_the_durable_specialist_mission(self):
+        root = Path(__file__).resolve().parents[1]
+        activity = (root / "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt").read_text(
+            encoding="utf-8"
+        )
+        command = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementCommand.kt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('.put("operation", "start_or_resume_mission")', activity)
+        self.assertIn('.put("max_tasks", 2)', activity)
+        self.assertNotIn('.put("operation", "autonomous")', activity)
+        self.assertNotIn("createCapabilityAcquisitionMission", command)
+
     def test_validation_checks_follow_changed_project_paths(self):
         base = ["python_tests", "worker_tests"]
         self.assertEqual(
