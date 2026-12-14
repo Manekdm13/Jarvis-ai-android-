@@ -152,7 +152,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   }
   const allowedPrefixes = [
     "app/src/main", "app/src/test", "app/src/androidTest",
-    "worker/src", "worker/test", "scripts", "tests", "docs", "projects",
+    "worker/src", "worker/test", "scripts", "tests", "docs", "projects", "developer_workspace",
   ];
   const paths = envelope.allowed_paths;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 32 ||
