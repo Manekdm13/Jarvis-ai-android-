@@ -9,8 +9,15 @@ import java.security.MessageDigest
  * Authorization is accepted only when the exact mission is already present in the
  * encrypted mission ledger and is currently runnable. Workload execution remains
  * disabled until a real OS-enforced sandbox runtime is supplied.
+ *
+ * Time decisions are centralized behind an injected app-process clock so API callers
+ * cannot supply timestamps. The default wall clock is not tamper-resistant or a trusted
+ * time authority; expiry is defense-in-depth until a trusted lease/time source exists.
  */
-internal class JarvisSandboxAttemptSupervisor(context: Context) {
+internal class JarvisSandboxAttemptSupervisor(
+    context: Context,
+    private val clock: () -> Long = { System.currentTimeMillis() }
+) {
     private val attempts = JarvisSandboxAttemptStore(context.applicationContext)
     private val missions = JarvisSelfImprovementMissionStore(context.applicationContext)
 
@@ -30,37 +37,30 @@ internal class JarvisSandboxAttemptSupervisor(context: Context) {
      */
     fun authorize(
         attemptId: String,
-        mission: JarvisSelfImprovementMission,
-        nowMillis: Long
+        mission: JarvisSelfImprovementMission
     ): JarvisSandboxAttemptState = synchronized(LOCK) {
-        require(mission.createdAtMillis <= nowMillis && mission.expiresAtMillis > nowMillis) {
-            "The self-improvement mission is not currently valid."
-        }
-        val persisted = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
-            ?: error("An explicitly approved, persisted mission is required.")
-        require(persisted == mission) {
-            "The requested mission does not exactly match its persisted authorization envelope."
-        }
-        val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
-        val next = current.reduce(
-            JarvisSandboxAttemptState.Event.Authorize(
-                approvalVerified = true,
-                scopeDigest = digestMission(mission),
-                nowMillis = nowMillis,
-                expiresAtMillis = mission.expiresAtMillis
+        val nowMillis = clock()
+        missions.withRunnableMission(mission, nowMillis) {
+            val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
+            val next = current.reduce(
+                JarvisSandboxAttemptState.Event.Authorize(
+                    approvalVerified = true,
+                    scopeDigest = digestMission(mission),
+                    nowMillis = nowMillis,
+                    expiresAtMillis = mission.expiresAtMillis
+                )
             )
-        )
-        persist(current, next)
+            persist(current, next)
+        }
     }
 
     /**
      * Continue an attempt only while the same authorization envelope remains persisted
-     * and runnable. A changed or revoked mission blocks further forward progress.
+     * and runnable. A changed, future-dated, revoked, or expired mission blocks progress.
      */
     fun advance(
         attemptId: String,
         mission: JarvisSelfImprovementMission,
-        nowMillis: Long,
         expectedRevision: Long,
         event: JarvisSandboxAttemptState.Event
     ): JarvisSandboxAttemptState = synchronized(LOCK) {
@@ -74,16 +74,16 @@ internal class JarvisSandboxAttemptSupervisor(context: Context) {
             event !is JarvisSandboxAttemptState.Event.SupervisorLost) {
             "Use the control methods for cancellation and teardown events."
         }
-        val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
-        require(current.revision == expectedRevision) { "Stale sandbox attempt revision." }
-        require(current.approvalScopeDigest == digestMission(mission)) {
-            "The mission authorization envelope does not match this attempt."
+        val nowMillis = clock()
+        missions.withRunnableMission(mission, nowMillis) {
+            val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
+            require(current.revision == expectedRevision) { "Stale sandbox attempt revision." }
+            require(current.approvalScopeDigest == digestMission(mission)) {
+                "The mission authorization envelope does not match this attempt."
+            }
+            val next = current.reduce(event, expectedRevision)
+            persist(current, next)
         }
-        val persisted = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
-            ?: error("The mission was revoked or expired; forward execution is blocked.")
-        require(persisted == mission) { "The persisted mission authorization changed." }
-        val next = current.reduce(event, expectedRevision)
-        persist(current, next)
     }
 
     /** Cancellation is always available, including after mission revocation. */
@@ -148,18 +148,24 @@ internal class JarvisSandboxAttemptSupervisor(context: Context) {
         return next
     }
 
+    /** Length-prefix every field so separators inside user-controlled text are unambiguous. */
     private fun digestMission(mission: JarvisSelfImprovementMission): String {
-        val canonical = listOf(
-            mission.id,
-            mission.goal,
-            mission.createdAtMillis.toString(),
-            mission.expiresAtMillis.toString(),
-            mission.maxChangedFiles.toString(),
-            mission.maxBuildMinutes.toString(),
-            mission.maxNetworkMegabytes.toString(),
-            mission.allowedDomains.map { it.name }.sorted().joinToString(","),
-            mission.allowedPaths.sorted().joinToString(",")
-        ).joinToString("\n")
+        val fields = buildList {
+            add(mission.id)
+            add(mission.goal)
+            add(mission.createdAtMillis.toString())
+            add(mission.expiresAtMillis.toString())
+            add(mission.maxChangedFiles.toString())
+            add(mission.maxBuildMinutes.toString())
+            add(mission.maxNetworkMegabytes.toString())
+            val domains = mission.allowedDomains.map { it.name }.sorted()
+            add(domains.size.toString())
+            addAll(domains)
+            val paths = mission.allowedPaths.sorted()
+            add(paths.size.toString())
+            addAll(paths)
+        }
+        val canonical = fields.joinToString(separator = "") { "${it.length}:$it" }
         val bytes = MessageDigest.getInstance("SHA-256")
             .digest(canonical.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { byte -> "%02x".format(byte) }
