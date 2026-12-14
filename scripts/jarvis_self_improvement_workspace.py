@@ -895,10 +895,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
         if (not allowed_path(relative, mission["allowed_paths"])
                 or PROTECTED.search(relative)
                 or source_path.is_symlink() or not source_path.is_file()
-                or root not in (resolved, *resolved.parents)
-                or separator_index == 0 or separator_index + 1 >= len(patch_lines)
-                or not patch_lines[separator_index + 1].startswith("@@")
-                or not patch_lines[separator_index - 1].startswith(("+", "-"))):
+                or root not in (resolved, *resolved.parents)):
             continue
         patch_lines[separator_index] = candidate
     patch = chr(10).join(patch_lines) + (chr(10) if patch.endswith(chr(10)) else "")
