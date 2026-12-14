@@ -23,6 +23,7 @@ class JarvisSandboxAttemptSupervisorTest {
         context = InstrumentationRegistry.getInstrumentation().targetContext
         context.deleteSharedPreferences("jarvis_sandbox_attempt_ledger")
         context.deleteSharedPreferences("jarvis_self_improvement_missions")
+        context.deleteSharedPreferences("jarvis_self_improvement_clock")
         supervisor = JarvisSandboxAttemptSupervisor(context) { nowMillis }
         missionStore = JarvisSelfImprovementMissionStore(context)
         mission = JarvisSelfImprovementMission(
@@ -80,6 +81,25 @@ class JarvisSandboxAttemptSupervisorTest {
         }
         assertEquals(JarvisSandboxAttemptState.Phase.AUTHORIZED,
             supervisor.load("supervised-expired")?.phase)
+    }
+
+    @Test
+    fun backwardClockAdjustmentCannotExtendApprovalAfterAppRestart() {
+        supervisor.create("supervised-clock-rollback")
+        supervisor.authorize("supervised-clock-rollback", mission)
+        nowMillis = 700L
+        val restartedStore = JarvisSelfImprovementMissionStore(context)
+        assertEquals(1, restartedStore.findRunnable(nowMillis).size)
+        nowMillis = 600L
+        val restartedSupervisor = JarvisSandboxAttemptSupervisor(context) { nowMillis }
+        assertThrows(IllegalArgumentException::class.java) {
+            restartedSupervisor.advance(
+                "supervised-clock-rollback", mission, 1L,
+                JarvisSandboxAttemptState.Event.BeginStaging
+            )
+        }
+        assertEquals(JarvisSandboxAttemptState.Phase.AUTHORIZED,
+            restartedSupervisor.load("supervised-clock-rollback")?.phase)
     }
 
     @Test
