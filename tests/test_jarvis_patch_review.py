@@ -71,7 +71,7 @@ class PreTestPatchReviewTests(unittest.TestCase):
             "expires_at_ms": int(__import__("time").time() * 1000) + 60000,
             "max_changed_files": 2,
             "max_build_minutes": 1,
-            "allowed_paths": ["worker/src"],
+            "allowed_paths": ["worker/src", "tests"],
             "goal": "Verify pre-test review blocks unsafe generated code",
         }
         unsafe = "ev" + "al"
@@ -82,6 +82,12 @@ class PreTestPatchReviewTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             '+export const answer = ' + unsafe + '("1 + 1");\n'
+            "diff --git a/tests/test_pretest_review.py b/tests/test_pretest_review.py\n"
+            "--- /dev/null\n"
+            "+++ b/tests/test_pretest_review.py\n"
+            "@@ -0,0 +1,3 @@\n"
+            "+def test_pretest_review_fixture():\n"
+            "+    assert True\n"
         )
         replies = [
             json.dumps({"summary": "Unsafe fixture", "patch": patch_text}),
