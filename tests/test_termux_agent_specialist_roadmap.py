@@ -23,6 +23,10 @@ class SpecialistRoadmapTests(unittest.TestCase):
             {task["id"] for task in plan["tasks"]},
         )
 
+    def test_all_durable_task_titles_respect_ledger_limit(self):
+        for task in roadmap.build_mission_plan()["tasks"]:
+            self.assertLessEqual(len(task["title"]), 300, task["id"])
+
     def test_tasks_are_topologically_ordered(self):
         tasks = roadmap.build_mission_plan()["tasks"]
         completed = set()
@@ -40,6 +44,20 @@ class SpecialistRoadmapTests(unittest.TestCase):
         for item in roadmap.SPECIALIST_ROADMAP:
             self.assertGreaterEqual(len(item["acceptance"]), 3, item["id"])
             self.assertTrue(all(isinstance(x, str) and x.strip() for x in item["acceptance"]))
+
+    def test_developer_studio_requires_real_website_and_app_delivery_loop(self):
+        developer = next(item for item in roadmap.SPECIALIST_ROADMAP if item["id"] == "developer")
+        contract = " ".join(developer["acceptance"])
+        for requirement in (
+            "complete website and Android/software projects",
+            "isolated workspace",
+            "command/build/test/lint/typecheck execution",
+            "bounded repair/retest cycles",
+            "restart recovery",
+            "command injection",
+            "owner-approved deployment handoff",
+        ):
+            self.assertIn(requirement, contract)
 
     def test_mission_goal_includes_continuous_improvement_after_21_specialists(self):
         plan = roadmap.build_mission_plan()

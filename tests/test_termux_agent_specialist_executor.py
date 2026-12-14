@@ -31,6 +31,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         (self.root / "worker" / "src" / "food_science.ts").write_text(
             "export const foodScience = 'HACCP and moisture analysis';\n", encoding="utf-8"
         )
+        (self.root / "tests").mkdir(parents=True)
+        (self.root / "tests" / "test_specialist_acceptance.py").write_text(
+            'def test_specialist_output_matches_implementation():\n'
+            '    assert "answer = 1" in open("worker/src/sample.ts", encoding="utf-8").read()\n',
+            encoding="utf-8",
+        )
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "executor acceptance fixture"], cwd=self.root, check=True)
         self.base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
@@ -50,7 +56,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "expires_at_ms": now + 3_600_000,
             "max_changed_files": 2,
             "max_build_minutes": 1,
-            "allowed_paths": ["worker/src"],
+            "allowed_paths": ["worker/src", "tests"],
         }
         plan = workspace._ROADMAP.build_mission_plan()
         workspace._LEDGER.create_mission(
@@ -71,6 +77,97 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
+    def test_specialist_acceptance_requires_source_and_test_changes(self):
+        self.assertFalse(workspace._specialist_patch_has_source_and_test(["worker/src/brain.ts"]))
+        self.assertFalse(workspace._specialist_patch_has_source_and_test(["tests/README.md"]))
+        self.assertFalse(workspace._specialist_patch_has_source_and_test(["tests/test_brain.py"]))
+        self.assertTrue(workspace._specialist_patch_has_source_and_test([
+            "worker/src/brain.ts", "tests/test_brain.py"
+        ]))
+
+    def test_specialist_executor_retries_source_only_patch_until_test_is_added(self):
+        source_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
+        )
+        test_patch = (
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+        )
+        validation = {
+            "ok": True,
+            "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
+                {"check": "worker_tests", "command": "fixture Worker tests", "exit_code": 0},
+                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
+                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
+            ],
+        }
+        with (
+            patch.object(workspace, "ask_model", side_effect=[
+                json.dumps({"summary": "First patch omits regression coverage", "patch": source_patch}),
+                json.dumps({"summary": "Add the missing specialist regression test", "patch": test_patch}),
+            ]) as ask,
+            patch.object(workspace, "validate", return_value=validation) as validate,
+        ):
+            result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(2, ask.call_count)
+        self.assertEqual(1, validate.call_count)
+        self.assertIn("acceptance_error", result["attempts"][0])
+        self.assertFalse(result["attempts"][0]["validation_ok"])
+        self.assertTrue(result["attempts"][1]["validation_ok"])
+        self.assertEqual(
+            ["tests/test_specialist_acceptance.py", "worker/src/sample.ts"],
+            result["changed_files"],
+        )
+
+    def test_android_improve_command_dispatches_the_durable_specialist_mission(self):
+        root = Path(__file__).resolve().parents[1]
+        activity = (root / "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt").read_text(
+            encoding="utf-8"
+        )
+        command = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementCommand.kt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('.put("operation", "start_or_resume_mission")', activity)
+        self.assertIn('.put("max_tasks", 2)', activity)
+        self.assertNotIn('.put("operation", "autonomous")', activity)
+        self.assertNotIn("createCapabilityAcquisitionMission", command)
+
+    def test_validation_checks_follow_changed_project_paths(self):
+        base = ["python_tests", "worker_tests"]
+        self.assertEqual(
+            base,
+            workspace.validation_checks_for_paths([
+                "worker/src/brain.ts", "worker/test/brain.test.mjs",
+                "tests/test_specialist.py",
+            ]),
+        )
+        self.assertEqual(
+            base + ["android_unit", "android_build"],
+            workspace.validation_checks_for_paths([
+                "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt",
+                "app/src/test/java/com/manekdm13/jarvis/MainActivityTest.kt",
+            ]),
+        )
+        self.assertEqual(
+            base + ["android_unit", "android_build"],
+            workspace.validation_checks_for_paths(["gradle/wrapper/gradle-wrapper.properties"]),
+        )
+
     def test_topic_directed_context_prioritizes_relevant_source_over_unrelated_domain(self):
         mission = dict(self.mission, goal="Improve this JARVIS capability immediately: voice recognition")
         context = workspace.model_context(self.root, mission)
@@ -87,11 +184,20 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         model_reply = json.dumps({"summary": "Implement a verified tools specialist slice", "patch": patch_text})
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "python -m unittest", "exit_code": 0},
                 {"check": "worker_tests", "command": "npm --prefix worker test", "exit_code": 0},
                 {"check": "worker_tests", "command": "npm --prefix worker run typecheck", "exit_code": 0},
                 {"check": "android_unit", "command": "./gradlew testDebugUnitTest", "exit_code": 0},
@@ -107,7 +213,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("tools", result["task_id"])
         self.assertEqual("completed", result["status"])
-        self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["tests/test_specialist_acceptance.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertNotEqual(self.base, result["revision"])
         self.assertEqual("42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\n"))
         self.assertEqual("", subprocess.check_output(
@@ -131,10 +237,19 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
                 {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
                 {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
                 {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
@@ -193,6 +308,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         repair_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
@@ -201,6 +324,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 42;\n"
             "+export const answer = 43;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         replies = [
             json.dumps({"summary": "Introduce an intentionally failing candidate", "patch": first_patch}),
@@ -210,11 +341,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         # reads the isolated worktree and exits nonzero until the repair is applied.
         check_code = (
             "from pathlib import Path; import sys; "
-            "sys.exit(0 if 'answer = 43' in Path('worker/src/sample.ts').read_text() else 7)"
+            "sys.exit(0 if 'answer = 43' in Path('worker/src/sample.ts').read_text() "
+            "and 'answer = 43' in Path('tests/test_specialist_acceptance.py').read_text() else 7)"
         )
         real_checks = {
             name: [[sys.executable, "-c", check_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
         with (
             patch.object(workspace, "ask_model", side_effect=replies),
@@ -258,10 +390,10 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
             "diff --git a/worker/src/new.ts b/worker/src/new.ts\n"
-            "new file mode 100644\n"
+
             "--- /dev/null\n"
             "+++ b/worker/src/new.ts\n"
-            "@@ -0,0 +1 @@\n"
+            "@@ -0,0 +1,7 @@\n"
             "+export const created = true;\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
@@ -319,7 +451,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         )
         real_checks = {
             name: [[sys.executable, "-c", check_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
         with (
             patch.object(workspace, "ask_model", side_effect=replies),
@@ -348,10 +480,19 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
                 {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
                 {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
                 {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
@@ -420,10 +561,19 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
                 {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
                 {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
                 {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
@@ -469,6 +619,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 42;\n"
             "+export const answer = 43;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         with (
             patch.object(restarted, "ROOT", self.root),
@@ -665,6 +823,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         repair_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
@@ -673,6 +839,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 42;\n"
             "+export const answer = 43;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         replies = [
             json.dumps({"summary": "Candidate Brain improvement", "patch": first_patch}),
@@ -684,7 +858,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         )
         real_checks = {
             name: [[sys.executable, "-c", check_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
 
         with (

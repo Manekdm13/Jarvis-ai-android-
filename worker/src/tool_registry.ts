@@ -166,9 +166,16 @@ export class ToolRegistry {
     this.definitions.set(definition.name, definition as ToolDefinition);
   }
 
-  list(): Array<Pick<ToolDefinition, "name" | "version" | "description" | "requiredScopes" | "idempotent">> {
-    return [...this.definitions.values()].map(({ name, version, description, requiredScopes, idempotent }) => ({
-      name, version, description, requiredScopes: [...requiredScopes], idempotent,
+  list(): Array<Pick<ToolDefinition, "name" | "version" | "description" | "requiredScopes" | "idempotent"> & {
+    hasPostconditionVerifier: boolean;
+  }> {
+    return [...this.definitions.values()].map((definition) => ({
+      name: definition.name,
+      version: definition.version,
+      description: definition.description,
+      requiredScopes: [...definition.requiredScopes],
+      idempotent: definition.idempotent,
+      hasPostconditionVerifier: typeof definition.verify === "function",
     }));
   }
 

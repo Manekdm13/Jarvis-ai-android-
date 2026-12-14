@@ -33,13 +33,15 @@ jobs:
         uses: actions/checkout@v4
       - name: Test Termux agent retry policy
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
+      - name: Test autonomous pre-test patch review gate
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
       - name: Test self-improvement validation subprocess runner
         timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
       - name: Test self-improvement evaluator scoring and decisions
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
       - name: Compile autonomous self-improvement scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:

@@ -1,4 +1,5 @@
 import json
+import os
 import importlib.util
 import subprocess
 import tempfile
@@ -257,7 +258,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         first = workspace.ledger_start(self.mission, self.base, branch)
         self.assertEqual(1, first["tasks"][0]["attempts"])
         retained = target / "worker" / "src" / "interrupted.ts"
-        retained.write_text("export const checkpoint = true;\\n")
+        retained.write_text("export const checkpoint = true;\n")
         resumed_target, resumed_branch = workspace.ensure_worktree(self.mission, self.base)
         self.assertEqual(target, resumed_target)
         self.assertEqual(branch, resumed_branch)
@@ -386,6 +387,56 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertNotEqual(self.base, revision)
         self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=target, text=True))
 
+    def test_local_commit_uses_restricted_environment_and_disables_git_hooks(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        new_file = target / "worker" / "src" / "generated-improvement.ts"
+        new_file.write_text("export const generated = true;\n")
+
+        hooks_dir = Path(self.temp.name) / "configured-hooks"
+        hooks_dir.mkdir()
+        marker = Path(self.temp.name) / "hook-executed"
+        for hook_name in ("pre-commit", "post-commit"):
+            hook = hooks_dir / hook_name
+            hook.write_text("#!/bin/sh\nprintf ran > '" + str(marker) + "'\n")
+            hook.chmod(0o755)
+        subprocess.run(
+            ["git", "config", "core.hooksPath", str(hooks_dir)],
+            cwd=self.root, check=True,
+        )
+
+        isolated_home = Path(self.temp.name) / "isolated-home"
+        isolated_home.mkdir()
+        original_run = subprocess.run
+        captured = {}
+
+        def capture_commit(args, *positional, **kwargs):
+            if isinstance(args, (list, tuple)) and "commit" in args:
+                captured["args"] = list(args)
+                captured["env"] = dict(kwargs.get("env") or {})
+            return original_run(args, *positional, **kwargs)
+
+        with patch.dict(os.environ, {
+            "PATH": os.environ.get("PATH", "/usr/bin"),
+            "HOME": str(isolated_home),
+            "GITHUB_TOKEN": "must-not-leak",
+            "OPENAI_API_KEY": "must-not-leak",
+            "AWS_SECRET_ACCESS_KEY": "must-not-leak",
+        }, clear=True):
+            with patch.object(workspace.subprocess, "run", side_effect=capture_commit):
+                changed, revision = workspace.commit_isolated_changes(
+                    target, self.mission, "Add generated improvement"
+                )
+
+        self.assertEqual(["worker/src/generated-improvement.ts"], changed)
+        self.assertTrue(revision)
+        self.assertIn("core.hooksPath=" + os.devnull, captured["args"])
+        self.assertIn("commit.gpgsign=false", captured["args"])
+        self.assertEqual("1", captured["env"]["GIT_CONFIG_NOSYSTEM"])
+        self.assertEqual(os.devnull, captured["env"]["GIT_CONFIG_GLOBAL"])
+        for secret_name in ("GITHUB_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK"):
+            self.assertNotIn(secret_name, captured["env"])
+        self.assertFalse(marker.exists(), "Repository-configured hooks must not execute during autonomous commits.")
+
     def test_ai_gateway_retries_transient_mobile_dns_failure(self):
         import json
         import socket
@@ -416,16 +467,24 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("", patch_text)
 
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 99;\n"
+            "diff --git a/tests/test_sample.py b/tests/test_sample.py\n"
+            "--- /dev/null\n+++ b/tests/test_sample.py\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+import unittest\n+from pathlib import Path\n"
+            "+class SampleTests(unittest.TestCase):\n"
+            "+    def test_answer_is_99(self):\n"
+            "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
              patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}):
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
-        self.assertTrue(result["ok"])
-        self.assertEqual(["worker/src/sample.ts"], result["changed_files"])
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
         self.assertIn("not pushed", result["evidence"])
         self.assertNotEqual(self.base, result["revision"])
@@ -469,25 +528,32 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                 workspace.publish_draft_pr({"base_revision": self.base}, approved)
 
     def test_autonomous_success_persists_revision_bound_validation_evidence(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 77;\n"
+            "diff --git a/tests/test_evidence.py b/tests/test_evidence.py\n"
+            "--- /dev/null\n+++ b/tests/test_evidence.py\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+import unittest\n+from pathlib import Path\n"
+            "+class EvidenceTests(unittest.TestCase):\n"
+            "+    def test_answer_is_77(self):\n"
+            "+        self.assertIn(\"answer = 77\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         model_reply = '{"summary":"Evidence fixture","patch":' + __import__("json").dumps(patch_text) + '}'
         with patch.object(workspace, "ask_model", return_value=model_reply), \
              patch.object(workspace, "validate",
                           return_value={"ok": True, "results": [
+                              {"exit_code": 0, "check": "python_tests"},
                               {"exit_code": 0, "check": "worker_tests"},
-                              {"exit_code": 0, "check": "worker_tests"},
-                              {"exit_code": 0, "check": "android_unit"},
-                              {"exit_code": 0, "check": "android_build"},
                           ]}):
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
-        self.assertTrue(result["ok"])
-        report = __import__("json").loads(workspace.validation_report_path(self.mission).read_text())
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+        self.assertTrue(result["ok"], result)
+        report = __import__("json").loads(workspace.validation_report_path(mission).read_text())
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
+        self.assertEqual(["python_tests", "worker_tests"], report["checks"])
 
 
     def test_worker_validation_targets_the_actual_worker_package(self):
@@ -499,15 +565,28 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
 
 
     def test_autonomous_loop_repairs_failed_validation_and_revalidates(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         first_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- /dev/null\n+++ b/tests/test_answer.py\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+import unittest\n+from pathlib import Path\n"
+            "+class AnswerTests(unittest.TestCase):\n"
+            "+    def test_answer_matches_source(self):\n"
+            "+        self.assertIn(\"answer = 2\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         repair_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 2;\n+export const answer = 3;\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- a/tests/test_answer.py\n+++ b/tests/test_answer.py\n"
+            "@@ -5 +5 @@\n"
+            "-        self.assertIn(\"answer = 2\", Path(\"worker/src/sample.ts\").read_text())\n"
+            "+        self.assertIn(\"answer = 3\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         import json
         replies = [
@@ -517,35 +596,54 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         validations = [
             {"ok": False, "results": [{"check": "worker_tests", "exit_code": 1, "output": "assertion failed"}]},
             {"ok": True, "results": [
+                {"check": "python_tests", "exit_code": 0},
                 {"check": "worker_tests", "exit_code": 0},
-                {"check": "worker_tests", "exit_code": 0},
-                {"check": "android_unit", "exit_code": 0},
-                {"check": "android_build", "exit_code": 0},
             ]},
         ]
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", side_effect=validations) as validator:
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
-        self.assertTrue(result["ok"])
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+        self.assertTrue(result["ok"], result)
         self.assertEqual(2, model.call_count)
         self.assertEqual(2, validator.call_count)
         self.assertEqual(2, len(result["attempts"]))
         self.assertFalse(result["attempts"][0]["validation_ok"])
         self.assertTrue(result["attempts"][1]["validation_ok"])
         self.assertIn("3", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+        self.assertIn("answer = 3", (Path(result["workspace"]) / "tests/test_answer.py").read_text())
 
 
     def test_autonomous_loop_stops_after_two_repairs_without_false_success(self):
         import json
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patches = []
-        for before, after in ((1, 2), (2, 3), (3, 4)):
-            patches.append(
+        for index, (before, after) in enumerate(((1, 2), (2, 3), (3, 4))):
+            source_patch = (
                 "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
                 "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
                 "@@ -1 +1 @@\n"
                 f"-export const answer = {before};\n"
                 f"+export const answer = {after};\n"
             )
+            if index == 0:
+                test_patch = (
+                    "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+                    "--- /dev/null\n+++ b/tests/test_answer.py\n"
+                    "@@ -0,0 +1,5 @@\n"
+                    "+import unittest\n+from pathlib import Path\n"
+                    "+class AnswerTests(unittest.TestCase):\n"
+                    "+    def test_answer_matches_source(self):\n"
+                    f"+        self.assertIn(\"answer = {after}\", Path(\"worker/src/sample.ts\").read_text())\n"
+                )
+            else:
+                test_patch = (
+                    "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+                    "--- a/tests/test_answer.py\n+++ b/tests/test_answer.py\n"
+                    "@@ -5 +5 @@\n"
+                    f"-        self.assertIn(\"answer = {before}\", Path(\"worker/src/sample.ts\").read_text())\n"
+                    f"+        self.assertIn(\"answer = {after}\", Path(\"worker/src/sample.ts\").read_text())\n"
+                )
+            patches.append(source_patch + test_patch)
         replies = [
             json.dumps({"summary": f"Attempt {index}", "patch": patch_text})
             for index, patch_text in enumerate(patches, start=1)
@@ -556,7 +654,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         }
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", return_value=failed_validation) as validator:
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
 
         self.assertFalse(result["ok"])
         self.assertEqual(3, model.call_count)  # initial attempt plus at most two repairs
@@ -565,6 +663,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertTrue(all(not attempt["validation_ok"] for attempt in result["attempts"]))
         self.assertIn("No fully green result", result["error"])
         self.assertIn("4", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+        self.assertIn("answer = 4", (Path(result["workspace"]) / "tests/test_answer.py").read_text())
         self.assertEqual(self.base, subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=self.root, text=True
         ).strip())  # the primary checkout remains untouched
@@ -580,7 +679,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         agent_path = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_termux_agent.py"
         adapter = self.root / "scripts" / "jarvis_self_improvement_workspace.py"
         adapter.parent.mkdir(parents=True, exist_ok=True)
-        adapter.write_text("# isolated adapter fixture\\n", encoding="utf-8")
+        adapter.write_text("# isolated adapter fixture\n", encoding="utf-8")
         agent_spec = importlib.util.spec_from_file_location("jarvis_termux_agent_bridge_test", agent_path)
         agent = importlib.util.module_from_spec(agent_spec)
         agent_spec.loader.exec_module(agent)
@@ -764,6 +863,29 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(workspace.WorkspaceError, "directory is unsafe"):
                 with workspace.mission_execution_lock("symlink-mission"):
                     self.fail("symlink-backed ledger directory must be rejected")
+
+
+    def test_command_runner_does_not_inherit_secret_environment(self):
+        completed = subprocess.CompletedProcess(["echo", "safe"], 0, "safe")
+        with patch.dict("os.environ", {
+            "PATH": "/usr/bin", "HOME": "/tmp/jarvis-home",
+            "GITHUB_TOKEN": "must-not-leak", "OPENAI_API_KEY": "must-not-leak",
+            "AWS_SECRET_ACCESS_KEY": "must-not-leak", "SUPABASE_SERVICE_ROLE_KEY": "must-not-leak",
+            "JAVA_HOME": "/opt/java",
+        }, clear=True):
+            with patch.object(workspace.subprocess, "run", return_value=completed) as mocked:
+                result = workspace.run(["echo", "safe"], self.root)
+        self.assertEqual(result.returncode, 0)
+        child_env = mocked.call_args.kwargs["env"]
+        self.assertEqual(child_env["PATH"], "/usr/bin")
+        self.assertEqual(child_env["JAVA_HOME"], "/opt/java")
+        self.assertEqual(child_env["HOME"], "/tmp/jarvis-home")
+        for secret_name in ("GITHUB_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY",
+                            "SUPABASE_SERVICE_ROLE_KEY", "SSH_AUTH_SOCK"):
+            self.assertNotIn(secret_name, child_env)
+        self.assertEqual(child_env["GIT_CONFIG_NOSYSTEM"], "1")
+        self.assertEqual(child_env["GIT_CONFIG_GLOBAL"], os.devnull)
+        self.assertEqual(child_env["GIT_TERMINAL_PROMPT"], "0")
 
 
     def test_cancelled_mission_cannot_be_resumed_without_fresh_approval(self):

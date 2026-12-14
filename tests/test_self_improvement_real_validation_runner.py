@@ -5,6 +5,7 @@ Android test execution; those remain covered by the repository CI jobs.
 """
 import importlib.util
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -27,6 +28,8 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.bin = root / "bin"
         self.bin.mkdir()
         self.log = root / "commands.log"
+        self.sdk = root / "android-sdk"
+        self.sdk.mkdir()
         subprocess.run(["git", "init", "-q", str(self.target)], check=True)
         subprocess.run(["git", "config", "user.email", "runner-test@example.invalid"], cwd=self.target, check=True)
         subprocess.run(["git", "config", "user.name", "Validation runner test"], cwd=self.target, check=True)
@@ -39,6 +42,7 @@ class RealValidationRunnerTests(unittest.TestCase):
             patch.dict(os.environ, {
                 "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
                 "VALIDATION_LOG": str(self.log),
+                "ANDROID_HOME": str(self.sdk),
             }),
         ]
         for item in self._patches:
@@ -54,7 +58,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         path = self.bin / name
         path.write_text(
             "#!/bin/sh\n"
-            'printf "%s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            f'printf "%s\\n" "$*" >> {shlex.quote(str(self.log))}\n'
             f'echo "executed {name}"\nexit {exit_code}\n',
             encoding="utf-8",
         )
@@ -65,19 +69,24 @@ class RealValidationRunnerTests(unittest.TestCase):
         gradle = self.target / "gradlew"
         gradle.write_text(
             "#!/bin/sh\n"
-            'printf "gradlew %s\\n" "$*" >> "$VALIDATION_LOG"\n'
+            f'printf "gradlew %s\\n" "$*" >> {shlex.quote(str(self.log))}\n'
             'echo "executed gradlew"\nexit 0\n',
             encoding="utf-8",
         )
         gradle.chmod(0o755)
 
+        (self.target / "tests").mkdir()
+        (self.target / "tests" / "test_validation_smoke.py").write_text(
+            "import unittest\nclass Smoke(unittest.TestCase):\n    def test_python_runner_executes(self): self.assertTrue(True)\n",
+            encoding="utf-8",
+        )
         result = workspace.validate(
-            {"checks": ["worker_tests", "android_unit", "android_build"]},
+            {"checks": ["python_tests", "worker_tests", "android_unit", "android_build"]},
             self.mission,
         )
 
         self.assertTrue(result["ok"])
-        self.assertEqual(4, len(result["results"]))
+        self.assertEqual(5, len(result["results"]))
         self.assertTrue(all(item["exit_code"] == 0 for item in result["results"]))
         self.assertEqual(
             ["--prefix worker test", "--prefix worker run typecheck",
@@ -85,7 +94,43 @@ class RealValidationRunnerTests(unittest.TestCase):
              "gradlew assembleDebug --no-daemon"],
             self.log.read_text(encoding="utf-8").splitlines(),
         )
-        self.assertTrue(all("executed" in item["output"] for item in result["results"]))
+        self.assertTrue(all("executed" in item["output"] for item in result["results"][1:]))
+        self.assertIn("Ran 1 test", result["results"][0]["output"])
+
+    def test_missing_worker_dependencies_install_without_lifecycle_scripts(self):
+        worker = self.target / "worker"
+        worker.mkdir()
+        (worker / "package.json").write_text('{"name":"validation-fixture"}', encoding="utf-8")
+        self._command("npm")
+
+        result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(3, len(result["results"]))
+        self.assertEqual("worker_install", result["results"][0]["check"])
+        self.assertIn("--ignore-scripts", result["results"][0]["command"])
+        self.assertIn("--no-package-lock", result["results"][0]["command"])
+        self.assertEqual(
+            [
+                "--prefix worker install --no-package-lock --no-audit --no-fund --ignore-scripts",
+                "--prefix worker test",
+                "--prefix worker run typecheck",
+            ],
+            self.log.read_text(encoding="utf-8").splitlines(),
+        )
+
+    def test_validation_subprocess_disables_python_bytecode_artifacts(self):
+        self.assertEqual("1", workspace._safe_subprocess_environment()["PYTHONDONTWRITEBYTECODE"])
+
+    def test_android_validation_blocks_closed_without_an_sdk(self):
+        with patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}):
+            result = workspace.validate(
+                {"checks": ["android_unit", "android_build"]}, self.mission
+            )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("no configured Android SDK", result["error"])
+        self.assertEqual([], result["results"])
 
     def test_first_nonzero_exit_stops_the_validation_sequence(self):
         self._command("npm", exit_code=7)

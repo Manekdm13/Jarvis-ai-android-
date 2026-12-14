@@ -28,7 +28,14 @@ test("registry lists only server-registered tool metadata", () => {
     description: "Double a finite number.",
     requiredScopes: ["math:calculate"],
     idempotent: true,
+    hasPostconditionVerifier: false,
   }]);
+});
+
+test("registry exposes whether a server-owned postcondition verifier is registered", () => {
+  const registry = new ToolRegistry();
+  registry.register(definition({ verify: (_input, output) => output.result === 42 }));
+  assert.equal(registry.list()[0].hasPostconditionVerifier, true);
 });
 
 test("schema validation happens before execution", async () => {

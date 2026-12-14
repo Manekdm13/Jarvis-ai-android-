@@ -27,11 +27,19 @@ def main() -> int:
         temp = Path(temporary)
         root = temp / "fixture"
         (root / "worker" / "src").mkdir(parents=True)
+        (root / "tests").mkdir()
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         subprocess.run(["git", "config", "user.email", "jarvis-live-test@example.invalid"], cwd=root, check=True)
         subprocess.run(["git", "config", "user.name", "JARVIS live gateway test"], cwd=root, check=True)
         source = root / "worker" / "src" / "answer.py"
         source.write_text("answer = 1\n", encoding="utf-8")
+        (root / "tests" / "test_answer.py").write_text(
+            "import unittest\nfrom pathlib import Path\n"
+            "class AnswerTests(unittest.TestCase):\n"
+            "    def test_answer_is_42(self):\n"
+            "        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n",
+            encoding="utf-8",
+        )
         subprocess.run(["git", "add", "."], cwd=root, check=True)
         subprocess.run(["git", "commit", "-qm", "live gateway fixture"], cwd=root, check=True)
         base = git(root, "rev-parse", "HEAD")
@@ -39,33 +47,42 @@ def main() -> int:
         now = int(time.time() * 1000)
         mission = {
             "id": "live-gateway-smoke",
-            "goal": "Update worker/src/answer.py so the exported answer is exactly 42. "
-                    "Do not change any other file. This is a temporary integration fixture.",
+            "goal": "Update worker/src/answer.py to answer = 42 and update the existing tests/test_answer.py regression assertion to match. Do not add or remove files. This is a temporary integration fixture.",
             "approved_by_user": True,
             "created_at_ms": now - 1000,
             "expires_at_ms": now + 10 * 60 * 1000,
-            "max_changed_files": 1,
+            "max_changed_files": 2,
             "max_build_minutes": 3,
-            "allowed_paths": ["worker/src"],
+            "allowed_paths": ["worker/src", "tests"],
         }
         validation_code = (
-            "from pathlib import Path; namespace = {}; "
-            "exec(Path('worker/src/answer.py').read_text(), namespace); "
-            "assert namespace.get('answer') == 42, 'expected answer == 42'"
+            "from pathlib import Path; "
+            "assert 'answer = 42' in Path('worker/src/answer.py').read_text(); "
+            "test = Path('tests/test_answer.py').read_text(); "
+            "assert 'unittest.TestCase' in test and 'test_answer_is_42' in test; "
+            "assert 'assert' in test"
         )
         checks = {
-            name: [[sys.executable, "-c", validation_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
+            "worker_tests": [[sys.executable, "-c", validation_code]],
         }
         patch_previews = []
         real_apply_patch = workspace.apply_patch
 
         def capture_apply_patch(request, selected_mission):
+            patch_text = str(request.get("patch") or "")
+            target = workspace.workspace_for(selected_mission)
+            normalized = workspace.normalize_new_file_modes(target, patch_text, selected_mission)
+            normalized = workspace.normalize_model_patch_headers(target, normalized, selected_mission)
             try:
                 return real_apply_patch(request, selected_mission)
             except workspace.WorkspaceError:
-                patch_text = str(request.get("patch") or "")
-                patch_previews.append(patch_text[:700].replace("\\n", "<literal-backslash-n>").replace("\n", "<newline>"))
+                patch_previews.append(
+                    "NORMALIZED: " + normalized[:700].replace("\\n", "<literal-backslash-n>").replace("\n", "<newline>")
+                )
+                patch_previews.append(
+                    "ORIGINAL: " + patch_text[:700].replace("\\n", "<literal-backslash-n>").replace("\n", "<newline>")
+                )
                 raise
 
         with (
@@ -102,12 +119,23 @@ def main() -> int:
         if git(target, "rev-parse", "HEAD^") != base:
             raise RuntimeError("Validated commit is not a direct child of the temporary fixture base.")
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
-        if "42" not in final_source or git(target, "status", "--porcelain"):
-            raise RuntimeError("Live gateway result did not produce the expected clean isolated commit.")
+        final_test = (target / "tests" / "test_answer.py").read_text(encoding="utf-8")
+        if "42" not in final_source or "test_answer_is_42" not in final_test or git(target, "status", "--porcelain"):
+            raise RuntimeError("Live gateway result did not produce the expected clean source-and-test commit.")
         if result.get("revision") == base or not result.get("attempts"):
             raise RuntimeError("Live gateway mission did not create a validated improvement commit.")
-        if result.get("changed_files") != ["worker/src/answer.py"]:
-            raise RuntimeError("Live gateway changed-file report does not match the single-file fixture.")
+        successful_attempt = result["attempts"][-1]
+        python_result = next(
+            (item for item in successful_attempt.get("validation", []) if item.get("check") == "python_tests"),
+            None,
+        )
+        if not python_result or "Ran 1 test" not in python_result.get("output", ""):
+            raise RuntimeError("Live gateway did not execute the new regression test.")
+        if set(result.get("changed_files", [])) != {"tests/test_answer.py", "worker/src/answer.py"}:
+            raise RuntimeError(
+                "Live gateway changed-file report does not match the source-and-test fixture: "
+                + repr(result.get("changed_files"))
+            )
         if not result["attempts"][-1].get("validation_ok"):
             raise RuntimeError("A live gateway attempt did not pass real validation.")
 

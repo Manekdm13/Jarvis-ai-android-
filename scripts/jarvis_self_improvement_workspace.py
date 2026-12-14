@@ -34,7 +34,35 @@ PROTECTED = re.compile(
     r"\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$",
     re.IGNORECASE,
 )
+BASE_VALIDATION_CHECKS = ["python_tests", "worker_tests"]
+ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
+
+
+def validation_checks_for_paths(paths):
+    """Run Android checks only when the changed paths belong to the Android build."""
+    normalized = [Path(str(path)).as_posix() for path in paths if isinstance(path, str)]
+    android_changed = any(
+        path.startswith(("app/", "gradle/", "buildSrc/")) or
+        path in {
+            "gradlew", "build.gradle", "build.gradle.kts",
+            "settings.gradle", "settings.gradle.kts",
+            ".github/workflows/android.yml",
+        }
+        for path in normalized
+    )
+    return BASE_VALIDATION_CHECKS + (ANDROID_VALIDATION_CHECKS if android_changed else [])
+
+
+def android_sdk_configured():
+    return any(
+        os.environ.get(key) and Path(os.environ[key]).is_dir()
+        for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT")
+    )
+
+
 CHECKS = {
+    # Run the repository's Python regression suite in the same isolated worktree.
+    "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
     "worker_tests": [["npm", "--prefix", "worker", "test"],
@@ -72,6 +100,15 @@ if _EVALUATOR_SPEC is None or _EVALUATOR_SPEC.loader is None:
     raise RuntimeError("Self-improvement evaluator module is unavailable.")
 _EVALUATOR = importlib.util.module_from_spec(_EVALUATOR_SPEC)
 _EVALUATOR_SPEC.loader.exec_module(_EVALUATOR)
+
+
+_PATCH_REVIEW_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_patch_review", Path(__file__).with_name("jarvis_patch_review.py")
+)
+if _PATCH_REVIEW_SPEC is None or _PATCH_REVIEW_SPEC.loader is None:
+    raise RuntimeError("Pre-test patch review module is unavailable.")
+_PATCH_REVIEW = importlib.util.module_from_spec(_PATCH_REVIEW_SPEC)
+_PATCH_REVIEW_SPEC.loader.exec_module(_PATCH_REVIEW)
 
 
 def ledger_start(mission: dict, base_revision: str, branch: str) -> dict:
@@ -128,10 +165,31 @@ def ledger_finish(mission_id: str, status: str, checkpoint: dict, evidence: dict
     )
 
 
+# Build/test subprocesses execute model-generated project code. Never inherit the
+# parent process environment wholesale: CI, gateway, cloud and package credentials
+# must not become ambient variables in that code. Keep only toolchain/runtime paths.
+_SUBPROCESS_ENV_KEYS = (
+    "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "CI",
+    "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_USER_HOME",
+    "ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "GRADLE_USER_HOME",
+)
+def _safe_subprocess_environment() -> dict[str, str]:
+    environment = {key: os.environ[key] for key in _SUBPROCESS_ENV_KEYS if os.environ.get(key)}
+    # Prevent inherited Git configuration and interactive credential helpers from
+    # silently supplying credentials to commands launched inside the worktree.
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    environment["GIT_CONFIG_NOSYSTEM"] = "1"
+    environment["GIT_CONFIG_GLOBAL"] = os.devnull
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    environment["GCM_INTERACTIVE"] = "Never"
+    return environment
+
+
 def run(args: list[str], cwd: Path, timeout: int = 120) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(args, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=timeout, check=False)
+                              stderr=subprocess.STDOUT, timeout=timeout, check=False,
+                              env=_safe_subprocess_environment())
     except subprocess.TimeoutExpired as exc:
         output = exc.stdout or ""
         if isinstance(output, bytes):
@@ -593,6 +651,57 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
+    """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
+    # Unified diffs encode blank file lines with a prefix ("+", "-", or space).
+    # Bare empty separator lines between model-generated file blocks are invalid.
+    lines = [line for line in patch.splitlines() if line != ""]
+    output = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("diff --git a/"):
+            output.append(line)
+            index += 1
+            continue
+        paths = line[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            return patch
+        relative = paths[0]
+        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
+            return patch
+        block_end = index + 1
+        while block_end < len(lines) and not lines[block_end].startswith("diff --git "):
+            block_end += 1
+        block = lines[index + 1:block_end]
+        source_path = target / relative
+        is_new_file = (
+            not source_path.exists()
+            and "--- /dev/null" in block
+            and "+++ b/" + relative in block
+        )
+        output.append(line)
+        if is_new_file:
+            if not any(item.startswith("new file mode ") for item in block):
+                output.append("new file mode 100644")
+            hunk_positions = [i for i, item in enumerate(block) if item.startswith("@@")]
+            if len(hunk_positions) == 1:
+                hunk_index = hunk_positions[0]
+                hunk_header = block[hunk_index]
+                header_match = re.match(r"^@@(?: -0,0 \+1(?:,\d+)? @@)?(.*)$", hunk_header)
+                hunk_body = block[hunk_index + 1:]
+                body_is_additions = all(
+                    item.startswith("+") or item.startswith("\\ No newline at end of file")
+                    for item in hunk_body
+                )
+                added_lines = sum(1 for item in hunk_body if item.startswith("+"))
+                if header_match and body_is_additions and added_lines:
+                    block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
+        output.extend(block)
+        index = block_end
+    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+
+
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""
     lines = patch.splitlines()
@@ -745,6 +854,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
                 normalized.append(patch[cursor:next_position])
             cursor = next_position
         patch = "".join(normalized)
+    patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
@@ -800,6 +910,30 @@ def apply_patch(request: dict, mission: dict) -> dict:
             "evidence": "Patch was parsed, scope-checked, dry-run checked, and applied in the isolated worktree."}
 
 
+def review_before_tests(target: Path, mission: dict) -> dict:
+    """Review the complete isolated diff before any build or test command runs."""
+    # Intent-to-add makes newly-created patch files visible to git diff without
+    # staging their contents or committing anything.
+    git(target, "add", "-N", "--", *mission["allowed_paths"])
+    diff = git(target, "diff", "--no-ext-diff", "--unified=0", "HEAD", "--", *mission["allowed_paths"])
+    whitespace = run(
+        ["git", "diff", "--check", "HEAD", "--", *mission["allowed_paths"]],
+        target, 30,
+    )
+    findings = _PATCH_REVIEW.review_diff(
+        diff, "\n".join(part for part in (whitespace.stdout, whitespace.stderr) if part)
+    )
+    return {
+        "ok": not findings,
+        "findings": findings,
+        "changed_files": sorted(set(
+            git(target, "diff", "--name-only", "HEAD", "--", *mission["allowed_paths"]).splitlines()
+            + git(target, "ls-files", "--others", "--exclude-standard", "--", *mission["allowed_paths"]).splitlines()
+        )),
+        "evidence": "Deterministic pre-test review inspected the full scoped diff and whitespace checks.",
+    }
+
+
 def validate(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -807,8 +941,49 @@ def validate(request: dict, mission: dict) -> dict:
     checks = request.get("checks")
     if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
         raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
+    if any(check in ANDROID_VALIDATION_CHECKS for check in checks) and not android_sdk_configured():
+        return {
+            "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+            "results": [],
+            "error": (
+                "Android project files changed, but this environment has no configured Android SDK. "
+                "The task is blocked and cannot be marked complete without Android unit tests and a build."
+            ),
+            "evidence": "Fail-closed: Android validation was not available; no success was recorded.",
+        }
     deadline = time.monotonic() + mission["max_build_minutes"] * 60
     results = []
+    worker_dir = target / "worker"
+    worker_package = worker_dir / "package.json"
+    worker_modules = worker_dir / "node_modules"
+    if worker_dir.is_symlink() or worker_package.is_symlink():
+        raise WorkspaceError("Worker package paths must not be symbolic links.")
+    if "worker_tests" in checks and worker_package.is_file():
+        if worker_modules.is_symlink():
+            raise WorkspaceError("Worker node_modules must not be a symbolic link.")
+        package_changed = bool(
+            git(target, "diff", "--name-only", "HEAD", "--", "worker/package.json", "worker/package-lock.json")
+            or git(target, "ls-files", "--others", "--exclude-standard", "--", "worker/package.json", "worker/package-lock.json")
+        )
+        if not worker_modules.is_dir() or package_changed:
+            remaining = int(deadline - time.monotonic())
+            if remaining <= 0:
+                raise WorkspaceError("Mission build-time budget exhausted before Worker dependency setup.")
+            install_command = [
+                "npm", "--prefix", "worker", "install", "--no-package-lock",
+                "--no-audit", "--no-fund", "--ignore-scripts",
+            ]
+            install = run(install_command, target, min(remaining, 900))
+            results.append({
+                "check": "worker_install", "command": " ".join(install_command),
+                "exit_code": install.returncode, "output": install.stdout[-6000:],
+            })
+            if install.returncode:
+                return {
+                    "ok": False, "operation": "validate", "mission_id": mission["id"],
+                    "results": results,
+                    "evidence": "Worker dependency installation failed; no test or success state was reported.",
+                }
     for check_name in checks:
         for command in CHECKS[check_name]:
             remaining = int(deadline - time.monotonic())
@@ -986,16 +1161,20 @@ def commit_isolated_changes(target, mission, summary):
         if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
             raise WorkspaceError("Refusing to commit a path outside the approved self-improvement scope.")
     git(target, "add", "--", *mission["allowed_paths"])
-    env = os.environ.copy()
+    # Keep the commit subprocess under the same credential-minimizing policy as
+    # validation commands. Disable repository-configured hooks and signing too:
+    # a worktree shares Git configuration, and hooks are executable code.
+    env = _safe_subprocess_environment()
     env["GIT_AUTHOR_NAME"] = "JARVIS Self-Improvement"
     env["GIT_AUTHOR_EMAIL"] = "jarvis-self-improvement@local.invalid"
     env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
     env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
     message = "JARVIS self-improvement: " + re.sub(r"\s+", " ", summary).strip()[:100]
     result = subprocess.run(
-        ["git", "commit", "-m", message], cwd=target, env=env,
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        timeout=120, check=False
+        ["git", "-c", "core.hooksPath=" + os.devnull,
+         "-c", "commit.gpgsign=false", "commit", "-m", message],
+        cwd=target, env=env, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, timeout=120, check=False
     )
     if result.returncode:
         raise WorkspaceError("Could not create the local isolated improvement commit: " + result.stdout[-1800:])
@@ -1009,7 +1188,7 @@ def autonomous_improve(request, mission):
     ledger_start(mission, base, branch)
     deadline = time.monotonic() + mission["max_build_minutes"] * 60
     goal = str(mission.get("goal") or "Find and implement the highest-value safe JARVIS improvement.")
-    checks = ["worker_tests", "android_unit", "android_build"]
+    checks = BASE_VALIDATION_CHECKS
     attempts, failure, summary = [], "", ""
     for number in range(1, 4):
         if time.monotonic() >= deadline: break
@@ -1025,6 +1204,7 @@ def autonomous_improve(request, mission):
             "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
             "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct every reported patch-format or validation error. "
+            "Every implementation change must include a relevant automated regression-test change; source-only patches are rejected. "
             "For EVERY changed file, emit a complete Git unified diff with all mandatory headers in this exact order: "
             "'diff --git a/PATH b/PATH', '--- a/PATH' (or '--- /dev/null' for a new file), "
             "'+++ b/PATH', then one or more valid hunks. Never omit the --- or +++ file headers. "
@@ -1092,21 +1272,66 @@ def autonomous_improve(request, mission):
                 {"passed": False, "attempt": number, "patch_error": str(exc)},
             )
             continue
+        if not _specialist_patch_has_source_and_test(applied.get("paths", [])):
+            failure = (
+                "Autonomous improvement acceptance rejected the patch: it must change at least one "
+                "production implementation file and one automated test file. Generic project "
+                "validation alone cannot establish improvement completion."
+            )
+            attempts.append({
+                "attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
+                "validation_ok": False, "acceptance_error": failure, "validation": [],
+            })
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "specialist_acceptance_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "attempt": number, "acceptance_error": failure},
+            )
+            continue
+        checks = validation_checks_for_paths(applied.get("paths", []))
+        review = review_before_tests(target, mission)
+        if not review["ok"]:
+            failure = "Pre-test review rejected patch: " + json.dumps(review["findings"], ensure_ascii=False)[:3500]
+            attempts.append({"attempt": number, "summary": summary,
+                             "changed_files": applied.get("paths", []),
+                             "validation_ok": False, "pretest_review": review,
+                             "validation": []})
+            ledger_checkpoint(mission["id"],
+                              {"phase": "pretest_review_rejected", "attempt": number,
+                               "workspace_revision": git(target, "rev-parse", "HEAD")},
+                              {"passed": False, "pretest_review": review})
+            continue
         ledger_checkpoint(mission["id"],
-                          {"phase": "patch_applied", "attempt": number,
+                          {"phase": "pretest_review_passed", "attempt": number,
                            "changed_files": applied.get("paths", []),
+                           "review": review,
                            "workspace_revision": git(target, "rev-parse", "HEAD")})
         minutes = max(1, int((deadline - time.monotonic()) / 60))
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
                          "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
+        if result.get("blocked"):
+            ledger_finish(
+                mission["id"], "blocked",
+                {"phase": "validation_blocked", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "error": result.get("error", "Required validation environment is unavailable.")},
+            )
+            return {
+                "ok": False, "operation": "autonomous", "status": "blocked",
+                "mission_id": mission["id"], "workspace": str(target), "branch": branch,
+                "changed_files": applied.get("paths", []), "attempts": attempts,
+                "error": result.get("error", "Required validation environment is unavailable."),
+                "evidence": result.get("evidence", "Validation is blocked; no success was recorded."),
+            }
         ledger_checkpoint(mission["id"],
                           {"phase": "validation_complete", "attempt": number,
                            "workspace_revision": git(target, "rev-parse", "HEAD")},
                           {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, result.get("results", []), commit_revision, base)
+            record_validation_evidence(target, mission, summary, checks, result.get("results", []), commit_revision, base)
             ledger_finish(mission["id"], "completed",
                           {"phase": "committed_and_validated", "revision": commit_revision,
                            "base_revision": base},
@@ -1115,7 +1340,7 @@ def autonomous_improve(request, mission):
                     "workspace": str(target), "branch": branch, "base_revision": base,
                     "revision": commit_revision, "summary": summary,
                     "changed_files": changed_files, "attempts": attempts,
-                    "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build, then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
+                    "evidence": "AI-generated scoped patch passed the applicable validation checks (" + ", ".join(checks) + "), then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     ledger_finish(mission["id"], "failed",
                   {"phase": "repair_budget_exhausted", "workspace_revision": git(target, "rev-parse", "HEAD")},
@@ -1156,6 +1381,25 @@ def _persist_repository_index(mission_id, index):
     finally:
         temporary.unlink(missing_ok=True)
     return path
+
+
+def _specialist_patch_has_source_and_test(paths):
+    """Require each specialist implementation patch to include source and test changes."""
+    normalized = [Path(str(path)).as_posix().lower() for path in paths if isinstance(path, str)]
+    test_changed = any(
+        Path(path).name.startswith("test_") or ".test." in Path(path).name or
+        ".spec." in Path(path).name or Path(path).name.endswith("test.kt")
+        for path in normalized
+    )
+    source_suffixes = {".py", ".ts", ".tsx", ".js", ".jsx", ".kt", ".java", ".swift", ".go", ".rs"}
+    source_changed = any(
+        Path(path).suffix in source_suffixes and
+        not (path.startswith("tests/") or "/tests/" in path) and
+        not Path(path).name.startswith("test_") and
+        ".test." not in Path(path).name and ".spec." not in Path(path).name
+        for path in normalized
+    )
+    return source_changed and test_changed
 
 
 def execute_next_task(request, mission):
@@ -1231,7 +1475,15 @@ def execute_next_task(request, mission):
     index_text = index_path.read_text(encoding="utf-8")
     if len(index_text) > 1000000:
         raise WorkspaceError("Persisted repository index exceeds the bounded executor context.")
+    roadmap_item = next(
+        (item for item in _ROADMAP.SPECIALIST_ROADMAP if item["id"] == task["id"]),
+        None,
+    )
     acceptance = task["title"]
+    if roadmap_item is not None:
+        acceptance += "\\nAcceptance requirements:\\n- " + "\\n- ".join(
+            str(item) for item in roadmap_item.get("acceptance", [])
+        )
     failure = ""
     attempts = []
     for attempt in range(1, 3):
@@ -1287,21 +1539,67 @@ def execute_next_task(request, mission):
                 evidence={"passed": False, "attempt": attempt, "patch_error": str(exc)},
             )
             continue
-        result = validate({"checks": ["worker_tests", "android_unit", "android_build"]}, mission)
+        if not _specialist_patch_has_source_and_test(applied["paths"]):
+            failure = (
+                "Specialist acceptance rejected the patch: it must change at least one "
+                "production implementation file and one automated test file. Generic "
+                "project validation alone cannot establish specialist completion."
+            )
+            attempts.append({
+                "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
+                "validation_ok": False, "acceptance_error": failure, "results": [],
+            })
+            _task_transition(
+                mission_id, task["id"], "running",
+                checkpoint={"phase": "specialist_acceptance_rejected", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "acceptance_error": failure},
+            )
+            continue
+        review = review_before_tests(target, mission)
+        if not review["ok"]:
+            failure = "Pre-test review rejected patch: " + json.dumps(review["findings"], ensure_ascii=False)[:3500]
+            attempts.append({
+                "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
+                "validation_ok": False, "pretest_review": review, "results": [],
+            })
+            _task_transition(
+                mission_id, task["id"], "running",
+                checkpoint={"phase": "pretest_review_rejected", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "pretest_review": review},
+            )
+            continue
+        checks = validation_checks_for_paths(applied["paths"])
+        result = validate({"checks": checks}, mission)
         attempts.append({
             "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
-            "validation_ok": bool(result.get("ok")), "results": result.get("results", []),
+            "validation_ok": bool(result.get("ok")), "pretest_review": review,
+            "results": result.get("results", []),
         })
+        if result.get("blocked"):
+            record = _task_transition(
+                mission_id, task["id"], "blocked",
+                checkpoint={"phase": "validation_blocked", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "error": result.get("error", "")},
+            )
+            return {
+                "ok": False, "operation": "execute_next_task", "mission_id": mission_id,
+                "task_id": task["id"], "status": "blocked", "attempts": attempts,
+                "error": result.get("error", "Required validation environment is unavailable."),
+                "next_task": _LEDGER.next_ready_task(record),
+            }
         _task_transition(
             mission_id, task["id"], "running",
             checkpoint={"phase": "validation_complete", "attempt": attempt,
                         "workspace_revision": git(target, "rev-parse", "HEAD")},
             evidence={"passed": bool(result.get("ok")), "attempt": attempt,
-                      "results": result.get("results", [])},
+                      "checks": checks, "results": result.get("results", [])},
         )
         if result.get("ok"):
             changed, revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, result["results"], revision, base)
+            record_validation_evidence(target, mission, summary, checks, result["results"], revision, base)
             record = _task_transition(
                 mission_id, task["id"], "completed",
                 checkpoint={"phase": "committed_and_validated", "revision": revision,
@@ -1314,7 +1612,7 @@ def execute_next_task(request, mission):
                 "task_id": task["id"], "status": "completed", "revision": revision,
                 "changed_files": changed, "attempts": attempts,
                 "next_task": _LEDGER.next_ready_task(record),
-                "evidence": "One specialist task was implemented in an isolated worktree, passed the allowlisted validation suite, and was committed locally. Nothing was pushed, merged, or deployed.",
+                "evidence": "One specialist task was implemented in an isolated worktree, passed the applicable checks (" + ", ".join(checks) + "), and was committed locally. Nothing was pushed, merged, or deployed.",
             }
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     record = _task_transition(
@@ -1396,11 +1694,11 @@ def validation_report_path(mission):
     return WORKSPACES / (mission["id"] + ".validation.json")
 
 
-def record_validation_evidence(target, mission, summary, results, revision, base_revision):
+def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision):
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
-        "checks": ["worker_tests", "android_unit", "android_build"],
+        "checks": checks,
         "results": results, "validated_at_ms": int(time.time() * 1000),
     }
     path = validation_report_path(mission)
@@ -1436,6 +1734,10 @@ def publish_draft_pr(request, mission):
     ancestor = run(["git", "merge-base", "--is-ancestor", base, head], target, 30)
     if ancestor.returncode:
         raise WorkspaceError("The approved base revision is not an ancestor of the improvement commit.")
+    changed = git(target, "diff", "--name-only", base + ".." + head).splitlines()
+    if not changed or any(not allowed_path(path, mission["allowed_paths"]) for path in changed):
+        raise WorkspaceError("Committed changes are empty or outside the approved mission scope.")
+    expected_checks = validation_checks_for_paths(changed)
     report_path = validation_report_path(mission)
     if not report_path.is_file():
         raise WorkspaceError("No successful autonomous validation report exists for this mission.")
@@ -1445,15 +1747,12 @@ def publish_draft_pr(request, mission):
         raise WorkspaceError("The validation evidence report is unreadable.")
     if (report.get("mission_id") != mission["id"] or report.get("revision") != head
             or report.get("base_revision") != base
-            or report.get("checks") != ["worker_tests", "android_unit", "android_build"]
+            or report.get("checks") != expected_checks
             or not isinstance(report.get("results"), list) or not report["results"]
             or any(item.get("exit_code") != 0 for item in report["results"])
-            or not {"worker_tests", "android_unit", "android_build"}.issubset(
+            or not set(expected_checks).issubset(
                 {item.get("check") for item in report["results"]})):
         raise WorkspaceError("Validation evidence does not match the exact committed revision.")
-    changed = git(target, "diff", "--name-only", base + ".." + head).splitlines()
-    if not changed or any(not allowed_path(path, mission["allowed_paths"]) for path in changed):
-        raise WorkspaceError("Committed changes are empty or outside the approved mission scope.")
     remote = git(target, "remote", "get-url", "origin")
     if not re.search(r"(?:github\.com[:/])Manekdm13/Jarvis-ai-android-(?:\.git)?$", remote, re.IGNORECASE):
         raise WorkspaceError("Origin is not the exact approved JARVIS GitHub repository.")
@@ -1469,7 +1768,7 @@ def publish_draft_pr(request, mission):
         "## JARVIS autonomous improvement\n\n"
         + str(report.get("summary") or "Validated improvement")[:500]
         + "\n\n## Validation evidence\n"
-        + "- Worker tests: passed\n- Android unit tests: passed\n- Android build: passed"
+        + "\n".join("- " + check + ": passed" for check in expected_checks)
         + "\n\nMission: " + mission["id"]
         + "\nBase: " + base + "\nCommit: " + head
         + "\n\nThis is a draft for human review. It has not been merged or deployed."

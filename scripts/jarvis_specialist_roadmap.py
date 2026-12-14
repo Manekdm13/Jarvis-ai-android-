@@ -125,8 +125,19 @@ SPECIALIST_ROADMAP = (
     {
         "id": "developer", "title": "Implement Developer Studio",
         "depends_on": ["agent", "tools", "security"],
-        "acceptance": ["repository architecture understanding", "isolated code changes",
-                       "test/build/repair loop", "verified diff and evidence"],
+        "acceptance": [
+            "repository architecture understanding and dependency-aware project inspection",
+            "isolated multi-file code changes with scoped file and command permissions",
+            "create complete website and Android/software projects from natural-language requirements",
+            "edit and refactor existing repositories while preserving project conventions",
+            "research unfamiliar frameworks, APIs, package versions, and platform constraints with source provenance",
+            "bounded dependency installation and command/build/test/lint/typecheck execution in an isolated workspace",
+            "automated evaluator checks requirements and runtime/build outcomes, not merely generated code",
+            "diagnose failures and perform bounded repair/retest cycles without weakening tests or safeguards",
+            "durable checkpoints, cancellation, restart recovery, changed-file manifests, and reproducible artifacts",
+            "verified diff, test evidence, known limitations, and owner-approved deployment handoff",
+            "hostile repository instruction, secret exfiltration, path traversal, command injection, and resource exhaustion tests",
+        ],
     },
     {
         "id": "improvement", "title": "Implement continuous Self-Improvement",
@@ -153,7 +164,10 @@ def build_specialist_tasks() -> list[dict]:
             raise ValueError("The specialist roadmap references an unknown specialist.")
         tasks.append({
             "id": ready["id"],
-            "title": ready["title"] + " — " + "; ".join(ready["acceptance"]),
+            # The durable ledger enforces a 300-character title. Keep the title
+            # concise; the executor retrieves the full acceptance contract from
+            # SPECIALIST_ROADMAP at execution time.
+            "title": ready["title"][:300],
             "depends_on": list(ready["depends_on"]),
         })
         completed.add(ready["id"])
