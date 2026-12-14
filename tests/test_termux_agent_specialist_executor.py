@@ -393,7 +393,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
             "--- /dev/null\n"
             "+++ b/worker/src/new.ts\n"
-            "@@ -0,0 +1 @@\n"
+            "@@ -0,0 +1,7 @@\n"
             "+export const created = true;\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
