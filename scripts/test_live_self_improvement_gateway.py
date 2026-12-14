@@ -85,6 +85,7 @@ def main() -> int:
                 )
                 raise
 
+        ledger_root = temp / "ledger"
         with (
             patch.object(workspace, "apply_patch", side_effect=capture_apply_patch),
             patch.object(workspace, "ROOT", root),
