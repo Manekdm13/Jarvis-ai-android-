@@ -400,7 +400,8 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "-def test_specialist_output_matches_implementation():\n"
             "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
             "+def test_specialist_output_matches_implementation():\n"
-            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n        )
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+        )
         validation = {
             "ok": True,
             "results": [
