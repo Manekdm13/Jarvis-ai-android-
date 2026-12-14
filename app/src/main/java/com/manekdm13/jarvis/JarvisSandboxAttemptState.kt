@@ -80,6 +80,7 @@ class JarvisSandboxAttemptState private constructor(
             is Event.ExecutionFinished -> {
                 require(phase == Phase.RUNNING) { "Attempt is not running." }
                 require(event.fencingToken == fencingToken) { "Stale or foreign sandbox fencing token." }
+                require(event.exitCode >= 0) { "A process exit code cannot be negative." }
                 require(event.evidenceDigest.isNotBlank()) { "Supervisor execution evidence is required." }
                 transitioned(phase = Phase.TERMINATING, candidateExitCode = event.exitCode,
                     candidateEvidenceDigest = event.evidenceDigest,
@@ -183,14 +184,60 @@ class JarvisSandboxAttemptState private constructor(
             terminationReason: String?
         ): JarvisSandboxAttemptState {
             require(revision >= 0L)
-            require(phase == Phase.CREATED || !approvalScopeDigest.isNullOrBlank() ||
-                phase == Phase.BLOCKED || phase == Phase.QUARANTINED)
-            require(phase !in setOf(Phase.READY, Phase.LAUNCHING, Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED) ||
-                !stagedWorkspaceDigest.isNullOrBlank())
-            require(phase !in setOf(Phase.LAUNCHING, Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED, Phase.FAILED, Phase.QUARANTINED) ||
-                (!sandboxId.isNullOrBlank() && !fencingToken.isNullOrBlank()))
+            require(attemptId.isNotBlank() && attemptId.length <= 128)
+            require(phase == Phase.CREATED || phase == Phase.BLOCKED ||
+                !approvalScopeDigest.isNullOrBlank()) {
+                "Every non-initial, non-blocked attempt must retain its approval scope."
+            }
+            require(stagedWorkspaceDigest.isNullOrBlank() ||
+                !approvalScopeDigest.isNullOrBlank()) {
+                "A staged workspace cannot exist without an approval scope."
+            }
+            val hasSandboxId = !sandboxId.isNullOrBlank()
+            val hasFence = !fencingToken.isNullOrBlank()
+            require(hasSandboxId == hasFence) {
+                "Sandbox identity and fencing token must be present together."
+            }
+            require(!hasSandboxId || !stagedWorkspaceDigest.isNullOrBlank()) {
+                "A sandbox identity requires a staged workspace digest."
+            }
+            require(phase !in setOf(
+                Phase.READY, Phase.LAUNCHING, Phase.RUNNING, Phase.TERMINATING,
+                Phase.SUCCEEDED, Phase.FAILED, Phase.QUARANTINED
+            ) || !stagedWorkspaceDigest.isNullOrBlank()) {
+                "This lifecycle phase requires a staged workspace digest."
+            }
+            require(phase !in setOf(
+                Phase.LAUNCHING, Phase.RUNNING, Phase.TERMINATING,
+                Phase.SUCCEEDED, Phase.FAILED, Phase.QUARANTINED
+            ) || (hasSandboxId && hasFence)) {
+                "This lifecycle phase requires a sandbox identity and fencing token."
+            }
+            require(phase != Phase.TERMINATING || !terminationReason.isNullOrBlank()) {
+                "A terminating attempt must retain its termination reason."
+            }
+            require(phase !in setOf(
+                Phase.SUCCEEDED, Phase.FAILED, Phase.CANCELLED, Phase.BLOCKED, Phase.QUARANTINED
+            ) || !terminationReason.isNullOrBlank()) {
+                "A terminal or quarantined attempt must retain its outcome reason."
+            }
+            require(candidateExitCode == null || candidateExitCode >= 0) {
+                "A candidate exit code cannot be negative."
+            }
+            require(candidateExitCode == null || !candidateEvidenceDigest.isNullOrBlank()) {
+                "A candidate exit code requires supervisor evidence."
+            }
+            require(!requiredChecksPassed || candidateExitCode == 0) {
+                "Required checks cannot pass for a missing or non-zero candidate exit."
+            }
             require(phase != Phase.SUCCEEDED ||
-                (candidateExitCode == 0 && requiredChecksPassed && !candidateEvidenceDigest.isNullOrBlank()))
+                (candidateExitCode == 0 && requiredChecksPassed &&
+                    !candidateEvidenceDigest.isNullOrBlank() && hasSandboxId)) {
+                "Success requires zero exit, passed checks, evidence, and sandbox identity."
+            }
+            require(phase != Phase.QUARANTINED || !terminationReason.isNullOrBlank()) {
+                "Quarantine requires an explicit reason."
+            }
             return JarvisSandboxAttemptState(
                 attemptId, phase, revision, approvalScopeDigest, stagedWorkspaceDigest,
                 sandboxId, fencingToken, candidateExitCode, candidateEvidenceDigest,
