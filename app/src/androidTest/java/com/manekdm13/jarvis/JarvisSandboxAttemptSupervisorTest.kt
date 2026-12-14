@@ -115,6 +115,24 @@ class JarvisSandboxAttemptSupervisorTest {
     }
 
     @Test
+    fun recreatedSupervisorRestoresEncryptedAttemptAndContinuesWithPersistedApproval() {
+        supervisor.create("supervised-restart")
+        val authorized = supervisor.authorize("supervised-restart", mission)
+        val restartedSupervisor = JarvisSandboxAttemptSupervisor(context) { nowMillis }
+
+        val restored = restartedSupervisor.load("supervised-restart")
+        assertEquals(JarvisSandboxAttemptState.Phase.AUTHORIZED, restored?.phase)
+        assertEquals(authorized.revision, restored?.revision)
+
+        val staged = restartedSupervisor.advance(
+            "supervised-restart", mission, requireNotNull(restored).revision,
+            JarvisSandboxAttemptState.Event.BeginStaging
+        )
+        assertEquals(JarvisSandboxAttemptState.Phase.STAGING, staged.phase)
+        assertEquals(authorized.revision + 1L, staged.revision)
+    }
+
+    @Test
     fun launchCancellationRequiresConfirmedTeardown() {
         supervisor.create("supervised-5")
         var state = supervisor.authorize("supervised-5", mission)
