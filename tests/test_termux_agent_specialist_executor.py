@@ -113,6 +113,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "python -m unittest", "exit_code": 0},
                 {"check": "worker_tests", "command": "npm --prefix worker test", "exit_code": 0},
                 {"check": "worker_tests", "command": "npm --prefix worker run typecheck", "exit_code": 0},
                 {"check": "android_unit", "command": "./gradlew testDebugUnitTest", "exit_code": 0},
@@ -164,6 +165,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
                 {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
                 {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
                 {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
@@ -259,7 +261,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         )
         real_checks = {
             name: [[sys.executable, "-c", check_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
         with (
             patch.object(workspace, "ask_model", side_effect=replies),
@@ -364,7 +366,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         )
         real_checks = {
             name: [[sys.executable, "-c", check_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
         with (
             patch.object(workspace, "ask_model", side_effect=replies),
@@ -405,6 +407,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
                 {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
                 {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
                 {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
@@ -485,6 +488,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         validation = {
             "ok": True,
             "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
                 {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
                 {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
                 {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
@@ -753,7 +757,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         )
         real_checks = {
             name: [[sys.executable, "-c", check_code]]
-            for name in ("worker_tests", "android_unit", "android_build")
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
 
         with (
