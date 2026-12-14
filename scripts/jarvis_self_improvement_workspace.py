@@ -754,7 +754,7 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
                 continue
             header_parts = header[3:-3].split(" +", 1) if header.endswith(" @@") else []
             header_match = re.match(
-                r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(?:.*)$",
+                r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$",
                 header,
             )
             valid_header = bool(header_match)
