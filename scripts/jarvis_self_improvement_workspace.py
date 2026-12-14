@@ -1156,14 +1156,14 @@ def autonomous_improve(request, mission):
                 "project validation alone cannot establish specialist completion."
             )
             attempts.append({
-                "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
-                "validation_ok": False, "acceptance_error": failure, "results": [],
+                "attempt": number, "summary": summary, "changed_files": applied["paths"],
+                "validation_ok": False, "acceptance_error": failure, "validation": [],
             })
-            _task_transition(
-                mission_id, task["id"], "running",
-                checkpoint={"phase": "specialist_acceptance_rejected", "attempt": attempt,
-                            "workspace_revision": git(target, "rev-parse", "HEAD")},
-                evidence={"passed": False, "attempt": attempt, "acceptance_error": failure},
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "specialist_acceptance_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "attempt": number, "acceptance_error": failure},
             )
             continue
         review = review_before_tests(target, mission)
@@ -1400,6 +1400,23 @@ def execute_next_task(request, mission):
                 checkpoint={"phase": "patch_rejected", "attempt": attempt,
                             "workspace_revision": git(target, "rev-parse", "HEAD")},
                 evidence={"passed": False, "attempt": attempt, "patch_error": str(exc)},
+            )
+            continue
+        if not _specialist_patch_has_source_and_test(applied["paths"]):
+            failure = (
+                "Specialist acceptance rejected the patch: it must change at least one "
+                "production implementation file and one automated test file. Generic "
+                "project validation alone cannot establish specialist completion."
+            )
+            attempts.append({
+                "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
+                "validation_ok": False, "acceptance_error": failure, "results": [],
+            })
+            _task_transition(
+                mission_id, task["id"], "running",
+                checkpoint={"phase": "specialist_acceptance_rejected", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "acceptance_error": failure},
             )
             continue
         review = review_before_tests(target, mission)
