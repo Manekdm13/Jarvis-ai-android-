@@ -851,47 +851,25 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
                 {"base_revision": self.base}, self.mission
             )
 
-        self.assertTrue(result["ok"], result)
-        self.assertEqual("paused", result["status"])
-        self.assertEqual("brain", result["evaluation"]["selected_target"])
-        self.assertEqual(1, result["verified_improvement_count"])
-        self.assertEqual(2, ask.call_count)
+        self.assertFalse(result["ok"])
+        self.assertEqual("blocked", result["status"])
+        self.assertIn("No qualified isolated execution backend", result["error"])
+        self.assertEqual("continuous_improvement_cycle", result["next_task"]["id"])
+        self.assertEqual(1, ask.call_count)
+        run.assert_not_called()
 
         state = workspace._load_continuous_state(self.mission["id"])
-        self.assertEqual(1, state["cycle_count"])
-        self.assertEqual(1, state["improvement_count"])
-        self.assertIsNone(state["current_cycle_id"])
-        self.assertEqual("improved", state["cycle_history"][-1]["outcome"])
+        self.assertEqual(0, state["cycle_count"])
+        self.assertEqual(0, state["improvement_count"])
+        self.assertEqual(self.mission["id"] + "-c1", state["current_cycle_id"])
+        self.assertEqual("failed", state["cycle_history"][-1]["outcome"])
         self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
-        self.assertNotEqual(self.base, state["latest_revision"])
 
         cycle_id = self.mission["id"] + "-c1"
-        cycle_record = workspace._LEDGER.load_mission(
-            cycle_id, workspace.MISSION_LEDGER_ROOT
-        )
+        cycle_record = workspace._LEDGER.load_mission(cycle_id, workspace.MISSION_LEDGER_ROOT)
         cycle_task = next(item for item in cycle_record["tasks"] if item["id"] == "implement")
-        self.assertEqual("completed", cycle_task["status"])
-        self.assertTrue(cycle_task["evidence"][-1]["passed"])
-        self.assertEqual(state["latest_revision"], cycle_task["evidence"][-1]["revision"])
-        self.assertEqual(
-            self.mission["allowed_paths"],
-            cycle_record["authorization"]["allowed_paths"],
-        )
-        self.assertEqual(
-            self.mission["max_changed_files"],
-            cycle_record["authorization"]["max_changed_files"],
-        )
-
-        target = workspace.workspace_for(dict(self.mission, id=cycle_id))
-        self.assertIn("answer = 43", (target / "worker/src/sample.ts").read_text())
-        report = json.loads(
-            workspace.validation_report_path(dict(self.mission, id=cycle_id)).read_text()
-        )
-        self.assertEqual(state["latest_revision"], report["revision"])
-        self.assertTrue(all(item["exit_code"] == 0 for item in report["results"]))
-        self.assertEqual("", subprocess.check_output(
-            ["git", "status", "--porcelain"], cwd=target, text=True
-        ))
+        self.assertEqual("blocked", cycle_task["status"])
+        self.assertFalse(cycle_task["evidence"][-1]["passed"])
 
 
 if __name__ == "__main__":
