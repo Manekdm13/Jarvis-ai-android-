@@ -33,6 +33,13 @@ def main() -> int:
         subprocess.run(["git", "config", "user.name", "JARVIS live gateway test"], cwd=root, check=True)
         source = root / "worker" / "src" / "answer.py"
         source.write_text("answer = 1\n", encoding="utf-8")
+        (root / "tests" / "test_answer.py").write_text(
+            "import unittest\nfrom pathlib import Path\n"
+            "class AnswerTests(unittest.TestCase):\n"
+            "    def test_answer_is_42(self):\n"
+            "        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n",
+            encoding="utf-8",
+        )
         subprocess.run(["git", "add", "."], cwd=root, check=True)
         subprocess.run(["git", "commit", "-qm", "live gateway fixture"], cwd=root, check=True)
         base = git(root, "rev-parse", "HEAD")
@@ -40,7 +47,7 @@ def main() -> int:
         now = int(time.time() * 1000)
         mission = {
             "id": "live-gateway-smoke",
-            "goal": "Update worker/src/answer.py so the exported answer is exactly 42, and add a real Python unittest that verifies it. This is a temporary integration fixture.",
+            "goal": "Update worker/src/answer.py to answer = 42 and update the existing tests/test_answer.py regression assertion to match. Do not add or remove files. This is a temporary integration fixture.",
             "approved_by_user": True,
             "created_at_ms": now - 1000,
             "expires_at_ms": now + 10 * 60 * 1000,
