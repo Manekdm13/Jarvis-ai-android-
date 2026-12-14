@@ -48,6 +48,31 @@ class JarvisAgentActionAuthorizationTest {
     }
 
     @Test
+    fun developerProjectCreationRequiresItsOwnExactOneTimeApproval() {
+        val ledger = FakeApprovalLedger(mutableSetOf("mission-1|task-1|sha256:website-project"))
+        val developerMission = mission(tools = setOf("developer_studio.create_project"))
+        val create = action(
+            JarvisAgentActionKind.DEVELOPER_PROJECT_CREATE,
+            "developer_studio.create_project",
+            "sha256:website-project"
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION,
+            JarvisAgentActionAuthorization.authorize(developerMission, create, 100L, ledger).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.REQUIRE_FRESH_APPROVAL,
+            JarvisAgentActionAuthorization.authorize(developerMission, create, 101L, ledger).decision
+        )
+        assertEquals(
+            JarvisActionAuthorizationDecision.DENY,
+            JarvisAgentActionAuthorization.authorize(
+                mission(tools = setOf("self_improvement.*")), create, 102L, ledger
+            ).decision
+        )
+    }
+
+    @Test
     fun approvedSelfImprovementMissionCanInspectModifyAndTestItsOwnSystem() {
         val ledger = FakeApprovalLedger()
         val actions = listOf(
