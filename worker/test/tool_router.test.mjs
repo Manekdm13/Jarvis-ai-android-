@@ -321,6 +321,42 @@ test("Brain executes an eight-step dependency chain with verified provenance", a
 import { registerCoreTools } from "../src/core_tools.ts";
 import { registerFoodScienceTools } from "../src/food_science_tools.ts";
 
+test("Brain completes an eight-step real Math-to-Food specialist dependency chain", async () => {
+  const registry = new ToolRegistry();
+  registerCoreTools(registry);
+  registerFoodScienceTools(registry);
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const steps = [
+    { tool: "math.calculate", input: { expression: "12.5 * 2" } },
+    ...Array.from({ length: 7 }, (_, index) => ({
+      tool: "food.calculate",
+      input: {
+        operation: "mass_fraction_percent",
+        ingredientMass: { "$ref": { step: index === 0 ? 0 : index, path: [index === 0 ? "result" : "value"] } },
+        totalMass: 500,
+      },
+    })),
+  ];
+  const mission = await router.routeMission({ steps }, {
+    grantedScopes: [],
+    requestId: "eight-step-real-specialists",
+  });
+  assert.equal(mission.routed, true);
+  assert.equal(mission.completed, true);
+  assert.equal(mission.results.length, 8);
+  assert.deepEqual(
+    mission.results.map((step) => step.tool),
+    ["math.calculate", ...Array(7).fill("food.calculate")],
+  );
+  assert.equal(mission.results[0].result.data.result, 25);
+  assert.equal(mission.results[1].result.data.value, 5);
+  assert.ok(Math.abs(mission.results[7].result.data.value - 0.00032) < 1e-12);
+  assert.deepEqual(
+    mission.results.map((step) => step.result.provenance.requestId),
+    Array.from({ length: 8 }, (_, index) => "eight-step-real-specialists:step-" + index),
+  );
+});
+
 test("real registered Math and Food Science specialists hand off validated output in one Brain mission", async () => {
   const registry = new ToolRegistry();
   registerCoreTools(registry);
