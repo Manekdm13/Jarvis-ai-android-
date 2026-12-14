@@ -1832,12 +1832,18 @@ def mission_execution_lock(mission_id: str):
 
 
 def execute_developer_operation(request: dict, mission: dict) -> dict:
+    operation = request.get("operation", "")
     payload = {"mission_id": mission["id"]}
-    if "files" in request:
-        payload["files"] = request["files"]
-    if "checks" in request:
-        payload["checks"] = request["checks"]
-    return developer_workspace.execute(request.get("operation", ""), payload)
+    if operation == "developer_write":
+        files = request.get("files")
+        if not isinstance(files, dict) or not files:
+            raise WorkspaceError("Developer write requires a non-empty files object.")
+        if len(files) > mission["max_changed_files"]:
+            raise WorkspaceError("Developer write exceeds the approved mission file-change budget.")
+        payload["files"] = files
+    if operation == "developer_validate":
+        payload["checks"] = request.get("checks")
+    return developer_workspace.execute(operation, payload)
 
 
 def main() -> int:
