@@ -753,25 +753,30 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
                 index += 1
                 continue
             header_parts = header[3:-3].split(" +", 1) if header.endswith(" @@") else []
-            valid_header = (
-                len(header_parts) == 2
-                and header_parts[0].startswith("-")
-                and header_parts[0][1:].split(",", 1)[0].isdigit()
-                and header_parts[1].split(",", 1)[0].isdigit()
+            header_match = re.match(
+                r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(?:.*)$",
+                header,
             )
-            if valid_header:
-                output.append(header)
-                index += 1
-                while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
-                    output.append(lines[index])
-                    index += 1
-                continue
-
+            valid_header = bool(header_match)
             index += 1
             body = []
             while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
                 body.append(lines[index])
                 index += 1
+
+            # Model output sometimes contains syntactically valid hunk headers
+            # whose declared line counts do not match the actual hunk body.
+            # Git rejects these as corrupt patches. Keep correct headers intact;
+            # rebuild only mismatched counts from exact source-line evidence below.
+            if valid_header:
+                old_count = sum(1 for item in body if item.startswith((" ", "-")))
+                new_count = sum(1 for item in body if item.startswith((" ", "+")))
+                declared_old = int(header_match.group(2) or "1")
+                declared_new = int(header_match.group(4) or "1")
+                if old_count == declared_old and new_count == declared_new:
+                    output.append(header)
+                    output.extend(body)
+                    continue
             if not body or any(
                 item and item[0] not in " +-\\"
                 for item in body
