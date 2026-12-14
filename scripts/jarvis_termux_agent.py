@@ -352,21 +352,26 @@ def run_task(action: str, payload=None):
             clear_active_mission()
             return {"ok": True, "operation": "pause_mission", "status": "paused",
                     "evidence": "Automatic self-improvement continuation was stopped. Existing code and mission evidence were preserved."}
-        if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"):
+        if operation not in ("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_project_create"):
             return {"ok": False, "error": "Unsupported self-improvement workspace operation."}
         payload = dict(payload)
-        if operation in ("inspect", "autonomous", "run_mission") and not payload.get("base_revision"):
+        if operation in ("inspect", "autonomous", "run_mission", "developer_project_create") and not payload.get("base_revision"):
             # Resolve the base on the enrolled device; Android never guesses a repository SHA.
             revision = git("rev-parse", "HEAD")
             if revision.returncode:
                 return {"ok": False, "error": "Could not resolve the local repository HEAD: " + redact(revision.stdout)}
             payload["base_revision"] = revision.stdout.strip()
-        adapter = PROJECT / "scripts" / "jarvis_self_improvement_workspace.py"
+        if operation == "developer_project_create":
+            adapter = PROJECT / "scripts" / "jarvis_developer_studio.py"
+            command = [sys.executable, str(adapter), "--request", json.dumps(payload, separators=(",", ":"))]
+            missing_message = "Developer Studio adapter is not installed."
+        else:
+            adapter = PROJECT / "scripts" / "jarvis_self_improvement_workspace.py"
+            command = [sys.executable, str(adapter), operation, "--request", json.dumps(payload, separators=(",", ":"))]
+            missing_message = "Self-improvement workspace adapter is not installed."
         if not adapter.is_file():
-            return {"ok": False, "error": "Self-improvement workspace adapter is not installed."}
-        request = json.dumps(payload, separators=(",", ":"))
-        p = subprocess.run([sys.executable, str(adapter), operation, "--request", request],
-                           cwd=PROJECT, text=True, stdout=subprocess.PIPE,
+            return {"ok": False, "error": missing_message}
+        p = subprocess.run(command, cwd=PROJECT, text=True, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=1800, check=False)
         try:
             result = json.loads(p.stdout.splitlines()[-1]) if p.stdout.strip() else {}
