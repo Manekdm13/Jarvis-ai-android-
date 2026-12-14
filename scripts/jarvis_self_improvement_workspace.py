@@ -1692,7 +1692,7 @@ def publish_draft_pr(request, mission):
         "## JARVIS autonomous improvement\n\n"
         + str(report.get("summary") or "Validated improvement")[:500]
         + "\n\n## Validation evidence\n"
-        + "\\n".join("- " + check + ": passed" for check in expected_checks)
+        + "\n".join("- " + check + ": passed" for check in expected_checks)
         + "\n\nMission: " + mission["id"]
         + "\nBase: " + base + "\nCommit: " + head
         + "\n\nThis is a draft for human review. It has not been merged or deployed."
