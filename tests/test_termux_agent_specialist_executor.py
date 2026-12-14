@@ -431,7 +431,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
     def test_apply_patch_normalizes_bare_separator_between_multiple_file_diffs(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
-        patch_text = "\\n".join([
+        patch_text = "\n".join([
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts",
             "--- a/worker/src/sample.ts",
             "+++ b/worker/src/sample.ts",
@@ -447,7 +447,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             '-    assert "answer = 1" in open("worker/src/sample.ts", encoding="utf-8").read()',
             "+def test_specialist_output_matches_implementation():",
             '+    assert "answer = 42" in open("worker/src/sample.ts", encoding="utf-8").read()',
-        ]) + "\\n"
+         ]) + "\n"
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertEqual(
             ["tests/test_specialist_acceptance.py", "worker/src/sample.ts"],
