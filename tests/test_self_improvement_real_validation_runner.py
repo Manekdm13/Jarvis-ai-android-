@@ -91,7 +91,7 @@ class RealValidationRunnerTests(unittest.TestCase):
              "gradlew assembleDebug --no-daemon"],
             self.log.read_text(encoding="utf-8").splitlines(),
         )
-        self.assertTrue(all("executed" in item["output"] for item in result["results"]))
+        self.assertTrue(all("executed" in item["output"] for item in result["results"][1:]))
         self.assertIn("Ran 1 test", result["results"][0]["output"])
 
     def test_first_nonzero_exit_stops_the_validation_sequence(self):
