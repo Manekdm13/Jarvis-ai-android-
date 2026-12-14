@@ -26,8 +26,11 @@ internal class JarvisSandboxAttemptStore(context: Context) {
         loadError = null
         val index = readIndex()
         if (attemptId !in index) return@synchronized null
-        val raw = encrypted.getString(stateKey(attemptId), null)
-            ?: return@synchronized failClosed("Indexed sandbox attempt snapshot is missing.")
+        val raw = try {
+            encrypted.getString(stateKey(attemptId), null)
+        } catch (_: Exception) {
+            failClosed("The encrypted sandbox attempt snapshot could not be decrypted; stored data was preserved.")
+        } ?: return@synchronized failClosed("Indexed sandbox attempt snapshot is missing.")
         try {
             decode(raw).also {
                 require(it.attemptId == attemptId) { "Sandbox attempt ID does not match its ledger key." }
@@ -41,8 +44,11 @@ internal class JarvisSandboxAttemptStore(context: Context) {
         loadError = null
         val ids = readIndex()
         ids.mapNotNull { id ->
-            val raw = encrypted.getString(stateKey(id), null)
-                ?: return@mapNotNull failClosed("Indexed sandbox attempt snapshot is missing.")
+            val raw = try {
+                encrypted.getString(stateKey(id), null)
+            } catch (_: Exception) {
+                return@mapNotNull failClosed("An encrypted sandbox attempt snapshot could not be decrypted; stored data was preserved.")
+            } ?: return@mapNotNull failClosed("Indexed sandbox attempt snapshot is missing.")
             try {
                 decode(raw).also { require(it.attemptId == id) }
             } catch (_: Exception) {
@@ -94,7 +100,11 @@ internal class JarvisSandboxAttemptStore(context: Context) {
     }
 
     private fun readIndex(): List<String> {
-        val raw = encrypted.getString(INDEX_KEY, null) ?: return emptyList()
+        val raw = try {
+            encrypted.getString(INDEX_KEY, null)
+        } catch (_: Exception) {
+            failClosed("The encrypted sandbox attempt index could not be decrypted; stored data was preserved.")
+        } ?: return emptyList()
         return try {
             val array = JSONArray(raw)
             require(array.length() <= MAX_ATTEMPTS)
