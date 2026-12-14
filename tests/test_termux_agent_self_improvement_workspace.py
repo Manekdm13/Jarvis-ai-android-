@@ -565,15 +565,28 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
 
 
     def test_autonomous_loop_repairs_failed_validation_and_revalidates(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         first_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- /dev/null\n+++ b/tests/test_answer.py\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+import unittest\n+from pathlib import Path\n"
+            "+class AnswerTests(unittest.TestCase):\n"
+            "+    def test_answer_matches_source(self):\n"
+            "+        self.assertIn(\"answer = 2\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         repair_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 2;\n+export const answer = 3;\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- a/tests/test_answer.py\n+++ b/tests/test_answer.py\n"
+            "@@ -5 +5 @@\n"
+            "-        self.assertIn(\"answer = 2\", Path(\"worker/src/sample.ts\").read_text())\n"
+            "+        self.assertIn(\"answer = 3\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         import json
         replies = [
@@ -585,34 +598,52 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             {"ok": True, "results": [
                 {"check": "python_tests", "exit_code": 0},
                 {"check": "worker_tests", "exit_code": 0},
-                {"check": "worker_tests", "exit_code": 0},
-                {"check": "android_unit", "exit_code": 0},
-                {"check": "android_build", "exit_code": 0},
             ]},
         ]
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", side_effect=validations) as validator:
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
-        self.assertTrue(result["ok"])
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+        self.assertTrue(result["ok"], result)
         self.assertEqual(2, model.call_count)
         self.assertEqual(2, validator.call_count)
         self.assertEqual(2, len(result["attempts"]))
         self.assertFalse(result["attempts"][0]["validation_ok"])
         self.assertTrue(result["attempts"][1]["validation_ok"])
         self.assertIn("3", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+        self.assertIn("answer = 3", (Path(result["workspace"]) / "tests/test_answer.py").read_text())
 
 
     def test_autonomous_loop_stops_after_two_repairs_without_false_success(self):
         import json
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patches = []
-        for before, after in ((1, 2), (2, 3), (3, 4)):
-            patches.append(
+        for index, (before, after) in enumerate(((1, 2), (2, 3), (3, 4))):
+            source_patch = (
                 "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
                 "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
                 "@@ -1 +1 @@\n"
                 f"-export const answer = {before};\n"
                 f"+export const answer = {after};\n"
             )
+            if index == 0:
+                test_patch = (
+                    "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+                    "--- /dev/null\n+++ b/tests/test_answer.py\n"
+                    "@@ -0,0 +1,5 @@\n"
+                    "+import unittest\n+from pathlib import Path\n"
+                    "+class AnswerTests(unittest.TestCase):\n"
+                    "+    def test_answer_matches_source(self):\n"
+                    f"+        self.assertIn(\"answer = {after}\", Path(\"worker/src/sample.ts\").read_text())\n"
+                )
+            else:
+                test_patch = (
+                    "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+                    "--- a/tests/test_answer.py\n+++ b/tests/test_answer.py\n"
+                    "@@ -5 +5 @@\n"
+                    f"-        self.assertIn(\"answer = {before}\", Path(\"worker/src/sample.ts\").read_text())\n"
+                    f"+        self.assertIn(\"answer = {after}\", Path(\"worker/src/sample.ts\").read_text())\n"
+                )
+            patches.append(source_patch + test_patch)
         replies = [
             json.dumps({"summary": f"Attempt {index}", "patch": patch_text})
             for index, patch_text in enumerate(patches, start=1)
@@ -623,7 +654,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         }
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", return_value=failed_validation) as validator:
-            result = workspace.autonomous_improve({"base_revision": self.base}, self.mission)
+            result = workspace.autonomous_improve({"base_revision": self.base}, mission)
 
         self.assertFalse(result["ok"])
         self.assertEqual(3, model.call_count)  # initial attempt plus at most two repairs
@@ -632,6 +663,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertTrue(all(not attempt["validation_ok"] for attempt in result["attempts"]))
         self.assertIn("No fully green result", result["error"])
         self.assertIn("4", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
+        self.assertIn("answer = 4", (Path(result["workspace"]) / "tests/test_answer.py").read_text())
         self.assertEqual(self.base, subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=self.root, text=True
         ).strip())  # the primary checkout remains untouched
