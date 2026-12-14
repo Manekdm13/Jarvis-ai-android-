@@ -39,22 +39,18 @@ internal class JarvisSandboxAttemptSupervisor(
         mission: JarvisSelfImprovementMission
     ): JarvisSandboxAttemptState = synchronized(LOCK) {
         val nowMillis = clock()
-        requireMissionCurrent(mission, nowMillis)
-        val persisted = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
-            ?: error("An explicitly approved, persisted mission is required.")
-        require(persisted == mission) {
-            "The requested mission does not exactly match its persisted authorization envelope."
-        }
-        val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
-        val next = current.reduce(
-            JarvisSandboxAttemptState.Event.Authorize(
-                approvalVerified = true,
-                scopeDigest = digestMission(mission),
-                nowMillis = nowMillis,
-                expiresAtMillis = mission.expiresAtMillis
+        missions.withRunnableMission(mission, nowMillis) {
+            val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
+            val next = current.reduce(
+                JarvisSandboxAttemptState.Event.Authorize(
+                    approvalVerified = true,
+                    scopeDigest = digestMission(mission),
+                    nowMillis = nowMillis,
+                    expiresAtMillis = mission.expiresAtMillis
+                )
             )
-        )
-        persist(current, next)
+            persist(current, next)
+        }
     }
 
     /**
@@ -78,17 +74,15 @@ internal class JarvisSandboxAttemptSupervisor(
             "Use the control methods for cancellation and teardown events."
         }
         val nowMillis = clock()
-        requireMissionCurrent(mission, nowMillis)
-        val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
-        require(current.revision == expectedRevision) { "Stale sandbox attempt revision." }
-        require(current.approvalScopeDigest == digestMission(mission)) {
-            "The mission authorization envelope does not match this attempt."
+        missions.withRunnableMission(mission, nowMillis) {
+            val current = requireNotNull(attempts.load(attemptId)) { "Sandbox attempt does not exist." }
+            require(current.revision == expectedRevision) { "Stale sandbox attempt revision." }
+            require(current.approvalScopeDigest == digestMission(mission)) {
+                "The mission authorization envelope does not match this attempt."
+            }
+            val next = current.reduce(event, expectedRevision)
+            persist(current, next)
         }
-        val persisted = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
-            ?: error("The mission was revoked or expired; forward execution is blocked.")
-        require(persisted == mission) { "The persisted mission authorization changed." }
-        val next = current.reduce(event, expectedRevision)
-        persist(current, next)
     }
 
     /** Cancellation is always available, including after mission revocation. */
