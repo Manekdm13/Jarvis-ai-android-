@@ -123,6 +123,41 @@ class DeveloperWorkspaceTest(unittest.TestCase):
             developer.write_files(self.mission, {"linked/pwned.txt": "no"})
         self.assertFalse((outside / "pwned.txt").exists())
 
+    def test_rejects_symbolic_link_workspace_roots(self):
+        outside = Path(self.temp.name) / "outside-root"
+        outside.mkdir()
+        link = Path(self.temp.name) / "workspace-link"
+        link.symlink_to(outside, target_is_directory=True)
+        original = developer.WORKSPACE_ROOT
+        developer.WORKSPACE_ROOT = link
+        try:
+            with self.assertRaises(developer.DeveloperWorkspaceError):
+                developer.create_workspace("mission-through-link")
+        finally:
+            developer.WORKSPACE_ROOT = original
+        self.assertFalse((outside / "mission-through-link").exists())
+
+    def test_enforces_cumulative_workspace_file_and_byte_budgets(self):
+        first_batch = {f"batch-one/file-{index}.txt": "x" for index in range(60)}
+        developer.write_files(self.mission, first_batch)
+        second_batch = {f"batch-two/file-{index}.txt": "x" for index in range(41)}
+        with self.assertRaisesRegex(developer.DeveloperWorkspaceError, "100-file"):
+            developer.write_files(self.mission, second_batch)
+
+        developer.create_workspace("mission-byte-budget")
+        byte_workspace = "mission-byte-budget"
+        developer.write_files(byte_workspace, {
+            "part-a.bin": "a" * 200_000,
+            "part-b.bin": "b" * 200_000,
+            "part-c.bin": "c" * 200_000,
+            "part-d.bin": "d" * 200_000,
+        })
+        with self.assertRaisesRegex(developer.DeveloperWorkspaceError, "1 MB"):
+            developer.write_files(byte_workspace, {
+                "part-e.bin": "e" * 150_000,
+                "part-f.bin": "f" * 150_000,
+            })
+
     def test_rejects_oversized_and_excessive_file_batches(self):
         with self.assertRaises(developer.DeveloperWorkspaceError):
             developer.write_files(self.mission, {"large.txt": "x" * (developer.MAX_FILE_BYTES + 1)})
