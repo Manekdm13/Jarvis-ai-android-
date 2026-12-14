@@ -37,31 +37,39 @@ Trusted components are limited to the authenticated Worker dispatcher, persisted
 
 ## Approaches considered
 
-### A. Cloudflare Sandbox / Containers — recommended prototype
+### A. Cloudflare Sandbox / Containers — control plane only; not qualified for hostile execution
 
-Use the existing Cloudflare Worker as the authenticated broker and one new Durable Object-managed Container VM per execution attempt. Start with Internet disabled; no sandbox binding or secret is exposed. Use provider-enforced per-instance vCPU, memory, and disk ceilings. Stage approved inputs over a narrow typed channel. After validation, destroy the whole Container and require both `running === false` and `inspect() === null` before success.
+Cloudflare remains a candidate for the authenticated Worker/ Durable Object orchestration layer, but **must not execute model-generated code** under the current threat model.
 
-Why it fits: JARVIS already uses Cloudflare Workers, so this avoids a second hosting control plane. Cloudflare documents a separate VM/kernel and network stack per Container, per-instance CPU/memory/disk limits, disabled Internet by default, and an explicit whole-container `destroy()` operation.
+Cloudflare's official security guidance states that every process in a deployed sandbox has the same Linux capabilities as root and can switch back to root. It explicitly says a separate Linux user does not restrict access to files. The command API also states that `exec().kill()` signals only the process started by `exec()`; child processes may survive, and `exec()` has no built-in hard timeout. Published instance limits cover vCPU, memory, and disk, not a non-bypassable PID ceiling.
 
-Important caveats:
-- The Durable Object scheduling policy gives processes inside a Container root capabilities regardless of the requested Linux user. Linux user IDs and file permissions are not a security boundary.
-- `exec()` has no built-in hard timeout. Killing the top-level PID does not kill child processes; cancellation of the initiating request does not stop the process.
-- Therefore, never reuse a Container or snapshot for another attempt. The trusted supervisor must destroy the entire VM, then independently observe stopped/absent state. Lost RPC outcomes or disagreement must quarantine the attempt.
-- The published limits document vCPU, memory, and disk, but do not document a provider-enforced PID/process-count ceiling. A guest-side `ulimit` is insufficient if hostile code can regain root.
+References:
+- https://developers.cloudflare.com/sandbox/concepts/security/
+- https://developers.cloudflare.com/containers/guides/execute-commands/
+- https://developers.cloudflare.com/containers/platform/limits/
 
-**Hard qualification gate:** before any generated code is enabled, a runtime probe must prove that the selected image exposes a kernel-enforced PID limit that the workload cannot modify or escape. The trusted launcher must place the workload in that limit and drop capabilities/no-new-privileges before executing untrusted code. The adversarial probe must attempt to alter the limit and exceed it. If the PID controller is absent, writable by the workload, or otherwise unprovable, the backend remains `blocked_sandbox_unavailable`.
+The whole-VM `destroy()` operation and stopped-state inspection are useful lifecycle controls, but they do not compensate for a root-capable workload with no proven process-count ceiling. A guest-side `ulimit` or writable cgroup cannot be accepted as an immutable control when hostile code can regain root.
+
+**Decision:** Cloudflare can broker tickets, approvals, receipts, and lifecycle requests, but the execution adapter stays disabled. Reconsider only if Cloudflare demonstrates a provider-enforced per-workload PID ceiling and a non-bypassable capability boundary.
 
 ### B. Vercel Sandbox
 
 Use the Vercel Sandbox SDK for one ephemeral Firecracker microVM per attempt, with `persistent: false`, a short timeout, and `networkPolicy: "deny-all"`.
 
-Why it was not selected for the first prototype: it offers a strong microVM boundary and a clear egress firewall, but introduces a second hosting/control plane next to the existing Cloudflare Worker. Its published sandbox limits also do not document a PID/process-count quota, so it does not presently resolve the open qualification gate.
+Why it is not selected: it offers a strong microVM boundary and a clear egress firewall, but introduces a second hosting/control plane next to the existing Cloudflare Worker. Its published sandbox limits do not currently establish the guest-level non-bypassable PID ceiling and capability boundary required here.
 
-### C. Self-hosted Firecracker runner
+### C. Self-hosted Firecracker runner — strongest candidate, not yet qualified or approved for deployment
 
-Operate a dedicated Linux/Firecracker service with host-controlled cgroups, PID ceilings, network namespaces, seccomp, and explicit teardown receipts.
+Operate a dedicated Linux/Firecracker service with a trusted host supervisor, per-attempt cgroups, PID ceilings, network namespaces, seccomp, and explicit teardown receipts. Use Firecracker's Jailer for each microVM; the Jailer supports cgroup v2 and resource limits, creates a per-VM cgroup, drops Firecracker privileges, and sets up a chroot and namespaces. The guest OS must then run untrusted payloads in a separate non-root workload cgroup with a PID ceiling, no capabilities, no-new-privileges, and a read-only cgroup hierarchy.
 
-Why it was not selected first: it gives the most direct control over cgroup PID limits, but JARVIS would need to operate and patch its own hypervisor hosts, jailer, kernel, image pipeline, networking, observability, and availability. This is a larger operational/security burden than the existing project currently has.
+References:
+- https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md
+- https://docs.kernel.org/admin-guide/cgroup-v2.html
+- https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md
+
+Important distinction: the host cgroup around the Firecracker VMM limits host-side VMM resources; it does not by itself limit the number of guest processes. The PID ceiling must be enforced inside the guest by a trusted init/supervisor that the payload cannot modify, while the Firecracker boundary protects the host. A guest-kernel escape remains a separate high-severity threat requiring kernel patching and defense-in-depth.
+
+Why it is not approved for deployment yet: JARVIS would need to operate and patch its own hypervisor hosts, jailer, guest kernel, image pipeline, networking, observability, and availability. This is a larger operational/security burden. A prototype requires a dedicated non-production host, a security review, and explicit authorization before provisioning or deploying infrastructure.
 
 ## Proposed architecture
 
@@ -101,6 +109,9 @@ A runtime is not accepted on mocked tests, a local Docker run, a Git worktree, o
 Until all gates pass, the adapter must remain disabled and report `blocked_sandbox_unavailable`.
 
 ## Current verified state
+
+- **Security decision update:** Cloudflare Sandboxes are not qualified for hostile generated-code execution because Cloudflare documents root capabilities for every process inside the sandbox; `exec().kill()` does not terminate child processes; and no provider-enforced PID ceiling is documented. Cloudflare remains a possible trusted orchestration layer only.
+- Self-hosted Firecracker with a trusted guest supervisor and cgroup v2 PID ceiling is the strongest candidate to prototype, but no infrastructure has been provisioned and no deployment is authorized.
 
 - PR #244 head `a6875aef72a9a12fd30985bea96fc55fc2eb4407` passed Worker typecheck, Android emulator smoke, live self-improvement integration, and Android debug build/UI verification in workflow run #2108 (`49383734342`). Live-browser and signed-installable-APK jobs were skipped.
 - PRs #241–#243 provide the proposed encrypted approval/attempt control plane but remain unmerged.
