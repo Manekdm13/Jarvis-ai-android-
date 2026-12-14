@@ -1494,22 +1494,36 @@ def execute_next_task(request, mission):
                 evidence={"passed": False, "attempt": attempt, "pretest_review": review},
             )
             continue
-        result = validate({"checks": REQUIRED_VALIDATION_CHECKS}, mission)
+        checks = validation_checks_for_paths(applied["paths"])
+        result = validate({"checks": checks}, mission)
         attempts.append({
             "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
             "validation_ok": bool(result.get("ok")), "pretest_review": review,
             "results": result.get("results", []),
         })
+        if result.get("blocked"):
+            record = _task_transition(
+                mission_id, task["id"], "blocked",
+                checkpoint={"phase": "validation_blocked", "attempt": attempt,
+                            "workspace_revision": git(target, "rev-parse", "HEAD")},
+                evidence={"passed": False, "attempt": attempt, "error": result.get("error", "")},
+            )
+            return {
+                "ok": False, "operation": "execute_next_task", "mission_id": mission_id,
+                "task_id": task["id"], "status": "blocked", "attempts": attempts,
+                "error": result.get("error", "Required validation environment is unavailable."),
+                "next_task": _LEDGER.next_ready_task(record),
+            }
         _task_transition(
             mission_id, task["id"], "running",
             checkpoint={"phase": "validation_complete", "attempt": attempt,
                         "workspace_revision": git(target, "rev-parse", "HEAD")},
             evidence={"passed": bool(result.get("ok")), "attempt": attempt,
-                      "results": result.get("results", [])},
+                      "checks": checks, "results": result.get("results", [])},
         )
         if result.get("ok"):
             changed, revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, result["results"], revision, base)
+            record_validation_evidence(target, mission, summary, checks, result["results"], revision, base)
             record = _task_transition(
                 mission_id, task["id"], "completed",
                 checkpoint={"phase": "committed_and_validated", "revision": revision,
@@ -1522,7 +1536,7 @@ def execute_next_task(request, mission):
                 "task_id": task["id"], "status": "completed", "revision": revision,
                 "changed_files": changed, "attempts": attempts,
                 "next_task": _LEDGER.next_ready_task(record),
-                "evidence": "One specialist task was implemented in an isolated worktree, passed the allowlisted validation suite, and was committed locally. Nothing was pushed, merged, or deployed.",
+                "evidence": "One specialist task was implemented in an isolated worktree, passed the applicable checks (" + ", ".join(checks) + "), and was committed locally. Nothing was pushed, merged, or deployed.",
             }
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     record = _task_transition(
