@@ -751,8 +751,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         spec.loader.exec_module(agent)
         active_file = self.workspaces / "active_mission.json"
         newer_mission = dict(self.mission, id="mission-newer")
-        with patch.object(agent, "ACTIVE_MISSION_FILE", active_file), \\
-             patch.object(agent, "PROJECT", self.root):
+        with (
+            patch.object(agent, "ACTIVE_MISSION_FILE", active_file),
+            patch.object(agent, "PROJECT", self.root),
+        ):
             agent.save_active_mission({"mission": self.mission})
 
             def complete_old_mission(*_args, **_kwargs):
