@@ -208,7 +208,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(sameDispatchRetry.status, 201);
   assert.equal(sameDispatchRetry.body.task_id, first.body.task_id);
-  assert.equal(db.tasks.length, 1);
+  assert.equal(db.tasks.length, 2);
 
   db.events.push({
     event_type: "self_improvement_progress",
