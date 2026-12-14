@@ -128,7 +128,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("tools", result["task_id"])
         self.assertEqual("completed", result["status"])
-        self.assertEqual(["worker/src/sample.ts", "tests/test_specialist_acceptance.py"], result["changed_files"])
+        self.assertEqual(["tests/test_specialist_acceptance.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertNotEqual(self.base, result["revision"])
         self.assertEqual("42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text().split("=")[1].strip(" ;\n"))
         self.assertEqual("", subprocess.check_output(
@@ -152,6 +152,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         validation = {
             "ok": True,
@@ -214,6 +222,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         repair_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
@@ -498,6 +514,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 42;\n"
             "+export const answer = 43;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         with (
             patch.object(restarted, "ROOT", self.root),
