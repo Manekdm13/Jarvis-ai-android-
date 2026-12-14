@@ -85,6 +85,55 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "worker/src/brain.ts", "tests/test_brain.py"
         ]))
 
+    def test_specialist_executor_retries_source_only_patch_until_test_is_added(self):
+        source_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
+        )
+        test_patch = (
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+        )
+        validation = {
+            "ok": True,
+            "results": [
+                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
+                {"check": "worker_tests", "command": "fixture Worker tests", "exit_code": 0},
+                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
+                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
+            ],
+        }
+        with (
+            patch.object(workspace, "ask_model", side_effect=[
+                json.dumps({"summary": "First patch omits regression coverage", "patch": source_patch}),
+                json.dumps({"summary": "Add the missing specialist regression test", "patch": test_patch}),
+            ]) as ask,
+            patch.object(workspace, "validate", return_value=validation) as validate,
+        ):
+            result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(2, ask.call_count)
+        self.assertEqual(1, validate.call_count)
+        self.assertIn("acceptance_error", result["attempts"][0])
+        self.assertFalse(result["attempts"][0]["validation_ok"])
+        self.assertTrue(result["attempts"][1]["validation_ok"])
+        self.assertEqual(
+            ["tests/test_specialist_acceptance.py", "worker/src/sample.ts"],
+            result["changed_files"],
+        )
+
     def test_topic_directed_context_prioritizes_relevant_source_over_unrelated_domain(self):
         mission = dict(self.mission, goal="Improve this JARVIS capability immediately: voice recognition")
         context = workspace.model_context(self.root, mission)
