@@ -70,11 +70,19 @@ def main() -> int:
         real_apply_patch = workspace.apply_patch
 
         def capture_apply_patch(request, selected_mission):
+            patch_text = str(request.get("patch") or "")
+            target = workspace.workspace_for(selected_mission)
+            normalized = workspace.normalize_new_file_modes(target, patch_text, selected_mission)
+            normalized = workspace.normalize_model_patch_headers(target, normalized, selected_mission)
             try:
                 return real_apply_patch(request, selected_mission)
             except workspace.WorkspaceError:
-                patch_text = str(request.get("patch") or "")
-                patch_previews.append(patch_text[:700].replace("\\n", "<literal-backslash-n>").replace("\n", "<newline>"))
+                patch_previews.append(
+                    "NORMALIZED: " + normalized[:700].replace("\\n", "<literal-backslash-n>").replace("\n", "<newline>")
+                )
+                patch_previews.append(
+                    "ORIGINAL: " + patch_text[:700].replace("\\n", "<literal-backslash-n>").replace("\n", "<newline>")
+                )
                 raise
 
         with (
