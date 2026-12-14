@@ -25,7 +25,7 @@ class JarvisSandboxAttemptState private constructor(
     }
 
     enum class Phase {
-        CREATED, AUTHORIZED, STAGING, READY, RUNNING, TERMINATING,
+        CREATED, AUTHORIZED, STAGING, READY, LAUNCHING, RUNNING, TERMINATING,
         SUCCEEDED, FAILED, CANCELLED, BLOCKED, QUARANTINED
     }
 
@@ -71,7 +71,7 @@ class JarvisSandboxAttemptState private constructor(
                 require(event.sandboxId.isNotBlank() && event.fencingToken.isNotBlank()) {
                     "Runtime identity and fencing token are required."
                 }
-                transitioned(phase = Phase.RUNNING, sandboxId = event.sandboxId, fencingToken = event.fencingToken)
+                transitioned(phase = Phase.LAUNCHING, sandboxId = event.sandboxId, fencingToken = event.fencingToken)
             }
             Event.ExecutionStarted -> {
                 require(phase == Phase.RUNNING) { "No accepted sandbox launch exists." }
@@ -89,7 +89,7 @@ class JarvisSandboxAttemptState private constructor(
             }
             is Event.CancelRequested -> {
                 require(event.reason.isNotBlank()) { "Cancellation reason is required." }
-                require(phase in setOf(Phase.AUTHORIZED, Phase.STAGING, Phase.READY, Phase.RUNNING)) {
+                require(phase in setOf(Phase.AUTHORIZED, Phase.STAGING, Phase.READY, Phase.LAUNCHING, Phase.RUNNING)) {
                     "Attempt cannot be cancelled from $phase."
                 }
                 if (phase == Phase.RUNNING)
@@ -97,7 +97,7 @@ class JarvisSandboxAttemptState private constructor(
                 else transitioned(phase = Phase.CANCELLED, terminationReason = event.reason)
             }
             is Event.TimedOut -> {
-                require(phase == Phase.RUNNING || phase == Phase.TERMINATING) {
+                require(phase == Phase.LAUNCHING || phase == Phase.RUNNING || phase == Phase.TERMINATING) {
                     "Only an active attempt can time out."
                 }
                 require(event.reason.isNotBlank())
@@ -185,9 +185,9 @@ class JarvisSandboxAttemptState private constructor(
             require(revision >= 0L)
             require(phase == Phase.CREATED || !approvalScopeDigest.isNullOrBlank() ||
                 phase == Phase.BLOCKED || phase == Phase.QUARANTINED)
-            require(phase !in setOf(Phase.READY, Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED) ||
+            require(phase !in setOf(Phase.READY, Phase.LAUNCHING, Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED) ||
                 !stagedWorkspaceDigest.isNullOrBlank())
-            require(phase !in setOf(Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED) ||
+            require(phase !in setOf(Phase.LAUNCHING, Phase.RUNNING, Phase.TERMINATING, Phase.SUCCEEDED, Phase.FAILED, Phase.QUARANTINED) ||
                 (!sandboxId.isNullOrBlank() && !fencingToken.isNullOrBlank()))
             require(phase != Phase.SUCCEEDED ||
                 (candidateExitCode == 0 && requiredChecksPassed && !candidateEvidenceDigest.isNullOrBlank()))
