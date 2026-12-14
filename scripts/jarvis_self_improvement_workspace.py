@@ -652,7 +652,9 @@ def inspect(request: dict, mission: dict) -> dict:
 
 def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
     """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
-    lines = patch.splitlines()
+    # Unified diffs encode blank file lines with a prefix ("+", "-", or space).
+    # Bare empty separator lines between model-generated file blocks are invalid.
+    lines = [line for line in patch.splitlines() if line != ""]
     output = []
     index = 0
     while index < len(lines):
