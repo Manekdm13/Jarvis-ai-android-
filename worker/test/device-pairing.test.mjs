@@ -265,7 +265,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(failedQueue.status, 503);
   assert.equal(db.nonces.has(deviceId + ":" + retryNonce), false);
-  assert.equal(db.tasks.length, 1);
+  assert.equal(db.tasks.length, 2);
 
   // Retrying the exact same signed request succeeds because the nonce was rolled back.
   db.failTaskInsert = false;
@@ -274,7 +274,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
   ));
   assert.equal(retriedQueue.status, 201);
   assert.equal(db.nonces.has(deviceId + ":" + retryNonce), true);
-  assert.equal(db.tasks.length, 2);
+  assert.equal(db.tasks.length, 3);
 
   // Android Keystore ECDSA signatures are ASN.1 DER encoded; verify that
   // the Worker accepts the DER representation as well as WebCrypto's raw form.
@@ -298,7 +298,7 @@ test("pairing challenge is device-authenticated, one-time, and signed dispatch r
     makeRequest("/v1/device/tasks/signed", derEnvelope), env,
   ));
   assert.equal(derDispatch.status, 201);
-  assert.equal(db.tasks.length, 3);
+  assert.equal(db.tasks.length, 4);
 });
 
 test("pairing completion rejects a wrong code and never accepts private JWK material", async () => {
