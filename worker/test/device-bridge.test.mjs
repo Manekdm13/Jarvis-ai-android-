@@ -294,12 +294,13 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
     assert.equal(response.status, 201, operation);
   }
 
+  const developerMission = { ...mission, allowed_paths: ["developer_workspace"] };
   for (const operation of ["developer_create", "developer_inspect"]) {
     const operationDb = mockDb();
     const response = await worker.fetch(req("/v1/device/tasks", {
       device_id: "redmi-termux",
       action: "self_improvement_workspace",
-      payload: { operation, mission },
+      payload: { operation, developerMission },
     }, masterToken), env({ DEVICE_DB: operationDb }));
     assert.equal(response.status, 201, operation);
   }
@@ -308,7 +309,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const developerWrite = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
-    payload: { operation: "developer_write", mission, files: { "index.html": "<main><h1>Draft</h1></main>" } },
+    payload: { operation: "developer_write", developerMission, files: { "index.html": "<main><h1>Draft</h1></main>" } },
   }, masterToken), env({ DEVICE_DB: developerWriteDb }));
   assert.equal(developerWrite.status, 201);
 
@@ -316,7 +317,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const developerBudget = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
-    payload: { operation: "developer_write", mission: { ...mission, max_changed_files: 1 },
+    payload: { operation: "developer_write", developerMission: { ...developerMission, max_changed_files: 1 },
       files: { "index.html": "one", "styles.css": "two" } },
   }, masterToken), env({ DEVICE_DB: developerBudgetDb }));
   assert.equal(developerBudget.status, 400);
@@ -326,7 +327,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const developerTraversal = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
-    payload: { operation: "developer_write", mission, files: { "../escape.txt": "no" } },
+    payload: { operation: "developer_write", developerMission, files: { "../escape.txt": "no" } },
   }, masterToken), env({ DEVICE_DB: developerTraversalDb }));
   assert.equal(developerTraversal.status, 400);
   assert.equal(developerTraversalDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
@@ -335,7 +336,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const developerValidate = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
-    payload: { operation: "developer_validate", mission, checks: ["node_test"] },
+    payload: { operation: "developer_validate", developerMission, checks: ["node_test"] },
   }, masterToken), env({ DEVICE_DB: developerValidateDb }));
   assert.equal(developerValidate.status, 201);
 
@@ -343,7 +344,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const developerInvalidCheck = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
-    payload: { operation: "developer_validate", mission, checks: ["sh -c id"] },
+    payload: { operation: "developer_validate", developerMission, checks: ["sh -c id"] },
   }, masterToken), env({ DEVICE_DB: developerInvalidCheckDb }));
   assert.equal(developerInvalidCheck.status, 400);
   assert.equal(developerInvalidCheckDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
@@ -352,7 +353,7 @@ test("self-improvement queue requires an approved bounded mission and fixed oper
   const disallowedPrefix = await worker.fetch(req("/v1/device/tasks", {
     device_id: "redmi-termux",
     action: "self_improvement_workspace",
-    payload: { operation: "start_or_resume_mission", mission: { ...mission, allowed_paths: ["etc"] } },
+    payload: { operation: "start_or_resume_developerMission", developerMission: { ...developerMission, allowed_paths: ["etc"] } },
   }, masterToken), env({ DEVICE_DB: disallowedPrefixDb }));
   assert.equal(disallowedPrefix.status, 400);
   assert.equal(disallowedPrefixDb.calls.some((call) => call.sql.includes("INSERT INTO device_tasks")), false);
