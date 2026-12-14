@@ -1130,7 +1130,7 @@ def autonomous_improve(request, mission):
     ledger_start(mission, base, branch)
     deadline = time.monotonic() + mission["max_build_minutes"] * 60
     goal = str(mission.get("goal") or "Find and implement the highest-value safe JARVIS improvement.")
-    checks = REQUIRED_VALIDATION_CHECKS
+    checks = BASE_VALIDATION_CHECKS
     attempts, failure, summary = [], "", ""
     for number in range(1, 4):
         if time.monotonic() >= deadline: break
@@ -1213,6 +1213,7 @@ def autonomous_improve(request, mission):
                 {"passed": False, "attempt": number, "patch_error": str(exc)},
             )
             continue
+        checks = validation_checks_for_paths(applied.get("paths", []))
         review = review_before_tests(target, mission)
         if not review["ok"]:
             failure = "Pre-test review rejected patch: " + json.dumps(review["findings"], ensure_ascii=False)[:3500]
@@ -1234,13 +1235,27 @@ def autonomous_improve(request, mission):
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
                          "validation_ok": bool(result.get("ok")), "validation": result.get("results", [])})
+        if result.get("blocked"):
+            ledger_finish(
+                mission["id"], "blocked",
+                {"phase": "validation_blocked", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "error": result.get("error", "Required validation environment is unavailable.")},
+            )
+            return {
+                "ok": False, "operation": "autonomous", "status": "blocked",
+                "mission_id": mission["id"], "workspace": str(target), "branch": branch,
+                "changed_files": applied.get("paths", []), "attempts": attempts,
+                "error": result.get("error", "Required validation environment is unavailable."),
+                "evidence": result.get("evidence", "Validation is blocked; no success was recorded."),
+            }
         ledger_checkpoint(mission["id"],
                           {"phase": "validation_complete", "attempt": number,
                            "workspace_revision": git(target, "rev-parse", "HEAD")},
                           {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, result.get("results", []), commit_revision, base)
+            record_validation_evidence(target, mission, summary, checks, result.get("results", []), commit_revision, base)
             ledger_finish(mission["id"], "completed",
                           {"phase": "committed_and_validated", "revision": commit_revision,
                            "base_revision": base},
@@ -1249,7 +1264,7 @@ def autonomous_improve(request, mission):
                     "workspace": str(target), "branch": branch, "base_revision": base,
                     "revision": commit_revision, "summary": summary,
                     "changed_files": changed_files, "attempts": attempts,
-                    "evidence": "AI-generated scoped patch passed Worker tests, Android unit tests and Android build, then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
+                    "evidence": "AI-generated scoped patch passed the applicable validation checks (" + ", ".join(checks) + "), then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     ledger_finish(mission["id"], "failed",
                   {"phase": "repair_budget_exhausted", "workspace_revision": git(target, "rev-parse", "HEAD")},
