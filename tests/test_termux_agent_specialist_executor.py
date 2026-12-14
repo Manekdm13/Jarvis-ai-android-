@@ -429,7 +429,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
 
-    def test_apply_patch_normalizes_bare_separator_between_multiple_file_diffs(self):
+    def test_apply_patch_normalizes_indented_separator_and_missing_final_newline(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = "\n".join([
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts",
@@ -439,7 +439,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "-export const answer = 1;",
             "+export const answer = 42;",
             "",
-            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py",
+            " diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py",
             "--- a/tests/test_specialist_acceptance.py",
             "+++ b/tests/test_specialist_acceptance.py",
             "@@ -1,2 +1,2 @@",
@@ -447,7 +447,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             '-    assert "answer = 1" in open("worker/src/sample.ts", encoding="utf-8").read()',
             "+def test_specialist_output_matches_implementation():",
             '+    assert "answer = 42" in open("worker/src/sample.ts", encoding="utf-8").read()',
-         ]) + "\n"
+        ])
         result = workspace.apply_patch({"patch": patch_text}, self.mission)
         self.assertEqual(
             ["tests/test_specialist_acceptance.py", "worker/src/sample.ts"],
