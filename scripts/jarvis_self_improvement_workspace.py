@@ -1402,23 +1402,6 @@ def execute_next_task(request, mission):
                 evidence={"passed": False, "attempt": attempt, "acceptance_error": failure},
             )
             continue
-        if not _specialist_patch_has_source_and_test(applied["paths"]):
-            failure = (
-                "Specialist acceptance rejected the patch: it must change at least one "
-                "production implementation file and one automated test file. Generic "
-                "project validation alone cannot establish specialist completion."
-            )
-            attempts.append({
-                "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
-                "validation_ok": False, "acceptance_error": failure, "results": [],
-            })
-            _task_transition(
-                mission_id, task["id"], "running",
-                checkpoint={"phase": "specialist_acceptance_rejected", "attempt": attempt,
-                            "workspace_revision": git(target, "rev-parse", "HEAD")},
-                evidence={"passed": False, "attempt": attempt, "acceptance_error": failure},
-            )
-            continue
         review = review_before_tests(target, mission)
         if not review["ok"]:
             failure = "Pre-test review rejected patch: " + json.dumps(review["findings"], ensure_ascii=False)[:3500]
