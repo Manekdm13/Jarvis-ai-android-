@@ -7,6 +7,7 @@ Requests are JSON objects supplied by the authenticated Termux task bridge.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import fcntl
 import importlib.util
 import json
@@ -22,7 +23,14 @@ from contextlib import contextmanager
 import urllib.error
 import urllib.request
 from pathlib import Path
-import jarvis_developer_workspace as developer_workspace
+
+_DEVELOPER_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_developer_workspace", Path(__file__).with_name("jarvis_developer_workspace.py")
+)
+if _DEVELOPER_SPEC is None or _DEVELOPER_SPEC.loader is None:
+    raise RuntimeError("Developer Studio workspace module is unavailable.")
+developer_workspace = importlib.util.module_from_spec(_DEVELOPER_SPEC)
+_DEVELOPER_SPEC.loader.exec_module(developer_workspace)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
