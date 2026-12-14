@@ -731,6 +731,28 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""
     lines = patch.splitlines()
+    # Some live providers indent a later file separator by one context-space
+    # and omit that file's ---/+++ headers. Recover only a narrowly proven
+    # headerless hunk: the path must be allowed, unprotected, an existing
+    # regular non-symlink file, the next line must be a hunk header, and the
+    # preceding line must be an addition/deletion (not ordinary context).
+    for separator_index, separator in enumerate(lines):
+        if not separator.startswith(" diff --git a/"):
+            continue
+        candidate = separator[1:]
+        paths = candidate[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            continue
+        relative = paths[0]
+        source_path = target / relative
+        if (not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)
+                or source_path.is_symlink() or not source_path.is_file()
+                or separator_index == 0 or separator_index + 1 >= len(lines)
+                or not lines[separator_index + 1].startswith("@@")
+                or not lines[separator_index - 1].startswith(("+", "-"))):
+            continue
+        lines[separator_index] = candidate
     output = []
     index = 0
     while index < len(lines):
@@ -880,6 +902,67 @@ def apply_patch(request: dict, mission: dict) -> dict:
                 normalized.append(patch[cursor:next_position])
             cursor = next_position
         patch = "".join(normalized)
+    # Normalize a provider's indented, headerless subsequent-file separator
+    # before any diff-block parser runs. Accept only an exact allowed path and
+    # an existing regular non-symlink target, with a hunk immediately after it
+    # and an addition/deletion immediately before it.
+    patch_lines = patch.splitlines()
+    for separator_index, separator in enumerate(patch_lines):
+        if not separator.startswith(" diff --git a/"):
+            continue
+        candidate = separator[1:]
+        paths = candidate[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            continue
+        relative = paths[0]
+        source_path = target / relative
+        resolved = source_path.resolve()
+        root = target.resolve()
+        if (not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)
+                or source_path.is_symlink() or not source_path.is_file()
+                or root not in (resolved, *resolved.parents)):
+            continue
+        patch_lines[separator_index] = candidate
+    patch = chr(10).join(patch_lines) + (chr(10) if patch.endswith(chr(10)) else "")
+    # Explicitly restore omitted ---/+++ headers on a later existing-file block.
+    # Do this before generic block parsing so each file is independently parseable.
+    patch_lines = patch.splitlines()
+    repaired_lines = []
+    for line_index, line in enumerate(patch_lines):
+        if not line.startswith("diff --git a/"):
+            repaired_lines.append(line)
+            continue
+        paths = line[len("diff --git a/"):].split(" b/", 1)
+        if len(paths) != 2 or paths[0] != paths[1]:
+            repaired_lines.append(line)
+            continue
+        relative = paths[0]
+        next_index = line_index + 1
+        while next_index < len(patch_lines) and patch_lines[next_index].startswith(("index ", "new file mode ")):
+            next_index += 1
+        block_end = next_index
+        while block_end < len(patch_lines) and not patch_lines[block_end].startswith("diff --git "):
+            block_end += 1
+        block = patch_lines[next_index:block_end]
+        has_old_header = any(item == "--- a/" + relative for item in block)
+        has_new_header = any(item == "+++ b/" + relative for item in block)
+        source_path = target / relative
+        resolved = source_path.resolve()
+        root = target.resolve()
+        safe_existing_file = (
+            allowed_path(relative, mission["allowed_paths"])
+            and not PROTECTED.search(relative)
+            and not source_path.is_symlink()
+            and source_path.is_file()
+            and root in (resolved, *resolved.parents)
+        )
+        if (safe_existing_file and not has_old_header and not has_new_header
+                and block and block[0].startswith("@@")):
+            repaired_lines.extend((line, "--- a/" + relative, "+++ b/" + relative))
+        else:
+            repaired_lines.append(line)
+    patch = chr(10).join(repaired_lines) + (chr(10) if patch.endswith(chr(10)) else "")
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
@@ -961,70 +1044,38 @@ def review_before_tests(target: Path, mission: dict) -> dict:
 
 
 def validate(request: dict, mission: dict) -> dict:
+    """Fail closed until a separately qualified remote execution backend exists.
+
+    A Git worktree and a reduced subprocess environment are not a sandbox.
+    Running repository-controlled tests, build scripts, package managers, or
+    compiler plugins here would execute hostile code on the Termux/device host.
+    Do not add an environment-variable bypass: only a reviewed remote adapter
+    with provider-enforced isolation may replace this blocker.
+    """
     target = workspace_for(mission)
     if not target.is_dir():
         raise WorkspaceError("Mission workspace does not exist.")
     checks = request.get("checks")
     if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
         raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
-    if any(check in ANDROID_VALIDATION_CHECKS for check in checks) and not android_sdk_configured():
-        return {
-            "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
-            "results": [],
-            "error": (
-                "Android project files changed, but this environment has no configured Android SDK. "
-                "The task is blocked and cannot be marked complete without Android unit tests and a build."
-            ),
-            "evidence": "Fail-closed: Android validation was not available; no success was recorded.",
-        }
-    deadline = time.monotonic() + mission["max_build_minutes"] * 60
-    results = []
-    worker_dir = target / "worker"
-    worker_package = worker_dir / "package.json"
-    worker_modules = worker_dir / "node_modules"
-    if worker_dir.is_symlink() or worker_package.is_symlink():
-        raise WorkspaceError("Worker package paths must not be symbolic links.")
-    if "worker_tests" in checks and worker_package.is_file():
-        if worker_modules.is_symlink():
-            raise WorkspaceError("Worker node_modules must not be a symbolic link.")
-        package_changed = bool(
-            git(target, "diff", "--name-only", "HEAD", "--", "worker/package.json", "worker/package-lock.json")
-            or git(target, "ls-files", "--others", "--exclude-standard", "--", "worker/package.json", "worker/package-lock.json")
-        )
-        if not worker_modules.is_dir() or package_changed:
-            remaining = int(deadline - time.monotonic())
-            if remaining <= 0:
-                raise WorkspaceError("Mission build-time budget exhausted before Worker dependency setup.")
-            install_command = [
-                "npm", "--prefix", "worker", "install", "--no-package-lock",
-                "--no-audit", "--no-fund", "--ignore-scripts",
-            ]
-            install = run(install_command, target, min(remaining, 900))
-            results.append({
-                "check": "worker_install", "command": " ".join(install_command),
-                "exit_code": install.returncode, "output": install.stdout[-6000:],
-            })
-            if install.returncode:
-                return {
-                    "ok": False, "operation": "validate", "mission_id": mission["id"],
-                    "results": results,
-                    "evidence": "Worker dependency installation failed; no test or success state was reported.",
-                }
-    for check_name in checks:
-        for command in CHECKS[check_name]:
-            remaining = int(deadline - time.monotonic())
-            if remaining <= 0:
-                raise WorkspaceError("Mission build-time budget exhausted.")
-            result = run(command, target, min(remaining, 900))
-            results.append({"check": check_name, "command": " ".join(command),
-                            "exit_code": result.returncode, "output": result.stdout[-6000:]})
-            if result.returncode:
-                return {"ok": False, "operation": "validate", "mission_id": mission["id"],
-                        "results": results, "evidence": "Validation failed; no success state was reported."}
-    return {"ok": True, "operation": "validate", "mission_id": mission["id"],
-            "revision": git(target, "rev-parse", "HEAD"), "results": results,
-            "evidence": "Every requested allowlisted validation command exited successfully."}
-
+    return {
+        "ok": False,
+        "blocked": True,
+        "status": "blocked_sandbox_unavailable",
+        "operation": "validate",
+        "mission_id": mission["id"],
+        "results": [],
+        "error": (
+            "No qualified isolated execution backend is available. Refusing to run "
+            "repository-controlled tests, package scripts, or build commands on the "
+            "Termux/device host. A Git worktree and sanitized environment are not a sandbox."
+        ),
+        "evidence": (
+            "Fail-closed: no validation subprocess was started and no success was recorded. "
+            "Resume only after a reviewed remote executor proves per-attempt isolation, "
+            "resource/PID limits, network denial, and confirmed teardown."
+        ),
+    }
 def redact_model_context(value):
     value = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}", r"\1[REDACTED]", value)
     value = re.sub(r"(?i)((?:api[_-]?key|token|password|secret)\s*[:=]\s*)['\"]?[^'\"\s,;]{8,}", r"\1[REDACTED]", value)
