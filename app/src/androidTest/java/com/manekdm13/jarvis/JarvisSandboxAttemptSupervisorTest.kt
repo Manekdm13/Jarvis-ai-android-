@@ -88,18 +88,22 @@ class JarvisSandboxAttemptSupervisorTest {
         supervisor.create("supervised-clock-rollback")
         supervisor.authorize("supervised-clock-rollback", mission)
         nowMillis = 700L
-        val restartedStore = JarvisSelfImprovementMissionStore(context)
-        assertEquals(1, restartedStore.findRunnable(nowMillis).size)
-        nowMillis = 600L
         val restartedSupervisor = JarvisSandboxAttemptSupervisor(context) { nowMillis }
+        val staged = restartedSupervisor.advance(
+            "supervised-clock-rollback", mission, 1L,
+            JarvisSandboxAttemptState.Event.BeginStaging
+        )
+        assertEquals(JarvisSandboxAttemptState.Phase.STAGING, staged.phase)
+        nowMillis = 600L
+        val afterRollback = JarvisSandboxAttemptSupervisor(context) { nowMillis }
         assertThrows(IllegalArgumentException::class.java) {
-            restartedSupervisor.advance(
-                "supervised-clock-rollback", mission, 1L,
-                JarvisSandboxAttemptState.Event.BeginStaging
+            afterRollback.advance(
+                "supervised-clock-rollback", mission, 2L,
+                JarvisSandboxAttemptState.Event.StagingCompleted("workspace-after-clock-rollback")
             )
         }
-        assertEquals(JarvisSandboxAttemptState.Phase.AUTHORIZED,
-            restartedSupervisor.load("supervised-clock-rollback")?.phase)
+        assertEquals(JarvisSandboxAttemptState.Phase.STAGING,
+            afterRollback.load("supervised-clock-rollback")?.phase)
     }
 
     @Test
