@@ -121,6 +121,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   const allowedOperations = new Set([
     "inspect", "apply", "validate", "autonomous", "publish_draft_pr",
     "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "pause_mission",
+    "developer_create", "developer_inspect", "developer_write", "developer_validate",
   ]);
   if (typeof operation !== "string" || !allowedOperations.has(operation)) return "Unsupported self-improvement operation.";
 
@@ -151,7 +152,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   }
   const allowedPrefixes = [
     "app/src/main", "app/src/test", "app/src/androidTest",
-    "worker/src", "worker/test", "scripts", "tests", "docs", "projects",
+    "worker/src", "worker/test", "scripts", "tests", "docs", "projects", "developer_workspace",
   ];
   const paths = envelope.allowed_paths;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 32 ||
@@ -160,6 +161,9 @@ function validateSelfImprovementPayload(value: unknown): string | null {
         !path.split("/").some(part => part === ".." || part === "." || part === "") &&
         allowedPrefixes.some(prefix => path === prefix || path.startsWith(prefix + "/")))) {
     return "Mission must declare safe repository-relative allowed_paths within approved project prefixes.";
+  }
+  if (operation.startsWith("developer_") && !paths.includes("developer_workspace")) {
+    return "Developer Studio operations require explicit developer_workspace mission scope.";
   }
   if (["inspect", "autonomous", "run_mission", "start_or_resume_mission"].includes(operation) &&
       payload.base_revision !== undefined &&
@@ -194,6 +198,33 @@ function validateSelfImprovementPayload(value: unknown): string | null {
   if (operation === "validate" && (!Array.isArray(payload.checks) || payload.checks.length < 1 ||
       !payload.checks.every(check => typeof check === "string" && allowedChecks.has(check)))) {
     return "Validate requires one or more fixed allowlisted check groups.";
+  }
+  const developerChecks = new Set(["node_test", "node_build", "node_typecheck", "python_unittest", "android_build"]);
+  if (operation === "developer_validate" && (!Array.isArray(payload.checks) || payload.checks.length < 1 ||
+      payload.checks.length > 4 || !payload.checks.every(check => typeof check === "string" && developerChecks.has(check)))) {
+    return "Developer validation requires one to four fixed allowlisted check groups.";
+  }
+  if (operation === "developer_write") {
+    const files = payload.files;
+    if (!files || typeof files !== "object" || Array.isArray(files)) return "Developer write requires a files object.";
+    const entries = Object.entries(files);
+    const missionFileBudget = envelope.max_changed_files ?? 1;
+    if (entries.length < 1 || entries.length > 20 || entries.length > Number(missionFileBudget)) {
+      return "Developer write exceeds the approved mission file-change budget.";
+    }
+    let totalBytes = 0;
+    const protectedPath = /(^|\/)(?:\.git|\.jarvis|\.ssh|\.aws|\.config|secrets?|credentials?|private|node_modules)(\/|$)|(^|\/)\.env(\.|$)|\.(?:pem|key|p12|pfx|jks)$/i;
+    for (const [path, content] of entries) {
+      if (typeof path !== "string" || path.length < 1 || path.length > 180 || path.startsWith("/") ||
+          path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..") ||
+          protectedPath.test(path) || typeof content !== "string") {
+        return "Developer write contains an unsafe path or non-text file.";
+      }
+      const size = new TextEncoder().encode(content).byteLength;
+      if (size > 5000) return "Each Developer Studio file must be no larger than 5 KiB.";
+      totalBytes += size;
+      if (totalBytes > 50_000) return "Developer write exceeds the 50 KiB request limit.";
+    }
   }
   return null;
 }

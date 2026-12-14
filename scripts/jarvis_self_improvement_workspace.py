@@ -23,6 +23,14 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+_DEVELOPER_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_developer_workspace", Path(__file__).with_name("jarvis_developer_workspace.py")
+)
+if _DEVELOPER_SPEC is None or _DEVELOPER_SPEC.loader is None:
+    raise RuntimeError("Developer Studio workspace module is unavailable.")
+developer_workspace = importlib.util.module_from_spec(_DEVELOPER_SPEC)
+_DEVELOPER_SPEC.loader.exec_module(developer_workspace)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = Path(os.environ.get("JARVIS_SELF_IMPROVEMENT_WORKSPACES", str(Path.home() / ".jarvis" / "self-improvement-workspaces"))).expanduser()
 MISSION_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
@@ -753,25 +761,30 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
                 index += 1
                 continue
             header_parts = header[3:-3].split(" +", 1) if header.endswith(" @@") else []
-            valid_header = (
-                len(header_parts) == 2
-                and header_parts[0].startswith("-")
-                and header_parts[0][1:].split(",", 1)[0].isdigit()
-                and header_parts[1].split(",", 1)[0].isdigit()
+            header_match = re.match(
+                r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$",
+                header,
             )
-            if valid_header:
-                output.append(header)
-                index += 1
-                while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
-                    output.append(lines[index])
-                    index += 1
-                continue
-
+            valid_header = bool(header_match)
             index += 1
             body = []
             while index < len(lines) and not lines[index].startswith(("@@", "diff --git ")):
                 body.append(lines[index])
                 index += 1
+
+            # Model output sometimes contains syntactically valid hunk headers
+            # whose declared line counts do not match the actual hunk body.
+            # Git rejects these as corrupt patches. Keep correct headers intact;
+            # rebuild only mismatched counts from exact source-line evidence below.
+            if valid_header:
+                old_count = sum(1 for item in body if item.startswith((" ", "-")))
+                new_count = sum(1 for item in body if item.startswith((" ", "+")))
+                declared_old = int(header_match.group(2) or "1")
+                declared_new = int(header_match.group(4) or "1")
+                if old_count == declared_old and new_count == declared_new:
+                    output.append(header)
+                    output.extend(body)
+                    continue
             if not body or any(
                 item and item[0] not in " +-\\"
                 for item in body
@@ -818,7 +831,7 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
             current_lines[position:position + len(old_lines)] = new_lines
             delta += len(new_lines) - len(old_lines)
             cursor = position + len(new_lines)
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+    return chr(10).join(output) + (chr(10) if output else "")
 
 
 def apply_patch(request: dict, mission: dict) -> dict:
@@ -1821,9 +1834,27 @@ def mission_execution_lock(mission_id: str):
             pass
 
 
+
+def execute_developer_operation(request: dict, mission: dict) -> dict:
+    operation = request.get("operation", "")
+    if "developer_workspace" not in mission.get("allowed_paths", []):
+        raise WorkspaceError("Mission approval must explicitly include the developer_workspace scope.")
+    payload = {"mission_id": mission["id"]}
+    if operation == "developer_write":
+        files = request.get("files")
+        if not isinstance(files, dict) or not files:
+            raise WorkspaceError("Developer write requires a non-empty files object.")
+        if len(files) > mission.get("max_changed_files", 1):
+            raise WorkspaceError("Developer write exceeds the approved mission file-change budget.")
+        payload["files"] = files
+    if operation == "developer_validate":
+        payload["checks"] = request.get("checks")
+    return developer_workspace.execute(operation, payload)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -1831,8 +1862,8 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation]
-        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"}:
+        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr, "developer_create": execute_developer_operation, "developer_inspect": execute_developer_operation, "developer_write": execute_developer_operation, "developer_validate": execute_developer_operation}[args.operation]
+        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr", "developer_create", "developer_inspect", "developer_write", "developer_validate"}:
             with mission_execution_lock(mission["id"]):
                 result = operation(request, mission)
         else:
