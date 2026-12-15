@@ -75,6 +75,8 @@ def verify_guest_confinement(
         mounts = {}
         for line in mountinfo.splitlines():
             mountpoint, options = _mount_fields(line)
+            if mountpoint in mounts:
+                raise GuestInitError("Guest mountinfo contains duplicate mountpoints.")
             mounts[mountpoint] = options
         if "ro" not in mounts.get("/workspace", set()):
             raise GuestInitError("Approved workspace is not mounted read-only.")
