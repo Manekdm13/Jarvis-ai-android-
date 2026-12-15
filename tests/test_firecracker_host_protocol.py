@@ -170,6 +170,7 @@ class FirecrackerProtocolTests(unittest.TestCase):
             lambda x: x["checks"].update({"worker_typecheck": "failed"}),
             lambda x: x["teardown"].update({"vm_destroyed": False}),
             lambda x: x["teardown"].update({"remaining_processes": 1}),
+            lambda x: x["teardown"].update({"remaining_processes": False}),
             lambda x: x.update({"network_policy": "allow_all"}),
             lambda x: x.update({"secrets_exposed": True}),
             lambda x: x.update({"exit_code": -1}),
