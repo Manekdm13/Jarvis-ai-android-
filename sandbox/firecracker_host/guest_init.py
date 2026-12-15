@@ -34,7 +34,7 @@ def decode_request(raw: bytes, *, expected_attempt_id: str,
         "schema_version", "attempt_id", "workspace_digest", "command_profile", "timeout_seconds"
     }:
         raise GuestInitError("Guest request schema is not canonical.")
-    if value["schema_version"] != 1 or value["attempt_id"] != expected_attempt_id:
+    if isinstance(value["schema_version"], bool) or value["schema_version"] != 1 or value["attempt_id"] != expected_attempt_id:
         raise GuestInitError("Guest request identity mismatch.")
     if not _ID.fullmatch(value["attempt_id"]):
         raise GuestInitError("Guest attempt identity is invalid.")
