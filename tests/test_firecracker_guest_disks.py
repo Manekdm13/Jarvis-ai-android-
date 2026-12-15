@@ -16,6 +16,7 @@ class GuestDiskBuilderTests(unittest.TestCase):
         (self.workspace / "tests").mkdir()
         (self.workspace / "tests" / "test_one.py").write_text("assert True\n", encoding="utf-8")
         self.commands = []
+        self.workspace_modes_during_mkfs = []
 
     def tearDown(self):
         self.temp.cleanup()
@@ -23,6 +24,8 @@ class GuestDiskBuilderTests(unittest.TestCase):
     def fake_runner(self, argv, **kwargs):
         self.commands.append((argv, kwargs))
         if argv[0].endswith("mke2fs"):
+            self.workspace_modes_during_mkfs.append(self.workspace.stat().st_mode & 0o777)
+            self.workspace_modes_during_mkfs.append((self.workspace / "tests").stat().st_mode & 0o777)
             Path(argv[-1]).write_bytes(b"mock ext4 image")
 
     def test_builds_bounded_workspace_and_jarvis_owned_output_disks(self):
@@ -37,6 +40,8 @@ class GuestDiskBuilderTests(unittest.TestCase):
         self.assertTrue(Path(result.workspace_image).is_file())
         self.assertTrue(Path(result.output_image).is_file())
         self.assertEqual(self.workspace.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.workspace / "tests").stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.workspace_modes_during_mkfs, [0o755, 0o755, 0o755, 0o755])
         commands = [item[0] for item in self.commands]
         self.assertTrue(any("-d" in command and str(self.workspace) in command for command in commands))
         self.assertTrue(any("root_owner=10001:10001" in command for command in commands))
