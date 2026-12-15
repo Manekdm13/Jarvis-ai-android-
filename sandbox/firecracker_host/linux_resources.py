@@ -190,14 +190,18 @@ class LinuxResourceManager:
             return boundary
         except Exception:
             # Best-effort rollback is not teardown proof. Caller must quarantine.
+            # Remove namespace-local firewall state while the namespace still
+            # exists. Deleting the namespace first makes the nft command
+            # impossible and leaves rollback ordering dependent on implicit
+            # kernel cleanup rather than an explicit, checked operation.
+            if created_table and created_netns:
+                try:
+                    self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "delete", "table", "inet", table])
+                except Exception:
+                    pass
             if created_netns:
                 try:
                     self._command(["/usr/sbin/ip", "netns", "del", netns])
-                except Exception:
-                    pass
-            if created_table:
-                try:
-                    self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "delete", "table", "inet", table])
                 except Exception:
                     pass
             if created_cgroup:
