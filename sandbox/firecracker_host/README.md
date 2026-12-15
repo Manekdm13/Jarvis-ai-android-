@@ -88,3 +88,21 @@ routes the attempt to terminal quarantine. Test backends use a deliberately
 non-production verifier; a real host adapter must call
 `validate_execution_receipt` with the exact approved identities, quotas,
 required checks, and pinned public-key verifier.
+
+## Linux host resource primitives (not yet a VM backend)
+
+`linux_resources.py` adds a concrete, fail-closed host primitive for creating
+per-attempt cgroup-v2 CPU/memory/PID limits and a dedicated network namespace
+with a TAP interface and nftables input/output/forward default-drop chains.
+It requires an administrator-created, root-owned delegated cgroup subtree;
+it never enables global controllers or changes host firewall policy. It reads
+back the configured cgroup limits and namespace firewall rules before returning
+a boundary. Resource names are derived only from validated attempt IDs.
+
+The unit tests use a fake command runner and temporary files. They do not run
+privileged commands or qualify a real kernel/host. The manager currently does
+not apply cgroup I/O or filesystem disk quotas, launch Firecracker through the
+jailer, configure a guest, bind the VM process into its cgroup before execution,
+or provide an independent teardown observer. Its local observations are
+explicitly marked non-independent and unqualified. Therefore it cannot be
+wired into the execution path, and the global execution gate remains disabled.
