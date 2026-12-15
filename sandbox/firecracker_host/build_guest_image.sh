@@ -78,15 +78,19 @@ chroot "$ROOTFS" /usr/sbin/groupadd --gid "$JARVIS_GID" jarvis
 chroot "$ROOTFS" /usr/sbin/useradd --uid "$JARVIS_UID" --gid "$JARVIS_GID" --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin jarvis
 systemctl --root="$ROOTFS" enable jarvis-guest.service
 systemctl --root="$ROOTFS" mask getty@ttyS0.service serial-getty@ttyS0.service
-chroot "$ROOTFS" /usr/sbin/update-initramfs -u -k all
-
-KERNEL_CANDIDATE="$(find "$ROOTFS/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -printf '%f\n' | sort -V | tail -n 1)"
+KERNEL_CANDIDATE="$(find "$ROOTFS/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -printf '%f\\n' | sort -V | tail -n 1)"
 if [[ -z "$KERNEL_CANDIDATE" ]]; then
   echo "Debian guest kernel package did not provide a bootable kernel" >&2
   exit 1
 fi
+KERNEL_VERSION="${KERNEL_CANDIDATE#vmlinuz-}"
+if [[ -s "$ROOTFS/boot/initrd.img-$KERNEL_VERSION" ]]; then
+  chroot "$ROOTFS" /usr/sbin/update-initramfs -u -k "$KERNEL_VERSION"
+else
+  chroot "$ROOTFS" /usr/sbin/update-initramfs -c -k "$KERNEL_VERSION"
+fi
 install -m 0444 "$ROOTFS/boot/$KERNEL_CANDIDATE" "$OUT_DIR/vmlinux"
-INITRD_CANDIDATE="${KERNEL_CANDIDATE/vmlinuz-/initrd.img-}"
+INITRD_CANDIDATE="initrd.img-$KERNEL_VERSION"
 if [[ ! -s "$ROOTFS/boot/$INITRD_CANDIDATE" ]]; then
   echo "Debian guest initramfs was not generated for the selected kernel" >&2
   exit 1
