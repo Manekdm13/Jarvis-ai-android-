@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import socket
 from typing import Any
 
@@ -65,7 +66,9 @@ class FirecrackerAPI:
     def configure_and_start(self, *, vcpu_count: int, memory_mib: int,
                             kernel_path: str = "/kernel", rootfs_path: str = "/rootfs",
                             boot_args: str, tap_name: str,
-                            vsock_path: str = "/vsock.sock", guest_cid: int = 3) -> None:
+                            vsock_path: str = "/vsock.sock", guest_cid: int = 3,
+                            attempt_id: str | None = None,
+                            workspace_digest: str | None = None) -> None:
         if not 1 <= vcpu_count <= 16 or not 128 <= memory_mib <= 16384:
             raise FirecrackerAPIError("VM dimensions exceed hard limits.")
         for path in (kernel_path, rootfs_path):
@@ -75,6 +78,19 @@ class FirecrackerAPI:
             raise FirecrackerAPIError("TAP interface identity is invalid.")
         if not boot_args or len(boot_args) > 2048 or "\x00" in boot_args:
             raise FirecrackerAPIError("Guest boot arguments are invalid.")
+        if (attempt_id is None) != (workspace_digest is None):
+            raise FirecrackerAPIError("Attempt identity and workspace digest must be supplied together.")
+        if attempt_id is not None:
+            if not isinstance(attempt_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", attempt_id):
+                raise FirecrackerAPIError("Guest attempt identity is invalid.")
+            if not isinstance(workspace_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest):
+                raise FirecrackerAPIError("Guest workspace digest is invalid.")
+            tokens = boot_args.split()
+            if any(token.startswith(("jarvis.attempt_id=", "jarvis.workspace_digest=")) for token in tokens):
+                raise FirecrackerAPIError("Guest identity must not be pre-injected into boot arguments.")
+            boot_args = boot_args + f" jarvis.attempt_id={attempt_id} jarvis.workspace_digest={workspace_digest}"
+            if len(boot_args) > 2048:
+                raise FirecrackerAPIError("Bound guest boot arguments exceed the kernel command-line budget.")
         if not vsock_path.startswith("/") or ".." in vsock_path.split("/") or len(vsock_path) > 100:
             raise FirecrackerAPIError("Guest vsock UDS path is invalid.")
         if isinstance(guest_cid, bool) or not isinstance(guest_cid, int) or not 3 <= guest_cid <= 0xFFFFFFFF:
