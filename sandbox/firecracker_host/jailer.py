@@ -40,6 +40,7 @@ class JailerConfig:
     uid: int
     gid: int
     kernel_image: str
+    initrd_image: str
     rootfs_image: str
     image_manifest: str
     vcpu_count: int
@@ -54,7 +55,7 @@ class JailerConfig:
             raise JailerError("Invalid attempt identity.")
         if os.geteuid() != 0:
             raise JailerError("Jailer controller must run as the dedicated root host service.")
-        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.rootfs_image, self.image_manifest, self.workspace_image, self.output_image):
+        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.initrd_image, self.rootfs_image, self.image_manifest, self.workspace_image, self.output_image):
             if path is None:
                 raise JailerError("Per-attempt workspace and output images must be provisioned before VM launch.")
             p = Path(path)
@@ -67,6 +68,7 @@ class JailerConfig:
             verify_guest_artifacts(
                 kernel_path=self.kernel_image,
                 rootfs_path=self.rootfs_image,
+                initrd_path=self.initrd_image,
                 manifest_path=self.image_manifest,
             )
         except GuestArtifactError as exc:
@@ -218,6 +220,7 @@ class JailerProcess:
         try:
             jail_root.mkdir(parents=True, mode=0o700)
             self._stage_image(cfg.kernel_image, jail_root / "kernel", cfg.uid, cfg.gid)
+            self._stage_image(cfg.initrd_image, jail_root / "initrd", cfg.uid, cfg.gid)
             self._stage_image(cfg.rootfs_image, jail_root / "rootfs", cfg.uid, cfg.gid)
             self._stage_image(cfg.workspace_image, jail_root / "workspace-drive", cfg.uid, cfg.gid)
             self._stage_image(cfg.output_image, jail_root / "output-drive", cfg.uid, cfg.gid, read_only=False)
