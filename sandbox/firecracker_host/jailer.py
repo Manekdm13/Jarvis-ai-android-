@@ -1,15 +1,17 @@
 """Dedicated-host Firecracker jailer process control.
 
-This is a host-side primitive, not a complete HostBackend. It deliberately
-requires an administrator-provisioned Firecracker binary, jailer binary,
-kernel, rootfs, delegated cgroup parent, and network namespace. It never runs
-guest code outside the jailer and never treats process exit as teardown proof.
+The jailer is launched only after an administrator has provisioned the cgroup,
+network namespace, binaries, kernel, and rootfs. This module stages immutable
+images inside the jailer chroot before launch and never executes guest code on
+the host. Process exit is not teardown proof.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import signal
+import stat
 import subprocess
 import time
 from dataclasses import dataclass
@@ -51,11 +53,19 @@ class JailerConfig:
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
+            info = p.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise JailerError("Host binaries and guest images must be root-owned and not group/world writable.")
         for path in (self.chroot_base, self.cgroup_parent, self.cgroup_root, self.netns_root):
             p = Path(path)
             if not p.is_absolute() or not p.is_dir() or p.is_symlink():
                 raise JailerError("Required administrator-provisioned host directory is unavailable.")
-        if Path(self.cgroup_root) != Path("/sys/fs/cgroup") or not Path(self.cgroup_parent).is_relative_to(Path(self.cgroup_root)):
+            info = p.stat(follow_symlinks=False)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise JailerError("Host runtime directories must be root-owned and not group/world writable.")
+        root = Path(self.cgroup_root)
+        parent = Path(self.cgroup_parent)
+        if root != Path("/sys/fs/cgroup") or not parent.is_relative_to(root):
             raise JailerError("Cgroup parent must be beneath the configured cgroup-v2 mount.")
         if not _ID.fullmatch(self.netns_name):
             raise JailerError("Invalid network namespace identity.")
@@ -63,8 +73,10 @@ class JailerConfig:
             raise JailerError("Jailer numeric configuration is invalid.")
         if self.uid <= 0 or self.gid <= 0 or not 1 <= self.vcpu_count <= 16 or not 128 <= self.memory_mib <= 16384:
             raise JailerError("Jailer configuration exceeds hard resource bounds.")
-        if not self.boot_args or len(self.boot_args) > 2048 or "\x00" in self.boot_args:
+        if not self.boot_args or len(self.boot_args) > 2048 or "\\x00" in self.boot_args:
             raise JailerError("Guest boot arguments are invalid.")
+        if isinstance(self.startup_timeout_seconds, bool) or not isinstance(self.startup_timeout_seconds, int) or not 1 <= self.startup_timeout_seconds <= 60:
+            raise JailerError("Jailer startup timeout is outside hard bounds.")
 
 
 @dataclass
@@ -78,7 +90,7 @@ class JailedVM:
 
 
 class JailerProcess:
-    """Launch only through Firecracker jailer with cgroup-v2 and netns binding."""
+    """Launch through Firecracker jailer with pre-created cgroup-v2 and netns."""
 
     def __init__(self, config: JailerConfig, *, popen: Callable = subprocess.Popen,
                  monotonic: Callable[[], float] = time.monotonic,
@@ -88,24 +100,87 @@ class JailerProcess:
         self._monotonic = monotonic
         self._sleep = sleep
 
+    @staticmethod
+    def _stage_readonly_image(source: str, destination: Path, uid: int, gid: int) -> str:
+        """Copy a root-owned immutable image into the jail without following links."""
+        source_fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        target_fd = -1
+        digest = hashlib.sha256()
+        try:
+            source_stat = os.fstat(source_fd)
+            if not stat.S_ISREG(source_stat.st_mode) or source_stat.st_uid != 0 or source_stat.st_mode & 0o022:
+                raise JailerError("Guest image source changed or is not trusted.")
+            target_fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o400)
+            while True:
+                chunk = os.read(source_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                view = memoryview(chunk)
+                while view:
+                    written = os.write(target_fd, view)
+                    if written <= 0:
+                        raise JailerError("Short write while staging guest image.")
+                    view = view[written:]
+            os.fsync(target_fd)
+            os.fchown(target_fd, uid, gid)
+            os.fchmod(target_fd, 0o440)
+            if os.fstat(source_fd).st_ino != source_stat.st_ino or os.fstat(source_fd).st_size != source_stat.st_size:
+                raise JailerError("Guest image changed while being staged.")
+            return digest.hexdigest()
+        except Exception:
+            try:
+                os.unlink(destination)
+            except OSError:
+                pass
+            raise
+        finally:
+            if target_fd >= 0:
+                os.close(target_fd)
+            os.close(source_fd)
+
     def launch(self, attempt_id: str) -> JailedVM:
         cfg = self.config
         cfg.validate(attempt_id)
-        jail_root = str(Path(cfg.chroot_base) / attempt_id)
-        cgroup = str(Path(cfg.cgroup_parent) / attempt_id)
-        api_socket = str(Path(jail_root) / "run" / "firecracker.socket")
-        if jail_dir.exists() or Path(cgroup).exists():
-            raise JailerError("Attempt jail or cgroup already exists; refusing identity reuse.")
-        # Firecracker jailer creates the per-VM chroot and places the process
-        # in the named delegated cgroup before exec. No shell or mission input
-        # is interpolated into this argv.
+        exec_name = Path(cfg.firecracker_path).name
+        jail_dir = Path(cfg.chroot_base) / exec_name / attempt_id
+        jail_root = jail_dir / "root"
+        cgroup = Path(cfg.cgroup_parent) / attempt_id
+        cgroup_relative = cgroup.relative_to(Path(cfg.cgroup_root)).as_posix()
+        netns_path = Path(cfg.netns_root) / cfg.netns_name
+        api_socket = str(jail_root / "firecracker.socket")
+
+        # LinuxResourceManager owns creation and limit readback. The jailer must
+        # join that exact pre-created leaf cgroup; it must never create a second,
+        # unbounded cgroup or silently run outside the approved boundary.
+        if not cgroup.is_dir() or cgroup.is_symlink():
+            raise JailerError("The pre-created attempt cgroup is missing.")
+        try:
+            if (cgroup / "cgroup.procs").read_text(encoding="ascii").strip():
+                raise JailerError("Attempt cgroup is not empty before VM launch.")
+        except OSError as exc:
+            raise JailerError("Cannot verify the pre-created attempt cgroup.") from exc
+        if not netns_path.exists() or netns_path.is_symlink():
+            raise JailerError("The pre-created attempt network namespace is missing.")
+        if jail_dir.exists() or jail_dir.is_symlink():
+            raise JailerError("Attempt jail already exists; refusing identity reuse.")
+
+        try:
+            jail_root.mkdir(parents=True, mode=0o700)
+            self._stage_readonly_image(cfg.kernel_image, jail_root / "kernel", cfg.uid, cfg.gid)
+            self._stage_readonly_image(cfg.rootfs_image, jail_root / "rootfs", cfg.uid, cfg.gid)
+        except Exception as exc:
+            raise JailerError("Guest image staging failed closed.") from exc
+
+        # Firecracker jailer expects --parent-cgroup to be relative to the
+        # unified cgroup mount, and --netns to be a namespace-handle path.
         argv = [
             cfg.jailer_path, "--id", attempt_id, "--exec-file", cfg.firecracker_path,
             "--uid", str(cfg.uid), "--gid", str(cfg.gid),
             "--chroot-base-dir", cfg.chroot_base,
-            "--cgroup-version", "2", "--cgroup", cgroup,
-            "--netns", cfg.netns_name,
-            "--", "--api-sock", "/run/firecracker.socket",
+            "--cgroup-version", "2", "--parent-cgroup", cgroup_relative,
+            "--netns", str(netns_path),
+            "--", "--api-sock", "firecracker.socket",
         ]
         try:
             proc = self._popen(
@@ -121,10 +196,10 @@ class JailerProcess:
                 raise JailerError("Firecracker jailer exited during startup.")
             if Path(api_socket).exists():
                 st = Path(api_socket).stat()
-                if not __import__("stat").S_ISSOCK(st.st_mode):
+                if not stat.S_ISSOCK(st.st_mode):
                     self.stop(proc)
                     raise JailerError("Firecracker API endpoint is not a Unix socket.")
-                return JailedVM(attempt_id, proc, api_socket, jail_root, cgroup, self._monotonic())
+                return JailedVM(attempt_id, proc, api_socket, str(jail_root), str(cgroup), self._monotonic())
             self._sleep(0.05)
         self.stop(proc)
         raise JailerError("Firecracker API socket did not become ready before the startup deadline.")
