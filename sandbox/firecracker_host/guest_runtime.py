@@ -54,12 +54,14 @@ def verify_guest_confinement(
     status_text: str | None = None,
     mountinfo_text: str | None = None,
     uid_values: tuple[int, int, int, int] | None = None,
+    gid_values: tuple[int, int, int, int] | None = None,
 ) -> None:
     """Fail closed unless the guest service is under its required OS sandbox."""
     try:
         status = status_text if status_text is not None else Path("/proc/self/status").read_text()
         mountinfo = mountinfo_text if mountinfo_text is not None else Path("/proc/self/mountinfo").read_text()
         uids = uid_values if uid_values is not None else tuple(os.getresuid())
+        gids = gid_values if gid_values is not None else tuple(os.getresgid())
         fields = {}
         for line in status.splitlines():
             if ":" in line:
@@ -72,16 +74,20 @@ def verify_guest_confinement(
             raise GuestInitError("Guest service lacks no-new-privileges, seccomp, or zero capabilities.")
         if len(uids) != 4 or any(isinstance(uid, bool) or not isinstance(uid, int) or uid <= 0 for uid in uids):
             raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs UID.")
+        if len(gids) != 4 or any(isinstance(gid, bool) or not isinstance(gid, int) or gid <= 0 for gid in gids):
+            raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs GID.")
         mounts = {}
         for line in mountinfo.splitlines():
             mountpoint, options = _mount_fields(line)
             if mountpoint in mounts:
                 raise GuestInitError("Guest mountinfo contains duplicate mountpoints.")
             mounts[mountpoint] = options
-        if "ro" not in mounts.get("/workspace", set()):
-            raise GuestInitError("Approved workspace is not mounted read-only.")
-        if "rw" not in mounts.get("/output", set()):
-            raise GuestInitError("Quarantined output mount is not writable.")
+        workspace_options = mounts.get("/workspace", set())
+        output_options = mounts.get("/output", set())
+        if not {"ro", "nosuid", "nodev", "noexec"}.issubset(workspace_options):
+            raise GuestInitError("Approved workspace lacks required read-only/noexec/nosuid/nodev mount flags.")
+        if not {"rw", "nosuid", "nodev", "noexec"}.issubset(output_options):
+            raise GuestInitError("Quarantined output mount lacks required writable/noexec/nosuid/nodev flags.")
     except (OSError, ValueError, TypeError) as exc:
         raise GuestInitError("Guest confinement state could not be verified.") from exc
 
