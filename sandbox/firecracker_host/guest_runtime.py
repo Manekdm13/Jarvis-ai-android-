@@ -19,11 +19,16 @@ from .guest_init import GuestInitError
 MAX_OUTPUT_BYTES = 64 * 1024
 PROFILES: dict[str, tuple[str, ...]] = {
     "python-tests": (
-        "/usr/bin/python3", "-I", "-m", "unittest", "discover",
-        "-s", "/workspace/tests", "-v",
+        "/usr/bin/python3", "-I", "-c",
+        "import sys,unittest; sys.path.insert(0,'/workspace'); "
+        "result=unittest.TextTestRunner(verbosity=2).run("
+        "unittest.defaultTestLoader.discover('/workspace/tests')); "
+        "raise SystemExit(not result.wasSuccessful())",
     ),
     "python-compile": (
-        "/usr/bin/python3", "-I", "-m", "compileall", "-q", "/workspace",
+        "/usr/bin/python3", "-I", "-c",
+        "import compileall; raise SystemExit("
+        "not compileall.compile_dir('/workspace', quiet=1, force=True))",
     ),
 }
 
