@@ -77,3 +77,14 @@ real asymmetric public key (for example Ed25519). CI uses a test verifier only;
 no production owner key is embedded in the repository. The verification helper
 registers an approval only after every check passes. A trusted host service
 must still authenticate the caller and protect the pinned key/configuration.
+
+## Receipt verification ordering
+
+The supervisor now requires the backend to verify the detached receipt against
+its pinned supervisor public key after signing and before the attempt can enter
+the `VERIFIED` state. The ledger decorator persists `VERIFIED` only after
+that verification succeeds. A missing/invalid receipt or verifier failure
+routes the attempt to terminal quarantine. Test backends use a deliberately
+non-production verifier; a real host adapter must call
+`validate_execution_receipt` with the exact approved identities, quotas,
+required checks, and pinned public-key verifier.
