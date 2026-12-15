@@ -47,7 +47,7 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           INPUT_BASE_SHA: ${{ inputs.base_sha }}
-          INPUT_MISSION_SHA: ${{ inputs.mission_sha }}
+          INPUT_MISSION_SHA: ${{ inputs.mission_sha }}\n          PUSH_BASE_SHA: ${{ github.event.before }}\n          PUSH_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ]; then
