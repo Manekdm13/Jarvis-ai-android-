@@ -4,7 +4,9 @@ import struct
 import threading
 import unittest
 
-from sandbox.firecracker_host.guest_init import (\n    GuestInitError, decode_request, encode_response, serve_vsock_connection,\n)
+from sandbox.firecracker_host.guest_init import (
+    GuestInitError, decode_request, encode_response, serve_vsock_connection,
+)
 from sandbox.firecracker_host.watchdog import VMWatchdog
 
 
