@@ -95,14 +95,14 @@ class VsockGuestTransport:
         try:
             sock.settimeout(min(30, self.timeout_seconds))
             sock.connect(str(socket_path))
-            sock.sendall(f"CONNECT {self.port}\\n".encode("ascii"))
+            sock.sendall(f"CONNECT {self.port}\n".encode("ascii"))
             handshake = bytearray()
-            while len(handshake) <= 64 and not handshake.endswith(b"\\n"):
+            while len(handshake) <= 64 and not handshake.endswith(b"\n"):
                 part = sock.recv(1)
                 if not part:
                     raise VsockTransportError("Firecracker vsock proxy closed during handshake.")
                 handshake.extend(part)
-            if bytes(handshake) != f"OK {self.port}\\n".encode("ascii"):
+            if bytes(handshake) != f"OK {self.port}\n".encode("ascii"):
                 raise VsockTransportError("Firecracker vsock proxy rejected the guest port.")
             sock.settimeout(self.timeout_seconds)
             sock.sendall(frame)
