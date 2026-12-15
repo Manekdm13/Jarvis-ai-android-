@@ -58,11 +58,13 @@ class LinuxResourceManager:
         exists: Callable[[str], bool] = os.path.exists,
         read_text: Callable[[str], str] | None = None,
         write_text: Callable[[str, str], None] | None = None,
+        expected_owner_uid: int = 0,
     ):
         self.cgroup_parent = Path(cgroup_parent)
         self.netns_root = Path(netns_root)
         self.runner = runner or self._run
         self.euid = euid
+        self.expected_owner_uid = expected_owner_uid
         self.exists = exists
         self.read_text = read_text or (lambda p: Path(p).read_text(encoding="ascii").strip())
         self.write_text = write_text or self._write_control
@@ -121,7 +123,7 @@ class LinuxResourceManager:
             raise LinuxIsolationError("Administrator-delegated cgroup parent is missing.") from exc
         if not stat.S_ISDIR(parent_stat.st_mode) or stat.S_ISLNK(parent_stat.st_mode):
             raise LinuxIsolationError("Cgroup parent must be a real directory.")
-        if parent_stat.st_uid != 0 or stat.S_IMODE(parent_stat.st_mode) & 0o022:
+        if parent_stat.st_uid != self.expected_owner_uid or stat.S_IMODE(parent_stat.st_mode) & 0o022:
             raise LinuxIsolationError("Cgroup parent must be root-owned and not group/world writable.")
         controllers_path = str(self.cgroup_parent / "cgroup.controllers")
         try:
@@ -171,15 +173,15 @@ class LinuxResourceManager:
             self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/ip",
                            "tuntap", "add", "dev", tap, "mode", "tap"])
             self._command(["/usr/sbin/ip", "-n", netns, "link", "set", tap, "up"])
-            self._command(["/usr/sbin/nft", "add", "table", "inet", table])
+            self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "add", "table", "inet", table])
             created_table = True
-            self._command(["/usr/sbin/nft", "add", "chain", "inet", table, "input",
+            self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "add", "chain", "inet", table, "input",
                            "{ type filter hook input priority 0; policy drop; }"])
-            self._command(["/usr/sbin/nft", "add", "chain", "inet", table, "output",
+            self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "add", "chain", "inet", table, "output",
                            "{ type filter hook output priority 0; policy drop; }"])
-            self._command(["/usr/sbin/nft", "add", "chain", "inet", table, "forward",
+            self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "add", "chain", "inet", table, "forward",
                            "{ type filter hook forward priority 0; policy drop; }"])
-            ruleset = self._command(["/usr/sbin/nft", "list", "table", "inet", table])
+            ruleset = self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "list", "table", "inet", table])
             for chain in ("input", "output", "forward"):
                 if f"chain {chain}" not in ruleset or "policy drop" not in ruleset:
                     raise LinuxIsolationError("Network namespace default-drop policy readback failed.")
@@ -195,7 +197,7 @@ class LinuxResourceManager:
                     pass
             if created_table:
                 try:
-                    self._command(["/usr/sbin/nft", "delete", "table", "inet", table])
+                    self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "delete", "table", "inet", table])
                 except Exception:
                     pass
             if created_cgroup:
@@ -216,7 +218,7 @@ class LinuxResourceManager:
         if procs.strip():
             raise LinuxIsolationError("Refusing to remove cgroup while processes remain.")
         self._command(["/usr/sbin/ip", "netns", "del", boundary.netns_name])
-        self._command(["/usr/sbin/nft", "delete", "table", "inet", boundary.nft_table])
+        self._command(["/usr/sbin/ip", "netns", "exec", boundary.netns_name, "/usr/sbin/nft", "delete", "table", "inet", boundary.nft_table])
         Path(boundary.cgroup_path).rmdir()
         del self._active[boundary.attempt_id]
 
