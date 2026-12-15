@@ -57,12 +57,12 @@ def _memory_bytes(path: str = "/proc/meminfo") -> int:
 
 
 def _disk_free_bytes(path: str = "/var/lib/jarvis-firecracker") -> int:
-    # Read-only: inspect the nearest existing parent instead of creating the
-    # future service directory as a side effect of a preflight.
-    candidate = Path(path)
-    while not candidate.exists() and candidate != candidate.parent:
-        candidate = candidate.parent
+    # Require the dedicated staging path to exist as its own mounted filesystem.
+    # Never fall back to the root filesystem or create the path during preflight.
     try:
+        candidate = Path(path)
+        if not candidate.is_dir() or not os.path.ismount(candidate):
+            return 0
         return shutil.disk_usage(candidate).free
     except OSError:
         return 0
