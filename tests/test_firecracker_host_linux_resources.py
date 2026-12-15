@@ -11,13 +11,14 @@ from sandbox.firecracker_host.linux_resources import (
 
 
 class FakeHost:
-    def __init__(self, netns_root):
+    def __init__(self, netns_root, cgroup_parent):
         self.commands = []
         self.netns_root = netns_root
+        self.cgroup_parent = cgroup_parent
         self.netns = set()
         self.files = {
-            "/delegated/cgroup.controllers": "cpu memory pids io",
-            "/delegated/cgroup.subtree_control": "+cpu +memory +pids +io",
+            cgroup_parent + "/cgroup.controllers": "cpu memory pids io",
+            cgroup_parent + "/cgroup.subtree_control": "+cpu +memory +pids +io",
         }
         self.ruleset = (
             "chain input { type filter hook input priority 0; policy drop; }\n"
@@ -62,7 +63,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.parent = str(parent)
         self.netns_root = str(Path(self.temp.name) / "netns")
         Path(self.netns_root).mkdir()
-        self.host = FakeHost(self.netns_root)
+        self.host = FakeHost(self.netns_root, self.parent)
         self.manager = LinuxResourceManager(
             cgroup_parent=self.parent,
             netns_root=self.netns_root,
