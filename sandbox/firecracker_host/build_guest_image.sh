@@ -86,6 +86,12 @@ if [[ -z "$KERNEL_CANDIDATE" ]]; then
   exit 1
 fi
 install -m 0444 "$ROOTFS/boot/$KERNEL_CANDIDATE" "$OUT_DIR/vmlinux"
+INITRD_CANDIDATE="${KERNEL_CANDIDATE/vmlinuz-/initrd.img-}"
+if [[ ! -s "$ROOTFS/boot/$INITRD_CANDIDATE" ]]; then
+  echo "Debian guest initramfs was not generated for the selected kernel" >&2
+  exit 1
+fi
+install -m 0444 "$ROOTFS/boot/$INITRD_CANDIDATE" "$OUT_DIR/initrd.img"
 
 # Normalize file timestamps and ext4 metadata before producing the immutable
 # base artifact. The per-attempt jail copy remains a separate writable guest disk.
@@ -96,10 +102,10 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mke2fs -q -F -t ext4 -b 4096 \
   -E hash_seed=7cbbf8e4-4a22-4f4c-9e8e-1b0f4d9f7c01,lazy_itable_init=0,lazy_journal_init=0 \
   -d "$ROOTFS" "$ROOTFS_IMAGE"
 tune2fs -c 0 -i 0 "$ROOTFS_IMAGE" >/dev/null
-chmod 0444 "$OUT_DIR/vmlinux" "$ROOTFS_IMAGE"
+chmod 0444 "$OUT_DIR/vmlinux" "$OUT_DIR/initrd.img" "$ROOTFS_IMAGE"
 (
   cd "$OUT_DIR"
-  sha256sum vmlinux rootfs.ext4 > SHA256SUMS
+  sha256sum vmlinux initrd.img rootfs.ext4 > SHA256SUMS
 )
 printf 'suite=%s\nsnapshot=%s\narchitecture=%s\nkernel=%s\n' "$SUITE" "$SNAPSHOT" "$ARCH" "$KERNEL_CANDIDATE" > "$OUT_DIR/BUILD-METADATA"
 BUILD_FAILED=0
