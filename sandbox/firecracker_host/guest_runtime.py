@@ -26,7 +26,7 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "raise SystemExit(not result.wasSuccessful())",
     ),
     "python-compile": (
-        "/usr/bin/python3", "-I", "-c",
+        "/usr/bin/python3", "-I", "-X", "pycache_prefix=/tmp/pycache", "-c",
         "import compileall; raise SystemExit("
         "not compileall.compile_dir('/workspace', quiet=1, force=True))",
     ),
