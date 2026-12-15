@@ -23,6 +23,7 @@ from .jailer import JailedVM, JailerConfig, JailerProcess
 from .linux_resources import Boundary, LinuxResourceManager
 from .staging import stage_workspace
 from .supervisor import AttemptRequest, TeardownEvidence
+from .vsock_transport import VsockGuestTransport
 
 
 class HostBackendError(RuntimeError):
@@ -50,11 +51,11 @@ def validate_guest_response(result: dict[str, Any], expected_attempt_id: str) ->
     output_bytes = result["output_bytes"]
     if isinstance(exit_code, bool) or not isinstance(exit_code, int) or not 0 <= exit_code <= 255:
         raise HostBackendError("Guest response exit code is invalid.")
-    if isinstance(output_bytes, bool) or not isinstance(output_bytes, int) or not 0 <= output_bytes <= 64 * 1024 * 1024:
+    if isinstance(output_bytes, bool) or not isinstance(output_bytes, int) or not 0 <= output_bytes <= 64 * 1024:
         raise HostBackendError("Guest response exceeds the hard output budget.")
     encoded = result["output_b64"]
     digest = result["output_sha256"]
-    if not isinstance(encoded, str) or len(encoded) > 4 * ((64 * 1024 * 1024 + 2) // 3):
+    if not isinstance(encoded, str) or len(encoded) > 4 * ((64 * 1024 + 2) // 3):
         raise HostBackendError("Guest response output encoding exceeds its byte budget.")
     if not isinstance(digest, str) or len(digest) != 64:
         raise HostBackendError("Guest response digest is malformed.")
@@ -78,7 +79,8 @@ class FirecrackerHostBackend:
         jailer_config_factory: Callable[[AttemptRequest, Boundary, str], JailerConfig],
         allowed_paths: Callable[[AttemptRequest], list[str]],
         claim_attempt_once: Callable[[AttemptRequest], None],
-        guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]],
+        guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]] | None = None,
+        guest_transport_timeout_seconds: int = 300,
         output_quarantiner: Callable[[AttemptRequest, dict[str, Any]], dict[str, Any]],
         teardown_observer: Callable[[AttemptRequest, dict[str, str]], tuple[TeardownEvidence, dict[str, Any]]],
         verify_observer_attestation: Callable[[TeardownEvidence, dict[str, Any]], bool],
@@ -94,6 +96,11 @@ class FirecrackerHostBackend:
         info = root.stat(follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o077:
             raise HostBackendError("Staging root must be root-owned and mode 0700 or stricter.")
+        if guest_runner is None:
+            try:
+                guest_runner = VsockGuestTransport(timeout_seconds=guest_transport_timeout_seconds)
+            except (TypeError, ValueError) as exc:
+                raise HostBackendError("The default vsock guest transport configuration is invalid.") from exc
         dependencies = (
             resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
             guest_runner, output_quarantiner, teardown_observer,
