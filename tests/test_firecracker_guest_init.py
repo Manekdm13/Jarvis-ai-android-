@@ -64,7 +64,10 @@ class GuestInitContractTests(unittest.TestCase):
         )
         worker.start()
         host.settimeout(2)
-        size = struct.unpack("!I", host.recv(4))[0]
+        header = bytearray()
+        while len(header) < 4:
+            header.extend(host.recv(4 - len(header)))
+        size = struct.unpack("!I", header)[0]
         response = bytearray()
         while len(response) < size:
             response.extend(host.recv(size - len(response)))
