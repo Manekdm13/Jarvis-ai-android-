@@ -96,7 +96,7 @@ def validate_workspace_manifest(
     max_total_bytes: int = _MAX_TOTAL_BYTES,
 ) -> dict[str, Any]:
     """Validate a bounded file manifest before any staging or filesystem writes."""
-    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1 or
+    if (not isinstance(manifest, dict) or isinstance(manifest.get("schema_version"), bool) or manifest.get("schema_version") != 1 or
             set(manifest) != {
                 "schema_version", "attempt_id", "task_id", "approval_scope_digest",
                 "fencing_token", "files", "workspace_digest"
@@ -190,7 +190,7 @@ def validate_execution_receipt(
     signature_verifier must perform real asymmetric signature verification against
     a pinned supervisor public key. No verifier means fail closed.
     """
-    if (not isinstance(receipt, dict) or receipt.get("schema_version") != 1 or
+    if (not isinstance(receipt, dict) or isinstance(receipt.get("schema_version"), bool) or receipt.get("schema_version") != 1 or
             set(receipt) != {
                 "schema_version", "attempt_id", "task_id", "approval_scope_digest",
                 "workspace_digest", "fencing_token", "sandbox_id", "exit_code",
@@ -281,7 +281,8 @@ def validate_execution_receipt(
     )):
         raise ProtocolError("VM teardown is unconfirmed; attempt must be quarantined.")
     remaining_processes = teardown.get("remaining_processes")
-    if isinstance(remaining_processes, bool) or remaining_processes != 0:
+    if (isinstance(remaining_processes, bool) or not isinstance(remaining_processes, int)
+            or remaining_processes != 0):
         raise ProtocolError("Teardown receipt reports remaining processes.")
     if not isinstance(teardown.get("observer_id"), str) or not teardown["observer_id"]:
         raise ProtocolError("Independent teardown observer identity is required.")
