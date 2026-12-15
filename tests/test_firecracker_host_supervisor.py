@@ -120,6 +120,30 @@ class FirecrackerSupervisorCoreTests(unittest.TestCase):
         self.assertFalse(backend.signed)
         self.assertTrue(backend.quarantined)
 
+    def test_unqualified_observer_cannot_authorize_success(self):
+        backend = FakeBackend()
+        original = backend.independently_observe_teardown
+
+        def unqualified(req):
+            evidence = original(req)
+            return TeardownEvidence(
+                vm_process_absent=True,
+                cgroup_empty=True,
+                process_tree_empty=True,
+                network_namespace_removed=True,
+                tap_device_removed=True,
+                writable_mounts_absent=True,
+                observer_id="host-observer-unqualified",
+                observed_attempt_id=req.attempt_id,
+            )
+
+        backend.independently_observe_teardown = unqualified
+        supervisor = AttemptSupervisor(backend)
+        with self.assertRaisesRegex(SupervisorError, "quarantined"):
+            supervisor.run(request())
+        self.assertFalse(backend.signed)
+        self.assertTrue(backend.quarantined)
+
     def test_mismatched_observer_attempt_is_rejected(self):
         backend = FakeBackend()
         original = backend.independently_observe_teardown
