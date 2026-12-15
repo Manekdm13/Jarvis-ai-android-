@@ -699,7 +699,8 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
                     block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+    # Git requires a newline-terminated final hunk line, even when the model omits it.
+    return chr(10).join(output) + chr(10)
 
 
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
