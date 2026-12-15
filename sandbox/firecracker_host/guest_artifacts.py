@@ -42,11 +42,12 @@ def _digest_fd(fd: int) -> str:
 def verify_guest_artifacts(
     *, kernel_path: str | os.PathLike[str],
     rootfs_path: str | os.PathLike[str],
+    initrd_path: str | os.PathLike[str],
     manifest_path: str | os.PathLike[str],
 ) -> dict[str, str]:
     """Verify exact SHA256SUMS entries for vmlinux and rootfs.ext4."""
     manifest_fd = _open_regular(manifest_path)
-    kernel_fd = rootfs_fd = -1
+    kernel_fd = initrd_fd = rootfs_fd = -1
     try:
         manifest_info = os.fstat(manifest_fd)
         if manifest_info.st_size > 1024:
@@ -61,17 +62,19 @@ def verify_guest_artifacts(
             if len(line) < 67 or line[64:66] != "  ":
                 raise GuestArtifactError("Guest artifact manifest has invalid formatting.")
             digest, name = line[:64], line[66:]
-            if name not in {"vmlinux", "rootfs.ext4"} or name in expected:
+            if name not in {"vmlinux", "initrd.img", "rootfs.ext4"} or name in expected:
                 raise GuestArtifactError("Guest artifact manifest has unexpected or duplicate entries.")
             if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
                 raise GuestArtifactError("Guest artifact manifest contains an invalid SHA-256 digest.")
             expected[name] = digest
-        if set(expected) != {"vmlinux", "rootfs.ext4"}:
-            raise GuestArtifactError("Guest artifact manifest must pin exactly kernel and rootfs.")
+        if set(expected) != {"vmlinux", "initrd.img", "rootfs.ext4"}:
+            raise GuestArtifactError("Guest artifact manifest must pin exactly kernel, initramfs and rootfs.")
         kernel_fd = _open_regular(kernel_path)
+        initrd_fd = _open_regular(initrd_path)
         rootfs_fd = _open_regular(rootfs_path)
         actual = {
             "vmlinux": _digest_fd(kernel_fd),
+            "initrd.img": _digest_fd(initrd_fd),
             "rootfs.ext4": _digest_fd(rootfs_fd),
         }
         for name in expected:
@@ -79,6 +82,6 @@ def verify_guest_artifacts(
                 raise GuestArtifactError(f"Guest artifact digest mismatch: {name}.")
         return actual
     finally:
-        for fd in (manifest_fd, kernel_fd, rootfs_fd):
+        for fd in (manifest_fd, kernel_fd, initrd_fd, rootfs_fd):
             if fd >= 0:
                 os.close(fd)
