@@ -83,7 +83,7 @@ class GuestInitContractTests(unittest.TestCase):
         raw = encode_response(attempt_id="attempt-1", exit_code=0, output=b"ok")
         result = json.loads(raw)
         self.assertEqual(result["output_bytes"], 2)
-        self.assertEqual(result["output_sha256"], "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c4968b6c0e5d")
+        self.assertEqual(result["output_sha256"], "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df")
 
 
 if __name__ == "__main__":
