@@ -89,6 +89,36 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.assertTrue(all(c[:4] == ["/usr/sbin/ip", "netns", "exec", boundary.netns_name] for c in nft_commands))
         self.assertTrue(any(c[-4:] == ["tuntap", "add", "dev", boundary.tap_name, "mode", "tap"][-4:] for c in self.host.commands))
 
+    def test_rejects_accept_policy_on_any_individual_chain(self):
+        self.host.ruleset = (
+            "chain input { type filter hook input priority 0; policy drop; }\\n"
+            "chain output { type filter hook output priority 0; policy accept; }\\n"
+            "chain forward { type filter hook forward priority 0; policy drop; }"
+        )
+        with self.assertRaisesRegex(LinuxIsolationError, "default-drop policy readback"):
+            self.manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.netns, set())
+
+    def test_rejects_extra_accept_rule_even_when_chain_policy_is_drop(self):
+        self.host.ruleset = (
+            "chain input { type filter hook input priority 0; policy drop; }\\n"
+            "chain output { type filter hook output priority 0; policy drop; ip protocol tcp accept; }\\n"
+            "chain forward { type filter hook forward priority 0; policy drop; }"
+        )
+        with self.assertRaisesRegex(LinuxIsolationError, "Unexpected nftables rule"):
+            self.manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.netns, set())
+
+    def test_rejects_chain_with_wrong_hook_even_when_drop_policy_exists(self):
+        self.host.ruleset = (
+            "chain input { type filter hook input priority 0; policy drop; }\\n"
+            "chain output { type filter hook input priority 0; policy drop; }\\n"
+            "chain forward { type filter hook forward priority 0; policy drop; }"
+        )
+        with self.assertRaisesRegex(LinuxIsolationError, "default-drop policy readback"):
+            self.manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.netns, set())
+
     def test_rejects_over_cap_before_any_host_side_effect(self):
         with self.assertRaises(LinuxIsolationError):
             self.manager.create("attempt-123", dict(self.limits(), pids=513))
