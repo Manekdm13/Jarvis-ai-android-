@@ -30,6 +30,43 @@ class FirecrackerVsockAPIConfigTests(unittest.TestCase):
             "uds_path": "/vsock.sock",
         })
 
+    def test_binds_attempt_and_workspace_into_trusted_kernel_arguments(self):
+        api = RecordingAPI()
+        digest = "a" * 64
+        api.configure_and_start(
+            vcpu_count=1,
+            memory_mib=256,
+            boot_args="console=ttyS0",
+            tap_name="tap-test",
+            attempt_id="attempt-123",
+            workspace_digest=digest,
+        )
+        boot = next(call[2] for call in api.calls if call[1] == "/boot-source")
+        self.assertEqual(
+            boot["boot_args"],
+            "console=ttyS0 jarvis.attempt_id=attempt-123 jarvis.workspace_digest=" + digest,
+        )
+
+    def test_rejects_partial_or_preinjected_guest_identity(self):
+        for kwargs in (
+            {"attempt_id": "attempt-1"},
+            {"attempt_id": "attempt-1", "workspace_digest": "bad"},
+            {"attempt_id": "attempt-1", "workspace_digest": "a" * 64,
+             "boot_args": "console=ttyS0 jarvis.attempt_id=attacker"},
+        ):
+            api = RecordingAPI()
+            args = {
+                "vcpu_count": 1,
+                "memory_mib": 256,
+                "boot_args": "console=ttyS0",
+                "tap_name": "tap-test",
+            }
+            args.update(kwargs)
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(FirecrackerAPIError):
+                    api.configure_and_start(**args)
+                self.assertEqual(api.calls, [])
+
     def test_rejects_invalid_guest_cid_before_api_calls(self):
         api = RecordingAPI()
         with self.assertRaises(FirecrackerAPIError):
