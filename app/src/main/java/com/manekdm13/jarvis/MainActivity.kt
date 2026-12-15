@@ -533,13 +533,15 @@ private fun JarvisApp(
     }
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
     var installReturnPackage by remember { mutableStateOf<String?>(null) }
+    var installReturnAppName by remember { mutableStateOf<String?>(null) }
     val playStoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         val expectedPackage = installReturnPackage
         installReturnPackage = null
+        val appLabel = installReturnAppName ?: "app"
+        installReturnAppName = null
         if (expectedPackage != null) {
-            val appLabel = expectedPackage.substringAfterLast('.')
             val launchIntent = context.packageManager.getLaunchIntentForPackage(expectedPackage)
             if (launchIntent != null) {
                 pendingAction = PendingPhoneAction(
@@ -1811,6 +1813,7 @@ private fun JarvisApp(
                             action.intent.data?.host == "play.google.com"
                         ) {
                             installReturnPackage = action.expectedPackageName
+                            installReturnAppName = action.requestedCommand.substringAfterLast(' ').trim()
                             playStoreLauncher.launch(action.intent)
                             record(action.requestedCommand, "Approved. Google Play is open. Install the exact app yourself; JARVIS will check for its package when you return.")
                         } else {
@@ -1825,6 +1828,7 @@ private fun JarvisApp(
                         }
                     } catch (_: Exception) {
                         installReturnPackage = null
+                        installReturnAppName = null
                         record(action.requestedCommand, "Android could not open that action on this device.")
                     }
                 }) { Text("Approve once") }
