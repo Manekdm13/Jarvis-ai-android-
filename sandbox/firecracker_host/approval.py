@@ -71,7 +71,7 @@ def verify_owner_approval(
     """Verify signature, identity, expiry, path scope and resource ceilings."""
     if not isinstance(approval, dict) or set(approval) != _REQUIRED_FIELDS:
         raise ApprovalError("Approval has missing, unknown, or unsupported fields.")
-    if approval.get("schema_version") != 1:
+    if isinstance(approval.get("schema_version"), bool) or approval.get("schema_version") != 1:
         raise ApprovalError("Unsupported approval schema version.")
     if signature_verifier is None or not callable(signature_verifier):
         raise ApprovalError("A pinned owner-signature verifier is required.")
