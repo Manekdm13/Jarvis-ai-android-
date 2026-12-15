@@ -10,7 +10,7 @@
 - A read-only teardown observer that inspects host process, cgroup,
   network-namespace, TAP, and jail-root state (not yet separately credentialed).
 - Bounded guest-init request/response helpers tied to attempt and workspace digests, including an AF_VSOCK listener helper and a one-connection guest service helper that requires an injected allowlisted executor.
-- A single-attempt guest daemon, fixed `python-tests` / `python-compile` argv profiles, bounded output collection, and a systemd unit requiring non-root identity, `NoNewPrivileges`, seccomp, zero capabilities, read-only `/workspace`, writable `/output`, and AF_VSOCK-only network family access. The daemon binds attempt/workspace identity from the trusted kernel command line.
+- A single-attempt guest daemon, fixed `python-tests` / `python-compile` argv profiles, bounded output collection, and a systemd unit requiring non-root identity, `NoNewPrivileges`, seccomp, zero capabilities, read-only `/workspace`, writable `/output`, and AF_VSOCK-only network family access. The daemon binds attempt/workspace identity from the trusted kernel command line. The host now injects those exact identity values into Firecracker kernel arguments from the approved attempt request; guest image packaging must install the Python package into system site-packages for isolated `python -I -m` startup.
 - A concrete HostBackend adapter that wires manifest staging, Linux resource creation,
   jailer launch, Firecracker API startup, guest-result validation, cleanup, and
   signature-verification hooks into AttemptSupervisor. When no custom guest runner is
