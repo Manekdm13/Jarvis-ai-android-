@@ -91,8 +91,8 @@ class LinuxResourceManagerTests(unittest.TestCase):
 
     def test_rejects_accept_policy_on_any_individual_chain(self):
         self.host.ruleset = (
-            "chain input { type filter hook input priority 0; policy drop; }\\n"
-            "chain output { type filter hook output priority 0; policy accept; }\\n"
+            "chain input { type filter hook input priority 0; policy drop; }\n"
+            "chain output { type filter hook output priority 0; policy accept; }\n"
             "chain forward { type filter hook forward priority 0; policy drop; }"
         )
         with self.assertRaisesRegex(LinuxIsolationError, "default-drop policy readback"):
@@ -101,8 +101,8 @@ class LinuxResourceManagerTests(unittest.TestCase):
 
     def test_rejects_extra_accept_rule_even_when_chain_policy_is_drop(self):
         self.host.ruleset = (
-            "chain input { type filter hook input priority 0; policy drop; }\\n"
-            "chain output { type filter hook output priority 0; policy drop; ip protocol tcp accept; }\\n"
+            "chain input { type filter hook input priority 0; policy drop; }\n"
+            "chain output { type filter hook output priority 0; policy drop; ip protocol tcp accept; }\n"
             "chain forward { type filter hook forward priority 0; policy drop; }"
         )
         with self.assertRaisesRegex(LinuxIsolationError, "Unexpected nftables rule"):
@@ -111,8 +111,8 @@ class LinuxResourceManagerTests(unittest.TestCase):
 
     def test_rejects_chain_with_wrong_hook_even_when_drop_policy_exists(self):
         self.host.ruleset = (
-            "chain input { type filter hook input priority 0; policy drop; }\\n"
-            "chain output { type filter hook input priority 0; policy drop; }\\n"
+            "chain input { type filter hook input priority 0; policy drop; }\n"
+            "chain output { type filter hook input priority 0; policy drop; }\n"
             "chain forward { type filter hook forward priority 0; policy drop; }"
         )
         with self.assertRaisesRegex(LinuxIsolationError, "default-drop policy readback"):
