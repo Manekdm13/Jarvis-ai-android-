@@ -99,6 +99,7 @@ class GuestRuntimeTests(unittest.TestCase):
             self.assertNotIn("/bin/sh", argv)
             self.assertNotIn("/bin/bash", argv)
             self.assertIn("-c", argv)
+            self.assertIn("pycache_prefix=/tmp/pycache", argv)
         self.assertEqual(MAX_OUTPUT_BYTES, 64 * 1024)
 
 
