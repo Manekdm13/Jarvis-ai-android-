@@ -15,7 +15,7 @@ the presence/version of Firecracker, jailer, iproute2 and nftables.
 
 ## Important boundary
 
-A passing result is only `candidate_host_ready_for_security_qualification`.
+A passing result is only `candidate_host_ready_for_security_qualification`. The presence of the `pids` controller does not prove that a non-bypassable per-VM PID maximum has been configured.
 It always returns `ready_for_execution=false` and `execution_enabled=false`.
 It does **not** prove that the host enforces a PID ceiling, kills every process
 on teardown, blocks metadata/network egress, prevents secret access, validates
