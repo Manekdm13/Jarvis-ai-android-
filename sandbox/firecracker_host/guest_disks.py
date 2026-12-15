@@ -110,14 +110,19 @@ class GuestDiskBuilder:
                 os.close(fd)
                 created.append(path)
             self._run([self.truncate_binary, "-s", f"{workspace_mib}M", str(workspace_image)])
-            os.chmod(workspace, 0o755, follow_symlinks=False)
+            accessible_dirs = [workspace]
+            for current, dirs, _files in os.walk(workspace, followlinks=False):
+                accessible_dirs.extend(Path(current) / name for name in dirs)
+            for directory in accessible_dirs:
+                os.chmod(directory, 0o755, follow_symlinks=False)
             try:
                 self._run([
                     self.mkfs_binary, "-q", "-F", "-t", "ext4", "-b", "4096",
                     "-O", "^has_journal", "-d", str(workspace), str(workspace_image),
                 ])
             finally:
-                os.chmod(workspace, 0o700, follow_symlinks=False)
+                for directory in reversed(accessible_dirs):
+                    os.chmod(directory, 0o700, follow_symlinks=False)
             self._run([self.truncate_binary, "-s", f"{self.output_size_mib}M", str(output_image)])
             self._run([
                 self.mkfs_binary, "-q", "-F", "-t", "ext4", "-b", "4096",
