@@ -102,8 +102,19 @@ class LinuxResourceManagerTests(unittest.TestCase):
 
     def test_rejects_unimplemented_extra_resource_limits(self):
         limits = dict(self.limits(), disk_bytes=1024**3)
-        with self.assertRaisesRegex(LinuxIsolationError, "Exact CPU, memory, and PID"):
+        with self.assertRaisesRegex(LinuxIsolationError, "Exact CPU, memory, PID, and block-I/O"):
             self.manager.create("attempt-123", limits)
+        self.assertEqual(self.host.commands, [])
+
+    def test_rejects_io_limits_without_trusted_device_binding(self):
+        manager = LinuxResourceManager(
+            cgroup_parent=self.parent, netns_root=self.netns_root,
+            runner=self.host.run, euid=lambda: 0,
+            expected_owner_uid=os.stat(self.parent).st_uid,
+            exists=self.host.exists, read_text=self.host.read, write_text=self.host.write,
+        )
+        with self.assertRaisesRegex(LinuxIsolationError, "trusted block-device"):
+            manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.commands, [])
 
     def test_rejects_unsafe_attempt_identifier(self):
@@ -118,6 +129,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
             runner=self.host.run,
             euid=lambda: 1000,
             expected_owner_uid=os.stat(self.parent).st_uid,
+            io_device=(8, 1),
             exists=self.host.exists,
             read_text=self.host.read,
             write_text=self.host.write,
