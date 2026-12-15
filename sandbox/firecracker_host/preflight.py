@@ -94,6 +94,7 @@ def inspect_host(probes: dict[str, Callable[..., Any]] | None = None) -> dict[st
     memory = p.get("memory", _memory_bytes)()
     disk = p.get("disk", _disk_free_bytes)()
     find_binary = p.get("which", _binary)
+    version_probe = p.get("version", _run_version)
 
     checks: list[dict[str, Any]] = []
 
@@ -116,7 +117,7 @@ def inspect_host(probes: dict[str, Callable[..., Any]] | None = None) -> dict[st
         ok = bool(path)
         detail = path or "not found on PATH"
         if ok and name in {"firecracker", "jailer"}:
-            version_ok, version = _run_version(path)
+            version_ok, version = version_probe(path)
             ok = version_ok
             versions[name] = version
             detail = path + ": " + version
