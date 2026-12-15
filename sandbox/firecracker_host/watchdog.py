@@ -1,7 +1,6 @@
 """Wall-clock watchdog for a single jailed Firecracker process."""
 from __future__ import annotations
 
-import threading
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -24,14 +23,19 @@ class VMWatchdog:
     """
 
     def __init__(self, *, monotonic: Callable[[], float] = time.monotonic,
-                 stop: Callable = JailerProcess.stop,\n                 sleep: Callable[[float], None] = time.sleep):
+                 stop: Callable = JailerProcess.stop,
+                 sleep: Callable[[float], None] = time.sleep):
         self._monotonic = monotonic
-        self._stop = stop\n        self._sleep = time.sleep
+        self._stop = stop
+        self._sleep = sleep
 
     def wait(self, vm: JailedVM, timeout_seconds: int,
              poll_interval: float = 0.05) -> WatchdogResult:
-        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 3600:
+        if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int)
+                or not 1 <= timeout_seconds <= 3600):
             raise ValueError("Watchdog timeout must be an integer from 1 to 3600 seconds.")
+        if not 0.001 <= poll_interval <= 1:
+            raise ValueError("Watchdog poll interval is outside its hard bounds.")
         started = self._monotonic()
         deadline = started + timeout_seconds
         while self._monotonic() < deadline:
