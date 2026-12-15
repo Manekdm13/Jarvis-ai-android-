@@ -20,6 +20,11 @@ class GuestResponseValidationTests(unittest.TestCase):
         result = validate_guest_response(self.response(), "attempt-123")
         self.assertEqual(result["attempt_id"], "attempt-123")
 
+    def test_accepts_exact_guest_protocol_output_limit(self):
+        payload = b"x" * (64 * 1024)
+        result = validate_guest_response(self.response(payload), "attempt-123")
+        self.assertEqual(result["output_bytes"], 64 * 1024)
+
     def test_rejects_wrong_attempt_and_digest(self):
         result = self.response()
         result["attempt_id"] = "attempt-other"
@@ -44,15 +49,14 @@ class GuestResponseValidationTests(unittest.TestCase):
         with self.assertRaises(HostBackendError):
             validate_guest_response(result, "attempt-123")
 
-    def test_rejects_invalid_base64_and_oversized_output(self):
+    def test_rejects_invalid_base64_and_output_over_guest_limit(self):
         result = self.response()
         result["output_b64"] = "%%%not-base64%%%"
         with self.assertRaises(HostBackendError):
             validate_guest_response(result, "attempt-123")
-        result = self.response()
-        result["output_bytes"] = 64 * 1024 * 1024 + 1
+        oversized = self.response(b"x" * (64 * 1024 + 1))
         with self.assertRaises(HostBackendError):
-            validate_guest_response(result, "attempt-123")
+            validate_guest_response(oversized, "attempt-123")
 
 
 if __name__ == "__main__":
