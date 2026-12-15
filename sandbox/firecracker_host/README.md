@@ -61,3 +61,19 @@ teardown-pending, verified, and quarantined states around a future trusted
 backend. Claim failures are quarantined before any resource teardown is
 attempted. CI tests exercise persistence/replay and decorator ordering only;
 they do not qualify a host or enable execution.
+
+## Owner approval verification
+
+`approval.py` validates a short-lived, detached-signature owner approval
+before allowing it into the durable ledger. The signed scope includes owner,
+attempt/task identity, workspace digest, one-time fencing token, fixed command
+profile, explicit path allowlist, exact resource limits, and deny-all network
+policy. It rejects unknown fields, wrong pinned key IDs, bad signatures,
+expired/future/overlong approvals, unsafe paths, unapproved command profiles,
+and limits above hard caps.
+
+The signature verifier is an injected callback and must use the pinned owner's
+real asymmetric public key (for example Ed25519). CI uses a test verifier only;
+no production owner key is embedded in the repository. The verification helper
+registers an approval only after every check passes. A trusted host service
+must still authenticate the caller and protect the pinned key/configuration.
