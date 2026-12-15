@@ -58,9 +58,6 @@ def verify_guest_artifacts(
             raise GuestArtifactError("Guest artifact manifest is not ASCII.") from exc
         expected: dict[str, str] = {}
         for line in lines:
-            if len(line) != 66 + 2 + 1 + 1:
-                # sha256sum format: 64 hex chars, two spaces, filename.
-                pass
             if len(line) < 67 or line[64:66] != "  ":
                 raise GuestArtifactError("Guest artifact manifest has invalid formatting.")
             digest, name = line[:64], line[66:]
