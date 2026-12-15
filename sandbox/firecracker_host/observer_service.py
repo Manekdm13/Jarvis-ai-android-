@@ -98,6 +98,7 @@ class ObserverUnixService:
         allowed_peer_uid: int,
         socket_gid: int,
         observer_id: str = "host-observer-unqualified",
+        signing_key_id: str = "observer-ed25519-v1",
     ):
         if not os.path.isabs(socket_path) or len(socket_path) > 100:
             raise ObserverServiceError("Observer socket path must be absolute and bounded.")
