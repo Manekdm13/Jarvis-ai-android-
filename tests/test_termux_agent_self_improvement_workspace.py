@@ -322,6 +322,22 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
         self.assertIn("42", text)
 
+    def test_patch_without_final_newline_is_normalized_and_applied(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
+        self.assertIn("42", text)
+
     def test_patch_outside_scope_is_rejected(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
