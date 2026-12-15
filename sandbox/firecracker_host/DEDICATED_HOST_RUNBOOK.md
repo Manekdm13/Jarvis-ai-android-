@@ -148,7 +148,7 @@ a dedicated-host adversarial qualification run.
 `build_guest_image.py` now builds an ext4 rootfs image from a pre-prepared,
 root-owned guest filesystem and copies a hash-pinned kernel into a private
 output directory. It verifies the kernel SHA-256 and a deterministic rootfs
-tree digest, rejects symlinks, special files, hardlinks, writable/set-id entries,
+tree digest, rejects escaping symlinks, special files, hardlinks, writable/set-id entries,
 credential directories and private-key/keystore files, requires executable
 `/sbin/init` and `/usr/lib/jarvis/guest-vsock-agent`, disables the ext4 journal,
 and emits a root-owned mode-0400 image pair plus a hash manifest. Existing
