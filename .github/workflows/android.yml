@@ -49,7 +49,7 @@ jobs:
       - name: Test independent Firecracker observer service
         run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_*.py' -v
       - name: Test immutable Firecracker guest image builder
-        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_image.py' -v
+        run: sudo python3 -m unittest discover -s tests -p 'test_firecracker_guest_image.py' -v
       - name: Compile autonomous self-improvement scripts
         run: python3 -m py_compile sandbox/firecracker_host/protocol.py sandbox/firecracker_host/preflight.py sandbox/firecracker_host/staging.py sandbox/firecracker_host/supervisor.py sandbox/firecracker_host/ledger.py sandbox/firecracker_host/approval.py sandbox/firecracker_host/linux_resources.py scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
       - name: Set up Node.js
