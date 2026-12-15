@@ -103,6 +103,16 @@ class VsockFrameTests(unittest.TestCase):
         self.assertEqual("a" * 64, calls[0]["request"]["workspace_digest"])
         self.assertEqual(120, calls[0]["request"]["timeout_seconds"])
 
+    def test_guest_agent_uses_a_fixed_command_profile_allowlist(self):
+        from sandbox.firecracker_host.guest_agent import GuestAgentError, _command_for_profile
+        command = _command_for_profile("python-tests")
+        self.assertEqual(
+            [__import__("sys").executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
+            command,
+        )
+        with self.assertRaises(GuestAgentError):
+            _command_for_profile("arbitrary-shell-command")
+
     def test_peer_certificate_fingerprint_is_sha256(self):
         from sandbox.firecracker_host.vsock_transport import _fingerprint
         cert = b"test-certificate"
