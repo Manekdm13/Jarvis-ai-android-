@@ -8,7 +8,7 @@ if [[ ${EUID} -ne 0 ]]; then
   echo "must run as root in an isolated image-builder" >&2
   exit 2
 fi
-for tool in debootstrap chroot update-initramfs mke2fs tune2fs truncate sha256sum install; do
+for tool in debootstrap chroot update-initramfs mke2fs tune2fs truncate sha256sum install mountpoint umount systemctl; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 2; }
 done
 
@@ -21,6 +21,7 @@ SNAPSHOT="https://snapshot.debian.org/archive/debian/20261201T000000Z"
 SUITE="trixie"
 ARCH="amd64"
 JARVIS_UID="10001"
+BUILD_FAILED=1
 JARVIS_GID="10001"
 
 if [[ -e "$ROOTFS" || -e "$ROOTFS_IMAGE" ]]; then
@@ -53,6 +54,16 @@ install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/"*.py "$ROOTFS/usr/lib/pyth
 install -d "$ROOTFS/etc/systemd/system" "$ROOTFS/etc/modules-load.d" "$ROOTFS/workspace" "$ROOTFS/output"
 install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/jarvis-guest.service" "$ROOTFS/etc/systemd/system/jarvis-guest.service"
 printf '%s\n' 'vsock' 'vmw_vsock_virtio_transport' > "$ROOTFS/etc/modules-load.d/jarvis-vsock.conf"
+
+cat > "$ROOTFS/etc/initramfs-tools/modules" <<'MODULES'
+virtio
+virtio_pci
+virtio_mmio
+virtio_blk
+ext4
+vsock
+vmw_vsock_virtio_transport
+MODULES
 
 cat > "$ROOTFS/etc/fstab" <<'FSTAB'
 /dev/vdb /workspace ext4 ro,nosuid,nodev,noexec 0 2
