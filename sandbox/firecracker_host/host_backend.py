@@ -214,6 +214,7 @@ class FirecrackerHostBackend:
             vcpu_count=config.vcpu_count,
             memory_mib=config.memory_mib,
             kernel_path="/kernel",
+            initrd_path="/initrd",
             rootfs_path="/rootfs",
             boot_args=config.boot_args,
             tap_name=boundary.tap_name,
