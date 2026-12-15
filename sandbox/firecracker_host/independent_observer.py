@@ -51,6 +51,47 @@ class IndependentTeardownObserver:
                 matches.append(int(entry.name))
         return matches
 
+    @staticmethod
+    def _unescape_mount_field(value: str) -> str:
+        # procfs mountinfo escapes space, tab, newline and backslash as octal.
+        return re.sub(r"\\\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
+
+    def _mounts_beneath(self, jail_root: str) -> list[tuple[int, str]]:
+        """Find mounts pinned beneath the attempt jail in every visible mount namespace.
+
+        Checking only whether the jail directory was deleted is insufficient:
+        an open mount can keep a filesystem alive after its path is removed.
+        The observer therefore scans each process's mountinfo, including its
+        own namespace, and fails closed if any mount table cannot be read.
+        """
+        root = os.path.normpath(jail_root)
+        found: list[tuple[int, str]] = []
+        try:
+            entries = list(self.proc_root.iterdir())
+        except OSError as exc:
+            raise ObservationError("Cannot enumerate mount namespaces.") from exc
+        for entry in entries:
+            if not entry.name.isdecimal():
+                continue
+            mountinfo = entry / "mountinfo"
+            try:
+                lines = mountinfo.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                # Process exited between enumeration and inspection.
+                continue
+            except PermissionError as exc:
+                raise ObservationError("Cannot inspect a process mount namespace.") from exc
+            except OSError as exc:
+                raise ObservationError("Cannot inspect a process mount namespace.") from exc
+            for line in lines:
+                fields = line.split()
+                if len(fields) < 6:
+                    raise ObservationError("Malformed procfs mountinfo entry.")
+                mountpoint = os.path.normpath(self._unescape_mount_field(fields[4]))
+                if mountpoint == root or mountpoint.startswith(root + os.sep):
+                    found.append((int(entry.name), mountpoint))
+        return found
+
     def observe(self, *, attempt_id: str, netns_name: str, tap_name: str,
                 cgroup_path: str, jail_root: str) -> TeardownEvidence:
         if not _ID.fullmatch(attempt_id):
@@ -70,6 +111,7 @@ class IndependentTeardownObserver:
                 raise ObservationError("Cannot read attempt cgroup process membership.") from exc
         netns_exists = (self.netns_root / netns_name).exists()
         jail_exists = Path(jail_root).exists()
+        mounted_paths = self._mounts_beneath(jail_root)
         # A TAP interface is global to its network namespace. Its absence must
         # be checked through an independently privileged iproute2 probe.
         tap_absent = False
@@ -78,7 +120,7 @@ class IndependentTeardownObserver:
                               stdin=-3, stdout=-1, stderr=-1, text=True, timeout=5,
                               check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
             tap_absent = getattr(result, "returncode", 1) != 0
-        if processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or not tap_absent:
+        if processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or mounted_paths or not tap_absent:
             return TeardownEvidence(False, False, False, False, False, False,
                                     "host-observer-unqualified", attempt_id)
         return TeardownEvidence(True, True, True, True, True, True,
