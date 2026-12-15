@@ -1,0 +1,165 @@
+name: JARVIS approved mission validation (hosted runner)
+
+on:
+  pull_request:
+    branches: [ "main", "feat/brain-expanded-mission-execution" ]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: "Full base commit SHA approved for this mission"
+        required: true
+        type: string
+      mission_sha:
+        description: "Full candidate commit SHA produced in the isolated mission workspace"
+        required: true
+        type: string
+
+# This job deliberately receives no secrets and has no write permissions.
+# GitHub-hosted runners are disposable validation workers, not a Firecracker-equivalent
+# hostile-code boundary. Do not put credentials or production data in the workspace.
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-hosted-mission-validation-${{ github.event.pull_request.number || inputs.mission_sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-approved-mission:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      npm_config_audit: "false"
+      npm_config_fund: "false"
+    steps:
+      - name: Resolve and validate mission revisions
+        id: mission
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          INPUT_BASE_SHA: ${{ inputs.base_sha }}
+          INPUT_MISSION_SHA: ${{ inputs.mission_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA="$PR_BASE_SHA"
+            MISSION_SHA="$PR_HEAD_SHA"
+          else
+            BASE_SHA="$INPUT_BASE_SHA"
+            MISSION_SHA="$INPUT_MISSION_SHA"
+          fi
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$MISSION_SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "mission_sha=$MISSION_SHA" >> "$GITHUB_OUTPUT"
+          {
+            echo "## JARVIS hosted mission validation"
+            echo "- Base: `$BASE_SHA`"
+            echo "- Candidate: `$MISSION_SHA`"
+            echo "- Runner: GitHub-hosted `ubuntu-24.04`"
+            echo "- Credentials: none supplied to the job"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out exact candidate commit without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.mission.outputs.mission_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enforce base ancestry and mission path allowlist
+        shell: bash
+        env:
+          BASE_SHA: ${{ steps.mission.outputs.base_sha }}
+          MISSION_SHA: ${{ steps.mission.outputs.mission_sha }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${MISSION_SHA}^{commit}"
+          git merge-base --is-ancestor "$BASE_SHA" "$MISSION_SHA"
+          python3 - "$BASE_SHA" "$MISSION_SHA" <<'PY'
+          import subprocess, sys
+          base, head = sys.argv[1:]
+          paths = subprocess.check_output(
+              ["git", "diff", "--name-only", "-z", base, head]
+          ).decode().split("\0")
+          paths = [p for p in paths if p]
+          if not paths or len(paths) > 40:
+              raise SystemExit("Mission diff is empty or exceeds 40 files.")
+          allowed = ("app/", "worker/", "scripts/", "tests/")
+          denied = (".github/", "gradle/wrapper/", "keystore", "signing", ".env")
+          for path in paths:
+              if not path.startswith(allowed) or any(token in path.lower() for token in denied):
+                  raise SystemExit(f"Mission changed a path outside the allowlist: {path}")
+          print("Approved changed paths:")
+          print("\n".join(paths))
+          PY
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run repository Python regression tests
+        run: |
+          python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Worker dependencies without lifecycle scripts
+        working-directory: worker
+        run: npm install --no-package-lock --ignore-scripts
+
+      - name: Run Worker tests and type-check
+        working-directory: worker
+        run: |
+          npm test
+          npm run typecheck
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run Android unit tests and debug build
+        run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace
+
+      - name: Record exact validated revision
+        if: success()
+        env:
+          BASE_SHA: ${{ steps.mission.outputs.base_sha }}
+          MISSION_SHA: ${{ steps.mission.outputs.mission_sha }}
+        run: |
+          {
+            echo "### Validation result: PASS"
+            echo "- Exact candidate: `$MISSION_SHA`"
+            echo "- Exact base: `$BASE_SHA`"
+            echo "- Python, Worker tests/type-check, Android unit tests, and debug build passed."
+            echo "- No branch push, merge, deployment, signed APK, or device installation occurred."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record failure without marking the mission successful
+        if: failure()
+        run: |
+          {
+            echo "### Validation result: FAIL"
+            echo "The candidate must remain unverified. Preserve logs and repair in a new bounded attempt."
+          } >> "$GITHUB_STEP_SUMMARY"
