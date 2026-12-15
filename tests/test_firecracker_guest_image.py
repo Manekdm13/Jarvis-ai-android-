@@ -13,12 +13,20 @@ class ImmutableGuestImageTests(unittest.TestCase):
     def make_rootfs(self, root):
         init = root / "sbin" / "init"
         agent = root / "usr" / "lib" / "jarvis" / "guest-vsock-agent"
+        python = root / "usr" / "bin" / "python3"
         init.parent.mkdir(parents=True)
         agent.parent.mkdir(parents=True)
-        init.write_text("#!/bin/sh\nexec /usr/lib/jarvis/guest-vsock-agent\n")
-        agent.write_text("#!/bin/sh\nexit 0\n")
+        python.parent.mkdir(parents=True)
+        init.write_text("#!/bin/sh\\nexec /usr/lib/jarvis/guest-vsock-agent\\n")
+        agent.write_text("#!/bin/sh\\nexit 0\\n")
+        python.write_text("#!/bin/sh\\nexit 0\\n")
         init.chmod(0o755)
         agent.chmod(0o755)
+        python.chmod(0o755)
+        modules = root / "usr" / "lib" / "jarvis" / "sandbox" / "firecracker_host"
+        modules.mkdir(parents=True)
+        for name in ("guest_agent.py", "vsock_transport.py", "guest_init.py"):
+            (modules / name).write_text("# guest module fixture\\n")
 
     def test_tree_digest_is_deterministic_and_content_sensitive(self):
         with tempfile.TemporaryDirectory() as temp:
