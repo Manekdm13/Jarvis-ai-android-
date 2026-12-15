@@ -41,3 +41,19 @@ exists. In particular, no actual cgroup/network/jailer/Firecracker adapter,
 guest init, independent host observer, or receipt signer is wired in. The
 preflight remains permanently execution-disabled until those components are
 implemented and qualified on a dedicated host.
+
+## Durable approval/fencing ledger
+
+`ledger.py` adds a host-local SQLite persistence primitive for already-verified
+owner approvals. It atomically consumes a one-time fencing token, binds the
+claim to attempt/task/approval/workspace digests, rejects token replay, persists
+legal lifecycle transitions with compare-and-swap, and makes quarantine
+terminal. The database must live in a pre-created service-owned 0700 directory
+and is created with 0600 permissions and full synchronous commits.
+
+This ledger does **not** verify the owner's identity or approval signature.
+Only the trusted host service may call `register_verified_approval`, and only
+after independently verifying the signed approval, expiry, command profile,
+resource limits, exact path allowlist, and all digests. It is not yet wired to a
+production host service. CI tests exercise persistence/replay semantics only;
+they do not qualify a host or enable execution.
