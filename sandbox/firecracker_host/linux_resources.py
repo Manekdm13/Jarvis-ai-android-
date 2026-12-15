@@ -224,8 +224,13 @@ class LinuxResourceManager:
             ruleset,
             flags=re.DOTALL,
         )
+        all_chain_names = re.findall(r"\bchain\s+([A-Za-z0-9_]+)\s*\{", ruleset)
         names = [name for name, _ in matches]
-        if len(matches) != 3 or set(names) != {"input", "output", "forward"}:
+        if (
+            len(matches) != 3
+            or set(names) != {"input", "output", "forward"}
+            or sorted(all_chain_names) != ["forward", "input", "output"]
+        ):
             raise LinuxIsolationError("Network namespace default-drop policy readback failed.")
 
         for name, body in matches:
