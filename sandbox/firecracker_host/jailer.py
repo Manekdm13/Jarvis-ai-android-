@@ -42,11 +42,11 @@ class JailerConfig:
     kernel_image: str
     rootfs_image: str
     image_manifest: str
-    workspace_image: str
-    output_image: str
     vcpu_count: int
     memory_mib: int
     boot_args: str
+    workspace_image: str | None = None
+    output_image: str | None = None
     startup_timeout_seconds: int = 15
 
     def validate(self, attempt_id: str) -> None:
@@ -55,6 +55,8 @@ class JailerConfig:
         if os.geteuid() != 0:
             raise JailerError("Jailer controller must run as the dedicated root host service.")
         for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.rootfs_image, self.image_manifest, self.workspace_image, self.output_image):
+            if path is None:
+                raise JailerError("Per-attempt workspace and output images must be provisioned before VM launch.")
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
