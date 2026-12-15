@@ -61,6 +61,7 @@ class VsockGuestTransport:
         *,
         tls_context: ssl.SSLContext,
         expected_guest_cert_sha256: str,
+        guest_server_name: str = "jarvis-firecracker-guest",
         socket_factory: Callable[..., Any] = socket.socket,
         timeout_seconds: float = 10.0,
     ):
@@ -74,7 +75,10 @@ class VsockGuestTransport:
         if not 0.1 <= timeout_seconds <= 60:
             raise VsockTransportError("Guest transport timeout is outside hard bounds.")
         self.tls_context = tls_context
+        if not isinstance(guest_server_name, str) or not guest_server_name or len(guest_server_name) > 253:
+            raise VsockTransportError("Guest TLS server name is invalid.")
         self.expected_guest_cert_sha256 = pin
+        self.guest_server_name = guest_server_name
         self.socket_factory = socket_factory
         self.timeout_seconds = timeout_seconds
 
@@ -123,7 +127,7 @@ class VsockGuestTransport:
             expected_handshake = ("OK " + str(guest_port) + "\\n").encode("ascii")
             if bytes(handshake) != expected_handshake:
                 raise VsockTransportError("Firecracker rejected the guest vsock port handshake.")
-            tls_socket = self.tls_context.wrap_socket(raw_socket, server_hostname=None)
+            tls_socket = self.tls_context.wrap_socket(raw_socket, server_hostname=self.guest_server_name)
             raw_socket = None
             cert = tls_socket.getpeercert(binary_form=True)
             if _fingerprint(cert) != self.expected_guest_cert_sha256:
