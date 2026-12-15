@@ -8,7 +8,7 @@
 - A wall-clock watchdog that requests termination of the jailed process group.
 - A read-only teardown observer that inspects host process, cgroup,
   network-namespace, TAP, and jail-root state (not yet separately credentialed).
-- A bounded guest-init request/response contract tied to attempt and workspace digests.
+- Bounded guest-init request/response helpers tied to attempt and workspace digests, including an AF_VSOCK listener helper and a one-connection guest service helper that requires an injected allowlisted executor.
 - A concrete HostBackend adapter that wires manifest staging, Linux resource creation,
   jailer launch, Firecracker API startup, guest-result validation, cleanup, and
   signature-verification hooks into AttemptSupervisor.
