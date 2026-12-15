@@ -661,7 +661,7 @@ def _hunk_is_complete_before(lines: list[str], index: int) -> bool:
     if hunk_index is None:
         return False
     header = re.match(
-        r"^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@",
+        r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@",
         lines[hunk_index],
     )
     if header is None:
@@ -678,7 +678,7 @@ def _hunk_is_complete_before(lines: list[str], index: int) -> bool:
             consumed_old += 1
         elif item.startswith("+"):
             consumed_new += 1
-        elif item.startswith("\\\\"):
+        elif item.startswith("\\"):
             continue
         else:
             return False
