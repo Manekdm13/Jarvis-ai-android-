@@ -147,8 +147,9 @@ class AttemptSupervisor:
             try:
                 self._backend.terminate_attempt(request, vm_id, boundary_id)
                 evidence = self._backend.independently_observe_teardown(request)
-                if not evidence.complete(request.attempt_id):
-                    raise SupervisorError("independent teardown evidence is incomplete or mismatched")
+                if (not evidence.complete(request.attempt_id)
+                        or evidence.observer_id in ("", "host-observer-unqualified")):
+                    raise SupervisorError("independent teardown evidence is incomplete, mismatched, or unqualified")
                 if primary_error is not None or output is None:
                     raise SupervisorError("attempt failed before producing verified output") from primary_error
                 receipt = self._backend.sign_execution_receipt(request, output, evidence)
