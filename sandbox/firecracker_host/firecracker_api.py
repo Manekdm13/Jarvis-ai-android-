@@ -75,6 +75,12 @@ class FirecrackerAPI:
             raise FirecrackerAPIError("TAP interface identity is invalid.")
         if not boot_args or len(boot_args) > 2048 or "\x00" in boot_args:
             raise FirecrackerAPIError("Guest boot arguments are invalid.")
+        if isinstance(guest_cid, bool) or not isinstance(guest_cid, int) or not 3 <= guest_cid <= 0xFFFFFFFF:
+            raise FirecrackerAPIError("Guest vsock CID is invalid.")
+        if (not isinstance(vsock_uds_path, str) or not vsock_uds_path.startswith("/")
+                or len(vsock_uds_path) > 100 or "\x00" in vsock_uds_path
+                or ".." in vsock_uds_path.split("/")):
+            raise FirecrackerAPIError("Guest vsock UDS path is invalid.")
 
         self.request("PUT", "/machine-config", {
             "vcpu_count": vcpu_count,
