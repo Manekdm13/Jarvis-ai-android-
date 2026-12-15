@@ -457,6 +457,22 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text(encoding="utf-8"))
         self.assertIn("answer = 42", (target / "tests/test_specialist_acceptance.py").read_text(encoding="utf-8"))
 
+    def test_headerless_separator_requires_previous_hunk_to_be_complete(self):
+        complete = [
+            "@@ -1,1 +1,1 @@",
+            "-old value",
+            "+new value",
+            " diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py",
+        ]
+        incomplete = [
+            "@@ -1,2 +1,2 @@",
+            "-old value",
+            "+new value",
+            " diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py",
+        ]
+        self.assertTrue(workspace._hunk_is_complete_before(complete, 3))
+        self.assertFalse(workspace._hunk_is_complete_before(incomplete, 3))
+
     def test_apply_patch_recovers_indented_headerless_second_file_block(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = "\n".join([
