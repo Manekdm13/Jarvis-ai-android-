@@ -4,8 +4,59 @@ import threading
 import unittest
 from pathlib import Path
 
-from sandbox.firecracker_host.ledger import AttemptLedger, LedgerError
-from sandbox.firecracker_host.supervisor import AttemptState
+from sandbox.firecracker_host.ledger import AttemptLedger, LedgerBoundBackend, LedgerError
+from sandbox.firecracker_host.supervisor import (
+    AttemptRequest, AttemptState, AttemptSupervisor, SupervisorError, TeardownEvidence,
+)
+
+
+
+class HostBackendStub:
+    def __init__(self, *, fail_claim=False, fail_launch=False):
+        self.fail_claim = fail_claim
+        self.fail_launch = fail_launch
+        self.calls = []
+
+    def claim_attempt(self, request):
+        self.calls.append("claim")
+        if self.fail_claim:
+            raise RuntimeError("claim rejected")
+
+    def stage_workspace(self, request):
+        self.calls.append("stage")
+        return "/private/staged"
+
+    def create_resource_boundary(self, request, staged_path):
+        self.calls.append("confine")
+        return "boundary-1"
+
+    def launch_firecracker(self, request, staged_path, boundary_id):
+        self.calls.append("launch")
+        if self.fail_launch:
+            raise RuntimeError("launch failed")
+        return "vm-1"
+
+    def await_guest_completion(self, request, vm_id):
+        self.calls.append("guest")
+        return {"exit_code": 0}
+
+    def quarantine_outputs(self, request, output):
+        self.calls.append("outputs")
+        return {"files": []}
+
+    def terminate_attempt(self, request, vm_id, boundary_id):
+        self.calls.append("terminate")
+
+    def independently_observe_teardown(self, request):
+        self.calls.append("observe")
+        return TeardownEvidence(True, True, True, True, True, True, "observer-1", request.attempt_id)
+
+    def sign_execution_receipt(self, request, output, evidence):
+        self.calls.append("sign")
+        return {"signature": "test-only"}
+
+    def quarantine_attempt(self, request, reason):
+        self.calls.append("quarantine")
 
 
 class AttemptLedgerTests(unittest.TestCase):
@@ -97,6 +148,53 @@ class AttemptLedgerTests(unittest.TestCase):
         os.symlink(str(Path(self.temp.name) / "missing.sqlite3"), link)
         with self.assertRaisesRegex(LedgerError, "non-symlink"):
             AttemptLedger(link, clock_ms=self.clock)
+
+    def make_request(self):
+        return AttemptRequest(
+            attempt_id="attempt-1",
+            task_id="task-1",
+            approval_scope_digest="a" * 64,
+            fencing_token="b" * 64,
+            workspace_digest="c" * 64,
+            manifest={},
+            payloads={},
+            command_profile="test-profile",
+            limits={"cpu_millis": 1000},
+        )
+
+    def test_ledger_bound_backend_persists_verified_lifecycle(self):
+        values = self.register()
+        backend = HostBackendStub()
+        wrapped = LedgerBoundBackend(backend, self.ledger)
+
+        result = AttemptSupervisor(wrapped).run(self.make_request())
+
+        self.assertEqual(result["state"], AttemptState.VERIFIED.value)
+        self.assertEqual(self.ledger.get_state(values["attempt_id"]), AttemptState.VERIFIED.value)
+        self.assertLess(backend.calls.index("observe"), backend.calls.index("sign"))
+
+    def test_ledger_bound_backend_quarantines_failed_launch(self):
+        values = self.register()
+        backend = HostBackendStub(fail_launch=True)
+        wrapped = LedgerBoundBackend(backend, self.ledger)
+
+        with self.assertRaisesRegex(SupervisorError, "quarantined"):
+            AttemptSupervisor(wrapped).run(self.make_request())
+
+        self.assertEqual(self.ledger.get_state(values["attempt_id"]), AttemptState.QUARANTINED.value)
+        self.assertIn("terminate", backend.calls)
+        self.assertNotIn("sign", backend.calls)
+
+    def test_rejected_claim_does_not_enter_resource_teardown(self):
+        values = self.register()
+        backend = HostBackendStub(fail_claim=True)
+        wrapped = LedgerBoundBackend(backend, self.ledger)
+
+        with self.assertRaisesRegex(RuntimeError, "claim rejected"):
+            AttemptSupervisor(wrapped).run(self.make_request())
+
+        self.assertEqual(self.ledger.get_state(values["attempt_id"]), AttemptState.QUARANTINED.value)
+        self.assertEqual(backend.calls, ["claim"])
 
 
 if __name__ == "__main__":
