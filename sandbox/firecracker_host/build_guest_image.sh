@@ -24,6 +24,7 @@ JARVIS_UID="10001"
 BUILD_FAILED=1
 JARVIS_GID="10001"
 SOURCE_DATE_EPOCH="1797292800"
+export SOURCE_DATE_EPOCH
 
 if [[ -e "$ROOTFS" || -e "$ROOTFS_IMAGE" ]]; then
   echo "refusing to overwrite existing guest build output" >&2
