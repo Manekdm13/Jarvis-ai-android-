@@ -41,8 +41,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
       - name: Test self-improvement evaluator scoring and decisions
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
+      - name: Test Firecracker host protocol and read-only preflight
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
       - name: Compile autonomous self-improvement scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
+        run: python3 -m py_compile sandbox/firecracker_host/protocol.py sandbox/firecracker_host/preflight.py sandbox/firecracker_host/staging.py sandbox/firecracker_host/supervisor.py sandbox/firecracker_host/ledger.py sandbox/firecracker_host/approval.py sandbox/firecracker_host/linux_resources.py scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
