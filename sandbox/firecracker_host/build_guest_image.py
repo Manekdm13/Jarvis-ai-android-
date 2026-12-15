@@ -52,7 +52,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def rootfs_tree_digest(root: Path) -> str:
-    """Hash a root-owned tree without following links or accepting special files."""
+    """Hash a bounded rootfs tree, allowing only safe relative symlinks."""
     if root.is_symlink() or not root.is_dir():
         raise GuestImageBuildError("Rootfs source must be a real directory.")
     root_info = root.stat(follow_symlinks=False)
@@ -64,15 +64,15 @@ def rootfs_tree_digest(root: Path) -> str:
     digest = hashlib.sha256()
     found_init = False
     found_agent = False
+    found_python = False
+    found_guest_modules: set[str] = set()
     total_bytes = 0
     for path in entries:
         relative = path.relative_to(root).as_posix()
         info = path.lstat()
         mode = stat.S_IMODE(info.st_mode)
-        if mode & 0o022 or info.st_mode & (stat.S_ISUID | stat.S_ISGID):
-            raise GuestImageBuildError("Rootfs entries must be root-owned and not group/world writable or set-id.")
-        if path.is_symlink():
-            raise GuestImageBuildError("Rootfs symlinks are not accepted in the immutable image source.")
+        if not path.is_symlink() and (mode & 0o022 or info.st_mode & (stat.S_ISUID | stat.S_ISGID)):
+            raise GuestImageBuildError("Rootfs entries must not be group/world writable or set-id.")
         lowered = [part.casefold() for part in relative.split("/")]
         if any(part in _FORBIDDEN or part.startswith(".env.") for part in lowered):
             raise GuestImageBuildError("Rootfs contains a forbidden credential path.")
@@ -82,6 +82,22 @@ def rootfs_tree_digest(root: Path) -> str:
             kind = b"D"
             content_digest = b""
             size = 0
+        elif stat.S_ISLNK(info.st_mode):
+            target = os.readlink(path)
+            if os.path.isabs(target) or any(part == ".." for part in target.split("/")):
+                raise GuestImageBuildError("Rootfs symlink must remain within the image tree.")
+            try:
+                resolved = path.resolve(strict=True)
+                resolved.relative_to(root.resolve(strict=True))
+            except (OSError, ValueError) as exc:
+                raise GuestImageBuildError("Rootfs symlink target is missing or escapes the image tree.") from exc
+            target_bytes = target.encode("utf-8")
+            total_bytes += len(target_bytes)
+            if total_bytes > _MAX_ROOTFS_BYTES:
+                raise GuestImageBuildError("Rootfs exceeds the total source byte budget.")
+            kind = b"L"
+            content_digest = hashlib.sha256(target_bytes).digest()
+            size = len(target_bytes)
         elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
             kind = b"F"
             total_bytes += info.st_size
@@ -95,12 +111,25 @@ def rootfs_tree_digest(root: Path) -> str:
             found_init = True
         if relative == "usr/lib/jarvis/guest-vsock-agent" and kind == b"F" and mode & 0o111:
             found_agent = True
+        if relative == "usr/bin/python3" and kind in (b"F", b"L") and path.is_file() and path.stat().st_mode & 0o111:
+            found_python = True
+        if relative in {
+            "usr/lib/jarvis/sandbox/firecracker_host/guest_agent.py",
+            "usr/lib/jarvis/sandbox/firecracker_host/vsock_transport.py",
+            "usr/lib/jarvis/sandbox/firecracker_host/guest_init.py",
+        } and kind == b"F":
+            found_guest_modules.add(relative)
         digest.update(kind + relative.encode("utf-8") + b"\0")
         digest.update(mode.to_bytes(4, "big"))
         digest.update(size.to_bytes(8, "big"))
         digest.update(content_digest)
-    if not found_init or not found_agent:
-        raise GuestImageBuildError("Rootfs must contain executable sbin/init and usr/lib/jarvis/guest-vsock-agent.")
+    required_modules = {
+        "usr/lib/jarvis/sandbox/firecracker_host/guest_agent.py",
+        "usr/lib/jarvis/sandbox/firecracker_host/vsock_transport.py",
+        "usr/lib/jarvis/sandbox/firecracker_host/guest_init.py",
+    }
+    if not found_init or not found_agent or not found_python or found_guest_modules != required_modules:
+        raise GuestImageBuildError("Rootfs must contain executable init, Python 3, the guest agent entrypoint, and its protocol modules.")
     return digest.hexdigest()
 
 
