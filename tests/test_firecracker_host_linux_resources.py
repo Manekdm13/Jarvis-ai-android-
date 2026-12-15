@@ -94,6 +94,13 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.assertEqual(self.host.commands, [])
         self.assertEqual(self.host.netns, set())
 
+
+    def test_rejects_unimplemented_extra_resource_limits(self):
+        limits = dict(self.limits(), disk_bytes=1024**3)
+        with self.assertRaisesRegex(LinuxIsolationError, "Exact CPU, memory, and PID"):
+            self.manager.create("attempt-123", limits)
+        self.assertEqual(self.host.commands, [])
+
     def test_rejects_unsafe_attempt_identifier(self):
         with self.assertRaises(LinuxIsolationError):
             self.manager.create("../escape", self.limits())
