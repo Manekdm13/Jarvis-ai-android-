@@ -21,7 +21,7 @@ def config(**overrides):
         "output_image": "/opt/jarvis/output.ext4",
         "vcpu_count": 2,
         "memory_mib": 1024,
-        "boot_args": "console=ttyS0 reboot=k panic=1",
+        "boot_args": "console=ttyS0 root=/dev/vda ro reboot=k panic=1",
     }
     values.update(overrides)
     return JailerConfig(**values)
