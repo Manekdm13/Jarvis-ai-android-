@@ -12,7 +12,9 @@
 - Bounded guest-init request/response helpers tied to attempt and workspace digests, including an AF_VSOCK listener helper and a one-connection guest service helper that requires an injected allowlisted executor.
 - A concrete HostBackend adapter that wires manifest staging, Linux resource creation,
   jailer launch, Firecracker API startup, guest-result validation, cleanup, and
-  signature-verification hooks into AttemptSupervisor.
+  signature-verification hooks into AttemptSupervisor. When no custom guest runner is
+  supplied, it now selects the bounded vsock transport by default; deployments still
+  must provision the matching guest image and the authority-bearing host services.
 
 These are host-runtime components, not proof that a dedicated host is deployed.
 The adapter is present, but its authority-bearing dependencies (durable claim/fencing,
@@ -39,9 +41,9 @@ A dedicated Linux host must be provisioned by an administrator with:
 
 ## Still required before execution can be enabled
 
-- Complete and wire a production HostBackend: attempt claim/fencing, secure staging
-  into the jail, cgroup and netns creation, jailer launch, API configuration,
-  guest start, bounded result collection, and cleanup.
+- Complete and provision a production HostBackend: durable attempt claim/fencing,
+  secure staging into the jail, cgroup and netns creation, jailer launch, API
+  configuration, guest start, bounded result collection, and cleanup.
 - Provision and mount kernel/rootfs/workspace/output drives inside the jail with
   read-only inputs and a bounded writable output disk. Validate image ownership,
   hashes, file types, and mount flags.
