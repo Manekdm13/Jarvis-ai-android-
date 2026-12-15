@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Build a pinned Debian guest rootfs for Firecracker. Run only in a disposable
+# dedicated-host image-builder; this script never boots or executes guest code.
+set -Eeuo pipefail
+umask 077
+
+if [[ ${EUID} -ne 0 ]]; then
+  echo "must run as root in an isolated image-builder" >&2
+  exit 2
+fi
+for tool in debootstrap chroot update-initramfs mke2fs tune2fs truncate sha256sum install; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 2; }
+done
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+OUT_DIR="${1:-$REPO_ROOT/build/firecracker-guest}"
+OUT_DIR="$(mkdir -p "$OUT_DIR" && cd "$OUT_DIR" && pwd -P)"
+ROOTFS="$OUT_DIR/rootfs"
+ROOTFS_IMAGE="$OUT_DIR/rootfs.ext4"
+SNAPSHOT="https://snapshot.debian.org/archive/debian/20261201T000000Z"
+SUITE="trixie"
+ARCH="amd64"
+JARVIS_UID="10001"
+JARVIS_GID="10001"
+
+if [[ -e "$ROOTFS" || -e "$ROOTFS_IMAGE" ]]; then
+  echo "refusing to overwrite existing guest build output" >&2
+  exit 2
+fi
+if [[ ! -d "$REPO_ROOT/sandbox/firecracker_host" ]]; then
+  echo "repository guest package not found" >&2
+  exit 2
+fi
+
+mkdir -p "$ROOTFS"
+cleanup() {
+  if mountpoint -q "$ROOTFS/dev"; then umount -l "$ROOTFS/dev"; fi
+  if mountpoint -q "$ROOTFS/proc"; then umount -l "$ROOTFS/proc"; fi
+  if [[ "${BUILD_FAILED:-0}" == "1" ]]; then
+    echo "guest image build failed; partial output retained for diagnosis" >&2
+  fi
+}
+trap cleanup EXIT
+
+debootstrap --arch="$ARCH" --variant=minbase \
+  --components=main \
+  --include=systemd,systemd-sysv,python3,linux-image-cloud-amd64,initramfs-tools,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
+  "$SUITE" "$ROOTFS" "$SNAPSHOT"
+
+install -d "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host"
+install -m 0644 "$REPO_ROOT/sandbox/__init__.py" "$ROOTFS/usr/lib/python3/dist-packages/sandbox/__init__.py"
+install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/"*.py "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host/"
+install -d "$ROOTFS/etc/systemd/system" "$ROOTFS/etc/modules-load.d" "$ROOTFS/workspace" "$ROOTFS/output"
+install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/jarvis-guest.service" "$ROOTFS/etc/systemd/system/jarvis-guest.service"
+printf '%s\n' 'vsock' 'vmw_vsock_virtio_transport' > "$ROOTFS/etc/modules-load.d/jarvis-vsock.conf"
+
+cat > "$ROOTFS/etc/fstab" <<'FSTAB'
+/dev/vdb /workspace ext4 ro,nosuid,nodev,noexec 0 2
+/dev/vdc /output ext4 rw,nosuid,nodev,noexec 0 2
+FSTAB
+
+cat > "$ROOTFS/etc/hostname" <<'HOSTNAME'
+jarvis-firecracker-guest
+HOSTNAME
+
+chroot "$ROOTFS" /usr/sbin/groupadd --gid "$JARVIS_GID" jarvis
+chroot "$ROOTFS" /usr/sbin/useradd --uid "$JARVIS_UID" --gid "$JARVIS_GID" --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin jarvis
+chroot "$ROOTFS" /usr/bin/systemctl enable jarvis-guest.service
+chroot "$ROOTFS" /usr/bin/systemctl mask getty@ttyS0.service serial-getty@ttyS0.service
+chroot "$ROOTFS" /usr/sbin/update-initramfs -u -k all
+
+KERNEL_CANDIDATE="$(find "$ROOTFS/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -printf '%f\n' | sort -V | tail -n 1)"
+if [[ -z "$KERNEL_CANDIDATE" ]]; then
+  echo "Debian guest kernel package did not provide a bootable kernel" >&2
+  exit 1
+fi
+install -m 0444 "$ROOTFS/boot/$KERNEL_CANDIDATE" "$OUT_DIR/vmlinux"
+
+# Keep the rootfs writable only inside its disposable per-attempt VM copy.
+# The base artifact is immutable and its digest is recorded for host pinning.
+truncate -s 2G "$ROOTFS_IMAGE"
+E2FSPROGS_FAKE_TIME=1796083200 mke2fs -q -F -t ext4 -b 4096 -U 7cbbf8e4-4a22-4f4c-9e8e-1b0f4d9f7c01 -d "$ROOTFS" "$ROOTFS_IMAGE"
+tune2fs -c 0 -i 0 "$ROOTFS_IMAGE" >/dev/null
+chmod 0444 "$OUT_DIR/vmlinux" "$ROOTFS_IMAGE"
+(
+  cd "$OUT_DIR"
+  sha256sum vmlinux rootfs.ext4 > SHA256SUMS
+)
+printf 'suite=%s\nsnapshot=%s\narchitecture=%s\nkernel=%s\n' "$SUITE" "$SNAPSHOT" "$ARCH" "$KERNEL_CANDIDATE" > "$OUT_DIR/BUILD-METADATA"
+BUILD_FAILED=0
+echo "guest image artifacts built in $OUT_DIR (not yet KVM-qualified)"
