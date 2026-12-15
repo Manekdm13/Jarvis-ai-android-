@@ -65,8 +65,8 @@ HOSTNAME
 
 chroot "$ROOTFS" /usr/sbin/groupadd --gid "$JARVIS_GID" jarvis
 chroot "$ROOTFS" /usr/sbin/useradd --uid "$JARVIS_UID" --gid "$JARVIS_GID" --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin jarvis
-chroot "$ROOTFS" /usr/bin/systemctl enable jarvis-guest.service
-chroot "$ROOTFS" /usr/bin/systemctl mask getty@ttyS0.service serial-getty@ttyS0.service
+systemctl --root="$ROOTFS" enable jarvis-guest.service
+systemctl --root="$ROOTFS" mask getty@ttyS0.service serial-getty@ttyS0.service
 chroot "$ROOTFS" /usr/sbin/update-initramfs -u -k all
 
 KERNEL_CANDIDATE="$(find "$ROOTFS/boot" -maxdepth 1 -type f -name 'vmlinuz-*' -printf '%f\n' | sort -V | tail -n 1)"
