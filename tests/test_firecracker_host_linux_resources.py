@@ -93,6 +93,14 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.assertTrue(all(c[:4] == ["/usr/sbin/ip", "netns", "exec", boundary.netns_name] for c in nft_commands))
         self.assertTrue(any(c[-4:] == ["tuntap", "add", "dev", boundary.tap_name, "mode", "tap"][-4:] for c in self.host.commands))
 
+    def test_accepts_kernel_named_filter_priority(self):
+        self.host.ruleset = (
+            "chain input { type filter hook input priority filter; policy drop; }\\n"
+            "chain output { type filter hook output priority filter; policy drop; }\\n"
+            "chain forward { type filter hook forward priority filter; policy drop; }"
+        )
+        self.manager.create("attempt-123", self.limits())
+
     def test_rejects_accept_policy_on_any_individual_chain(self):
         self.host.ruleset = (
             "chain input { type filter hook input priority 0; policy drop; }\n"
