@@ -15,6 +15,7 @@ def config(**overrides):
         "uid": 1001,
         "gid": 1001,
         "kernel_image": "/opt/jarvis/kernel",
+        "initrd_image": "/opt/jarvis/initrd.img",
         "rootfs_image": "/opt/jarvis/rootfs.ext4",
         "image_manifest": "/opt/jarvis/SHA256SUMS",
         "workspace_image": "/opt/jarvis/workspace.ext4",
