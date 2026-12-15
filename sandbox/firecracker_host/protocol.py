@@ -16,7 +16,8 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN = re.compile(r"^[0-9a-f]{64,128}$")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FORBIDDEN_SEGMENTS = {
-    ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache",
+    ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+    ".npmrc", ".pypirc", ".netrc",
     "secrets", "secret", "credentials", "credential",
 }
 _FORBIDDEN_NAMES = {
@@ -95,8 +96,12 @@ def validate_workspace_manifest(
     max_total_bytes: int = _MAX_TOTAL_BYTES,
 ) -> dict[str, Any]:
     """Validate a bounded file manifest before any staging or filesystem writes."""
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
-        raise ProtocolError("Unsupported workspace manifest schema.")
+    if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1 or
+            set(manifest) != {
+                "schema_version", "attempt_id", "task_id", "approval_scope_digest",
+                "fencing_token", "files", "workspace_digest"
+            }):
+        raise ProtocolError("Unsupported or non-canonical workspace manifest schema.")
     if manifest.get("attempt_id") != _require_id(expected_attempt_id, "expected_attempt_id"):
         raise ProtocolError("Workspace manifest attempt identity mismatch.")
     if manifest.get("task_id") != _require_id(expected_task_id, "expected_task_id"):
@@ -185,8 +190,15 @@ def validate_execution_receipt(
     signature_verifier must perform real asymmetric signature verification against
     a pinned supervisor public key. No verifier means fail closed.
     """
-    if not isinstance(receipt, dict) or receipt.get("schema_version") != 1:
-        raise ProtocolError("Unsupported execution receipt schema.")
+    if (not isinstance(receipt, dict) or receipt.get("schema_version") != 1 or
+            set(receipt) != {
+                "schema_version", "attempt_id", "task_id", "approval_scope_digest",
+                "workspace_digest", "fencing_token", "sandbox_id", "exit_code",
+                "started_at_ms", "finished_at_ms", "output_bytes", "output_digest",
+                "network_policy", "secrets_exposed", "enforced_limits",
+                "resource_enforcement", "checks", "teardown", "signing_key_id", "signature"
+            }):
+        raise ProtocolError("Unsupported or non-canonical execution receipt schema.")
     signature = receipt.get("signature")
     key_id = receipt.get("signing_key_id")
     if (not isinstance(signature, str) or not signature or len(signature) > 1024
