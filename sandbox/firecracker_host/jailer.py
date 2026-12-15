@@ -139,16 +139,48 @@ class JailerProcess:
                 os.close(target_fd)
             os.close(source_fd)
 
+    def paths_for_attempt(self, attempt_id: str) -> dict[str, str]:
+        if not _ID.fullmatch(attempt_id):
+            raise JailerError("Invalid attempt identity.")
+        cfg = self.config
+        jail_dir = Path(cfg.chroot_base) / Path(cfg.firecracker_path).name / attempt_id
+        jail_root = jail_dir / "root"
+        cgroup = Path(cfg.cgroup_parent) / attempt_id
+        try:
+            cgroup_relative = cgroup.relative_to(Path(cfg.cgroup_root)).as_posix()
+        except ValueError as exc:
+            raise JailerError("Attempt cgroup is outside the unified cgroup mount.") from exc
+        netns_path = Path(cfg.netns_root) / cfg.netns_name
+        return {
+            "jail_dir": str(jail_dir), "jail_root": str(jail_root),
+            "cgroup_path": str(cgroup), "cgroup_relative": cgroup_relative,
+            "netns_path": str(netns_path),
+            "api_socket": str(jail_root / "firecracker.socket"),
+        }
+
+    def build_argv(self, attempt_id: str) -> list[str]:
+        if not _ID.fullmatch(attempt_id):
+            raise JailerError("Invalid attempt identity.")
+        cfg = self.config
+        paths = self.paths_for_attempt(attempt_id)
+        return [
+            cfg.jailer_path, "--id", attempt_id, "--exec-file", cfg.firecracker_path,
+            "--uid", str(cfg.uid), "--gid", str(cfg.gid),
+            "--chroot-base-dir", cfg.chroot_base,
+            "--cgroup-version", "2", "--parent-cgroup", paths["cgroup_relative"],
+            "--netns", paths["netns_path"],
+            "--", "--api-sock", "firecracker.socket",
+        ]
+
     def launch(self, attempt_id: str) -> JailedVM:
         cfg = self.config
         cfg.validate(attempt_id)
-        exec_name = Path(cfg.firecracker_path).name
-        jail_dir = Path(cfg.chroot_base) / exec_name / attempt_id
-        jail_root = jail_dir / "root"
-        cgroup = Path(cfg.cgroup_parent) / attempt_id
-        cgroup_relative = cgroup.relative_to(Path(cfg.cgroup_root)).as_posix()
-        netns_path = Path(cfg.netns_root) / cfg.netns_name
-        api_socket = str(jail_root / "firecracker.socket")
+        paths = self.paths_for_attempt(attempt_id)
+        jail_dir = Path(paths["jail_dir"])
+        jail_root = Path(paths["jail_root"])
+        cgroup = Path(paths["cgroup_path"])
+        netns_path = Path(paths["netns_path"])
+        api_socket = paths["api_socket"]
 
         # LinuxResourceManager owns creation and limit readback. The jailer must
         # join that exact pre-created leaf cgroup; it must never create a second,
@@ -174,14 +206,7 @@ class JailerProcess:
 
         # Firecracker jailer expects --parent-cgroup to be relative to the
         # unified cgroup mount, and --netns to be a namespace-handle path.
-        argv = [
-            cfg.jailer_path, "--id", attempt_id, "--exec-file", cfg.firecracker_path,
-            "--uid", str(cfg.uid), "--gid", str(cfg.gid),
-            "--chroot-base-dir", cfg.chroot_base,
-            "--cgroup-version", "2", "--parent-cgroup", cgroup_relative,
-            "--netns", str(netns_path),
-            "--", "--api-sock", "firecracker.socket",
-        ]
+        argv = self.build_argv(attempt_id)
         try:
             proc = self._popen(
                 argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
