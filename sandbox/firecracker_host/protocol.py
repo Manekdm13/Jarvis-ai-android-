@@ -227,9 +227,18 @@ def validate_execution_receipt(
         "cpu_millis", "memory_bytes", "disk_bytes", "pids", "wall_clock_ms", "output_bytes"
     }:
         raise ProtocolError("Exact approved resource limits are required.")
+    resource_caps = {
+        "cpu_millis": 16_000,
+        "memory_bytes": 16 * 1024**3,
+        "disk_bytes": 10 * 1024**3,
+        "pids": 512,
+        "wall_clock_ms": _MAX_WALL_CLOCK_MS,
+        "output_bytes": _MAX_OUTPUT_BYTES,
+    }
     for key, value in expected_resource_limits.items():
-        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            raise ProtocolError("Approved resource limit " + key + " is invalid.")
+        if (isinstance(value, bool) or not isinstance(value, int)
+                or value <= 0 or value > resource_caps[key]):
+            raise ProtocolError("Approved resource limit " + key + " is outside the hard cap.")
     enforced = receipt.get("enforced_limits")
     if not isinstance(enforced, dict) or enforced != expected_resource_limits:
         raise ProtocolError("Execution receipt does not attest the exact approved resource limits.")
