@@ -26,7 +26,7 @@ class VMWatchdog:
     def __init__(self, *, monotonic: Callable[[], float] = time.monotonic,
                  stop: Callable = JailerProcess.stop):
         self._monotonic = monotonic
-        self._stop = stop
+        self._stop = stop\n        self._sleep = time.sleep
 
     def wait(self, vm: JailedVM, timeout_seconds: int,
              poll_interval: float = 0.05) -> WatchdogResult:
@@ -37,6 +37,6 @@ class VMWatchdog:
         while self._monotonic() < deadline:
             if vm.process.poll() is not None:
                 return WatchdogResult(False, self._monotonic() - started, True)
-            time.sleep(poll_interval)
+            self._sleep(poll_interval)
         self._stop(vm)
         return WatchdogResult(True, self._monotonic() - started, vm.process.poll() is not None)
