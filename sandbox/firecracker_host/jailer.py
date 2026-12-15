@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .guest_artifacts import GuestArtifactError, verify_guest_artifacts
+
 
 class JailerError(RuntimeError):
     """Firecracker could not be launched or stopped safely."""
@@ -39,6 +41,7 @@ class JailerConfig:
     gid: int
     kernel_image: str
     rootfs_image: str
+    image_manifest: str
     vcpu_count: int
     memory_mib: int
     boot_args: str
@@ -49,13 +52,21 @@ class JailerConfig:
             raise JailerError("Invalid attempt identity.")
         if os.geteuid() != 0:
             raise JailerError("Jailer controller must run as the dedicated root host service.")
-        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.rootfs_image):
+        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.rootfs_image, self.image_manifest):
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
             info = p.stat(follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise JailerError("Host binaries and guest images must be root-owned and not group/world writable.")
+        try:
+            verify_guest_artifacts(
+                kernel_path=self.kernel_image,
+                rootfs_path=self.rootfs_image,
+                manifest_path=self.image_manifest,
+            )
+        except GuestArtifactError as exc:
+            raise JailerError("Pinned guest kernel/rootfs manifest verification failed.") from exc
         for path in (self.chroot_base, self.cgroup_parent, self.cgroup_root, self.netns_root):
             p = Path(path)
             if not p.is_absolute() or not p.is_dir() or p.is_symlink():
