@@ -19,7 +19,7 @@ from .guest_init import GuestInitError
 MAX_OUTPUT_BYTES = 64 * 1024
 PROFILES: dict[str, tuple[str, ...]] = {
     "python-tests": (
-        "/usr/bin/python3", "-I", "-c",
+        "/usr/bin/python3", "-I", "-X", "pycache_prefix=/tmp/pycache", "-c",
         "import sys,unittest; sys.path.insert(0,'/workspace'); "
         "result=unittest.TextTestRunner(verbosity=2).run("
         "unittest.defaultTestLoader.discover('/workspace/tests')); "
