@@ -91,9 +91,9 @@ install -m 0444 "$ROOTFS/boot/$KERNEL_CANDIDATE" "$OUT_DIR/vmlinux"
 # base artifact. The per-attempt jail copy remains a separate writable guest disk.
 find "$ROOTFS" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 truncate -s 2G "$ROOTFS_IMAGE"
-E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mke2fs -q -F -t ext4 -b 4096 \\
-  -U 7cbbf8e4-4a22-4f4c-9e8e-1b0f4d9f7c01 \\
-  -E hash_seed=7cbbf8e4-4a22-4f4c-9e8e-1b0f4d9f7c01,lazy_itable_init=0,lazy_journal_init=0 \\
+E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mke2fs -q -F -t ext4 -b 4096 \
+  -U 7cbbf8e4-4a22-4f4c-9e8e-1b0f4d9f7c01 \
+  -E hash_seed=7cbbf8e4-4a22-4f4c-9e8e-1b0f4d9f7c01,lazy_itable_init=0,lazy_journal_init=0 \
   -d "$ROOTFS" "$ROOTFS_IMAGE"
 tune2fs -c 0 -i 0 "$ROOTFS_IMAGE" >/dev/null
 chmod 0444 "$OUT_DIR/vmlinux" "$ROOTFS_IMAGE"
