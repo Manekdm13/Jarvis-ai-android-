@@ -1,12 +1,6 @@
-"""Exercise real validation subprocess orchestration using controlled stub executables.
-
-The fixture verifies command dispatch and failure propagation, not real Worker or
-Android test execution; those remain covered by the repository CI jobs.
-"""
+"""Prove validation fails closed until a qualified remote sandbox exists."""
 import importlib.util
 import os
-import shlex
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,132 +12,63 @@ workspace = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(workspace)
 
 
-class RealValidationRunnerTests(unittest.TestCase):
+class ValidationSandboxGateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        root = Path(self.temp.name)
-        self.workspaces = root / "workspaces"
+        self.workspaces = Path(self.temp.name) / "workspaces"
         self.target = self.workspaces / "validation-runner"
         self.target.mkdir(parents=True)
-        self.bin = root / "bin"
-        self.bin.mkdir()
-        self.log = root / "commands.log"
-        self.sdk = root / "android-sdk"
-        self.sdk.mkdir()
-        subprocess.run(["git", "init", "-q", str(self.target)], check=True)
-        subprocess.run(["git", "config", "user.email", "runner-test@example.invalid"], cwd=self.target, check=True)
-        subprocess.run(["git", "config", "user.name", "Validation runner test"], cwd=self.target, check=True)
-        (self.target / "fixture.txt").write_text("validation fixture\n", encoding="utf-8")
-        subprocess.run(["git", "add", "."], cwd=self.target, check=True)
-        subprocess.run(["git", "commit", "-qm", "validation fixture"], cwd=self.target, check=True)
-
-        self._patches = [
-            patch.object(workspace, "WORKSPACES", self.workspaces),
-            patch.dict(os.environ, {
-                "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
-                "VALIDATION_LOG": str(self.log),
-                "ANDROID_HOME": str(self.sdk),
-            }),
-        ]
-        for item in self._patches:
-            item.start()
+        self.patch = patch.object(workspace, "WORKSPACES", self.workspaces)
+        self.patch.start()
         self.mission = {"id": "validation-runner", "max_build_minutes": 1}
 
     def tearDown(self):
-        for item in reversed(self._patches):
-            item.stop()
+        self.patch.stop()
         self.temp.cleanup()
 
-    def _command(self, name, exit_code=0):
-        path = self.bin / name
-        path.write_text(
-            "#!/bin/sh\n"
-            f'printf "%s\\n" "$*" >> {shlex.quote(str(self.log))}\n'
-            f'echo "executed {name}"\nexit {exit_code}\n',
-            encoding="utf-8",
-        )
-        path.chmod(0o755)
+    def test_every_allowlisted_validation_group_fails_closed_without_running_commands(self):
+        checks = [
+            ["python_tests"],
+            ["worker_tests"],
+            ["android_unit"],
+            ["android_build"],
+            ["python_tests", "worker_tests", "android_unit", "android_build"],
+        ]
+        with patch.object(workspace, "run") as run:
+            for selected in checks:
+                with self.subTest(checks=selected):
+                    result = workspace.validate({"checks": selected}, self.mission)
+                    self.assertFalse(result["ok"])
+                    self.assertTrue(result["blocked"])
+                    self.assertEqual("blocked_sandbox_unavailable", result["status"])
+                    self.assertEqual([], result["results"])
+                    self.assertIn("Termux/device host", result["error"])
+                    self.assertIn("not a sandbox", result["error"])
+            run.assert_not_called()
 
-    def test_allowlisted_commands_really_execute_and_capture_results(self):
-        self._command("npm")
-        gradle = self.target / "gradlew"
-        gradle.write_text(
-            "#!/bin/sh\n"
-            f'printf "gradlew %s\\n" "$*" >> {shlex.quote(str(self.log))}\n'
-            'echo "executed gradlew"\nexit 0\n',
-            encoding="utf-8",
-        )
-        gradle.chmod(0o755)
+    def test_unknown_command_is_rejected_before_sandbox_blocker(self):
+        with patch.object(workspace, "run") as run:
+            with self.assertRaises(workspace.WorkspaceError):
+                workspace.validate({"checks": ["rm -rf /"]}, self.mission)
+            run.assert_not_called()
 
-        (self.target / "tests").mkdir()
-        (self.target / "tests" / "test_validation_smoke.py").write_text(
-            "import unittest\nclass Smoke(unittest.TestCase):\n    def test_python_runner_executes(self): self.assertTrue(True)\n",
-            encoding="utf-8",
-        )
-        result = workspace.validate(
-            {"checks": ["python_tests", "worker_tests", "android_unit", "android_build"]},
-            self.mission,
-        )
+    def test_missing_workspace_is_rejected_without_starting_validation(self):
+        mission = dict(self.mission, id="missing-workspace")
+        with patch.object(workspace, "run") as run:
+            with self.assertRaises(workspace.WorkspaceError):
+                workspace.validate({"checks": ["worker_tests"]}, mission)
+            run.assert_not_called()
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(5, len(result["results"]))
-        self.assertTrue(all(item["exit_code"] == 0 for item in result["results"]))
-        self.assertEqual(
-            ["--prefix worker test", "--prefix worker run typecheck",
-             "gradlew testDebugUnitTest --no-daemon",
-             "gradlew assembleDebug --no-daemon"],
-            self.log.read_text(encoding="utf-8").splitlines(),
-        )
-        self.assertTrue(all("executed" in item["output"] for item in result["results"][1:]))
-        self.assertIn("Ran 1 test", result["results"][0]["output"])
-
-    def test_missing_worker_dependencies_install_without_lifecycle_scripts(self):
-        worker = self.target / "worker"
-        worker.mkdir()
-        (worker / "package.json").write_text('{"name":"validation-fixture"}', encoding="utf-8")
-        self._command("npm")
-
-        result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
-
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(3, len(result["results"]))
-        self.assertEqual("worker_install", result["results"][0]["check"])
-        self.assertIn("--ignore-scripts", result["results"][0]["command"])
-        self.assertIn("--no-package-lock", result["results"][0]["command"])
-        self.assertEqual(
-            [
-                "--prefix worker install --no-package-lock --no-audit --no-fund --ignore-scripts",
-                "--prefix worker test",
-                "--prefix worker run typecheck",
-            ],
-            self.log.read_text(encoding="utf-8").splitlines(),
-        )
-
-    def test_validation_subprocess_disables_python_bytecode_artifacts(self):
-        self.assertEqual("1", workspace._safe_subprocess_environment()["PYTHONDONTWRITEBYTECODE"])
-
-    def test_android_validation_blocks_closed_without_an_sdk(self):
-        with patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}):
-            result = workspace.validate(
-                {"checks": ["android_unit", "android_build"]}, self.mission
-            )
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["blocked"])
-        self.assertIn("no configured Android SDK", result["error"])
-        self.assertEqual([], result["results"])
-
-    def test_first_nonzero_exit_stops_the_validation_sequence(self):
-        self._command("npm", exit_code=7)
-        gradle = self.target / "gradlew"
-        gradle.write_text("#!/bin/sh\necho should-not-run\nexit 0\n", encoding="utf-8")
-        gradle.chmod(0o755)
-
-        result = workspace.validate({"checks": ["worker_tests", "android_unit"]}, self.mission)
-
-        self.assertFalse(result["ok"])
-        self.assertEqual(1, len(result["results"]))
-        self.assertEqual(7, result["results"][0]["exit_code"])
-        self.assertEqual("--prefix worker test", self.log.read_text(encoding="utf-8").strip())
+    def test_no_environment_flag_can_enable_host_execution(self):
+        with patch.dict(os.environ, {
+            "JARVIS_SELF_IMPROVEMENT_ALLOW_HOST_VALIDATION": "1",
+            "JARVIS_ALLOW_UNSAFE_HOST_VALIDATION": "1",
+            "JARVIS_VALIDATION_SANDBOX": "host",
+        }), patch.object(workspace, "run") as run:
+            result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+            self.assertEqual("blocked_sandbox_unavailable", result["status"])
+            self.assertTrue(result["blocked"])
+            run.assert_not_called()
 
 
 if __name__ == "__main__":
