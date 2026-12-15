@@ -137,6 +137,12 @@ class OwnerApprovalTests(unittest.TestCase):
             )
         self.assertIsNone(self.ledger.get_state("attempt-1"))
 
+    def test_boolean_schema_version_is_rejected(self):
+        value = self.approval()
+        value["schema_version"] = True
+        with self.assertRaises(ApprovalError):
+            verify_owner_approval(value, **self.expected)
+
 
 if __name__ == "__main__":
     unittest.main()
