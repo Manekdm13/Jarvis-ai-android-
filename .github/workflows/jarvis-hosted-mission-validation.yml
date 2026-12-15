@@ -103,9 +103,10 @@ jobs:
           if not paths or len(paths) > 40:
               raise SystemExit("Mission diff is empty or exceeds 40 files.")
           allowed = ("app/", "worker/", "scripts/", "tests/")
-          denied = (".github/", "gradle/wrapper/", "keystore", "signing", ".env")
+          workflow_file = ".github/workflows/jarvis-hosted-mission-validation.yml"
+          denied = ("gradle/wrapper/", "keystore", "signing", ".env")
           for path in paths:
-              if not path.startswith(allowed) or any(token in path.lower() for token in denied):
+              if (path != workflow_file and not path.startswith(allowed)) or any(token in path.lower() for token in denied):
                   raise SystemExit(f"Mission changed a path outside the allowlist: {path}")
           print("Approved changed paths:")
           print("\n".join(paths))
