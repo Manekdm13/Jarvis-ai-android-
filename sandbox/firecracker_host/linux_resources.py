@@ -220,7 +220,7 @@ class LinuxResourceManager:
         chain supplies the drop-policy text. Extra rules are rejected too.
         """
         matches = re.findall(
-            r"\\bchain\\s+(input|output|forward)\\s*\\{([^{}]*)\\}",
+            r"\bchain\s+(input|output|forward)\s*\{([^{}]*)\}",
             ruleset,
             flags=re.DOTALL,
         )
@@ -231,9 +231,9 @@ class LinuxResourceManager:
         for name, body in matches:
             remaining = body
             hook = re.compile(
-                rf"\\btype\\s+filter\\s+hook\\s+{name}\\s+priority\\s+(?:0|filter)\\s*;"
+                rf"\btype\s+filter\s+hook\s+{name}\s+priority\s+(?:0|filter)\s*;"
             )
-            policy = re.compile(r"\\bpolicy\\s+drop\\s*;")
+            policy = re.compile(r"\bpolicy\s+drop\s*;")
             if len(hook.findall(remaining)) != 1 or len(policy.findall(remaining)) != 1:
                 raise LinuxIsolationError("Network namespace default-drop policy readback failed.")
             remaining = hook.sub("", remaining, count=1)
