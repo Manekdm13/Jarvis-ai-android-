@@ -90,7 +90,6 @@ class FirecrackerAPI:
             "path_on_host": rootfs_path,
             "is_root_device": True,
             "is_read_only": True,
-            "is_partת": False,
         })
         self.request("PUT", "/network-interfaces/eth0", {
             "iface_id": "eth0",
