@@ -110,7 +110,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.assertEqual(self.host.netns, set())
 
     def test_rejects_unrecognized_extra_chain(self):
-        self.host.ruleset += "\\nchain extra { type filter hook input priority 0; policy accept; }"
+        self.host.ruleset += "\nchain extra { type filter hook input priority 0; policy accept; }"
         with self.assertRaisesRegex(LinuxIsolationError, "default-drop policy readback"):
             self.manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.netns, set())
