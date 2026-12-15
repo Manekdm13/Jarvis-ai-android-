@@ -1,0 +1,161 @@
+"""Constrained command-profile runtime for the Firecracker guest.
+
+This module is guest-side only. It refuses to run unless systemd has applied
+no-new-privileges, seccomp, zero capabilities, a non-root identity, and the
+expected read-only workspace / writable output mounts.
+"""
+from __future__ import annotations
+
+import os
+import selectors
+import signal
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from .guest_init import GuestInitError
+
+MAX_OUTPUT_BYTES = 64 * 1024
+PROFILES: dict[str, tuple[str, ...]] = {
+    "python-tests": (
+        "/usr/bin/python3", "-I", "-m", "unittest", "discover",
+        "-s", "/workspace/tests", "-v",
+    ),
+    "python-compile": (
+        "/usr/bin/python3", "-I", "-m", "compileall", "-q", "/workspace",
+    ),
+}
+
+
+def _mount_fields(line: str) -> tuple[str, set[str]]:
+    try:
+        left, right = line.split(" - ", 1)
+        fields = left.split()
+        mountpoint = fields[4]
+        options = set(fields[5].split(","))
+        # Mountinfo escapes space, tab, newline and backslash as octal sequences.
+        for escaped, char in (("\\040", " "), ("\\011", "\t"), ("\\012", "\n"), ("\\134", "\\")):
+            mountpoint = mountpoint.replace(escaped, char)
+        if not right:
+            raise ValueError("missing filesystem details")
+        return mountpoint, options
+    except (ValueError, IndexError) as exc:
+        raise GuestInitError("Guest mountinfo is malformed.") from exc
+
+
+def verify_guest_confinement(
+    *,
+    status_text: str | None = None,
+    mountinfo_text: str | None = None,
+    uid_values: tuple[int, int, int, int] | None = None,
+) -> None:
+    """Fail closed unless the guest service is under its required OS sandbox."""
+    try:
+        status = status_text if status_text is not None else Path("/proc/self/status").read_text()
+        mountinfo = mountinfo_text if mountinfo_text is not None else Path("/proc/self/mountinfo").read_text()
+        uids = uid_values if uid_values is not None else tuple(os.getresuid())
+        fields = {}
+        for line in status.splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                fields[key] = value.strip()
+        no_new_privs = fields.get("NoNewPrivs")
+        seccomp = fields.get("Seccomp")
+        cap_eff = fields.get("CapEff")
+        if no_new_privs != "1" or seccomp != "2" or cap_eff is None or int(cap_eff, 16) != 0:
+            raise GuestInitError("Guest service lacks no-new-privileges, seccomp, or zero capabilities.")
+        if len(uids) != 4 or any(isinstance(uid, bool) or not isinstance(uid, int) or uid <= 0 for uid in uids):
+            raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs UID.")
+        mounts = {}
+        for line in mountinfo.splitlines():
+            mountpoint, options = _mount_fields(line)
+            mounts[mountpoint] = options
+        if "ro" not in mounts.get("/workspace", set()):
+            raise GuestInitError("Approved workspace is not mounted read-only.")
+        if "rw" not in mounts.get("/output", set()):
+            raise GuestInitError("Quarantined output mount is not writable.")
+    except (OSError, ValueError, TypeError) as exc:
+        raise GuestInitError("Guest confinement state could not be verified.") from exc
+
+
+class FixedProfileExecutor:
+    """Run only fixed argv vectors; requests cannot supply commands or paths."""
+
+    def __init__(self, *, popen: Any = subprocess.Popen,
+                 monotonic: Any = time.monotonic,
+                 selector_factory: Any = selectors.DefaultSelector):
+        self._popen = popen
+        self._monotonic = monotonic
+        self._selector_factory = selector_factory
+
+    def __call__(self, profile: str, timeout_seconds: int) -> tuple[int, bytes]:
+        verify_guest_confinement()
+        argv = PROFILES.get(profile)
+        if argv is None:
+            raise GuestInitError("Guest command profile is not allowlisted.")
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 3600:
+            raise GuestInitError("Guest command timeout is outside hard bounds.")
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "HOME": "/nonexistent",
+            "TMPDIR": "/tmp",
+            "PYTHONPYCACHEPREFIX": "/tmp/pycache",
+        }
+        try:
+            process = self._popen(
+                list(argv), cwd="/workspace", env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, close_fds=True, start_new_session=True,
+            )
+        except OSError as exc:
+            raise GuestInitError("Allowlisted guest command could not be started.") from exc
+        if process.stdout is None:
+            raise GuestInitError("Guest command output pipe is unavailable.")
+        output = bytearray()
+        selector = self._selector_factory()
+        selector.register(process.stdout, selectors.EVENT_READ)
+        deadline = self._monotonic() + timeout_seconds
+        exceeded = False
+        try:
+            while True:
+                remaining = deadline - self._monotonic()
+                if remaining <= 0:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                    raise GuestInitError("Guest command exceeded its wall-clock limit.")
+                events = selector.select(min(remaining, 0.25))
+                for key, _ in events:
+                    chunk = os.read(key.fileobj.fileno(), min(8192, MAX_OUTPUT_BYTES + 1 - len(output)))
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    output.extend(chunk)
+                    if len(output) > MAX_OUTPUT_BYTES:
+                        exceeded = True
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+                        raise GuestInitError("Guest command exceeded its output budget.")
+                if process.poll() is not None and not selector.get_map():
+                    break
+                if process.poll() is not None and not events:
+                    # Drain any bytes already buffered by the pipe before finishing.
+                    chunk = os.read(process.stdout.fileno(), MAX_OUTPUT_BYTES + 1 - len(output))
+                    if chunk:
+                        output.extend(chunk)
+                        if len(output) > MAX_OUTPUT_BYTES:
+                            exceeded = True
+                            raise GuestInitError("Guest command exceeded its output budget.")
+                    else:
+                        selector.unregister(process.stdout)
+            return int(process.returncode), bytes(output)
+        finally:
+            selector.close()
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
