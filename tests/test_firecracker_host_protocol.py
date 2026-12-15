@@ -193,6 +193,12 @@ class FirecrackerProtocolTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             self.validate_receipt(value)
 
+    def test_approved_resource_limits_cannot_exceed_host_hard_caps(self):
+        value = self.receipt()
+        value["enforced_limits"]["pids"] = 513
+        with self.assertRaises(ProtocolError):
+            self.validate_receipt(value)
+
     def test_signature_covers_every_receipt_field_except_signature(self):
         value = self.receipt()
         first = execution_receipt_payload(value)
