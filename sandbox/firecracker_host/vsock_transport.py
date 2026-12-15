@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import socket
+from pathlib import Path
 import ssl
 import struct
 from typing import Any, Callable
@@ -208,3 +209,36 @@ class VsockGuestServer:
             if tls_peer is not None:
                 tls_peer.close()
             listener.close()
+
+
+def make_guest_runner(
+    transport: VsockGuestTransport,
+    *,
+    guest_port: int = 4050,
+    timeout_seconds: int = 300,
+) -> Callable[[Any, Any], dict[str, Any]]:
+    """Adapt the mTLS transport to HostBackend's guest_runner callback."""
+    if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 3600:
+        raise VsockTransportError("Guest command timeout is outside hard bounds.")
+
+    def run(request: Any, vm: Any) -> dict[str, Any]:
+        attempt_id = getattr(request, "attempt_id", None)
+        workspace_digest = getattr(request, "workspace_digest", None)
+        command_profile = getattr(request, "command_profile", None)
+        jail_root = getattr(vm, "jail_root", None)
+        if not isinstance(jail_root, str) or not Path(jail_root).is_absolute():
+            raise VsockTransportError("Launched VM has no trusted jail-root identity.")
+        payload = {
+            "schema_version": 1,
+            "attempt_id": attempt_id,
+            "workspace_digest": workspace_digest,
+            "command_profile": command_profile,
+            "timeout_seconds": timeout_seconds,
+        }
+        return transport.run(
+            vsock_uds_path=str(Path(jail_root) / "vsock.sock"),
+            guest_port=guest_port,
+            request=payload,
+        )
+
+    return run
