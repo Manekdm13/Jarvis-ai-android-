@@ -92,6 +92,12 @@ class AttemptLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerError, "non-symlink"):
             AttemptLedger(link, clock_ms=self.clock)
 
+    def test_dangling_symlink_database_is_rejected(self):
+        link = str(Path(self.temp.name) / "dangling.sqlite3")
+        os.symlink(str(Path(self.temp.name) / "missing.sqlite3"), link)
+        with self.assertRaisesRegex(LedgerError, "non-symlink"):
+            AttemptLedger(link, clock_ms=self.clock)
+
 
 if __name__ == "__main__":
     unittest.main()
