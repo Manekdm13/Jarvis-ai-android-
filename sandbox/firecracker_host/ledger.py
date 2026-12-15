@@ -63,7 +63,15 @@ class AttemptLedger:
             raise LedgerError("Ledger parent must be a real directory, not a symlink.")
         if parent_stat.st_uid != os.geteuid() or stat.S_IMODE(parent_stat.st_mode) & 0o077:
             raise LedgerError("Ledger parent must be owned by the service uid and mode 0700.")
-        if path.exists() and (path.is_symlink() or not path.is_file()):
+        try:
+            database_stat = path.lstat()
+        except FileNotFoundError:
+            database_stat = None
+        except OSError as exc:
+            raise LedgerError("Could not inspect ledger database path.") from exc
+        if database_stat is not None and (
+            stat.S_ISLNK(database_stat.st_mode) or not stat.S_ISREG(database_stat.st_mode)
+        ):
             raise LedgerError("Ledger database must be a regular non-symlink file.")
         self._path = str(path)
         self._clock_ms = clock_ms
