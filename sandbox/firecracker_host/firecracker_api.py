@@ -64,7 +64,8 @@ class FirecrackerAPI:
 
     def configure_and_start(self, *, vcpu_count: int, memory_mib: int,
                             kernel_path: str = "/kernel", rootfs_path: str = "/rootfs",
-                            boot_args: str, tap_name: str) -> None:
+                            boot_args: str, tap_name: str,
+                            guest_cid: int, vsock_uds_path: str = "/vsock.sock") -> None:
         if not 1 <= vcpu_count <= 16 or not 128 <= memory_mib <= 16384:
             raise FirecrackerAPIError("VM dimensions exceed hard limits.")
         for path in (kernel_path, rootfs_path):
@@ -95,5 +96,9 @@ class FirecrackerAPI:
             "iface_id": "eth0",
             "host_dev_name": tap_name,
             "guest_mac": "06:00:AC:10:00:02",
+        })
+        self.request("PUT", "/vsock", {
+            "guest_cid": guest_cid,
+            "uds_path": vsock_uds_path,
         })
         self.request("PUT", "/actions", {"action_type": "InstanceStart"})
