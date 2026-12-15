@@ -1,7 +1,10 @@
 import json
+import socket
+import struct
+import threading
 import unittest
 
-from sandbox.firecracker_host.guest_init import GuestInitError, decode_request, encode_response
+from sandbox.firecracker_host.guest_init import (\n    GuestInitError, decode_request, encode_response, serve_vsock_connection,\n)
 from sandbox.firecracker_host.watchdog import VMWatchdog
 
 
@@ -35,6 +38,41 @@ class GuestInitContractTests(unittest.TestCase):
                 expected_attempt_id="attempt-1",
                 expected_workspace_digest="b" * 64,
             )
+
+
+    def test_guest_vsock_service_uses_bounded_request_and_executor(self):
+        guest, host = socket.socketpair()
+        request = {
+            "schema_version": 1,
+            "attempt_id": "attempt-1",
+            "workspace_digest": "a" * 64,
+            "command_profile": "python-tests",
+            "timeout_seconds": 10,
+        }
+        raw = json.dumps(request, separators=(",", ":")).encode()
+        host.sendall(struct.pack("!I", len(raw)) + raw)
+        worker = threading.Thread(
+            target=serve_vsock_connection,
+            kwargs={
+                "conn": guest,
+                "expected_attempt_id": "attempt-1",
+                "expected_workspace_digest": "a" * 64,
+                "executor": lambda profile, timeout: (0, b"guest-ok"),
+            },
+        )
+        worker.start()
+        host.settimeout(2)
+        size = struct.unpack("!I", host.recv(4))[0]
+        response = bytearray()
+        while len(response) < size:
+            response.extend(host.recv(size - len(response)))
+        worker.join(timeout=2)
+        guest.close()
+        host.close()
+        result = json.loads(response.decode())
+        self.assertEqual(result["attempt_id"], "attempt-1")
+        self.assertEqual(result["output_bytes"], len(b"guest-ok"))
+        self.assertEqual(result["exit_code"], 0)
 
     def test_response_contains_bounded_output_digest(self):
         raw = encode_response(attempt_id="attempt-1", exit_code=0, output=b"ok")
