@@ -390,6 +390,12 @@ class JarvisLaunchTest {
         assertTrue(prepared.title.contains("Upwork"))
         assertTrue(prepared.explanation.contains("tap Install yourself"))
         assertTrue(prepared.explanation.contains("will not silently install"))
+        assertTrue(prepared.explanation.contains("verify the expected app package"))
+        assertEquals("com.upwork.android.apps.main", prepared.expectedPackageName)
+        assertEquals("com.fiverr.fiverr", expectedPackageForApp("Fiverr"))
+        assertEquals("com.instagram.android", expectedPackageForApp("Instagram"))
+        assertEquals("com.zhiliaoapp.musically", expectedPackageForApp("TikTok"))
+        assertNull("Unknown app names must not be assigned a guessed package", expectedPackageForApp("Unknown App"))
     }
 
     @Test
