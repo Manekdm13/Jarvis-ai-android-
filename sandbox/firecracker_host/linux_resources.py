@@ -217,8 +217,8 @@ class LinuxResourceManager:
         procs = self.read_text(str(Path(boundary.cgroup_path) / "cgroup.procs"))
         if procs.strip():
             raise LinuxIsolationError("Refusing to remove cgroup while processes remain.")
-        self._command(["/usr/sbin/ip", "netns", "del", boundary.netns_name])
         self._command(["/usr/sbin/ip", "netns", "exec", boundary.netns_name, "/usr/sbin/nft", "delete", "table", "inet", boundary.nft_table])
+        self._command(["/usr/sbin/ip", "netns", "del", boundary.netns_name])
         Path(boundary.cgroup_path).rmdir()
         del self._active[boundary.attempt_id]
 
