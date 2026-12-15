@@ -90,7 +90,8 @@ class ObserverUnixClient:
         for field in _EVIDENCE_FIELDS - {"observed_attempt_id"}:
             if not isinstance(evidence_value[field], bool):
                 raise ObserverServiceError("Observer evidence contains a non-boolean state.")
-        if (response["schema_version"] != 1 or response["observer_id"] != self.expected_observer_id
+        if (isinstance(response["schema_version"], bool) or not isinstance(response["schema_version"], int)
+                or response["schema_version"] != 1 or response["observer_id"] != self.expected_observer_id
                 or response["signing_key_id"] != self.expected_signing_key_id
                 or response["nonce"] != nonce or response["attempt_id"] != request.attempt_id
                 or evidence_value["observed_attempt_id"] != request.attempt_id
@@ -110,7 +111,9 @@ class ObserverUnixClient:
             return False
         unsigned = {key: value for key, value in attestation.items() if key not in {"signature", "signing_key_id"}}
         try:
-            if (attestation.get("observer_id") != self.expected_observer_id
+            if (isinstance(attestation.get("schema_version"), bool)
+                    or attestation.get("schema_version") != 1
+                    or attestation.get("observer_id") != self.expected_observer_id
                     or attestation.get("signing_key_id") != self.expected_signing_key_id
                     or attestation.get("attempt_id") != evidence.observed_attempt_id
                     or unsigned.get("evidence") != {
