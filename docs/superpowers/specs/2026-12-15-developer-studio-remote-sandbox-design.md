@@ -71,6 +71,23 @@ Important distinction: the host cgroup around the Firecracker VMM limits host-si
 
 Why it is not approved for deployment yet: JARVIS would need to operate and patch its own hypervisor hosts, jailer, guest kernel, image pipeline, networking, observability, and availability. This is a larger operational/security burden. A prototype requires a dedicated non-production host, a security review, and explicit authorization before provisioning or deploying infrastructure.
 
+
+### D. Managed-provider screening (2026-12-15) — candidates, not yet qualified
+
+A first-party documentation screen was performed to avoid prematurely committing JARVIS to an execution provider:
+
+- **E2B:** its security page describes one Firecracker microVM per sandbox, with a separate kernel and no shared filesystem or memory between customer sandboxes. This is a promising isolation boundary. However, the reviewed public security page does not establish the required non-bypassable guest PID ceiling, exact per-attempt process-tree teardown receipt, or the complete adversarial evidence required by issue #245. E2B also asks customers to contact it before running tests against the service. **Disposition:** strongest managed-provider candidate for a vendor security questionnaire, but not qualified and no test/provisioning is authorized.
+- **Modal Sandboxes:** its documentation describes gVisor isolation and supports block_network=True; outbound traffic is otherwise allowed by default. The reviewed networking/security documentation does not establish the required immutable PID ceiling and independently verifiable whole-workload teardown guarantee. **Disposition:** not qualified for this threat model on current public evidence.
+- **Self-hosted Firecracker:** remains the most controllable candidate because the operator can implement the host jailer, guest trusted init, cgroup v2 PID controller, network namespaces, and independent VM lifecycle observer. This also creates the greatest operational burden and still requires adversarial qualification.
+
+References reviewed:
+- E2B security: https://e2b.dev/security
+- E2B enterprise/network controls: https://e2b.dev/enterprise
+- Modal sandbox networking and security: https://modal.com/docs/guide/sandbox-networking
+- Firecracker production host guidance: https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md
+
+This is a documentation-only provider screen, not a security certification. Absence of a published guarantee is treated as unproven, not as proof that a provider lacks the control. No credentials were shared, no sandbox was created, and no provider was tested.
+
 ## Proposed architecture
 
 1. **Authorize (Android supervisor):** validate the exact persisted approval envelope, expiry, allowed paths, resource ceilings, check profile, mission ID, and one-time fencing token. Persist each transition before acknowledging it.
