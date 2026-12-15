@@ -14,9 +14,11 @@ class GuestArtifactManifestTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.kernel = self.root / "vmlinux"
+        self.initrd = self.root / "initrd.img"
         self.rootfs = self.root / "rootfs.ext4"
         self.manifest = self.root / "SHA256SUMS"
         self.kernel.write_bytes(b"pinned kernel bytes")
+        self.initrd.write_bytes(b"pinned initramfs bytes")
         self.rootfs.write_bytes(b"pinned root filesystem bytes")
         self._write_manifest()
 
@@ -26,6 +28,7 @@ class GuestArtifactManifestTests(unittest.TestCase):
     def _write_manifest(self):
         entries = [
             (hashlib.sha256(self.kernel.read_bytes()).hexdigest(), "vmlinux"),
+            (hashlib.sha256(self.initrd.read_bytes()).hexdigest(), "initrd.img"),
             (hashlib.sha256(self.rootfs.read_bytes()).hexdigest(), "rootfs.ext4"),
         ]
         self.manifest.write_text(
@@ -37,9 +40,10 @@ class GuestArtifactManifestTests(unittest.TestCase):
         result = verify_guest_artifacts(
             kernel_path=self.kernel,
             rootfs_path=self.rootfs,
+            initrd_path=self.initrd,
             manifest_path=self.manifest,
         )
-        self.assertEqual(set(result), {"vmlinux", "rootfs.ext4"})
+        self.assertEqual(set(result), {"vmlinux", "initrd.img", "rootfs.ext4"})
 
     def test_rejects_kernel_or_rootfs_tampering(self):
         self.kernel.write_bytes(b"tampered kernel")
