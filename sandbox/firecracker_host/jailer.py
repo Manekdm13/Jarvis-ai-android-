@@ -94,7 +94,7 @@ class JailerProcess:
         jail_root = str(Path(cfg.chroot_base) / attempt_id)
         cgroup = str(Path(cfg.cgroup_parent) / attempt_id)
         api_socket = str(Path(jail_root) / "run" / "firecracker.socket")
-        if Path(jail_root).exists() or Path(cgroup).exists():
+        if jail_dir.exists() or Path(cgroup).exists():
             raise JailerError("Attempt jail or cgroup already exists; refusing identity reuse.")
         # Firecracker jailer creates the per-VM chroot and places the process
         # in the named delegated cgroup before exec. No shell or mission input
