@@ -57,8 +57,13 @@ def _memory_bytes(path: str = "/proc/meminfo") -> int:
 
 
 def _disk_free_bytes(path: str = "/var/lib/jarvis-firecracker") -> int:
+    # Read-only: inspect the nearest existing parent instead of creating the
+    # future service directory as a side effect of a preflight.
+    candidate = Path(path)
+    while not candidate.exists() and candidate != candidate.parent:
+        candidate = candidate.parent
     try:
-        return shutil.disk_usage(path).free
+        return shutil.disk_usage(candidate).free
     except OSError:
         return 0
 
