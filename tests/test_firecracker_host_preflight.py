@@ -20,6 +20,7 @@ class FirecrackerHostPreflightTests(unittest.TestCase):
             "memory": lambda: 8 * 1024**3,
             "disk": lambda: 40 * 1024**3,
             "which": lambda name: "/usr/bin/" + name,
+            "version": lambda binary: (True, "test-version"),
         }
 
     def test_all_prerequisites_report_candidate_only_not_execution_ready(self):
