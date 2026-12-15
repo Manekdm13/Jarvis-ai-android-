@@ -1,6 +1,8 @@
 name: JARVIS approved mission validation (hosted runner)
 
 on:
+  push:
+    branches: [ "feat/jarvis-github-hosted-validation" ]
   pull_request:
     branches: [ "main", "feat/brain-expanded-mission-execution" ]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -47,12 +49,17 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           INPUT_BASE_SHA: ${{ github.event.inputs.base_sha }}
-          INPUT_MISSION_SHA: ${{ github.event.inputs.mission_sha }}\n          PUSH_BASE_SHA: ${{ github.event.before }}\n          PUSH_HEAD_SHA: ${{ github.sha }}
+          INPUT_MISSION_SHA: ${{ github.event.inputs.mission_sha }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ]; then
             BASE_SHA="$PR_BASE_SHA"
             MISSION_SHA="$PR_HEAD_SHA"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            BASE_SHA="$PUSH_BASE_SHA"
+            MISSION_SHA="$PUSH_HEAD_SHA"
           else
             BASE_SHA="$INPUT_BASE_SHA"
             MISSION_SHA="$INPUT_MISSION_SHA"
