@@ -80,12 +80,14 @@ class VsockGuestTransport:
     def run(
         self,
         *,
-        guest_cid: int,
+        vsock_uds_path: str,
         guest_port: int,
         request: dict[str, Any],
     ) -> dict[str, Any]:
+        if (not isinstance(vsock_uds_path, str) or not vsock_uds_path.startswith("/")
+                or len(vsock_uds_path) > 100 or "\\x00" in vsock_uds_path):
+            raise VsockTransportError("Firecracker vsock UDS path must be absolute and bounded.")
         for value, low, high, label in (
-            (guest_cid, 3, 0xFFFFFFFF, "guest CID"),
             (guest_port, 1, 0xFFFFFFFF, "guest port"),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -105,12 +107,21 @@ class VsockGuestTransport:
         raw_socket = None
         tls_socket = None
         try:
-            raw_socket = self.socket_factory(socket.AF_VSOCK, socket.SOCK_STREAM)
+            # Firecracker exposes guest AF_VSOCK through a per-VM Unix socket.
+            # Its host-side proxy handshake is CONNECT <port>\n / OK <port>\n.
+            raw_socket = self.socket_factory(socket.AF_UNIX, socket.SOCK_STREAM)
             raw_socket.settimeout(self.timeout_seconds)
-            raw_socket.connect((guest_cid, guest_port))
-            peer = raw_socket.getpeername()
-            if not isinstance(peer, tuple) or len(peer) < 2 or peer[0] != guest_cid:
-                raise VsockTransportError("AF_VSOCK peer CID differs from the launched guest.")
+            raw_socket.connect(vsock_uds_path)
+            raw_socket.sendall(("CONNECT " + str(guest_port) + "\\n").encode("ascii"))
+            handshake = bytearray()
+            while not handshake.endswith(b"\\n") and len(handshake) <= 128:
+                part = raw_socket.recv(1)
+                if not part:
+                    break
+                handshake.extend(part)
+            expected_handshake = ("OK " + str(guest_port) + "\\n").encode("ascii")
+            if bytes(handshake) != expected_handshake:
+                raise VsockTransportError("Firecracker rejected the guest vsock port handshake.")
             tls_socket = self.tls_context.wrap_socket(raw_socket, server_hostname=None)
             raw_socket = None
             cert = tls_socket.getpeercert(binary_form=True)
