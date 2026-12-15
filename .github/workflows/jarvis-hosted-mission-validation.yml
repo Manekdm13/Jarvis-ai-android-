@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-hosted-mission-validation-${{ github.event.pull_request.number || inputs.mission_sha || github.ref }}
+  group: jarvis-hosted-mission-validation-${{ github.event.pull_request.number || github.event.inputs.mission_sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -46,8 +46,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          INPUT_BASE_SHA: ${{ inputs.base_sha }}
-          INPUT_MISSION_SHA: ${{ inputs.mission_sha }}\n          PUSH_BASE_SHA: ${{ github.event.before }}\n          PUSH_HEAD_SHA: ${{ github.sha }}
+          INPUT_BASE_SHA: ${{ github.event.inputs.base_sha }}
+          INPUT_MISSION_SHA: ${{ github.event.inputs.mission_sha }}\n          PUSH_BASE_SHA: ${{ github.event.before }}\n          PUSH_HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ]; then
