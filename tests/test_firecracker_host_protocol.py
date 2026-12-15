@@ -206,6 +206,24 @@ class FirecrackerProtocolTests(unittest.TestCase):
         value["exit_code"] = 1
         self.assertNotEqual(first, execution_receipt_payload(value))
 
+    def test_boolean_schema_version_is_not_accepted_as_integer_one(self):
+        manifest = self.manifest()
+        manifest["schema_version"] = True
+        manifest["workspace_digest"] = workspace_manifest_digest(manifest)
+        with self.assertRaises(ProtocolError):
+            validate_workspace_manifest(manifest, **self.expected)
+
+        receipt = self.receipt()
+        receipt["schema_version"] = True
+        with self.assertRaises(ProtocolError):
+            self.validate_receipt(receipt)
+
+    def test_non_integer_zero_teardown_count_is_rejected(self):
+        receipt = self.receipt()
+        receipt["teardown"]["remaining_processes"] = 0.0
+        with self.assertRaises(ProtocolError):
+            self.validate_receipt(receipt)
+
 
 if __name__ == "__main__":
     unittest.main()
