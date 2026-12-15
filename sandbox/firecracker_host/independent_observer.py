@@ -51,6 +51,34 @@ class IndependentTeardownObserver:
                 matches.append(int(entry.name))
         return matches
 
+    def _matching_mounts(self, jail_root: str) -> list[int]:
+        target = str(Path(jail_root))
+        if not target.startswith("/") or target == "/":
+            raise ObservationError("Invalid jail-root mount identity.")
+        matches = []
+        try:
+            entries = list(self.proc_root.iterdir())
+        except OSError as exc:
+            raise ObservationError("Cannot enumerate host mount table.") from exc
+        for entry in entries:
+            if not entry.name.isdecimal():
+                continue
+            try:
+                mountinfo = (entry / "mountinfo").read_text(encoding="utf-8")
+            except OSError as exc:
+                raise ObservationError("An unreadable process mount table prevents teardown proof.") from exc
+            for line in mountinfo.splitlines():
+                fields = line.split()
+                if len(fields) < 6:
+                    raise ObservationError("A process mount table entry is malformed.")
+                mountpoint = fields[4]
+                for encoded, decoded in (("\\040", " "), ("\\011", "\\t"), ("\\134", "\\\\")):
+                    mountpoint = mountpoint.replace(encoded, decoded)
+                if mountpoint == target or mountpoint.startswith(target.rstrip("/") + "/"):
+                    matches.append(int(entry.name))
+                    break
+        return matches
+
     def observe(self, *, attempt_id: str, netns_name: str, tap_name: str,
                 cgroup_path: str, jail_root: str) -> TeardownEvidence:
         if not _ID.fullmatch(attempt_id):
@@ -61,6 +89,7 @@ class IndependentTeardownObserver:
         if not _ID.fullmatch(netns_name) or not tap_name or len(tap_name) > 15:
             raise ObservationError("Invalid network resource identity.")
         processes = self._matching_processes(attempt_id)
+        mount_references = self._matching_mounts(jail_root)
         cgroup_exists = expected_cgroup.exists()
         cgroup_procs = ""
         if cgroup_exists:
@@ -78,8 +107,13 @@ class IndependentTeardownObserver:
                               stdin=-3, stdout=-1, stderr=-1, text=True, timeout=5,
                               check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
             tap_absent = getattr(result, "returncode", 1) != 0
-        if processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or not tap_absent:
-            return TeardownEvidence(False, False, False, False, False, False,
-                                    "host-observer-unqualified", attempt_id)
-        return TeardownEvidence(True, True, True, True, True, True,
-                                "host-observer-unqualified", attempt_id)
+        return TeardownEvidence(
+            not processes,
+            not cgroup_procs and not cgroup_exists,
+            not processes,
+            not netns_exists,
+            tap_absent,
+            not mount_references and not jail_exists,
+            "host-observer-unqualified",
+            attempt_id,
+        )
