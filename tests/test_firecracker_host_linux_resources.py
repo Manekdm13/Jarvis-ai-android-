@@ -135,7 +135,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.assertEqual(self.host.netns, set())
         self.assertFalse(any(Path(self.parent).glob("attempt-123")))
         nft_delete = next(i for i, command in enumerate(self.host.commands)
-                          if command[-5:] == ["nft", "delete", "table", "inet", "jv_attempt_123"])
+                          if command[-5:] == ["/usr/sbin/nft", "delete", "table", "inet", "jv_attempt_123"])
         netns_delete = next(i for i, command in enumerate(self.host.commands)
                             if command == ["/usr/sbin/ip", "netns", "del", "jv-attempt-123"])
         self.assertLess(nft_delete, netns_delete)
