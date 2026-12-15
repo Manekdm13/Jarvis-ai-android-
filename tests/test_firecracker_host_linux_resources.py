@@ -70,13 +70,15 @@ class LinuxResourceManagerTests(unittest.TestCase):
             runner=self.host.run,
             euid=lambda: 0,
             expected_owner_uid=os.stat(self.parent).st_uid,
+            io_device=(8, 1),
             exists=self.host.exists,
             read_text=self.host.read,
             write_text=self.host.write,
         )
 
     def limits(self):
-        return {"cpu_millis": 1500, "memory_bytes": 1024**3, "pids": 96}
+        return {"cpu_millis": 1500, "memory_bytes": 1024**3, "pids": 96,
+                "io_read_bps": 8 * 1024**2, "io_write_bps": 4 * 1024**2}
 
     def test_creates_exact_cgroup_limits_and_default_drop_inside_netns(self):
         boundary = self.manager.create("attempt-123", self.limits())
@@ -84,6 +86,8 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.assertEqual(self.host.files[boundary.cgroup_path + "/cpu.max"], "150000 100000")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/memory.max"], str(1024**3))
         self.assertEqual(self.host.files[boundary.cgroup_path + "/pids.max"], "96")
+        self.assertEqual(self.host.files[boundary.cgroup_path + "/io.max"],
+                         "8:1 rbps=8388608 wbps=4194304")
         nft_commands = [c for c in self.host.commands if "/usr/sbin/nft" in c]
         self.assertEqual(len(nft_commands), 5)
         self.assertTrue(all(c[:4] == ["/usr/sbin/ip", "netns", "exec", boundary.netns_name] for c in nft_commands))
