@@ -112,7 +112,8 @@ fi
 install -m 0444 "$ROOTFS/boot/$INITRD_CANDIDATE" "$OUT_DIR/initrd.img"
 
 # Normalize file timestamps and ext4 metadata before producing the immutable
-# base artifact. The per-attempt jail copy remains a separate writable guest disk.
+# base artifact. The guest root disk is attached read-only; only the dedicated
+# output data disk is writable inside the VM.
 find "$ROOTFS" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 truncate -s 2G "$ROOTFS_IMAGE"
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mke2fs -q -F -t ext4 -b 4096 \
