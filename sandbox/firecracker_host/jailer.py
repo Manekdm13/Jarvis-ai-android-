@@ -42,6 +42,8 @@ class JailerConfig:
     kernel_image: str
     rootfs_image: str
     image_manifest: str
+    workspace_image: str
+    output_image: str
     vcpu_count: int
     memory_mib: int
     boot_args: str
@@ -52,7 +54,7 @@ class JailerConfig:
             raise JailerError("Invalid attempt identity.")
         if os.geteuid() != 0:
             raise JailerError("Jailer controller must run as the dedicated root host service.")
-        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.rootfs_image, self.image_manifest):
+        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.rootfs_image, self.image_manifest, self.workspace_image, self.output_image):
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
@@ -112,7 +114,7 @@ class JailerProcess:
         self._sleep = sleep
 
     @staticmethod
-    def _stage_readonly_image(source: str, destination: Path, uid: int, gid: int) -> str:
+    def _stage_image(source: str, destination: Path, uid: int, gid: int, *, read_only: bool = True) -> str:
         """Copy a root-owned immutable image into the jail without following links."""
         source_fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         target_fd = -1
@@ -135,7 +137,7 @@ class JailerProcess:
                     view = view[written:]
             os.fsync(target_fd)
             os.fchown(target_fd, uid, gid)
-            os.fchmod(target_fd, 0o440)
+            os.fchmod(target_fd, 0o440 if read_only else 0o600)
             if os.fstat(source_fd).st_ino != source_stat.st_ino or os.fstat(source_fd).st_size != source_stat.st_size:
                 raise JailerError("Guest image changed while being staged.")
             return digest.hexdigest()
@@ -210,8 +212,10 @@ class JailerProcess:
 
         try:
             jail_root.mkdir(parents=True, mode=0o700)
-            self._stage_readonly_image(cfg.kernel_image, jail_root / "kernel", cfg.uid, cfg.gid)
-            self._stage_readonly_image(cfg.rootfs_image, jail_root / "rootfs", cfg.uid, cfg.gid)
+            self._stage_image(cfg.kernel_image, jail_root / "kernel", cfg.uid, cfg.gid)
+            self._stage_image(cfg.rootfs_image, jail_root / "rootfs", cfg.uid, cfg.gid)
+            self._stage_image(cfg.workspace_image, jail_root / "workspace-drive", cfg.uid, cfg.gid)
+            self._stage_image(cfg.output_image, jail_root / "output-drive", cfg.uid, cfg.gid, read_only=False)
         except Exception as exc:
             raise JailerError("Guest image staging failed closed.") from exc
 
