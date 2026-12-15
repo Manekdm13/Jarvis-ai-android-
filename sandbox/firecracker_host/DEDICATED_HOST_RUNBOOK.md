@@ -92,3 +92,52 @@ allowlisted command handler; it does not yet supply a qualified command runtime.
 Mutual TLS authenticates the channel endpoints but does not attest guest kernel
 integrity. The host must continue to rely on the independent observer and
 pinned signed teardown evidence.
+
+
+## Separately credentialed observer service increment
+
+The branch now includes:
+- `observer_service.py`: a bounded Unix-domain IPC service that checks Linux
+  `SO_PEERCRED`, reads teardown state through the read-only observer, and signs
+  canonical evidence with an Ed25519 key through a fixed OpenSSL executable.
+- `observer_client.py`: a host-side client that sends a fresh 256-bit nonce,
+  binds the response to the attempt, checks the pinned observer/key identifiers,
+  and delegates detached-signature verification to the pinned-key verifier.
+- `systemd/jarvis-firecracker-observer.service`: a separate `jarvis-observer`
+  identity with a dedicated runtime directory, read-only kernel views, no
+  network address families, and a private signing-key path.
+
+Provisioning must create the `jarvis-observer` and `jarvis-host` accounts/groups,
+install the observer Ed25519 private key as observer-owned mode 0400, install the
+matching public key in the host verifier's pinned trust store, and restrict the
+observer socket to the host service group. The observer key must never be mounted
+into the guest, staging workspace, or host launcher filesystem namespace.
+
+The service deliberately defaults to observer ID `host-observer-unqualified`.
+That means it can produce independently signed observations but cannot cause
+the supervisor to issue a success receipt. Only after an external qualification
+process verifies process identity/start-time, cgroup membership, namespace inode,
+TAP identity, mount references, service isolation, key custody, replay resistance,
+and failure/restart behavior should a new qualified observer ID and pinned key
+be approved. The present observer still needs stronger kernel-state checks and
+a dedicated-host adversarial qualification run.
+
+## Integration caveats
+
+- The observer client is designed to be injected as both
+  `teardown_observer=client.observe` and
+  `verify_observer_attestation=client.verify` in the host backend.
+- The mTLS guest transport is injected as
+  `guest_runner=make_guest_runner(transport)`. TLS contexts must load separate
+  client/server certificates, trust the pinned issuing roots, and enforce
+  the configured peer certificate SHA-256 pins. Certificates and private keys
+  require explicit rotation/revocation procedures.
+- Firecracker host-side vsock uses the per-VM Unix socket and CONNECT/OK port
+  handshake; the guest endpoint listens on AF_VSOCK. Do not attempt to open
+  AF_VSOCK directly from the host process.
+- Guest CID allocation currently checks collisions among the supervisor's
+  in-memory active attempts. It is not restart-safe; persistent reservation and
+  reconciliation are mandatory before concurrent production use.
+- No command profile is enabled by this increment. The guest handler must be
+  built from a fixed allowlist and run under the guest's own capability,
+  seccomp, mount, and resource restrictions.
