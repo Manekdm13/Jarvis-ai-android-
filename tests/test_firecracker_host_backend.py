@@ -44,6 +44,11 @@ class GuestResponseValidationTests(unittest.TestCase):
         with self.assertRaises(HostBackendError):
             validate_guest_response(result, "attempt-123")
 
+    def test_rejects_output_above_guest_frame_budget(self):
+        result = self.response(b"x" * (64 * 1024 + 1))
+        with self.assertRaises(HostBackendError):
+            validate_guest_response(result, "attempt-123")
+
     def test_rejects_invalid_base64_and_oversized_output(self):
         result = self.response()
         result["output_b64"] = "%%%not-base64%%%"

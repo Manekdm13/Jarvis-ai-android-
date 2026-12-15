@@ -64,7 +64,8 @@ class FirecrackerAPI:
 
     def configure_and_start(self, *, vcpu_count: int, memory_mib: int,
                             kernel_path: str = "/kernel", rootfs_path: str = "/rootfs",
-                            boot_args: str, tap_name: str) -> None:
+                            boot_args: str, tap_name: str,
+                            vsock_path: str = "/vsock.sock", guest_cid: int = 3) -> None:
         if not 1 <= vcpu_count <= 16 or not 128 <= memory_mib <= 16384:
             raise FirecrackerAPIError("VM dimensions exceed hard limits.")
         for path in (kernel_path, rootfs_path):
@@ -74,6 +75,10 @@ class FirecrackerAPI:
             raise FirecrackerAPIError("TAP interface identity is invalid.")
         if not boot_args or len(boot_args) > 2048 or "\x00" in boot_args:
             raise FirecrackerAPIError("Guest boot arguments are invalid.")
+        if not vsock_path.startswith("/") or ".." in vsock_path.split("/") or len(vsock_path) > 100:
+            raise FirecrackerAPIError("Guest vsock UDS path is invalid.")
+        if isinstance(guest_cid, bool) or not isinstance(guest_cid, int) or not 3 <= guest_cid <= 0xFFFFFFFF:
+            raise FirecrackerAPIError("Guest vsock CID is invalid.")
 
         self.request("PUT", "/machine-config", {
             "vcpu_count": vcpu_count,
@@ -95,5 +100,9 @@ class FirecrackerAPI:
             "iface_id": "eth0",
             "host_dev_name": tap_name,
             "guest_mac": "06:00:AC:10:00:02",
+        })
+        self.request("PUT", "/vsock", {
+            "guest_cid": guest_cid,
+            "uds_path": vsock_path,
         })
         self.request("PUT", "/actions", {"action_type": "InstanceStart"})
