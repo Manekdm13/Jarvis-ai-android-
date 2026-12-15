@@ -89,6 +89,7 @@ class HostBackend(Protocol):
     def terminate_attempt(self, request: AttemptRequest, vm_id: str | None, boundary_id: str | None) -> None: ...
     def independently_observe_teardown(self, request: AttemptRequest) -> TeardownEvidence: ...
     def sign_execution_receipt(self, request: AttemptRequest, output: dict[str, Any], evidence: TeardownEvidence) -> dict[str, Any]: ...
+    def verify_execution_receipt(self, request: AttemptRequest, receipt: dict[str, Any]) -> bool: ...
     def quarantine_attempt(self, request: AttemptRequest, reason: str) -> None: ...
 
 
@@ -153,6 +154,8 @@ class AttemptSupervisor:
                 receipt = self._backend.sign_execution_receipt(request, output, evidence)
                 if not isinstance(receipt, dict) or not receipt:
                     raise SupervisorError("backend did not produce a signed execution receipt")
+                if self._backend.verify_execution_receipt(request, receipt) is not True:
+                    raise SupervisorError("signed execution receipt failed pinned-key verification")
                 self._move(AttemptState.VERIFIED)
                 return {"state": self.state.value, "receipt": receipt, "history": list(self.history)}
             except Exception as teardown_error:
