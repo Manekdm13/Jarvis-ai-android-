@@ -120,7 +120,8 @@ class ObserverUnixService:
             raise ObserverServiceError("Observer IPC peer UID is not authorized.")
         request = _read_frame(conn)
         required = {"schema_version", "attempt_id", "netns_name", "tap_name", "cgroup_path", "jail_root", "nonce"}
-        if set(request) != required or request.get("schema_version") != 1:
+        if (set(request) != required or isinstance(request.get("schema_version"), bool)
+                or request.get("schema_version") != 1):
             raise ObserverServiceError("Observer request schema is invalid.")
         nonce = request["nonce"]
         if not isinstance(nonce, str) or len(nonce) != 64 or any(c not in "0123456789abcdef" for c in nonce):
