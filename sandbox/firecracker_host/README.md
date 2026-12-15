@@ -10,7 +10,7 @@ python3 sandbox/firecracker_host/preflight.py --json
 ```
 
 The probe checks Linux architecture, root-owned service context, cgroup v2
-controllers (CPU, memory, PID and I/O), KVM device, minimum memory/disk, and
+controllers (CPU, memory, PID and I/O), KVM device, minimum memory and a dedicated mounted staging filesystem with free-space headroom, and
 the presence/version of Firecracker, jailer, iproute2 and nftables.
 
 ## Important boundary
