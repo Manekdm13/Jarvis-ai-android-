@@ -64,7 +64,8 @@ class FirecrackerAPI:
             connection.close()
 
     def configure_and_start(self, *, vcpu_count: int, memory_mib: int,
-                            kernel_path: str = "/kernel", rootfs_path: str = "/rootfs",
+                            kernel_path: str = "/kernel", initrd_path: str = "/initrd",
+                            rootfs_path: str = "/rootfs",
                             boot_args: str, tap_name: str,
                             vsock_path: str = "/vsock.sock", guest_cid: int = 3,
                             attempt_id: str | None = None,
@@ -73,7 +74,7 @@ class FirecrackerAPI:
                             output_drive_path: str = "/output-drive") -> None:
         if not 1 <= vcpu_count <= 16 or not 128 <= memory_mib <= 16384:
             raise FirecrackerAPIError("VM dimensions exceed hard limits.")
-        for path in (kernel_path, rootfs_path):
+        for path in (kernel_path, initrd_path, rootfs_path):
             if not path.startswith("/") or ".." in path.split("/"):
                 raise FirecrackerAPIError("Guest image paths must be absolute jail paths.")
         if not tap_name or len(tap_name) > 15 or "/" in tap_name:
@@ -112,6 +113,7 @@ class FirecrackerAPI:
         })
         self.request("PUT", "/boot-source", {
             "kernel_image_path": kernel_path,
+            "initrd_path": initrd_path,
             "boot_args": boot_args,
         })
         self.request("PUT", "/drives/rootfs", {
