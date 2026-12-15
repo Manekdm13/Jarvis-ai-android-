@@ -13,8 +13,8 @@ NoNewPrivs: 1
 Seccomp: 2
 CapEff: 0000000000000000
 """
-MOUNTS = """36 25 0:32 / /workspace ro,relatime - ext4 /dev/vda ro
-37 25 0:33 / /output rw,relatime - ext4 /dev/vdb rw
+MOUNTS = """36 25 0:32 / /workspace ro,nosuid,nodev,noexec,relatime - ext4 /dev/vda ro
+37 25 0:33 / /output rw,nosuid,nodev,noexec,relatime - ext4 /dev/vdb rw
 """
 
 
@@ -23,6 +23,7 @@ class GuestRuntimeTests(unittest.TestCase):
         verify_guest_confinement(
             status_text=STATUS, mountinfo_text=MOUNTS,
             uid_values=(1001, 1001, 1001, 1001),
+            gid_values=(1001, 1001, 1001, 1001),
         )
 
     def test_rejects_missing_no_new_privileges_or_seccomp(self):
@@ -57,6 +58,14 @@ class GuestRuntimeTests(unittest.TestCase):
                 status_text=STATUS,
                 mountinfo_text=MOUNTS + "38 25 0:35 / /workspace rw,relatime - ext4 /dev/vdd rw\\n",
                 uid_values=(1001, 1001, 1001, 1001),
+            )
+
+    def test_rejects_root_group_even_when_uid_is_unprivileged(self):
+        with self.assertRaises(GuestInitError):
+            verify_guest_confinement(
+                status_text=STATUS, mountinfo_text=MOUNTS,
+                uid_values=(1001, 1001, 1001, 1001),
+                gid_values=(0, 0, 0, 0),
             )
 
     def test_output_mount_must_be_writable(self):
