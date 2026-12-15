@@ -55,5 +55,9 @@ This ledger does **not** verify the owner's identity or approval signature.
 Only the trusted host service may call `register_verified_approval`, and only
 after independently verifying the signed approval, expiry, command profile,
 resource limits, exact path allowlist, and all digests. It is not yet wired to a
-production host service. CI tests exercise persistence/replay semantics only;
+production host service. The `LedgerBoundBackend` decorator connects this ledger to the supervisor
+contract: it persists claim, staging, confinement, launch, output quarantine,
+teardown-pending, verified, and quarantined states around a future trusted
+backend. Claim failures are quarantined before any resource teardown is
+attempted. CI tests exercise persistence/replay and decorator ordering only;
 they do not qualify a host or enable execution.
