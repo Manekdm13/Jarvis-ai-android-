@@ -39,6 +39,11 @@ class _Runtime:
     observer_attestation: dict[str, Any] | None = None
 
 
+# Keep this identical to guest_init._MAX_RESPONSE. The guest protocol is
+# deliberately capped at 64 KiB; the host must not accept a larger envelope.
+_MAX_GUEST_OUTPUT_BYTES = 64 * 1024
+
+
 def validate_guest_response(result: dict[str, Any], expected_attempt_id: str) -> dict[str, Any]:
     """Validate the bounded guest-init response before it reaches output quarantine."""
     required = {"schema_version", "attempt_id", "exit_code", "output_bytes", "output_sha256", "output_b64"}
@@ -50,11 +55,12 @@ def validate_guest_response(result: dict[str, Any], expected_attempt_id: str) ->
     output_bytes = result["output_bytes"]
     if isinstance(exit_code, bool) or not isinstance(exit_code, int) or not 0 <= exit_code <= 255:
         raise HostBackendError("Guest response exit code is invalid.")
-    if isinstance(output_bytes, bool) or not isinstance(output_bytes, int) or not 0 <= output_bytes <= 64 * 1024 * 1024:
+    if isinstance(output_bytes, bool) or not isinstance(output_bytes, int) or not 0 <= output_bytes <= _MAX_GUEST_OUTPUT_BYTES:
         raise HostBackendError("Guest response exceeds the hard output budget.")
     encoded = result["output_b64"]
     digest = result["output_sha256"]
-    if not isinstance(encoded, str) or len(encoded) > 4 * ((64 * 1024 * 1024 + 2) // 3):
+    max_encoded_bytes = 4 * ((_MAX_GUEST_OUTPUT_BYTES + 2) // 3)
+    if not isinstance(encoded, str) or len(encoded) > max_encoded_bytes:
         raise HostBackendError("Guest response output encoding exceeds its byte budget.")
     if not isinstance(digest, str) or len(digest) != 64:
         raise HostBackendError("Guest response digest is malformed.")
