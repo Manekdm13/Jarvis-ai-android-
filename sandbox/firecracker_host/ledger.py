@@ -10,6 +10,8 @@ import hashlib
 import os
 import sqlite3
 import stat
+import threading
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,14 @@ CREATE TABLE IF NOT EXISTS approved_attempts (
 CREATE INDEX IF NOT EXISTS approved_attempts_task_idx
     ON approved_attempts(task_id, created_at_ms);
 """
+
+
+def _serialized(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 def _token_hash(token: str) -> str:
@@ -75,6 +85,7 @@ class AttemptLedger:
             raise LedgerError("Ledger database must be a regular non-symlink file.")
         self._path = str(path)
         self._clock_ms = clock_ms
+        self._lock = threading.RLock()
         try:
             self._db = sqlite3.connect(
                 self._path, timeout=10, isolation_level=None,
@@ -88,9 +99,11 @@ class AttemptLedger:
         except (OSError, sqlite3.Error) as exc:
             raise LedgerError("Could not initialize the durable attempt ledger.") from exc
 
+    @_serialized
     def close(self) -> None:
         self._db.close()
 
+    @_serialized
     def register_verified_approval(
         self,
         *,
@@ -136,6 +149,7 @@ class AttemptLedger:
                 self._db.execute("ROLLBACK")
             raise LedgerError("Could not durably register approval.") from exc
 
+    @_serialized
     def claim_attempt(
         self,
         *,
@@ -178,6 +192,7 @@ class AttemptLedger:
                 self._db.execute("ROLLBACK")
             raise LedgerError("Could not atomically claim attempt.") from exc
 
+    @_serialized
     def transition(self, attempt_id: str, expected: AttemptState, target: AttemptState) -> None:
         """Persist one legal lifecycle transition using compare-and-swap."""
         if target not in _ALLOWED[expected]:
@@ -194,6 +209,7 @@ class AttemptLedger:
         except sqlite3.Error as exc:
             raise LedgerError("Could not persist attempt state transition.") from exc
 
+    @_serialized
     def quarantine(self, attempt_id: str) -> None:
         """Make an attempt permanently non-resumable after uncertain failure."""
         now = self._clock_ms()
@@ -209,8 +225,86 @@ class AttemptLedger:
         except sqlite3.Error as exc:
             raise LedgerError("Could not persist quarantine state.") from exc
 
+    @_serialized
     def get_state(self, attempt_id: str) -> str | None:
         row = self._db.execute(
             "SELECT state FROM approved_attempts WHERE attempt_id=?", (attempt_id,)
         ).fetchone()
         return row[0] if row else None
+
+
+
+class LedgerBoundBackend:
+    """Persist supervisor transitions around a trusted host backend adapter.
+
+    The wrapped backend must implement the HostBackend contract. This decorator
+    atomically consumes the persisted approval/fencing token before any backend
+    operation, persists each phase transition, and records terminal quarantine
+    or verification. It does not provide the host isolation primitives itself.
+    """
+
+    def __init__(self, backend: Any, ledger: AttemptLedger):
+        self._backend = backend
+        self._ledger = ledger
+
+    def __getattr__(self, name: str):
+        return getattr(self._backend, name)
+
+    def claim_attempt(self, request: Any) -> None:
+        self._ledger.claim_attempt(
+            attempt_id=request.attempt_id,
+            task_id=request.task_id,
+            approval_scope_digest=request.approval_scope_digest,
+            fencing_token=request.fencing_token,
+            workspace_digest=request.workspace_digest,
+        )
+        self._backend.claim_attempt(request)
+
+    def stage_workspace(self, request: Any) -> str:
+        staged = self._backend.stage_workspace(request)
+        if staged:
+            self._ledger.transition(request.attempt_id, AttemptState.CLAIMED, AttemptState.STAGED)
+        return staged
+
+    def create_resource_boundary(self, request: Any, staged_path: str) -> str:
+        boundary = self._backend.create_resource_boundary(request, staged_path)
+        if boundary:
+            self._ledger.transition(request.attempt_id, AttemptState.STAGED, AttemptState.CONFINED)
+        return boundary
+
+    def launch_firecracker(self, request: Any, staged_path: str, boundary_id: str) -> str:
+        vm_id = self._backend.launch_firecracker(request, staged_path, boundary_id)
+        if vm_id:
+            self._ledger.transition(request.attempt_id, AttemptState.CONFINED, AttemptState.RUNNING)
+        return vm_id
+
+    def quarantine_outputs(self, request: Any, output: dict[str, Any]) -> dict[str, Any]:
+        quarantined = self._backend.quarantine_outputs(request, output)
+        if isinstance(quarantined, dict):
+            self._ledger.transition(
+                request.attempt_id, AttemptState.RUNNING, AttemptState.OUTPUT_QUARANTINED
+            )
+        return quarantined
+
+    def independently_observe_teardown(self, request: Any):
+        evidence = self._backend.independently_observe_teardown(request)
+        current_value = self._ledger.get_state(request.attempt_id)
+        if current_value is None:
+            raise LedgerError("Attempt disappeared from durable ledger during teardown.")
+        current = AttemptState(current_value)
+        if current not in (AttemptState.VERIFIED, AttemptState.QUARANTINED):
+            self._ledger.transition(request.attempt_id, current, AttemptState.TEARDOWN_PENDING)
+        return evidence
+
+    def sign_execution_receipt(self, request: Any, output: dict[str, Any], evidence: Any):
+        receipt = self._backend.sign_execution_receipt(request, output, evidence)
+        self._ledger.transition(
+            request.attempt_id, AttemptState.TEARDOWN_PENDING, AttemptState.VERIFIED
+        )
+        return receipt
+
+    def quarantine_attempt(self, request: Any, reason: str) -> None:
+        try:
+            self._backend.quarantine_attempt(request, reason)
+        finally:
+            self._ledger.quarantine(request.attempt_id)
