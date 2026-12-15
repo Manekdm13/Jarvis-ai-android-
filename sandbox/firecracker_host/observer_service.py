@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
+import grp
 import json
 import os
 import socket
@@ -183,7 +183,6 @@ def main() -> int:
     parser.add_argument("--socket", default="/run/jarvis-observer/observer.sock")
     parser.add_argument("--key", required=True)
     parser.add_argument("--peer-uid", type=int, required=True)
-    parser.add_argument("--socket-gid", type=int, required=True)
     parser.add_argument("--cgroup-parent", default="/sys/fs/cgroup/jarvis.slice")
     parser.add_argument("--netns-root", default="/run/netns")
     args = parser.parse_args()
@@ -198,7 +197,7 @@ def main() -> int:
         observer=observer,
         signer=signer.sign,
         allowed_peer_uid=args.peer_uid,
-        socket_gid=args.socket_gid,
+        socket_gid=grp.getgrnam("jarvis-host").gr_gid,
     )
     service.serve_forever()
     return 0
