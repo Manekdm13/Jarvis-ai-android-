@@ -22,7 +22,7 @@ class VsockTransportError(RuntimeError):
 
 _PORT = 52
 _MAX_REQUEST = 64 * 1024
-_MAX_RESPONSE = 64 * 1024 * 1024
+_MAX_RESPONSE = 64 * 1024
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
