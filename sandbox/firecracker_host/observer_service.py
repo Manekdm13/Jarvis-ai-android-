@@ -67,7 +67,8 @@ class OpenSSLDetachedSigner:
         if not key.is_absolute() or key.is_symlink() or not key.is_file():
             raise ObserverServiceError("Observer signing key must be an existing absolute regular file.")
         info = key.stat(follow_symlinks=False)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o400):
             raise ObserverServiceError("Observer signing key must be owned by observer UID and mode 0400.")
         binary = Path(openssl_path)
         if not binary.is_absolute() or not binary.is_file() or binary.is_symlink():
@@ -102,14 +103,16 @@ class ObserverUnixService:
             raise ObserverServiceError("Observer socket path must be absolute and bounded.")
         if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (allowed_peer_uid, socket_gid)):
             raise ObserverServiceError("Observer peer credentials are invalid.")
-        if not observer_id or len(observer_id) > 128 or not callable(signer):
-            raise ObserverServiceError("Observer identity or signer is invalid.")
+        if (not observer_id or len(observer_id) > 128 or not signing_key_id
+                or len(signing_key_id) > 128 or not callable(signer)):
+            raise ObserverServiceError("Observer identity, signing key ID, or signer is invalid.")
         self.socket_path = socket_path
         self.observer = observer
         self.signer = signer
         self.allowed_peer_uid = allowed_peer_uid
         self.socket_gid = socket_gid
         self.observer_id = observer_id
+        self.signing_key_id = signing_key_id
 
     def _handle(self, conn: socket.socket) -> None:
         if not hasattr(socket, "SO_PEERCRED"):
@@ -149,7 +152,7 @@ class ObserverUnixService:
             },
         }
         signature = self.signer(_canonical(unsigned))
-        _write_frame(conn, {**unsigned, "signing_key_id": self.observer_id, "signature": signature})
+        _write_frame(conn, {**unsigned, "signing_key_id": self.signing_key_id, "signature": signature})
 
     def serve_forever(self) -> None:
         path = Path(self.socket_path)
@@ -184,6 +187,7 @@ def main() -> int:
     parser.add_argument("--socket", default="/run/jarvis-observer/observer.sock")
     parser.add_argument("--key", required=True)
     parser.add_argument("--peer-uid", type=int, required=True)
+    parser.add_argument("--key-id", default="observer-ed25519-v1")
     parser.add_argument("--cgroup-parent", default="/sys/fs/cgroup/jarvis.slice")
     parser.add_argument("--netns-root", default="/run/netns")
     args = parser.parse_args()
@@ -199,6 +203,7 @@ def main() -> int:
         signer=signer.sign,
         allowed_peer_uid=args.peer_uid,
         socket_gid=grp.getgrnam("jarvis-host").gr_gid,
+        signing_key_id=args.key_id,
     )
     service.serve_forever()
     return 0
