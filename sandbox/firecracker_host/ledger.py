@@ -258,7 +258,13 @@ class LedgerBoundBackend:
             fencing_token=request.fencing_token,
             workspace_digest=request.workspace_digest,
         )
-        self._backend.claim_attempt(request)
+        try:
+            self._backend.claim_attempt(request)
+        except Exception:
+            # No guest resources are created during claim. Persist a terminal
+            # quarantine so a partially accepted claim can never be replayed.
+            self._ledger.quarantine(request.attempt_id)
+            raise
 
     def stage_workspace(self, request: Any) -> str:
         staged = self._backend.stage_workspace(request)
