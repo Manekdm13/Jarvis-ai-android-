@@ -23,6 +23,8 @@ class FirecrackerVsockAPIConfigTests(unittest.TestCase):
             vsock_path="/vsock.sock",
             guest_cid=3,
         )
+        boot = next(call[2] for call in api.calls if call[1] == "/boot-source")
+        self.assertEqual(boot["initrd_path"], "/initrd")
         paths = [call[1] for call in api.calls]
         self.assertLess(paths.index("/vsock"), paths.index("/actions"))
         self.assertEqual(api.calls[paths.index("/vsock")][2], {
