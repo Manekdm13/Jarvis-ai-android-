@@ -177,6 +177,7 @@ def validate_execution_receipt(
     expected_workspace_digest: str,
     expected_fencing_token: str,
     required_checks: list[str],
+    expected_resource_limits: dict[str, int],
     signature_verifier: Callable[[bytes, str, str], bool] | None,
 ) -> dict[str, Any]:
     """Accept only a signed, identity-bound receipt with verified VM teardown.
@@ -222,6 +223,25 @@ def validate_execution_receipt(
     if (isinstance(output_bytes, bool) or not isinstance(output_bytes, int) or
             not 0 <= output_bytes <= _MAX_OUTPUT_BYTES):
         raise ProtocolError("Execution receipt output budget is invalid.")
+    if not isinstance(expected_resource_limits, dict) or set(expected_resource_limits) != {
+        "cpu_millis", "memory_bytes", "disk_bytes", "pids", "wall_clock_ms", "output_bytes"
+    }:
+        raise ProtocolError("Exact approved resource limits are required.")
+    for key, value in expected_resource_limits.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ProtocolError("Approved resource limit " + key + " is invalid.")
+    enforced = receipt.get("enforced_limits")
+    if not isinstance(enforced, dict) or enforced != expected_resource_limits:
+        raise ProtocolError("Execution receipt does not attest the exact approved resource limits.")
+    enforcement = receipt.get("resource_enforcement")
+    if not isinstance(enforcement, dict) or any(enforcement.get(key) is not True for key in (
+        "cpu", "memory", "disk", "pids", "wall_clock", "output"
+    )):
+        raise ProtocolError("One or more OS-enforced resource limits are unconfirmed.")
+    if output_bytes > expected_resource_limits["output_bytes"]:
+        raise ProtocolError("Execution output exceeds its approved byte budget.")
+    if finished - started > expected_resource_limits["wall_clock_ms"]:
+        raise ProtocolError("Execution exceeded its approved wall-clock budget.")
     _require_digest(receipt.get("output_digest"), "output_digest")
     if receipt.get("network_policy") != "deny_all":
         raise ProtocolError("Execution receipt does not prove default-deny network policy.")
