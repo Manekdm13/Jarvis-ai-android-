@@ -194,6 +194,8 @@ class FirecrackerHostBackend:
             guest_cid=3,
             attempt_id=request.attempt_id,
             workspace_digest=request.workspace_digest,
+            workspace_drive_path="/workspace-drive",
+            output_drive_path="/output-drive",
         )
         return request.attempt_id
 
