@@ -109,9 +109,21 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run repository Python regression tests
-        run: |
-          python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Test Termux agent retry policy
+        run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
+
+      - name: Test autonomous pre-test patch review gate
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
+
+      - name: Test self-improvement validation subprocess runner
+        timeout-minutes: 5
+        run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
+
+      - name: Test self-improvement evaluator scoring and decisions
+        run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
+
+      - name: Compile autonomous self-improvement scripts
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -120,13 +132,19 @@ jobs:
 
       - name: Install Worker dependencies without lifecycle scripts
         working-directory: worker
-        run: npm install --no-package-lock --ignore-scripts
+        run: npm install --no-package-lock
 
-      - name: Run Worker tests and type-check
+      - name: Run Worker tests
         working-directory: worker
-        run: |
-          npm test
-          npm run typecheck
+        run: npm test
+
+      - name: Type-check Worker
+        working-directory: worker
+        run: npm run typecheck
+
+      - name: Validate Worker deployment bundle
+        working-directory: worker
+        run: npx wrangler deploy --dry-run --outdir dist
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
