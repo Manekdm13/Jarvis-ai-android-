@@ -30,6 +30,43 @@ class FirecrackerVsockAPIConfigTests(unittest.TestCase):
             "uds_path": "/vsock.sock",
         })
 
+    def test_attaches_workspace_read_only_and_output_writable_before_start(self):
+        api = RecordingAPI()
+        api.configure_and_start(
+            vcpu_count=1,
+            memory_mib=256,
+            boot_args="console=ttyS0",
+            tap_name="tap-test",
+        )
+        drives = {
+            call[2]["drive_id"]: call[2]
+            for call in api.calls if call[1].startswith("/drives/")
+        }
+        self.assertTrue(drives["workspace"]["is_read_only"])
+        self.assertFalse(drives["output"]["is_read_only"])
+        self.assertFalse(drives["workspace"]["is_root_device"])
+        self.assertFalse(drives["output"]["is_root_device"])
+        paths = [call[1] for call in api.calls]
+        self.assertLess(paths.index("/drives/output"), paths.index("/actions"))
+
+    def test_rejects_aliased_or_parent_traversal_data_drive_paths(self):
+        for workspace_path, output_path in (
+            ("/workspace-drive", "/workspace-drive"),
+            ("/tmp/../escape", "/output-drive"),
+        ):
+            api = RecordingAPI()
+            with self.subTest(workspace=workspace_path, output=output_path):
+                with self.assertRaises(FirecrackerAPIError):
+                    api.configure_and_start(
+                        vcpu_count=1,
+                        memory_mib=256,
+                        boot_args="console=ttyS0",
+                        tap_name="tap-test",
+                        workspace_drive_path=workspace_path,
+                        output_drive_path=output_path,
+                    )
+                self.assertEqual(api.calls, [])
+
     def test_binds_attempt_and_workspace_into_trusted_kernel_arguments(self):
         api = RecordingAPI()
         digest = "a" * 64
