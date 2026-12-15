@@ -303,11 +303,15 @@ class LedgerBoundBackend:
         return evidence
 
     def sign_execution_receipt(self, request: Any, output: dict[str, Any], evidence: Any):
-        receipt = self._backend.sign_execution_receipt(request, output, evidence)
-        self._ledger.transition(
-            request.attempt_id, AttemptState.TEARDOWN_PENDING, AttemptState.VERIFIED
-        )
-        return receipt
+        return self._backend.sign_execution_receipt(request, output, evidence)
+
+    def verify_execution_receipt(self, request: Any, receipt: dict[str, Any]) -> bool:
+        verified = self._backend.verify_execution_receipt(request, receipt)
+        if verified is True:
+            self._ledger.transition(
+                request.attempt_id, AttemptState.TEARDOWN_PENDING, AttemptState.VERIFIED
+            )
+        return verified
 
     def quarantine_attempt(self, request: Any, reason: str) -> None:
         try:
