@@ -192,6 +192,8 @@ class FirecrackerHostBackend:
             tap_name=boundary.tap_name,
             vsock_path="/vsock.sock",
             guest_cid=3,
+            attempt_id=request.attempt_id,
+            workspace_digest=request.workspace_digest,
         )
         return request.attempt_id
 
