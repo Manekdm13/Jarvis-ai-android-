@@ -12,9 +12,10 @@ from sandbox.firecracker_host.supervisor import (
 
 
 class HostBackendStub:
-    def __init__(self, *, fail_claim=False, fail_launch=False):
+    def __init__(self, *, fail_claim=False, fail_launch=False, valid_receipt=True):
         self.fail_claim = fail_claim
         self.fail_launch = fail_launch
+        self.valid_receipt = valid_receipt
         self.calls = []
 
     def claim_attempt(self, request):
@@ -57,7 +58,7 @@ class HostBackendStub:
 
     def verify_execution_receipt(self, request, receipt):
         self.calls.append("verify_receipt")
-        return True
+        return self.valid_receipt
 
     def quarantine_attempt(self, request, reason):
         self.calls.append("quarantine")
@@ -200,6 +201,17 @@ class AttemptLedgerTests(unittest.TestCase):
 
         self.assertEqual(self.ledger.get_state(values["attempt_id"]), AttemptState.QUARANTINED.value)
         self.assertEqual(backend.calls, ["claim"])
+
+    def test_invalid_receipt_is_quarantined_not_persisted_as_verified(self):
+        values = self.register()
+        backend = HostBackendStub(valid_receipt=False)
+        wrapped = LedgerBoundBackend(backend, self.ledger)
+
+        with self.assertRaisesRegex(SupervisorError, "quarantined"):
+            AttemptSupervisor(wrapped).run(self.make_request())
+
+        self.assertEqual(self.ledger.get_state(values["attempt_id"]), AttemptState.QUARANTINED.value)
+        self.assertNotIn("verified", self.ledger.get_state(values["attempt_id"]))
 
 
 if __name__ == "__main__":
