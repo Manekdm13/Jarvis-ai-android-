@@ -55,6 +55,10 @@ class HostBackendStub:
         self.calls.append("sign")
         return {"signature": "test-only"}
 
+    def verify_execution_receipt(self, request, receipt):
+        self.calls.append("verify_receipt")
+        return True
+
     def quarantine_attempt(self, request, reason):
         self.calls.append("quarantine")
 
@@ -172,6 +176,7 @@ class AttemptLedgerTests(unittest.TestCase):
         self.assertEqual(result["state"], AttemptState.VERIFIED.value)
         self.assertEqual(self.ledger.get_state(values["attempt_id"]), AttemptState.VERIFIED.value)
         self.assertLess(backend.calls.index("observe"), backend.calls.index("sign"))
+        self.assertLess(backend.calls.index("sign"), backend.calls.index("verify_receipt"))
 
     def test_ledger_bound_backend_quarantines_failed_launch(self):
         values = self.register()
