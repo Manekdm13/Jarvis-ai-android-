@@ -41,7 +41,7 @@ class GuestDiskBuilderTests(unittest.TestCase):
         self.assertTrue(Path(result.output_image).is_file())
         self.assertEqual(self.workspace.stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.workspace / "tests").stat().st_mode & 0o777, 0o700)
-        self.assertEqual(self.workspace_modes_during_mkfs, [0o755, 0o755, 0o755, 0o755])
+        self.assertEqual(self.workspace_modes_during_mkfs, [0o755, 0o755, 0o700, 0o700])
         commands = [item[0] for item in self.commands]
         self.assertTrue(any("-d" in command and str(self.workspace) in command for command in commands))
         self.assertTrue(any("root_owner=10001:10001" in command for command in commands))
