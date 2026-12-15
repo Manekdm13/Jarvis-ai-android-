@@ -29,11 +29,11 @@ class AttemptState(str, Enum):
 
 
 _ALLOWED = {
-    AttemptState.RECEIVED: {AttemptState.CLAIMED, AttemptState.QUARANTINED},
-    AttemptState.CLAIMED: {AttemptState.STAGED, AttemptState.QUARANTINED},
-    AttemptState.STAGED: {AttemptState.CONFINED, AttemptState.QUARANTINED},
-    AttemptState.CONFINED: {AttemptState.RUNNING, AttemptState.QUARANTINED},
-    AttemptState.RUNNING: {AttemptState.OUTPUT_QUARANTINED, AttemptState.QUARANTINED},
+    AttemptState.RECEIVED: {AttemptState.CLAIMED, AttemptState.TEARDOWN_PENDING, AttemptState.QUARANTINED},
+    AttemptState.CLAIMED: {AttemptState.STAGED, AttemptState.TEARDOWN_PENDING, AttemptState.QUARANTINED},
+    AttemptState.STAGED: {AttemptState.CONFINED, AttemptState.TEARDOWN_PENDING, AttemptState.QUARANTINED},
+    AttemptState.CONFINED: {AttemptState.RUNNING, AttemptState.TEARDOWN_PENDING, AttemptState.QUARANTINED},
+    AttemptState.RUNNING: {AttemptState.OUTPUT_QUARANTINED, AttemptState.TEARDOWN_PENDING, AttemptState.QUARANTINED},
     AttemptState.OUTPUT_QUARANTINED: {AttemptState.TEARDOWN_PENDING, AttemptState.QUARANTINED},
     AttemptState.TEARDOWN_PENDING: {AttemptState.VERIFIED, AttemptState.QUARANTINED},
     AttemptState.VERIFIED: set(),
