@@ -13,11 +13,10 @@ import struct
 from pathlib import Path
 from typing import Any, Callable
 
-from .host_backend import HostBackendError
 from .supervisor import AttemptRequest
 
 
-class VsockTransportError(HostBackendError):
+class VsockTransportError(RuntimeError):
     """The guest vsock channel could not complete a bounded RPC."""
 
 
