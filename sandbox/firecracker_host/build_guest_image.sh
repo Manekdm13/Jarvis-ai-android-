@@ -128,5 +128,7 @@ chmod 0444 "$OUT_DIR/vmlinux" "$OUT_DIR/initrd.img" "$ROOTFS_IMAGE"
 )
 KERNEL_CONFIG_SHA256="$(sha256sum "$OUT_DIR/kernel.config" | awk '{print $1}')"
 printf 'suite=%s\nsnapshot=%s\narchitecture=%s\nkernel=%s\nkernel_config_sha256=%s\n' "$SUITE" "$SNAPSHOT" "$ARCH" "$KERNEL_CANDIDATE" "$KERNEL_CONFIG_SHA256" > "$OUT_DIR/BUILD-METADATA"
+chmod 0444 "$OUT_DIR/SHA256SUMS" "$OUT_DIR/BUILD-METADATA" "$OUT_DIR/kernel.config"
+chmod 0755 "$OUT_DIR"
 BUILD_FAILED=0
 echo "guest image artifacts built in $OUT_DIR (not yet KVM-qualified)"
