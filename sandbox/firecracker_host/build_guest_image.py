@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Build a hash-pinned, read-only Firecracker guest image pair.
+
+This tool does not fetch inputs or provision a host. It consumes an administrator-
+prepared kernel and minimal rootfs, verifies their pinned hashes and filesystem
+shape, creates an ext4 rootfs image, and emits an immutable build manifest.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import uuid
+from pathlib import Path
+from typing import Any
+
+
+class GuestImageBuildError(RuntimeError):
+    pass
+
+
+_FORBIDDEN = {".ssh", ".aws", ".azure", ".config", ".env", "id_rsa", "id_ed25519",
+              "authorized_keys", "credentials", "secrets"}
+_FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise GuestImageBuildError("Pinned kernel or rootfs file is not a regular single-link file.")
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    finally:
+        os.close(fd)
+    return digest.hexdigest()
+
+
+def rootfs_tree_digest(root: Path) -> str:
+    """Hash a root-owned tree without following links or accepting special files."""
+    if root.is_symlink() or not root.is_dir():
+        raise GuestImageBuildError("Rootfs source must be a real directory.")
+    root_info = root.stat(follow_symlinks=False)
+    if root_info.st_uid != 0 or stat.S_IMODE(root_info.st_mode) & 0o077:
+        raise GuestImageBuildError("Rootfs source root must be root-owned and mode 0700.")
+    entries = sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix())
+    digest = hashlib.sha256()
+    found_init = False
+    found_agent = False
+    for path in entries:
+        relative = path.relative_to(root).as_posix()
+        info = path.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        if info.st_uid != 0 or mode & 0o022 or info.st_mode & (stat.S_ISUID | stat.S_ISGID):
+            raise GuestImageBuildError("Rootfs entries must be root-owned and not group/world writable or set-id.")
+        if path.is_symlink():
+            raise GuestImageBuildError("Rootfs symlinks are not accepted in the immutable image source.")
+        lowered = [part.casefold() for part in relative.split("/")]
+        if any(part in _FORBIDDEN or part.startswith(".env.") for part in lowered):
+            raise GuestImageBuildError("Rootfs contains a forbidden credential path.")
+        if lowered[-1].endswith(_FORBIDDEN_SUFFIXES):
+            raise GuestImageBuildError("Rootfs contains a private-key or keystore file.")
+        if stat.S_ISDIR(info.st_mode):
+            kind = b"D"
+            content_digest = b""
+            size = 0
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            kind = b"F"
+            content_digest = bytes.fromhex(_sha256_file(path))
+            size = info.st_size
+        else:
+            raise GuestImageBuildError("Rootfs contains a device, socket, FIFO, or hard-linked file.")
+        if relative == "sbin/init" and kind == b"F" and mode & 0o111:
+            found_init = True
+        if relative == "usr/lib/jarvis/guest-vsock-agent" and kind == b"F" and mode & 0o111:
+            found_agent = True
+        digest.update(kind + relative.encode("utf-8") + b"\0")
+        digest.update(mode.to_bytes(4, "big"))
+        digest.update(size.to_bytes(8, "big"))
+        digest.update(content_digest)
+    if not found_init or not found_agent:
+        raise GuestImageBuildError("Rootfs must contain executable sbin/init and usr/lib/jarvis/guest-vsock-agent.")
+    return digest.hexdigest()
+
+
+def _root_owned_immutable(path: Path) -> None:
+    info = path.stat(follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o400:
+        raise GuestImageBuildError("Built image artifacts must be root-owned mode 0400.")
+
+
+def build_images(
+    *,
+    kernel: Path,
+    rootfs: Path,
+    output_dir: Path,
+    expected_kernel_sha256: str,
+    expected_rootfs_tree_sha256: str,
+    image_size_mib: int,
+    mke2fs: str = "/usr/sbin/mke2fs",
+) -> dict[str, Any]:
+    if os.geteuid() != 0:
+        raise GuestImageBuildError("Image build must run in a controlled root-owned build environment.")
+    for value in (expected_kernel_sha256, expected_rootfs_tree_sha256):
+        if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+            raise GuestImageBuildError("Expected input hashes must be lowercase SHA-256 digests.")
+    if isinstance(image_size_mib, bool) or not isinstance(image_size_mib, int) or not 256 <= image_size_mib <= 4096:
+        raise GuestImageBuildError("Rootfs image size must be between 256 and 4096 MiB.")
+    if not kernel.is_absolute() or kernel.is_symlink() or not kernel.is_file():
+        raise GuestImageBuildError("Pinned guest kernel must be an existing absolute regular file.")
+    if not output_dir.is_absolute() or output_dir.is_symlink() or not output_dir.is_dir():
+        raise GuestImageBuildError("Output directory must be pre-provisioned and must not be a symlink.")
+    output_info = output_dir.stat(follow_symlinks=False)
+    if output_info.st_uid != 0 or stat.S_IMODE(output_info.st_mode) & 0o077:
+        raise GuestImageBuildError("Output directory must be root-owned and private (0700).")
+    kernel_digest = _sha256_file(kernel)
+    tree_digest = rootfs_tree_digest(rootfs)
+    if kernel_digest != expected_kernel_sha256 or tree_digest != expected_rootfs_tree_sha256:
+        raise GuestImageBuildError("Kernel or rootfs tree hash does not match the pinned build inputs.")
+    tool = Path(mke2fs)
+    if not tool.is_absolute() or not tool.is_file() or tool.is_symlink():
+        raise GuestImageBuildError("Pinned mke2fs executable is unavailable.")
+
+    kernel_out = output_dir / "vmlinux"
+    rootfs_out = output_dir / "rootfs.ext4"
+    manifest_out = output_dir / "guest-image-manifest.json"
+    if any(path.exists() or path.is_symlink() for path in (kernel_out, rootfs_out, manifest_out)):
+        raise GuestImageBuildError("Refusing to overwrite an existing guest image artifact.")
+    shutil.copyfile(kernel, kernel_out, follow_symlinks=False)
+    os.chown(kernel_out, 0, 0)
+    os.chmod(kernel_out, 0o400)
+    with rootfs_out.open("xb") as image:
+        image.truncate(image_size_mib * 1024 * 1024)
+    image_uuid = str(uuid.UUID(tree_digest[:32]))
+    result = subprocess.run(
+        [str(tool), "-F", "-t", "ext4", "-L", "JARVIS_GUEST",
+         "-U", image_uuid, "-O", "^has_journal",
+         "-E", "lazy_itable_init=0,lazy_journal_init=0",
+         "-d", str(rootfs), str(rootfs_out)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, timeout=180, check=False,
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"},
+    )
+    if result.returncode != 0:
+        rootfs_out.unlink(missing_ok=True)
+        kernel_out.unlink(missing_ok=True)
+        raise GuestImageBuildError("mke2fs failed: " + (result.stdout or "")[-1000:])
+    os.chown(rootfs_out, 0, 0)
+    os.chmod(rootfs_out, 0o400)
+    _root_owned_immutable(kernel_out)
+    _root_owned_immutable(rootfs_out)
+    manifest = {
+        "schema_version": 1,
+        "kernel_sha256": kernel_digest,
+        "rootfs_tree_sha256": tree_digest,
+        "rootfs_image_sha256": _sha256_file(rootfs_out),
+        "kernel_image": kernel_out.name,
+        "rootfs_image": rootfs_out.name,
+        "rootfs_size_bytes": rootfs_out.stat().st_size,
+        "rootfs_uuid": image_uuid,
+        "filesystem": "ext4",
+        "journal_enabled": False,
+        "build_tool": str(tool),
+        "boot_args": "console=ttyS0 reboot=k panic=1 pci=off",
+        "guest_agent_path": "/usr/lib/jarvis/guest-vsock-agent",
+        "execution_enabled": False,
+    }
+    with manifest_out.open("x", encoding="utf-8") as handle:
+        json.dump(manifest, handle, sort_keys=True, separators=(",", ":"))
+        handle.write("\n")
+    os.chown(manifest_out, 0, 0)
+    os.chmod(manifest_out, 0o400)
+    return manifest
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kernel", type=Path, required=True)
+    parser.add_argument("--rootfs", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--expected-kernel-sha256", required=True)
+    parser.add_argument("--expected-rootfs-tree-sha256", required=True)
+    parser.add_argument("--image-size-mib", type=int, default=512)
+    parser.add_argument("--mke2fs", default="/usr/sbin/mke2fs")
+    args = parser.parse_args()
+    manifest = build_images(
+        kernel=args.kernel, rootfs=args.rootfs, output_dir=args.output_dir,
+        expected_kernel_sha256=args.expected_kernel_sha256,
+        expected_rootfs_tree_sha256=args.expected_rootfs_tree_sha256,
+        image_size_mib=args.image_size_mib, mke2fs=args.mke2fs,
+    )
+    print(json.dumps(manifest, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
