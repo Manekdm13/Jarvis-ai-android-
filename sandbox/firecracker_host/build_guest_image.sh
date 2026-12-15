@@ -23,6 +23,7 @@ ARCH="amd64"
 JARVIS_UID="10001"
 BUILD_FAILED=1
 JARVIS_GID="10001"
+SOURCE_DATE_EPOCH="1797292800"
 
 if [[ -e "$ROOTFS" || -e "$ROOTFS_IMAGE" ]]; then
   echo "refusing to overwrite existing guest build output" >&2
@@ -84,6 +85,19 @@ if [[ -z "$KERNEL_CANDIDATE" ]]; then
   exit 1
 fi
 KERNEL_VERSION="${KERNEL_CANDIDATE#vmlinuz-}"
+KERNEL_CONFIG="$ROOTFS/boot/config-$KERNEL_VERSION"
+if [[ ! -s "$KERNEL_CONFIG" ]]; then
+  echo "Debian guest kernel config is missing" >&2
+  exit 1
+fi
+for option in CONFIG_VIRTIO_MMIO CONFIG_VIRTIO_BLK CONFIG_EXT4_FS CONFIG_VSOCKETS CONFIG_VIRTIO_VSOCKETS; do
+  if ! grep -Eq "^${option}=(y|m)$" "$KERNEL_CONFIG"; then
+    echo "Guest kernel lacks required Firecracker driver: $option" >&2
+    exit 1
+  fi
+done
+install -m 0444 "$KERNEL_CONFIG" "$OUT_DIR/kernel.config"
+
 if [[ -s "$ROOTFS/boot/initrd.img-$KERNEL_VERSION" ]]; then
   chroot "$ROOTFS" /usr/sbin/update-initramfs -u -k "$KERNEL_VERSION"
 else
@@ -111,6 +125,7 @@ chmod 0444 "$OUT_DIR/vmlinux" "$OUT_DIR/initrd.img" "$ROOTFS_IMAGE"
   cd "$OUT_DIR"
   sha256sum vmlinux initrd.img rootfs.ext4 > SHA256SUMS
 )
-printf 'suite=%s\nsnapshot=%s\narchitecture=%s\nkernel=%s\n' "$SUITE" "$SNAPSHOT" "$ARCH" "$KERNEL_CANDIDATE" > "$OUT_DIR/BUILD-METADATA"
+KERNEL_CONFIG_SHA256="$(sha256sum "$OUT_DIR/kernel.config" | awk '{print $1}')"
+printf 'suite=%s\nsnapshot=%s\narchitecture=%s\nkernel=%s\nkernel_config_sha256=%s\n' "$SUITE" "$SNAPSHOT" "$ARCH" "$KERNEL_CANDIDATE" "$KERNEL_CONFIG_SHA256" > "$OUT_DIR/BUILD-METADATA"
 BUILD_FAILED=0
 echo "guest image artifacts built in $OUT_DIR (not yet KVM-qualified)"
