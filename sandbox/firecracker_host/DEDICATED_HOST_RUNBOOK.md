@@ -66,3 +66,29 @@ passes, the runtime must remain disabled. GitHub-hosted CI and fake backends are
 useful for unit tests only; neither qualifies a real Firecracker host. Do not fall
 back to Termux, ordinary subprocess execution, containers, or an unconfined host
 process.
+
+
+## AF_VSOCK transport increment
+
+The feature branch now contains a host-side Firecracker-vsock client and a
+one-request guest endpoint using mutual TLS over the Firecracker vsock device.
+The host connects to the per-VM Unix socket exposed by Firecracker, performs
+the documented `CONNECT <port>\n` / `OK <port>\n` proxy handshake, then
+validates the pinned guest certificate before sending the bounded request.
+The guest requires and pins the host client certificate. Both sides use
+length-prefixed frames capped at 64 KiB, and guest requests remain bound to the
+attempt ID and workspace digest.
+
+The Firecracker API adapter now configures the vsock device before
+`InstanceStart`, and the host backend derives a deterministic per-attempt CID
+with in-process collision checks. A host integration must still reserve/reconcile
+CIDs durably across supervisor restarts before concurrent production use.
+
+This is an implementation increment, not an operational claim. The guest TLS
+certificate/key, host client certificate/key, trust roots, and guest server
+entrypoint must be provisioned into the immutable image/host with explicit
+rotation and revocation. The current guest endpoint accepts an injected
+allowlisted command handler; it does not yet supply a qualified command runtime.
+Mutual TLS authenticates the channel endpoints but does not attest guest kernel
+integrity. The host must continue to rely on the independent observer and
+pinned signed teardown evidence.
