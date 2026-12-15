@@ -17,6 +17,8 @@ def config(**overrides):
         "kernel_image": "/opt/jarvis/kernel",
         "rootfs_image": "/opt/jarvis/rootfs.ext4",
         "image_manifest": "/opt/jarvis/SHA256SUMS",
+        "workspace_image": "/opt/jarvis/workspace.ext4",
+        "output_image": "/opt/jarvis/output.ext4",
         "vcpu_count": 2,
         "memory_mib": 1024,
         "boot_args": "console=ttyS0 reboot=k panic=1",
