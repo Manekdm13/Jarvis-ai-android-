@@ -62,6 +62,7 @@ class GuestArtifactManifestTests(unittest.TestCase):
             verify_guest_artifacts(
                 kernel_path=self.kernel,
                 rootfs_path=self.rootfs,
+                initrd_path=self.initrd,
                 manifest_path=self.manifest,
             )
 
