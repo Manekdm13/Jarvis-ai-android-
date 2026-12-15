@@ -651,6 +651,40 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def _hunk_is_complete_before(lines: list[str], index: int) -> bool:
+    """Return whether the immediately preceding unified-diff hunk is complete."""
+    hunk_index = next(
+        (position for position in range(index - 1, -1, -1)
+         if lines[position].startswith("@@ ")),
+        None,
+    )
+    if hunk_index is None:
+        return False
+    header = re.match(
+        r"^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@",
+        lines[hunk_index],
+    )
+    if header is None:
+        return False
+    expected_old = int(header.group(1) or "1")
+    expected_new = int(header.group(2) or "1")
+    consumed_old = 0
+    consumed_new = 0
+    for item in lines[hunk_index + 1:index]:
+        if item.startswith(" "):
+            consumed_old += 1
+            consumed_new += 1
+        elif item.startswith("-"):
+            consumed_old += 1
+        elif item.startswith("+"):
+            consumed_new += 1
+        elif item.startswith("\\\\"):
+            continue
+        else:
+            return False
+    return consumed_old == expected_old and consumed_new == expected_new
+
+
 def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
     """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
     # Unified diffs encode blank source lines with a prefix ("+", "-", or space).
@@ -688,7 +722,7 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
             index > 0
             and index + 1 < len(lines)
             and lines[index + 1].startswith("@@")
-            and lines[index - 1].startswith(("+", "-"))
+            and _hunk_is_complete_before(lines, index)
         )
         if explicit_headers or headerless_hunk:
             lines[index] = candidate
