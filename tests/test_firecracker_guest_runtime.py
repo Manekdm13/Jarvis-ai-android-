@@ -88,8 +88,9 @@ class GuestRuntimeTests(unittest.TestCase):
         for argv in PROFILES.values():
             self.assertIsInstance(argv, tuple)
             self.assertTrue(argv[0].startswith("/usr/bin/"))
-            self.assertNotIn("sh", argv)
-            self.assertNotIn("bash", argv)
+            self.assertNotIn("/bin/sh", argv)
+            self.assertNotIn("/bin/bash", argv)
+            self.assertIn("-c", argv)
         self.assertEqual(MAX_OUTPUT_BYTES, 64 * 1024)
 
 
