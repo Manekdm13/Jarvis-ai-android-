@@ -42,7 +42,7 @@ jobs:
       - name: Test self-improvement evaluator scoring and decisions
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
       - name: Test Firecracker host protocol and read-only preflight
-        run: python3 -m unittest tests/test_firecracker_host_protocol.py tests/test_firecracker_host_preflight.py -v
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
       - name: Compile autonomous self-improvement scripts
         run: python3 -m py_compile sandbox/firecracker_host/protocol.py sandbox/firecracker_host/preflight.py scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
       - name: Set up Node.js
