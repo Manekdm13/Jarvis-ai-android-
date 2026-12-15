@@ -91,6 +91,12 @@ class FirecrackerStagingTests(unittest.TestCase):
         with self.assertRaises(StagingError):
             self.stage(destination=alias)
 
+    def test_symlinked_ancestor_of_staging_root_is_rejected(self):
+        alias_parent = self.base / "parent-link"
+        alias_parent.symlink_to(self.base, target_is_directory=True)
+        with self.assertRaises(StagingError):
+            self.stage(destination=alias_parent / "private-attempt")
+
     def test_non_private_staging_root_is_rejected(self):
         os.chmod(self.destination, 0o755)
         with self.assertRaises(StagingError):
