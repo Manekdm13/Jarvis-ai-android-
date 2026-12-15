@@ -30,6 +30,8 @@ class JailerConfig:
     firecracker_path: str
     chroot_base: str
     cgroup_parent: str
+    cgroup_root: str
+    netns_root: str
     netns_name: str
     uid: int
     gid: int
@@ -49,11 +51,11 @@ class JailerConfig:
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
-        for path in (self.chroot_base, self.cgroup_parent):
+        for path in (self.chroot_base, self.cgroup_parent, self.cgroup_root, self.netns_root):
             p = Path(path)
             if not p.is_absolute() or not p.is_dir() or p.is_symlink():
                 raise JailerError("Required administrator-provisioned host directory is unavailable.")
-        if not _ID.fullmatch(self.netns_name):
+        if Path(self.cgroup_root) != Path("/sys/fs/cgroup") or not Path(self.cgroup_parent).is_relative_to(Path(self.cgroup_root)):\n            raise JailerError("Cgroup parent must be beneath the configured cgroup-v2 mount.")\n        if not _ID.fullmatch(self.netns_name):
             raise JailerError("Invalid network namespace identity.")
         if any(isinstance(v, bool) or not isinstance(v, int) for v in (self.uid, self.gid, self.vcpu_count, self.memory_mib)):
             raise JailerError("Jailer numeric configuration is invalid.")
