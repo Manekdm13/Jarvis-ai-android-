@@ -1914,11 +1914,33 @@ internal fun resolvePhoneAction(
         "chrome" to "com.android.chrome",
         "google maps" to "com.google.android.apps.maps",
         "maps" to "com.google.android.apps.maps",
-        "gmail" to "com.google.android.gm"
+        "gmail" to "com.google.android.gm",
+        "upwork" to "com.upwork.android.apps.main",
+        "fiverr" to "com.fiverr.fiverr",
+        "instagram" to "com.instagram.android",
+        "tiktok" to "com.zhiliaoapp.musically"
     )
 
     fun approval(title: String, explanation: String, intent: Intent) =
         PendingPhoneAction(title, explanation, rawCommand, intent) to ""
+
+    val requestedApp = when {
+        command.startsWith("install app ") -> rawCommand.substringAfter("install app ").trim()
+        command.startsWith("install ") -> rawCommand.substringAfter("install ").trim()
+        command.startsWith("download app ") -> rawCommand.substringAfter("download app ").trim()
+        command.startsWith("download ") -> rawCommand.substringAfter("download ").trim()
+        else -> ""
+    }
+    if (requestedApp.isNotBlank()) {
+        val storeSearch = Uri.parse(
+            "https://play.google.com/store/search?q=" + Uri.encode(requestedApp) + "&c=apps"
+        )
+        return approval(
+            "Find $requestedApp on Google Play",
+            "JARVIS will open Google Play search results. Check the app name and publisher, then tap Install yourself. Google Play and Android handle installation and any required confirmations; JARVIS will not silently install software.",
+            Intent(Intent.ACTION_VIEW, storeSearch)
+        )
+    }
 
     if (command == "time" || command.contains("what time")) {
         return null to "It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}."
