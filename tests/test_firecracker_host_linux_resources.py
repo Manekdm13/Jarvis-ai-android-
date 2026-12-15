@@ -128,12 +128,17 @@ class LinuxResourceManagerTests(unittest.TestCase):
             self.manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.commands, [])
 
-    def test_network_policy_readback_failure_rolls_back_and_fails(self):
+    def test_network_policy_readback_failure_rolls_back_in_dependency_order(self):
         self.host.fail_readback = True
         with self.assertRaisesRegex(LinuxIsolationError, "readback"):
             self.manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.netns, set())
         self.assertFalse(any(Path(self.parent).glob("attempt-123")))
+        nft_delete = next(i for i, command in enumerate(self.host.commands)
+                          if command[-5:] == ["nft", "delete", "table", "inet", "jv_attempt_123"])
+        netns_delete = next(i for i, command in enumerate(self.host.commands)
+                            if command == ["/usr/sbin/ip", "netns", "del", "jv-attempt-123"])
+        self.assertLess(nft_delete, netns_delete)
 
     def test_terminate_refuses_nonempty_cgroup(self):
         boundary = self.manager.create("attempt-123", self.limits())
