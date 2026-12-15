@@ -73,7 +73,7 @@ def verify_owner_approval(
         raise ApprovalError("Approval has missing, unknown, or unsupported fields.")
     if approval.get("schema_version") != 1:
         raise ApprovalError("Unsupported approval schema version.")
-    if not isinstance(signature_verifier, Callable) or signature_verifier is None:
+    if signature_verifier is None or not callable(signature_verifier):
         raise ApprovalError("A pinned owner-signature verifier is required.")
 
     signature = approval.get("signature")
