@@ -100,7 +100,7 @@ class LinuxResourceManager:
     def _validate(self, attempt_id: str, limits: dict[str, int]) -> tuple[int, int, int]:
         if not isinstance(attempt_id, str) or not _ID.fullmatch(attempt_id):
             raise LinuxIsolationError("Attempt ID is not a safe host resource identifier.")
-        if not isinstance(limits, dict) or not {"cpu_millis", "memory_bytes", "pids"} <= set(limits):
+        if not isinstance(limits, dict) or set(limits) != {"cpu_millis", "memory_bytes", "pids"}:
             raise LinuxIsolationError("Exact CPU, memory, and PID limits are required.")
         values = []
         for name, cap in (
