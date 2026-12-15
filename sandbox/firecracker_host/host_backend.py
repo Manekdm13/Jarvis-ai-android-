@@ -183,6 +183,8 @@ class FirecrackerHostBackend:
             rootfs_path="/rootfs",
             boot_args=config.boot_args,
             tap_name=boundary.tap_name,
+            vsock_path="/vsock.sock",
+            guest_cid=3,
         )
         return request.attempt_id
 
