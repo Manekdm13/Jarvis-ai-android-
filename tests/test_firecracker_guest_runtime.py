@@ -51,6 +51,14 @@ class GuestRuntimeTests(unittest.TestCase):
                 uid_values=(1001, 1001, 1001, 1001),
             )
 
+    def test_rejects_duplicate_mountpoints_in_mountinfo(self):
+        with self.assertRaises(GuestInitError):
+            verify_guest_confinement(
+                status_text=STATUS,
+                mountinfo_text=MOUNTS + "38 25 0:35 / /workspace rw,relatime - ext4 /dev/vdd rw\\n",
+                uid_values=(1001, 1001, 1001, 1001),
+            )
+
     def test_output_mount_must_be_writable(self):
         with self.assertRaises(GuestInitError):
             verify_guest_confinement(
