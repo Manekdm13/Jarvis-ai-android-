@@ -79,7 +79,8 @@ internal data class PendingPhoneAction(
     val title: String,
     val explanation: String,
     val requestedCommand: String,
-    val intent: Intent
+    val intent: Intent,
+    val expectedPackageName: String? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -531,6 +532,31 @@ private fun JarvisApp(
         onDispose { researchTools.close() }
     }
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
+    var installReturnPackage by remember { mutableStateOf<String?>(null) }
+    var installReturnAppName by remember { mutableStateOf<String?>(null) }
+    var installReturnNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val playStoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val expectedPackage = installReturnPackage
+        installReturnPackage = null
+        val appLabel = installReturnAppName ?: "app"
+        installReturnAppName = null
+        if (expectedPackage != null) {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(expectedPackage)
+            if (launchIntent != null) {
+                pendingAction = PendingPhoneAction(
+                    title = "Open the newly installed app",
+                    explanation = "JARVIS verified that the expected package is now installed. Review and approve once before launching it.",
+                    requestedCommand = "open $appLabel",
+                    intent = launchIntent,
+                    expectedPackageName = expectedPackage
+                )
+            } else {
+                installReturnNotice = "install $appLabel" to "I returned from Google Play, but the expected app package is not installed. I have not claimed installation succeeded."
+            }
+        }
+    }
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
@@ -557,6 +583,14 @@ private fun JarvisApp(
         memoryError = memory.loadError
         memoryEntries = updated
         onSpeak(reply)
+    }
+
+    LaunchedEffect(installReturnNotice) {
+        val notice = installReturnNotice
+        if (notice != null) {
+            installReturnNotice = null
+            record(notice.first, notice.second)
+        }
     }
 
     SideEffect {
@@ -1784,11 +1818,26 @@ private fun JarvisApp(
                 Button(onClick = {
                     pendingAction = null
                     try {
-                        context.startActivity(
-                            action.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                        record(action.requestedCommand, "Approved. I opened the requested Android screen or app.")
+                        if (action.expectedPackageName != null &&
+                            action.intent.data?.host == "play.google.com"
+                        ) {
+                            installReturnPackage = action.expectedPackageName
+                            installReturnAppName = action.requestedCommand.substringAfterLast(' ').trim()
+                            playStoreLauncher.launch(action.intent)
+                            record(action.requestedCommand, "Approved. Google Play is open. Install the exact app yourself; JARVIS will check for its package when you return.")
+                        } else {
+                            if (action.expectedPackageName != null &&
+                                context.packageManager.getLaunchIntentForPackage(action.expectedPackageName) == null
+                            ) {
+                                record(action.requestedCommand, "The expected app is not installed, so I did not launch it.")
+                            } else {
+                                context.startActivity(action.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                record(action.requestedCommand, "Approved. I opened the requested Android screen or app.")
+                            }
+                        }
                     } catch (_: Exception) {
+                        installReturnPackage = null
+                        installReturnAppName = null
                         record(action.requestedCommand, "Android could not open that action on this device.")
                     }
                 }) { Text("Approve once") }
@@ -1903,6 +1952,15 @@ private fun JarvisCore(isThinking: Boolean) {
 }
 
 /** Prepares an action only. It never launches an Intent. */
+internal fun expectedPackageForApp(appName: String): String? = when (appName.trim().lowercase(Locale.ROOT)) {
+    "upwork" -> "com.upwork.android.apps.main"
+    "fiverr" -> "com.fiverr.fiverr"
+    "instagram" -> "com.instagram.android"
+    "tiktok" -> "com.zhiliaoapp.musically"
+    else -> null
+}
+
+/** Prepares an action only. It never launches an Intent. */
 internal fun resolvePhoneAction(
     context: Context,
     rawCommand: String
@@ -1914,11 +1972,37 @@ internal fun resolvePhoneAction(
         "chrome" to "com.android.chrome",
         "google maps" to "com.google.android.apps.maps",
         "maps" to "com.google.android.apps.maps",
-        "gmail" to "com.google.android.gm"
+        "gmail" to "com.google.android.gm",
+        "upwork" to "com.upwork.android.apps.main",
+        "fiverr" to "com.fiverr.fiverr",
+        "instagram" to "com.instagram.android",
+        "tiktok" to "com.zhiliaoapp.musically"
     )
 
     fun approval(title: String, explanation: String, intent: Intent) =
         PendingPhoneAction(title, explanation, rawCommand, intent) to ""
+
+    val requestedApp = when {
+        command.startsWith("install app ") -> rawCommand.substringAfter("install app ").trim()
+        command.startsWith("install ") -> rawCommand.substringAfter("install ").trim()
+        command.startsWith("download app ") -> rawCommand.substringAfter("download app ").trim()
+        command.startsWith("download ") -> rawCommand.substringAfter("download ").trim()
+        else -> ""
+    }
+    if (requestedApp.isNotBlank()) {
+        val storeSearch = Uri.parse(
+            "https://play.google.com/store/search?q=" + Uri.encode(requestedApp) + "&c=apps"
+        )
+        val knownPackage = expectedPackageForApp(requestedApp)
+        return PendingPhoneAction(
+            title = "Find $requestedApp on Google Play",
+            explanation = "JARVIS will open Google Play search results. Check the app name and publisher, then tap Install yourself. Google Play and Android handle installation and any required confirmations; JARVIS will not silently install software." +
+                if (knownPackage != null) " When you return, JARVIS will verify the expected app package and ask separately before opening it." else " Automatic installation detection is not available for this app name yet.",
+            requestedCommand = rawCommand,
+            intent = Intent(Intent.ACTION_VIEW, storeSearch),
+            expectedPackageName = knownPackage
+        ) to ""
+    }
 
     if (command == "time" || command.contains("what time")) {
         return null to "It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())}."

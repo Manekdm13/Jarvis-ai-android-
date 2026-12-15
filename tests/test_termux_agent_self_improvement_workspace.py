@@ -322,6 +322,22 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
         self.assertIn("42", text)
 
+    def test_patch_without_final_newline_is_normalized_and_applied(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 42;"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
+        self.assertIn("42", text)
+
     def test_patch_outside_scope_is_rejected(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
@@ -783,6 +799,62 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             with patch.object(agent, "run_task") as run_task:
                 agent.continue_active_mission({"device_id": "termux-test"})
             run_task.assert_not_called()
+
+    def test_evaluator_selected_specialist_reaches_real_task_executor_with_revision_bound_context(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        authorization = {
+            "allowed_paths": self.mission["allowed_paths"],
+            "max_changed_files": self.mission["max_changed_files"],
+            "max_build_minutes": self.mission["max_build_minutes"],
+        }
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+            authorization=authorization,
+        )
+        index_path = workspace.MISSION_LEDGER_ROOT / (self.mission["id"] + ".repository-index.json")
+        index_path.parent.mkdir(parents=True, exist_ok=True)
+        index_path.write_text(json.dumps({
+            "schema_version": 1,
+            "summary": {"indexed_files": 1, "test_file_count": 1},
+            "files": [{"path": "worker/src/sample.ts", "content": "export const answer = 1;"}],
+        }))
+        decision = {
+            "evaluation_id": "evaluator-specialist-handoff-001",
+            "decision_type": "repair_specialist_gap",
+            "objective": "Improve the Brain specialist's evidence-backed task execution.",
+            "rationale": "Persisted mission evidence selected Brain as the highest-priority gap.",
+            "selected": {"target_id": "brain", "target": "Brain", "score": 91},
+        }
+        executor_result = {
+            "ok": True, "status": "completed", "revision": "b" * 40,
+            "changed_files": ["worker/src/sample.ts", "worker/test/sample.test.ts"],
+            "attempts": [{"attempt": 1, "validation_ok": True}],
+            "evidence": "Specialist implementation and tests passed in the isolated worktree.",
+        }
+        with patch.object(workspace, "execute_next_task", return_value=executor_result) as execute:
+            result = workspace._execute_evaluated_specialist_cycle(
+                {"base_revision": self.base}, self.mission, record, decision,
+                "test-mission-c1", self.base,
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("completed", result["status"])
+        self.assertEqual("brain", result["specialist_target_id"])
+        self.assertEqual("b" * 40, result["revision"])
+        execute.assert_called_once()
+        dispatched_mission = execute.call_args.args[1]
+        self.assertEqual("test-mission-c1", dispatched_mission["id"])
+        self.assertEqual(decision["objective"], dispatched_mission["goal"])
+        self.assertEqual(decision, dispatched_mission["evaluation_decision"])
+        self.assertEqual("brain", dispatched_mission["specialist_target_id"])
+        cycle_record = workspace._LEDGER.load_mission(
+            "test-mission-c1", workspace.MISSION_LEDGER_ROOT
+        )
+        self.assertTrue(cycle_record["approved_by_user"])
+        self.assertEqual(authorization, cycle_record["authorization"])
+        cycle_index = workspace.MISSION_LEDGER_ROOT / "test-mission-c1.repository-index.json"
+        self.assertTrue(cycle_index.is_file())
 
     def test_continuous_cycle_uses_evaluator_decision_and_persists_outcome(self):
         plan = workspace._ROADMAP.build_mission_plan()
