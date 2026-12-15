@@ -123,7 +123,6 @@ class FixedProfileExecutor:
         selector = self._selector_factory()
         selector.register(process.stdout, selectors.EVENT_READ)
         deadline = self._monotonic() + timeout_seconds
-        exceeded = False
         try:
             while True:
                 remaining = deadline - self._monotonic()
@@ -139,22 +138,11 @@ class FixedProfileExecutor:
                         continue
                     output.extend(chunk)
                     if len(output) > MAX_OUTPUT_BYTES:
-                        exceeded = True
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
                         raise GuestInitError("Guest command exceeded its output budget.")
                 if process.poll() is not None and not selector.get_map():
                     break
-                if process.poll() is not None and not events:
-                    # Drain any bytes already buffered by the pipe before finishing.
-                    chunk = os.read(process.stdout.fileno(), MAX_OUTPUT_BYTES + 1 - len(output))
-                    if chunk:
-                        output.extend(chunk)
-                        if len(output) > MAX_OUTPUT_BYTES:
-                            exceeded = True
-                            raise GuestInitError("Guest command exceeded its output budget.")
-                    else:
-                        selector.unregister(process.stdout)
             return int(process.returncode), bytes(output)
         finally:
             selector.close()
