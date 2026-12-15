@@ -534,6 +534,7 @@ private fun JarvisApp(
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
     var installReturnPackage by remember { mutableStateOf<String?>(null) }
     var installReturnAppName by remember { mutableStateOf<String?>(null) }
+    var installReturnNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
     val playStoreLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -552,7 +553,7 @@ private fun JarvisApp(
                     expectedPackageName = expectedPackage
                 )
             } else {
-                record("install $appLabel", "I returned from Google Play, but the expected app package is not installed. I have not claimed installation succeeded.")
+                installReturnNotice = "install $appLabel" to "I returned from Google Play, but the expected app package is not installed. I have not claimed installation succeeded."
             }
         }
     }
@@ -582,6 +583,14 @@ private fun JarvisApp(
         memoryError = memory.loadError
         memoryEntries = updated
         onSpeak(reply)
+    }
+
+    LaunchedEffect(installReturnNotice) {
+        val notice = installReturnNotice
+        if (notice != null) {
+            installReturnNotice = null
+            record(notice.first, notice.second)
+        }
     }
 
     SideEffect {
