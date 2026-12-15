@@ -95,8 +95,8 @@ class LinuxResourceManagerTests(unittest.TestCase):
 
     def test_accepts_kernel_named_filter_priority(self):
         self.host.ruleset = (
-            "chain input { type filter hook input priority filter; policy drop; }\\n"
-            "chain output { type filter hook output priority filter; policy drop; }\\n"
+            "chain input { type filter hook input priority filter; policy drop; }\n"
+            "chain output { type filter hook output priority filter; policy drop; }\n"
             "chain forward { type filter hook forward priority filter; policy drop; }"
         )
         self.manager.create("attempt-123", self.limits())
@@ -128,7 +128,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.assertEqual(self.host.netns, set())
 
     def test_rejects_duplicate_base_chain(self):
-        self.host.ruleset += "\\nchain input { type filter hook input priority 0; policy drop; }"
+        self.host.ruleset += "\nchain input { type filter hook input priority 0; policy drop; }"
         with self.assertRaisesRegex(LinuxIsolationError, "default-drop policy readback"):
             self.manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.netns, set())
