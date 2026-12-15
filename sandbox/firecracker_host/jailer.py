@@ -90,6 +90,9 @@ class JailerConfig:
             raise JailerError("Jailer configuration exceeds hard resource bounds.")
         if not self.boot_args or len(self.boot_args) > 2048 or "\\x00" in self.boot_args:
             raise JailerError("Guest boot arguments are invalid.")
+        boot_tokens = set(self.boot_args.split())
+        if not {"root=/dev/vda", "ro", "console=ttyS0"}.issubset(boot_tokens):
+            raise JailerError("Guest boot arguments must select the read-only virtio root disk and serial console.")
         if isinstance(self.startup_timeout_seconds, bool) or not isinstance(self.startup_timeout_seconds, int) or not 1 <= self.startup_timeout_seconds <= 60:
             raise JailerError("Jailer startup timeout is outside hard bounds.")
 
