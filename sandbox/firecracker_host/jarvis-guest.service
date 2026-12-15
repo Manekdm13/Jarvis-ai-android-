@@ -9,7 +9,7 @@ ConditionPathIsMountPoint=/output
 Type=oneshot
 User=jarvis
 Group=jarvis
-ExecStart=/usr/bin/python3 -I /opt/jarvis/guest_daemon.py
+ExecStart=/usr/bin/python3 -I -m sandbox.firecracker_host.guest_daemon
 WorkingDirectory=/workspace
 Environment=PYTHONPYCACHEPREFIX=/tmp/pycache
 StandardInput=null
