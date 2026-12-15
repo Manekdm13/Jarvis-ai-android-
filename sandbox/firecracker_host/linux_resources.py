@@ -17,10 +17,11 @@ from typing import Any, Callable
 
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
-_REQUIRED = {"cpu", "memory", "pids"}
+_REQUIRED = {"cpu", "memory", "pids", "io"}
 _MAX_CPU_MILLIS = 16_000
 _MAX_MEMORY_BYTES = 16 * 1024**3
 _MAX_PIDS = 512
+_MAX_IO_BPS = 10 * 1024**3
 
 
 class LinuxIsolationError(RuntimeError):
@@ -37,6 +38,9 @@ class Boundary:
     cpu_millis: int
     memory_bytes: int
     pids: int
+    io_device: str
+    io_read_bps: int
+    io_write_bps: int
 
 
 class LinuxResourceManager:
@@ -59,12 +63,14 @@ class LinuxResourceManager:
         read_text: Callable[[str], str] | None = None,
         write_text: Callable[[str, str], None] | None = None,
         expected_owner_uid: int = 0,
+        io_device: tuple[int, int] | None = None,
     ):
         self.cgroup_parent = Path(cgroup_parent)
         self.netns_root = Path(netns_root)
         self.runner = runner or self._run
         self.euid = euid
         self.expected_owner_uid = expected_owner_uid
+        self.io_device = io_device
         self.exists = exists
         self.read_text = read_text or (lambda p: Path(p).read_text(encoding="ascii").strip())
         self.write_text = write_text or self._write_control
@@ -97,21 +103,26 @@ class LinuxResourceManager:
             raise LinuxIsolationError("Host command rejected: " + argv[0] + ": " + stderr)
         return str(getattr(result, "stdout", ""))
 
-    def _validate(self, attempt_id: str, limits: dict[str, int]) -> tuple[int, int, int]:
+    def _validate(self, attempt_id: str, limits: dict[str, int]) -> tuple[int, int, int, int, int]:
         if not isinstance(attempt_id, str) or not _ID.fullmatch(attempt_id):
             raise LinuxIsolationError("Attempt ID is not a safe host resource identifier.")
-        if not isinstance(limits, dict) or set(limits) != {"cpu_millis", "memory_bytes", "pids"}:
-            raise LinuxIsolationError("Exact CPU, memory, and PID limits are required.")
+        if not isinstance(limits, dict) or set(limits) != {"cpu_millis", "memory_bytes", "pids", "io_read_bps", "io_write_bps"}:
+            raise LinuxIsolationError("Exact CPU, memory, PID, and block-I/O limits are required.")
         values = []
         for name, cap in (
             ("cpu_millis", _MAX_CPU_MILLIS),
             ("memory_bytes", _MAX_MEMORY_BYTES),
             ("pids", _MAX_PIDS),
+            ("io_read_bps", _MAX_IO_BPS),
+            ("io_write_bps", _MAX_IO_BPS),
         ):
             value = limits[name]
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > cap:
                 raise LinuxIsolationError("Invalid or over-cap resource limit: " + name)
             values.append(value)
+        if (not isinstance(self.io_device, tuple) or len(self.io_device) != 2
+                or any(isinstance(part, bool) or not isinstance(part, int) or part < 0 for part in self.io_device)):
+            raise LinuxIsolationError("A trusted block-device major/minor pair is required for I/O enforcement.")
         return tuple(values)
 
     def _preflight(self) -> None:
@@ -138,7 +149,7 @@ class LinuxResourceManager:
             raise LinuxIsolationError("Network namespace mountpoint is unavailable.")
 
     def create(self, attempt_id: str, limits: dict[str, int]) -> Boundary:
-        cpu, memory, pids = self._validate(attempt_id, limits)
+        cpu, memory, pids, io_read, io_write = self._validate(attempt_id, limits)
         self._preflight()
         if attempt_id in self._active:
             raise LinuxIsolationError("Attempt already has a resource boundary.")
@@ -160,10 +171,14 @@ class LinuxResourceManager:
             self.write_text(str(cgroup / "cpu.max"), f"{cpu * 100} 100000")
             self.write_text(str(cgroup / "memory.max"), str(memory))
             self.write_text(str(cgroup / "pids.max"), str(pids))
+            io_device = f"{self.io_device[0]}:{self.io_device[1]}"
+            io_max = f"{io_device} rbps={io_read} wbps={io_write}"
+            self.write_text(str(cgroup / "io.max"), io_max)
             if (
                 self.read_text(str(cgroup / "cpu.max")) != f"{cpu * 100} 100000"
                 or self.read_text(str(cgroup / "memory.max")) != str(memory)
                 or self.read_text(str(cgroup / "pids.max")) != str(pids)
+                or self.read_text(str(cgroup / "io.max")) != io_max
             ):
                 raise LinuxIsolationError("Kernel cgroup limit readback did not match requested values.")
 
@@ -185,7 +200,7 @@ class LinuxResourceManager:
             for chain in ("input", "output", "forward"):
                 if f"chain {chain}" not in ruleset or "policy drop" not in ruleset:
                     raise LinuxIsolationError("Network namespace default-drop policy readback failed.")
-            boundary = Boundary(attempt_id, str(cgroup), netns, tap, table, cpu, memory, pids)
+            boundary = Boundary(attempt_id, str(cgroup), netns, tap, table, cpu, memory, pids, io_device, io_read, io_write)
             self._active[attempt_id] = boundary
             return boundary
         except Exception:
