@@ -51,6 +51,37 @@ class ImmutableGuestImageTests(unittest.TestCase):
             path.write_bytes(b"kernel-image")
             self.assertEqual(hashlib.sha256(b"kernel-image").hexdigest(), _sha256_file(path))
 
+    @unittest.skipUnless(os.geteuid() == 0 and Path("/usr/sbin/mke2fs").is_file(),
+                         "Requires root and e2fsprogs for the image build integration test.")
+    def test_build_creates_hash_pinned_read_only_ext4_image_pair(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            os.chmod(root, 0o700)
+            kernel = root / "kernel"
+            kernel.write_bytes(b"test-kernel-bytes-not-a-bootable-kernel")
+            kernel.chmod(0o400)
+            rootfs = root / "rootfs"
+            rootfs.mkdir(mode=0o700)
+            self.make_rootfs(rootfs)
+            output = root / "out"
+            output.mkdir(mode=0o700)
+            kernel_hash = _sha256_file(kernel)
+            tree_hash = rootfs_tree_digest(rootfs)
+            manifest = build_images(
+                kernel=kernel, rootfs=rootfs, output_dir=output,
+                expected_kernel_sha256=kernel_hash,
+                expected_rootfs_tree_sha256=tree_hash,
+                image_size_mib=256,
+            )
+            kernel_image = output / manifest["kernel_image"]
+            rootfs_image = output / manifest["rootfs_image"]
+            self.assertEqual(0o400, kernel_image.stat().st_mode & 0o777)
+            self.assertEqual(0o400, rootfs_image.stat().st_mode & 0o777)
+            self.assertEqual(256 * 1024 * 1024, rootfs_image.stat().st_size)
+            self.assertEqual(hashlib.sha256(rootfs_image.read_bytes()).hexdigest(),
+                             manifest["rootfs_image_sha256"])
+            self.assertFalse(manifest["execution_enabled"])
+
     def test_build_requires_controlled_root_environment(self):
         if os.geteuid() == 0:
             self.skipTest("This check is specifically for an unprivileged CI runner.")
