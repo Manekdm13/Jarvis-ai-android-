@@ -52,7 +52,15 @@ def stage_workspace(
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
             raise StagingError("Staged file digest does not match its manifest entry.")
 
-    root_path = os.fspath(destination)
+    destination_path = Path(destination)
+    if not destination_path.is_absolute():
+        raise StagingError("Staging destination must be an absolute trusted path.")
+    try:
+        if destination_path != destination_path.resolve(strict=True):
+            raise StagingError("Staging destination path contains a symlink or non-canonical component.")
+    except OSError as exc:
+        raise StagingError("Staging destination does not exist.") from exc
+    root_path = os.fspath(destination_path)
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         root_fd = os.open(root_path, flags)
