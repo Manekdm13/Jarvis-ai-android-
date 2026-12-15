@@ -5,7 +5,7 @@ on:
     branches: [ "main", "feat/**", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-persist-approved-standing-scope", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "test/*" ]
   pull_request:
     # PR filters match the target/base branch, including stacked self-improvement PRs.
-    branches: [ "main", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
+    branches: [ "main", "feat/brain-expanded-mission-execution", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
@@ -35,13 +35,23 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test autonomous pre-test patch review gate
         run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
+      # This suite asserts host-side validation is blocked until a qualified remote sandbox exists.
       - name: Test self-improvement validation subprocess runner
         timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
       - name: Test self-improvement evaluator scoring and decisions
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
+      # Run every Firecracker host unit and safety-gate test on the feature-branch CI path.
+      - name: Test Firecracker host protocol and read-only preflight
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
+      - name: Test Firecracker vsock transport and API configuration
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_*vsock*.py' -v
+      - name: Test independent Firecracker observer service
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_*.py' -v
+      - name: Test immutable Firecracker guest image builder
+        run: sudo python3 -m unittest discover -s tests -p 'test_firecracker_guest_image.py' -v
       - name: Compile autonomous self-improvement scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
+        run: python3 -m py_compile sandbox/firecracker_host/protocol.py sandbox/firecracker_host/preflight.py sandbox/firecracker_host/staging.py sandbox/firecracker_host/supervisor.py sandbox/firecracker_host/ledger.py sandbox/firecracker_host/approval.py sandbox/firecracker_host/linux_resources.py scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
