@@ -127,6 +127,12 @@ class LinuxResourceManagerTests(unittest.TestCase):
             self.manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.netns, set())
 
+    def test_rejects_duplicate_base_chain(self):
+        self.host.ruleset += "\\nchain input { type filter hook input priority 0; policy drop; }"
+        with self.assertRaisesRegex(LinuxIsolationError, "default-drop policy readback"):
+            self.manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.netns, set())
+
     def test_rejects_chain_with_wrong_hook_even_when_drop_policy_exists(self):
         self.host.ruleset = (
             "chain input { type filter hook input priority 0; policy drop; }\n"
