@@ -63,7 +63,7 @@ class FirecrackerAPI:
             connection.close()
 
     def configure_and_start(self, *, vcpu_count: int, memory_mib: int,
-                            kernel_path: str, rootfs_path: str,
+                            kernel_path: str = "/kernel", rootfs_path: str = "/rootfs",
                             boot_args: str, tap_name: str) -> None:
         if not 1 <= vcpu_count <= 16 or not 128 <= memory_mib <= 16384:
             raise FirecrackerAPIError("VM dimensions exceed hard limits.")
