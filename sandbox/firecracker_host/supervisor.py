@@ -111,10 +111,11 @@ class AttemptSupervisor:
         boundary_id: str | None = None
         output: dict[str, Any] | None = None
         primary_error: Exception | None = None
+        # Claiming is deliberately outside the resource lifecycle: a rejected or
+        # replayed approval has created no VM/cgroup/netns resources to tear down.
+        self._backend.claim_attempt(request)
+        self._move(AttemptState.CLAIMED)
         try:
-            self._backend.claim_attempt(request)
-            self._move(AttemptState.CLAIMED)
-
             staged_path = self._backend.stage_workspace(request)
             if not staged_path:
                 raise SupervisorError("backend returned no staged workspace identity")
