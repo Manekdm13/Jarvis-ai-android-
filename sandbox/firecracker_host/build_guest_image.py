@@ -51,8 +51,8 @@ def rootfs_tree_digest(root: Path) -> str:
     if root.is_symlink() or not root.is_dir():
         raise GuestImageBuildError("Rootfs source must be a real directory.")
     root_info = root.stat(follow_symlinks=False)
-    if root_info.st_uid != 0 or stat.S_IMODE(root_info.st_mode) & 0o077:
-        raise GuestImageBuildError("Rootfs source root must be root-owned and mode 0700.")
+    if stat.S_IMODE(root_info.st_mode) & 0o077:
+        raise GuestImageBuildError("Rootfs source root must be private (mode 0700).")
     entries = sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix())
     digest = hashlib.sha256()
     found_init = False
@@ -61,7 +61,7 @@ def rootfs_tree_digest(root: Path) -> str:
         relative = path.relative_to(root).as_posix()
         info = path.lstat()
         mode = stat.S_IMODE(info.st_mode)
-        if info.st_uid != 0 or mode & 0o022 or info.st_mode & (stat.S_ISUID | stat.S_ISGID):
+        if mode & 0o022 or info.st_mode & (stat.S_ISUID | stat.S_ISGID):
             raise GuestImageBuildError("Rootfs entries must be root-owned and not group/world writable or set-id.")
         if path.is_symlink():
             raise GuestImageBuildError("Rootfs symlinks are not accepted in the immutable image source.")
@@ -125,6 +125,10 @@ def build_images(
         raise GuestImageBuildError("Output directory must be root-owned and private (0700).")
     kernel_digest = _sha256_file(kernel)
     tree_digest = rootfs_tree_digest(rootfs)
+    for entry in [rootfs, *rootfs.rglob("*")]:
+        info = entry.lstat()
+        if info.st_uid != 0:
+            raise GuestImageBuildError("Every immutable rootfs source entry must be root-owned.")
     if kernel_digest != expected_kernel_sha256 or tree_digest != expected_rootfs_tree_sha256:
         raise GuestImageBuildError("Kernel or rootfs tree hash does not match the pinned build inputs.")
     tool = Path(mke2fs)
