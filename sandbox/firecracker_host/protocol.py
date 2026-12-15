@@ -252,7 +252,11 @@ def validate_execution_receipt(
                 or value <= 0 or value > resource_caps[key]):
             raise ProtocolError("Approved resource limit " + key + " is outside the hard cap.")
     enforced = receipt.get("enforced_limits")
-    if not isinstance(enforced, dict) or enforced != expected_resource_limits:
+    if (not isinstance(enforced, dict) or
+            set(enforced) != set(expected_resource_limits) or
+            any(isinstance(value, bool) or not isinstance(value, int)
+                for value in enforced.values()) or
+            enforced != expected_resource_limits):
         raise ProtocolError("Execution receipt does not attest the exact approved resource limits.")
     enforcement = receipt.get("resource_enforcement")
     if not isinstance(enforcement, dict) or any(enforcement.get(key) is not True for key in (
@@ -276,7 +280,8 @@ def validate_execution_receipt(
         "confirmed", "vm_destroyed", "cgroup_empty", "process_tree_empty"
     )):
         raise ProtocolError("VM teardown is unconfirmed; attempt must be quarantined.")
-    if teardown.get("remaining_processes") != 0:
+    remaining_processes = teardown.get("remaining_processes")
+    if isinstance(remaining_processes, bool) or remaining_processes != 0:
         raise ProtocolError("Teardown receipt reports remaining processes.")
     if not isinstance(teardown.get("observer_id"), str) or not teardown["observer_id"]:
         raise ProtocolError("Independent teardown observer identity is required.")
