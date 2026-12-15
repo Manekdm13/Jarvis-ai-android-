@@ -26,6 +26,9 @@ class GuestImageBuildError(RuntimeError):
 _FORBIDDEN = {".ssh", ".aws", ".azure", ".config", ".env", "id_rsa", "id_ed25519",
               "authorized_keys", "credentials", "secrets"}
 _FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")
+_MAX_ROOTFS_ENTRIES = 20_000
+_MAX_ROOTFS_BYTES = 2 * 1024**3
+_MAX_KERNEL_BYTES = 1024**3
 
 
 def _sha256_file(path: Path) -> str:
@@ -34,8 +37,9 @@ def _sha256_file(path: Path) -> str:
     fd = os.open(path, flags)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise GuestImageBuildError("Pinned kernel or rootfs file is not a regular single-link file.")
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_size > _MAX_KERNEL_BYTES):
+            raise GuestImageBuildError("Pinned kernel or rootfs file is not a bounded regular single-link file.")
         while True:
             chunk = os.read(fd, 1024 * 1024)
             if not chunk:
@@ -54,9 +58,12 @@ def rootfs_tree_digest(root: Path) -> str:
     if stat.S_IMODE(root_info.st_mode) & 0o077:
         raise GuestImageBuildError("Rootfs source root must be private (mode 0700).")
     entries = sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix())
+    if len(entries) > _MAX_ROOTFS_ENTRIES:
+        raise GuestImageBuildError("Rootfs contains too many entries.")
     digest = hashlib.sha256()
     found_init = False
     found_agent = False
+    total_bytes = 0
     for path in entries:
         relative = path.relative_to(root).as_posix()
         info = path.lstat()
@@ -76,6 +83,9 @@ def rootfs_tree_digest(root: Path) -> str:
             size = 0
         elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
             kind = b"F"
+            total_bytes += info.st_size
+            if total_bytes > _MAX_ROOTFS_BYTES:
+                raise GuestImageBuildError("Rootfs exceeds the total source byte budget.")
             content_digest = bytes.fromhex(_sha256_file(path))
             size = info.st_size
         else:
@@ -116,13 +126,20 @@ def build_images(
             raise GuestImageBuildError("Expected input hashes must be lowercase SHA-256 digests.")
     if isinstance(image_size_mib, bool) or not isinstance(image_size_mib, int) or not 256 <= image_size_mib <= 4096:
         raise GuestImageBuildError("Rootfs image size must be between 256 and 4096 MiB.")
-    if not kernel.is_absolute() or kernel.is_symlink() or not kernel.is_file():
-        raise GuestImageBuildError("Pinned guest kernel must be an existing absolute regular file.")
-    if not output_dir.is_absolute() or output_dir.is_symlink() or not output_dir.is_dir():
-        raise GuestImageBuildError("Output directory must be pre-provisioned and must not be a symlink.")
+    if (not kernel.is_absolute() or kernel.is_symlink() or not kernel.is_file()
+            or kernel.resolve(strict=True) != kernel):
+        raise GuestImageBuildError("Pinned guest kernel must be an existing absolute non-symlink file path.")
+    if (not output_dir.is_absolute() or output_dir.is_symlink() or not output_dir.is_dir()
+            or output_dir.resolve(strict=True) != output_dir):
+        raise GuestImageBuildError("Output directory and its ancestors must be pre-provisioned without symlinks.")
     output_info = output_dir.stat(follow_symlinks=False)
     if output_info.st_uid != 0 or stat.S_IMODE(output_info.st_mode) & 0o077:
         raise GuestImageBuildError("Output directory must be root-owned and private (0700).")
+    kernel_info = kernel.stat(follow_symlinks=False)
+    if kernel_info.st_uid != 0 or stat.S_IMODE(kernel_info.st_mode) & 0o022:
+        raise GuestImageBuildError("Pinned kernel must be root-owned and not group/world writable.")
+    if rootfs.resolve(strict=True) != rootfs:
+        raise GuestImageBuildError("Rootfs source and its ancestors must not contain symlinks.")
     kernel_digest = _sha256_file(kernel)
     tree_digest = rootfs_tree_digest(rootfs)
     for entry in [rootfs, *rootfs.rglob("*")]:
@@ -132,8 +149,11 @@ def build_images(
     if kernel_digest != expected_kernel_sha256 or tree_digest != expected_rootfs_tree_sha256:
         raise GuestImageBuildError("Kernel or rootfs tree hash does not match the pinned build inputs.")
     tool = Path(mke2fs)
-    if not tool.is_absolute() or not tool.is_file() or tool.is_symlink():
-        raise GuestImageBuildError("Pinned mke2fs executable is unavailable.")
+    if not tool.is_absolute() or not tool.is_file() or tool.is_symlink() or tool.resolve(strict=True) != tool:
+        raise GuestImageBuildError("Pinned mke2fs executable is unavailable or has a symlinked path.")
+    tool_info = tool.stat(follow_symlinks=False)
+    if tool_info.st_uid != 0 or stat.S_IMODE(tool_info.st_mode) & 0o022:
+        raise GuestImageBuildError("mke2fs executable must be root-owned and not group/world writable.")
 
     kernel_out = output_dir / "vmlinux"
     rootfs_out = output_dir / "rootfs.ext4"
