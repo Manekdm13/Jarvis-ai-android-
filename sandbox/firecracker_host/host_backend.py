@@ -160,8 +160,29 @@ class FirecrackerHostBackend:
         if vm_id != request.attempt_id or runtime.vm is None:
             raise HostBackendError("Guest completion requested for an unknown VM.")
         result = self.guest_runner(request, runtime.vm)
-        if not isinstance(result, dict):
-            raise HostBackendError("Guest transport returned a non-object result.")
+        required = {"schema_version", "attempt_id", "exit_code", "output_bytes", "output_sha256", "output_b64"}
+        if not isinstance(result, dict) or set(result) != required:
+            raise HostBackendError("Guest transport returned a non-canonical response.")
+        if isinstance(result["schema_version"], bool) or result["schema_version"] != 1 or result["attempt_id"] != request.attempt_id:
+            raise HostBackendError("Guest response schema or attempt identity mismatch.")
+        exit_code = result["exit_code"]
+        output_bytes = result["output_bytes"]
+        if isinstance(exit_code, bool) or not isinstance(exit_code, int) or not 0 <= exit_code <= 255:
+            raise HostBackendError("Guest response exit code is invalid.")
+        if isinstance(output_bytes, bool) or not isinstance(output_bytes, int) or not 0 <= output_bytes <= 64 * 1024 * 1024:
+            raise HostBackendError("Guest response exceeds the hard output budget.")
+        encoded = result["output_b64"]
+        digest = result["output_sha256"]
+        if not isinstance(encoded, str) or len(encoded) > 4 * ((64 * 1024 * 1024 + 2) // 3):
+            raise HostBackendError("Guest response output encoding exceeds its byte budget.")
+        if not isinstance(digest, str) or len(digest) != 64:
+            raise HostBackendError("Guest response digest is malformed.")
+        try:
+            payload = base64.b64decode(encoded, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise HostBackendError("Guest response output is not valid base64.") from exc
+        if len(payload) != output_bytes or hashlib.sha256(payload).hexdigest() != digest:
+            raise HostBackendError("Guest response output length or digest mismatch.")
         return result
 
     def quarantine_outputs(self, request: AttemptRequest, output: dict[str, Any]) -> dict[str, Any]:
