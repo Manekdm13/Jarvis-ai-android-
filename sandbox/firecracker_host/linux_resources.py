@@ -197,9 +197,7 @@ class LinuxResourceManager:
             self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "add", "chain", "inet", table, "forward",
                            "{ type filter hook forward priority 0; policy drop; }"])
             ruleset = self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "list", "table", "inet", table])
-            for chain in ("input", "output", "forward"):
-                if f"chain {chain}" not in ruleset or "policy drop" not in ruleset:
-                    raise LinuxIsolationError("Network namespace default-drop policy readback failed.")
+            self._verify_default_drop_ruleset(ruleset)
             boundary = Boundary(attempt_id, str(cgroup), netns, tap, table, cpu, memory, pids, io_device, io_read, io_write)
             self._active[attempt_id] = boundary
             return boundary
@@ -227,6 +225,41 @@ class LinuxResourceManager:
                 except Exception:
                     pass
             raise
+
+    @staticmethod
+    def _verify_default_drop_ruleset(ruleset: str) -> None:
+        """Require exactly three empty base chains, each with its own drop policy.
+
+        Checking for the words "chain input" and "policy drop" anywhere in the
+        ruleset is insufficient: one chain could allow traffic while another
+        chain supplies the drop-policy text. Extra rules are rejected too.
+        """
+        matches = re.findall(
+            r"\bchain\s+(input|output|forward)\s*\{([^{}]*)\}",
+            ruleset,
+            flags=re.DOTALL,
+        )
+        all_chain_names = re.findall(r"\bchain\s+([A-Za-z0-9_]+)\s*\{", ruleset)
+        names = [name for name, _ in matches]
+        if (
+            len(matches) != 3
+            or set(names) != {"input", "output", "forward"}
+            or sorted(all_chain_names) != ["forward", "input", "output"]
+        ):
+            raise LinuxIsolationError("Network namespace default-drop policy readback failed.")
+
+        for name, body in matches:
+            remaining = body
+            hook = re.compile(
+                rf"\btype\s+filter\s+hook\s+{name}\s+priority\s+(?:0|filter)\s*;"
+            )
+            policy = re.compile(r"\bpolicy\s+drop\s*;")
+            if len(hook.findall(remaining)) != 1 or len(policy.findall(remaining)) != 1:
+                raise LinuxIsolationError("Network namespace default-drop policy readback failed.")
+            remaining = hook.sub("", remaining, count=1)
+            remaining = policy.sub("", remaining, count=1)
+            if remaining.strip():
+                raise LinuxIsolationError("Unexpected nftables rule in deny-all namespace.")
 
     def terminate(self, boundary: Boundary) -> None:
         """Remove namespace and cgroup only when the cgroup is already empty."""
