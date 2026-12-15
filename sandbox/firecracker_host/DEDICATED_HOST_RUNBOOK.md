@@ -162,3 +162,30 @@ allowlisted command handler. The build tool does not fetch or compile a kernel,
 install packages, or invent missing guest binaries. The resulting image must
 be boot-tested on the dedicated KVM host and its manifest independently signed
 and pinned before use.
+
+
+## Guest command agent increment
+
+The immutable image source must now contain the real guest runtime:
+`/usr/bin/python3`, executable `/usr/lib/jarvis/guest-vsock-agent`, and the
+`guest_agent.py`, `vsock_transport.py`, and `guest_init.py` modules beneath
+`/usr/lib/jarvis/sandbox/firecracker_host/`. The image builder refuses to
+produce an image without these files and accepts only safe relative symlinks
+that resolve within the rootfs.
+
+The guest agent exposes only the fixed `python-tests` profile. It does not
+accept shell commands, executable paths, arbitrary environment variables, or
+working directories from the host request. It uses a fresh process group,
+minimal environment, guest-side CPU/file/process/file-descriptor limits,
+bounded wall clock, and a 64 KiB output ceiling. Unsupported profiles fail
+closed. The host still enforces the VM-level cgroup, disk, network, and teardown
+boundaries; guest-side limits are defense in depth, not a substitute.
+
+Per-attempt TLS material is not baked into the immutable image. The host must
+provide guest certificate/key, host CA, and host client certificate on a
+read-only per-attempt credential drive mounted at
+`/run/jarvis/credentials`. The guest pins the host client certificate and
+requires mutual TLS. The host pins the guest certificate and verifies its
+certificate chain and expected DNS identity. Certificate issuance, credential
+drive creation/mounting, revocation, and rotation still require implementation
+and dedicated-host testing.
