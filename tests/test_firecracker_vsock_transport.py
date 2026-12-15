@@ -102,7 +102,8 @@ class VsockFrameTests(unittest.TestCase):
         self.assertEqual("attempt-1", calls[0]["request"]["attempt_id"])
         self.assertEqual("a" * 64, calls[0]["request"]["workspace_digest"])
         self.assertEqual(120, calls[0]["request"]["timeout_seconds"])
-\n    def test_peer_certificate_fingerprint_is_sha256(self):
+
+    def test_peer_certificate_fingerprint_is_sha256(self):
         from sandbox.firecracker_host.vsock_transport import _fingerprint
         cert = b"test-certificate"
         self.assertEqual(hashlib.sha256(cert).hexdigest(), _fingerprint(cert))
