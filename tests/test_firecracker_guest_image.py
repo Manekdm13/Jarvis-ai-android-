@@ -78,7 +78,7 @@ class ImmutableGuestImageTests(unittest.TestCase):
             self.assertEqual(0o400, kernel_image.stat().st_mode & 0o777)
             self.assertEqual(0o400, rootfs_image.stat().st_mode & 0o777)
             self.assertEqual(256 * 1024 * 1024, rootfs_image.stat().st_size)
-            self.assertEqual(hashlib.sha256(rootfs_image.read_bytes()).hexdigest(),
+            self.assertEqual(_sha256_file(rootfs_image),
                              manifest["rootfs_image_sha256"])
             self.assertFalse(manifest["execution_enabled"])
 
