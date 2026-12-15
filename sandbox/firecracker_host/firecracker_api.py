@@ -68,7 +68,9 @@ class FirecrackerAPI:
                             boot_args: str, tap_name: str,
                             vsock_path: str = "/vsock.sock", guest_cid: int = 3,
                             attempt_id: str | None = None,
-                            workspace_digest: str | None = None) -> None:
+                            workspace_digest: str | None = None,
+                            workspace_drive_path: str = "/workspace-drive",
+                            output_drive_path: str = "/output-drive") -> None:
         if not 1 <= vcpu_count <= 16 or not 128 <= memory_mib <= 16384:
             raise FirecrackerAPIError("VM dimensions exceed hard limits.")
         for path in (kernel_path, rootfs_path):
@@ -96,6 +98,12 @@ class FirecrackerAPI:
         if isinstance(guest_cid, bool) or not isinstance(guest_cid, int) or not 3 <= guest_cid <= 0xFFFFFFFF:
             raise FirecrackerAPIError("Guest vsock CID is invalid.")
 
+        for drive_path in (workspace_drive_path, output_drive_path):
+            if not drive_path.startswith("/") or ".." in drive_path.split("/"):
+                raise FirecrackerAPIError("Guest data drive paths must be absolute jail paths.")
+        if workspace_drive_path == output_drive_path or workspace_drive_path in (kernel_path, rootfs_path) or output_drive_path in (kernel_path, rootfs_path):
+            raise FirecrackerAPIError("Guest drive paths must be distinct.")
+
         self.request("PUT", "/machine-config", {
             "vcpu_count": vcpu_count,
             "mem_size_mib": memory_mib,
@@ -111,6 +119,18 @@ class FirecrackerAPI:
             "path_on_host": rootfs_path,
             "is_root_device": True,
             "is_read_only": True,
+        })
+        self.request("PUT", "/drives/workspace", {
+            "drive_id": "workspace",
+            "path_on_host": workspace_drive_path,
+            "is_root_device": False,
+            "is_read_only": True,
+        })
+        self.request("PUT", "/drives/output", {
+            "drive_id": "output",
+            "path_on_host": output_drive_path,
+            "is_root_device": False,
+            "is_read_only": False,
         })
         self.request("PUT", "/network-interfaces/eth0", {
             "iface_id": "eth0",
