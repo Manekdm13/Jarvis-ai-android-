@@ -109,6 +109,15 @@ class FirecrackerProtocolTests(unittest.TestCase):
             "output_digest": "d" * 64,
             "network_policy": "deny_all",
             "secrets_exposed": False,
+            "enforced_limits": {
+                "cpu_millis": 2000, "memory_bytes": 2 * 1024**3,
+                "disk_bytes": 4 * 1024**3, "pids": 128,
+                "wall_clock_ms": 60000, "output_bytes": 1024 * 1024,
+            },
+            "resource_enforcement": {
+                "cpu": True, "memory": True, "disk": True,
+                "pids": True, "wall_clock": True, "output": True,
+            },
             "checks": {"source_tests": "passed", "worker_typecheck": "passed"},
             "teardown": {
                 "confirmed": True, "vm_destroyed": True, "cgroup_empty": True,
@@ -129,6 +138,11 @@ class FirecrackerProtocolTests(unittest.TestCase):
             expected_workspace_digest="c" * 64,
             expected_fencing_token="b" * 64,
             required_checks=["source_tests", "worker_typecheck"],
+            expected_resource_limits={
+                "cpu_millis": 2000, "memory_bytes": 2 * 1024**3,
+                "disk_bytes": 4 * 1024**3, "pids": 128,
+                "wall_clock_ms": 60000, "output_bytes": 1024 * 1024,
+            },
             signature_verifier=verifier,
         )
 
@@ -164,6 +178,20 @@ class FirecrackerProtocolTests(unittest.TestCase):
             mutate(value)
             with self.assertRaises(ProtocolError):
                 self.validate_receipt(value)
+
+    def test_resource_limits_must_match_approval_and_be_enforced(self):
+        value = self.receipt()
+        value["enforced_limits"]["pids"] = 4096
+        with self.assertRaises(ProtocolError):
+            self.validate_receipt(value)
+        value = self.receipt()
+        value["resource_enforcement"]["pids"] = False
+        with self.assertRaises(ProtocolError):
+            self.validate_receipt(value)
+        value = self.receipt()
+        value["output_bytes"] = 2 * 1024 * 1024
+        with self.assertRaises(ProtocolError):
+            self.validate_receipt(value)
 
     def test_signature_covers_every_receipt_field_except_signature(self):
         value = self.receipt()
