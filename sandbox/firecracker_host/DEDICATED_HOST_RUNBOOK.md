@@ -4,7 +4,8 @@
 
 - A strict Firecracker jailer process launcher that uses a non-root guest UID/GID,
   a delegated cgroup-v2 subtree, and a named network namespace.
-- A bounded HTTP client for the Firecracker Unix-domain API and VM configuration, including a dedicated vsock UDS endpoint.\n- A bounded host-side vsock guest RPC transport with the Firecracker CONNECT handshake, length-prefixed JSON frames, attempt/workspace binding, and no TAP/TCP fallback.
+- A bounded HTTP client for the Firecracker Unix-domain API and VM configuration, including a dedicated vsock UDS endpoint.
+- A bounded host-side vsock guest RPC transport with the Firecracker CONNECT handshake, length-prefixed JSON frames, attempt/workspace binding, and no TAP/TCP fallback.
 - A wall-clock watchdog that requests termination of the jailed process group.
 - A read-only teardown observer that inspects host process, cgroup,
   network-namespace, TAP, and jail-root state (not yet separately credentialed).
