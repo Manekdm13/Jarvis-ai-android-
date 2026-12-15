@@ -62,6 +62,9 @@ class FakeBackend:
         self.signed = True
         return {"signature": "test-only"}
 
+    def verify_execution_receipt(self, request, receipt):
+        return self._call("verify_receipt", True)
+
     def quarantine_attempt(self, request, reason):
         self._call("quarantine")
         self.quarantined = True
@@ -90,6 +93,7 @@ class FirecrackerSupervisorCoreTests(unittest.TestCase):
 
         self.assertEqual(result["state"], AttemptState.VERIFIED.value)
         self.assertLess(backend.calls.index("observe"), backend.calls.index("sign"))
+        self.assertLess(backend.calls.index("sign"), backend.calls.index("verify_receipt"))
         self.assertEqual(supervisor.history[-1], AttemptState.VERIFIED.value)
         self.assertFalse(backend.quarantined)
 
@@ -141,6 +145,17 @@ class FirecrackerSupervisorCoreTests(unittest.TestCase):
 
         self.assertFalse(backend.signed)
         self.assertTrue(backend.quarantined)
+
+    def test_invalid_signed_receipt_never_marks_attempt_verified(self):
+        backend = FakeBackend()
+        backend.verify_execution_receipt = lambda request, receipt: False
+        supervisor = AttemptSupervisor(backend)
+
+        with self.assertRaisesRegex(SupervisorError, "quarantined"):
+            supervisor.run(request())
+
+        self.assertTrue(backend.quarantined)
+        self.assertEqual(supervisor.state, AttemptState.QUARANTINED)
 
 
 if __name__ == "__main__":
