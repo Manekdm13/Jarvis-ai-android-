@@ -29,6 +29,7 @@ _FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")
 _MAX_ROOTFS_ENTRIES = 20_000
 _MAX_ROOTFS_BYTES = 2 * 1024**3
 _MAX_KERNEL_BYTES = 1024**3
+_MAX_HASHED_FILE_BYTES = 4 * 1024**3
 
 
 def _sha256_file(path: Path) -> str:
@@ -38,7 +39,7 @@ def _sha256_file(path: Path) -> str:
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or info.st_size > _MAX_KERNEL_BYTES):
+                or info.st_size > _MAX_HASHED_FILE_BYTES):
             raise GuestImageBuildError("Pinned kernel or rootfs file is not a bounded regular single-link file.")
         while True:
             chunk = os.read(fd, 1024 * 1024)
@@ -136,7 +137,8 @@ def build_images(
     if output_info.st_uid != 0 or stat.S_IMODE(output_info.st_mode) & 0o077:
         raise GuestImageBuildError("Output directory must be root-owned and private (0700).")
     kernel_info = kernel.stat(follow_symlinks=False)
-    if kernel_info.st_uid != 0 or stat.S_IMODE(kernel_info.st_mode) & 0o022:
+    if (kernel_info.st_size > _MAX_KERNEL_BYTES or kernel_info.st_uid != 0
+            or stat.S_IMODE(kernel_info.st_mode) & 0o022):
         raise GuestImageBuildError("Pinned kernel must be root-owned and not group/world writable.")
     if rootfs.resolve(strict=True) != rootfs:
         raise GuestImageBuildError("Rootfs source and its ancestors must not contain symlinks.")
