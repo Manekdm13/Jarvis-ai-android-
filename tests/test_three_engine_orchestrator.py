@@ -57,6 +57,36 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertEqual("awaiting_implementation_artifact",
                          result["engine_handoffs"]["capability_growth"]["candidate_state"])
 
+
+    def test_real_candidate_bundle_is_packaged_and_bound_before_any_promotion(self):
+        workspace = Path(self.temp.name) / "workspace"
+        (workspace / "scripts").mkdir(parents=True)
+        (workspace / "tests").mkdir()
+        (workspace / "scripts" / "voice.py").write_text("def transcribe(audio): return audio\\n")
+        (workspace / "tests" / "test_voice.py").write_text("def test_transcribe(): assert True\\n")
+        def execute():
+            return {
+                "ok": True, "status": "completed", "revision": "c" * 40,
+                "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "capability_candidate": {
+                    "manifest": {
+                        "name": "voice-capability-v1", "version": "1.0.0",
+                        "description": "A bounded candidate package for the voice specialist.",
+                        "required_scopes": ["jarvis:internal"],
+                    },
+                    "workspace": str(workspace),
+                    "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                },
+            }
+        result = orchestrator.execute_evaluated_cycle(self.decision, self.engine, execute)
+        handoff = result["engine_handoffs"]["capability_growth"]
+        self.assertEqual("candidate_proposed", handoff["candidate_state"])
+        self.assertEqual("voice-capability-v1", handoff["capability_name"])
+        self.assertEqual("proposed", self.engine.list_records()[0]["status"])
+        self.assertEqual("candidate_proposed", self.engine.list_gaps()[0]["status"])
+        self.assertFalse(handoff["permissions_granted"])
+        self.assertIsNone(self.engine.list_records()[0]["validation"])
+
     def test_gap_recording_is_idempotent_for_same_evaluation_and_target(self):
         first = self.engine.identify_gap(self.decision)
         second = self.engine.identify_gap(self.decision)
