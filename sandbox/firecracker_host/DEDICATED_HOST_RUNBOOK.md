@@ -189,3 +189,24 @@ requires mutual TLS. The host pins the guest certificate and verifies its
 certificate chain and expected DNS identity. Certificate issuance, credential
 drive creation/mounting, revocation, and rotation still require implementation
 and dedicated-host testing.
+
+
+## Durable guest CID reservation requirement
+
+The host backend now requires an injected `DurableGuestCidRegistry`; there is
+no in-memory allocation fallback. Provision its SQLite database on a dedicated
+root-owned (or dedicated service-identity-owned), mode-0700 directory on
+persistent local storage, with the database file mode 0600. The database must
+not be placed inside a guest, staging workspace, jail, or ephemeral filesystem.
+SQLite immediate write transactions serialize reservations across concurrent
+host processes, and reservations survive supervisor restarts.
+
+The host reserves a CID after consuming the durable attempt claim and before
+creating the VM. A failed reservation blocks launch. A reservation is released
+only after the independent observer's attestation has passed pinned-key
+verification and all teardown evidence is complete. If observer verification,
+teardown, or release fails, retain the reservation and quarantine the attempt;
+do not manually recycle that CID until an administrator has independently
+reconciled the VM and its kernel resources. Back up and protect this database
+as security-critical host state. The database is not itself a substitute for
+the durable attempt-fencing ledger or dedicated-host recovery qualification.
