@@ -40,8 +40,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
       - name: Test self-improvement evaluator scoring and decisions
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
-      - name: Compile autonomous self-improvement scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
+      - name: Test capability growth lifecycle and security gates
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_capability_growth.py' -v
+      - name: Compile autonomous self-improvement and capability-growth scripts
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
