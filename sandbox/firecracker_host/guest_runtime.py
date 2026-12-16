@@ -6,6 +6,7 @@ expected read-only workspace / writable output mounts.
 """
 from __future__ import annotations
 
+import os
 import selectors
 import signal
 import subprocess
