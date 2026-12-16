@@ -378,7 +378,7 @@ class CapabilityGrowthEngine:
         gap["capability_version"] = record["version"]
         gap["updated_at_ms"] = int(time.time() * 1000)
         gap["integrity"] = _digest({key: value for key, value in gap.items() if key != "integrity"})
-        encoded = _canonical(gap) + b"\\n"
+        encoded = _canonical(gap) + b"\n"
         fd, temporary = tempfile.mkstemp(prefix=".gap-", dir=gaps_root)
         try:
             os.fchmod(fd, 0o600)
