@@ -1,0 +1,302 @@
+"""Concrete supervisor adapter for a provisioned Firecracker Linux host.
+
+All authority-bearing operations are injected from separately provisioned host
+services: attempt fencing, guest transport, observer signature verification,
+receipt signing/verification, and quarantine storage. Missing dependencies are
+fatal; this module has no subprocess, Termux, container, or local-execution
+fallback.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import os
+import shutil
+import stat
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Callable
+
+from .firecracker_api import FirecrackerAPI
+from .guest_disks import GuestDiskBuilder, GuestDiskError
+from .jailer import JailedVM, JailerConfig, JailerProcess
+from .linux_resources import Boundary, LinuxResourceManager
+from .staging import stage_workspace
+from .supervisor import AttemptRequest, TeardownEvidence
+from .vsock_transport import VsockGuestTransport
+
+
+class HostBackendError(RuntimeError):
+    """The provisioned host adapter could not safely complete an operation."""
+
+
+@dataclass
+class _Runtime:
+    staged_path: str | None = None
+    boundary: Boundary | None = None
+    jailer: JailerProcess | None = None
+    vm: JailedVM | None = None
+    config: JailerConfig | None = None
+    observer_attestation: dict[str, Any] | None = None
+    guest_disks_dir: str | None = None
+
+
+def validate_guest_response(result: dict[str, Any], expected_attempt_id: str) -> dict[str, Any]:
+    """Validate the bounded guest-init response before it reaches output quarantine."""
+    required = {"schema_version", "attempt_id", "exit_code", "output_bytes", "output_sha256", "output_b64"}
+    if not isinstance(result, dict) or set(result) != required:
+        raise HostBackendError("Guest transport returned a non-canonical response.")
+    if isinstance(result["schema_version"], bool) or result["schema_version"] != 1 or result["attempt_id"] != expected_attempt_id:
+        raise HostBackendError("Guest response schema or attempt identity mismatch.")
+    exit_code = result["exit_code"]
+    output_bytes = result["output_bytes"]
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int) or not 0 <= exit_code <= 255:
+        raise HostBackendError("Guest response exit code is invalid.")
+    if isinstance(output_bytes, bool) or not isinstance(output_bytes, int) or not 0 <= output_bytes <= 64 * 1024:
+        raise HostBackendError("Guest response exceeds the hard output budget.")
+    encoded = result["output_b64"]
+    digest = result["output_sha256"]
+    if not isinstance(encoded, str) or len(encoded) > 4 * ((64 * 1024 + 2) // 3):
+        raise HostBackendError("Guest response output encoding exceeds its byte budget.")
+    if not isinstance(digest, str) or len(digest) != 64:
+        raise HostBackendError("Guest response digest is malformed.")
+    try:
+        payload = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise HostBackendError("Guest response output is not valid base64.") from exc
+    if len(payload) != output_bytes or hashlib.sha256(payload).hexdigest() != digest:
+        raise HostBackendError("Guest response output length or digest mismatch.")
+    return result
+
+
+class FirecrackerHostBackend:
+    """Wire real staging, cgroup/netns, jailer, API, guest and proof services."""
+
+    def __init__(
+        self,
+        *,
+        staging_root: str,
+        resource_manager: LinuxResourceManager,
+        jailer_config_factory: Callable[[AttemptRequest, Boundary, str], JailerConfig],
+        allowed_paths: Callable[[AttemptRequest], list[str]],
+        claim_attempt_once: Callable[[AttemptRequest], None],
+        guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]] | None = None,
+        guest_transport_timeout_seconds: int = 300,
+        guest_disk_builder: GuestDiskBuilder | None = None,
+        output_quarantiner: Callable[[AttemptRequest, dict[str, Any]], dict[str, Any]],
+        teardown_observer: Callable[[AttemptRequest, dict[str, str]], tuple[TeardownEvidence, dict[str, Any]]],
+        verify_observer_attestation: Callable[[TeardownEvidence, dict[str, Any]], bool],
+        receipt_signer: Callable[[AttemptRequest, dict[str, Any], TeardownEvidence, dict[str, Any]], dict[str, Any]],
+        receipt_verifier: Callable[[AttemptRequest, dict[str, Any]], bool],
+        quarantine: Callable[[AttemptRequest, str], None],
+    ):
+        if os.geteuid() != 0:
+            raise HostBackendError("Firecracker host backend must run as its dedicated root service.")
+        root = Path(staging_root)
+        if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+            raise HostBackendError("Staging root must be an existing absolute host directory.")
+        info = root.stat(follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o077:
+            raise HostBackendError("Staging root must be root-owned and mode 0700 or stricter.")
+        if guest_runner is None:
+            try:
+                guest_runner = VsockGuestTransport(timeout_seconds=guest_transport_timeout_seconds)
+            except (TypeError, ValueError) as exc:
+                raise HostBackendError("The default vsock guest transport configuration is invalid.") from exc
+        dependencies = (
+            resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
+            guest_runner, output_quarantiner, teardown_observer,
+            verify_observer_attestation, receipt_signer, receipt_verifier, quarantine,
+        )
+        if any(dep is None or not callable(dep) and dep is not resource_manager for dep in dependencies):
+            raise HostBackendError("Every privileged host dependency must be explicitly configured.")
+        self.staging_root = root
+        self.resource_manager = resource_manager
+        self.jailer_config_factory = jailer_config_factory
+        self.allowed_paths = allowed_paths
+        self.claim_attempt_once = claim_attempt_once
+        self.guest_runner = guest_runner
+        self.guest_disk_builder = guest_disk_builder or GuestDiskBuilder(expected_owner_uid=os.geteuid())
+        self.output_quarantiner = output_quarantiner
+        self.teardown_observer = teardown_observer
+        self.verify_observer_attestation = verify_observer_attestation
+        self.receipt_signer = receipt_signer
+        self.receipt_verifier = receipt_verifier
+        self.quarantine = quarantine
+        self._runtime: dict[str, _Runtime] = {}
+
+    def _get(self, request: AttemptRequest) -> _Runtime:
+        runtime = self._runtime.get(request.attempt_id)
+        if runtime is None:
+            raise HostBackendError("Attempt has no host runtime state.")
+        return runtime
+
+    def claim_attempt(self, request: AttemptRequest) -> None:
+        if request.attempt_id in self._runtime:
+            raise HostBackendError("Attempt identity reuse is forbidden.")
+        # Must atomically consume approval + fencing token in durable shared state.
+        self.claim_attempt_once(request)
+        self._runtime[request.attempt_id] = _Runtime()
+
+    def stage_workspace(self, request: AttemptRequest) -> str:
+        runtime = self._get(request)
+        destination = self.staging_root / request.attempt_id
+        try:
+            destination.mkdir(mode=0o700)
+            staged = stage_workspace(
+                request.manifest, request.payloads, destination,
+                expected_attempt_id=request.attempt_id,
+                expected_task_id=request.task_id,
+                expected_approval_scope_digest=request.approval_scope_digest,
+                expected_fencing_token=request.fencing_token,
+                allowed_paths=self.allowed_paths(request),
+                expected_owner_uid=0,
+            )
+        except Exception as exc:
+            raise HostBackendError("Workspace validation or secure staging failed.") from exc
+        if staged["workspace_digest"] != request.workspace_digest:
+            raise HostBackendError("Staged workspace digest differs from the approved request.")
+        runtime.staged_path = str(destination)
+        return runtime.staged_path
+
+    def create_resource_boundary(self, request: AttemptRequest, staged_path: str) -> str:
+        runtime = self._get(request)
+        if runtime.staged_path != staged_path:
+            raise HostBackendError("Staged workspace identity mismatch.")
+        limits = request.limits
+        expected = {"cpu_millis", "memory_bytes", "pids", "io_read_bps", "io_write_bps"}
+        if not isinstance(limits, dict) or set(limits) != expected:
+            raise HostBackendError("Exact host-enforced CPU, memory, PID and I/O limits are required.")
+        runtime.boundary = self.resource_manager.create(request.attempt_id, limits)
+        return request.attempt_id
+
+    def launch_firecracker(self, request: AttemptRequest, staged_path: str, boundary_id: str) -> str:
+        runtime = self._get(request)
+        boundary = runtime.boundary
+        if boundary is None or boundary_id != request.attempt_id or staged_path != runtime.staged_path:
+            raise HostBackendError("Resource boundary or staged workspace identity mismatch.")
+        config = self.jailer_config_factory(request, boundary, staged_path)
+        if not isinstance(config, JailerConfig):
+            raise HostBackendError("Host configuration factory returned an invalid jailer config.")
+        disk_parent = self.staging_root / "guest-disks"
+        try:
+            disk_parent.mkdir(mode=0o700, exist_ok=True)
+            parent_info = disk_parent.stat(follow_symlinks=False)
+            if disk_parent.is_symlink() or not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != 0 or stat.S_IMODE(parent_info.st_mode) & 0o077:
+                raise HostBackendError("Guest disk parent must be root-owned and private.")
+            disk_dir = disk_parent / request.attempt_id
+            disk_dir.mkdir(mode=0o700)
+            runtime.guest_disks_dir = str(disk_dir)
+            disks = self.guest_disk_builder.build(
+                staged_workspace=staged_path,
+                attempt_directory=str(disk_dir),
+            )
+            config = replace(
+                config,
+                workspace_image=disks.workspace_image,
+                output_image=disks.output_image,
+            )
+        except (OSError, GuestDiskError, TypeError, ValueError) as exc:
+            if runtime.guest_disks_dir:
+                shutil.rmtree(runtime.guest_disks_dir, ignore_errors=True)
+                runtime.guest_disks_dir = None
+            raise HostBackendError("Per-attempt guest workspace/output disk creation failed.") from exc
+        jailer = JailerProcess(config)
+        runtime.config = config
+        runtime.jailer = jailer
+        # Save process identity before API configuration so supervisor cleanup
+        # can still stop a VM when an API call fails midway through boot.
+        vm = jailer.launch(request.attempt_id)
+        runtime.vm = vm
+        api = FirecrackerAPI(vm.api_socket)
+        api.configure_and_start(
+            vcpu_count=config.vcpu_count,
+            memory_mib=config.memory_mib,
+            kernel_path="/kernel",
+            initrd_path="/initrd",
+            rootfs_path="/rootfs",
+            boot_args=config.boot_args,
+            tap_name=boundary.tap_name,
+            vsock_path="/vsock.sock",
+            guest_cid=3,
+            attempt_id=request.attempt_id,
+            workspace_digest=request.workspace_digest,
+            workspace_drive_path="/workspace-drive",
+            output_drive_path="/output-drive",
+        )
+        return request.attempt_id
+
+    def await_guest_completion(self, request: AttemptRequest, vm_id: str) -> dict[str, Any]:
+        runtime = self._get(request)
+        if vm_id != request.attempt_id or runtime.vm is None:
+            raise HostBackendError("Guest completion requested for an unknown VM.")
+        result = self.guest_runner(request, runtime.vm)
+        return validate_guest_response(result, request.attempt_id)
+
+    def quarantine_outputs(self, request: AttemptRequest, output: dict[str, Any]) -> dict[str, Any]:
+        result = self.output_quarantiner(request, output)
+        if not isinstance(result, dict) or not result:
+            raise HostBackendError("Output quarantine did not return a verified manifest.")
+        return result
+
+    def terminate_attempt(self, request: AttemptRequest, vm_id: str | None, boundary_id: str | None) -> None:
+        runtime = self._get(request)
+        if runtime.vm is not None and runtime.jailer is not None:
+            runtime.jailer.stop(runtime.vm)
+            if runtime.vm.process.poll() is None:
+                raise HostBackendError("Firecracker process remains alive after stop request.")
+        if runtime.boundary is not None:
+            self.resource_manager.terminate(runtime.boundary)
+        if runtime.guest_disks_dir is not None:
+            shutil.rmtree(runtime.guest_disks_dir, ignore_errors=False)
+            runtime.guest_disks_dir = None
+        if runtime.config is not None:
+            jail_dir = Path(runtime.config.chroot_base) / Path(runtime.config.firecracker_path).name / request.attempt_id
+            expected_parent = Path(runtime.config.chroot_base) / Path(runtime.config.firecracker_path).name
+            if jail_dir.parent != expected_parent or jail_dir.name != request.attempt_id or jail_dir.is_symlink():
+                raise HostBackendError("Refusing to remove a jail path outside the pinned attempt directory.")
+            if jail_dir.exists():
+                shutil.rmtree(jail_dir)
+        staged = self.staging_root / request.attempt_id
+        if staged.exists():
+            if staged.parent != self.staging_root or staged.is_symlink():
+                raise HostBackendError("Refusing to remove an unexpected staging path.")
+            shutil.rmtree(staged)
+
+    def independently_observe_teardown(self, request: AttemptRequest) -> TeardownEvidence:
+        runtime = self._get(request)
+        boundary = runtime.boundary
+        config = runtime.config
+        if boundary is None or config is None:
+            raise HostBackendError("Cannot request teardown attestation without complete resource identities.")
+        paths = {
+            "cgroup_path": boundary.cgroup_path,
+            "netns_name": boundary.netns_name,
+            "tap_name": boundary.tap_name,
+            "jail_root": str(Path(config.chroot_base) / Path(config.firecracker_path).name / request.attempt_id / "root"),
+        }
+        evidence, attestation = self.teardown_observer(request, paths)
+        if not isinstance(evidence, TeardownEvidence) or not isinstance(attestation, dict):
+            raise HostBackendError("Independent observer returned malformed evidence.")
+        if self.verify_observer_attestation(evidence, attestation) is not True:
+            raise HostBackendError("Independent observer signature failed pinned-key verification.")
+        if not evidence.complete(request.attempt_id) or evidence.observer_id in ("", "host-observer-unqualified"):
+            raise HostBackendError("Independent teardown evidence is incomplete or not qualified.")
+        runtime.observer_attestation = attestation
+        return evidence
+
+    def sign_execution_receipt(self, request: AttemptRequest, output: dict[str, Any], evidence: TeardownEvidence) -> dict[str, Any]:
+        runtime = self._get(request)
+        if runtime.observer_attestation is None:
+            raise HostBackendError("Cannot sign a receipt without verified independent observer attestation.")
+        receipt = self.receipt_signer(request, output, evidence, runtime.observer_attestation)
+        if not isinstance(receipt, dict) or not receipt:
+            raise HostBackendError("Receipt signer returned an invalid receipt.")
+        return receipt
+
+    def verify_execution_receipt(self, request: AttemptRequest, receipt: dict[str, Any]) -> bool:
+        return self.receipt_verifier(request, receipt) is True
+
+    def quarantine_attempt(self, request: AttemptRequest, reason: str) -> None:
+        self.quarantine(request, reason)
