@@ -101,6 +101,22 @@ if _EVALUATOR_SPEC is None or _EVALUATOR_SPEC.loader is None:
 _EVALUATOR = importlib.util.module_from_spec(_EVALUATOR_SPEC)
 _EVALUATOR_SPEC.loader.exec_module(_EVALUATOR)
 
+_GROWTH_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_capability_growth", Path(__file__).with_name("jarvis_capability_growth.py")
+)
+if _GROWTH_SPEC is None or _GROWTH_SPEC.loader is None:
+    raise RuntimeError("Capability growth engine module is unavailable.")
+_GROWTH = importlib.util.module_from_spec(_GROWTH_SPEC)
+_GROWTH_SPEC.loader.exec_module(_GROWTH)
+
+_ORCHESTRATOR_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_three_engine_orchestrator", Path(__file__).with_name("jarvis_three_engine_orchestrator.py")
+)
+if _ORCHESTRATOR_SPEC is None or _ORCHESTRATOR_SPEC.loader is None:
+    raise RuntimeError("Three-engine orchestration module is unavailable.")
+_ORCHESTRATOR = importlib.util.module_from_spec(_ORCHESTRATOR_SPEC)
+_ORCHESTRATOR_SPEC.loader.exec_module(_ORCHESTRATOR)
+
 
 _PATCH_REVIEW_SPEC = importlib.util.spec_from_file_location(
     "jarvis_patch_review", Path(__file__).with_name("jarvis_patch_review.py")
@@ -465,9 +481,20 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         goal=decision["objective"],
         evaluation_decision=decision,
     )
-    result = _execute_evaluated_specialist_cycle(
-        {"base_revision": maintenance_base}, mission, root_record,
-        decision, cycle_id, maintenance_base,
+    # Persist the evaluator's capability gap before dispatching the existing
+    # isolated specialist/self-improvement executor. Production attestation is
+    # intentionally fail-closed until a trusted sandbox verifier is wired.
+    capability_growth = _GROWTH.CapabilityGrowthEngine(
+        MISSION_LEDGER_ROOT / "capability-growth",
+        attestation_verifier=lambda _attestation: False,
+    )
+    result = _ORCHESTRATOR.execute_evaluated_cycle(
+        decision,
+        capability_growth,
+        lambda: _execute_evaluated_specialist_cycle(
+            {"base_revision": maintenance_base}, mission, root_record,
+            decision, cycle_id, maintenance_base,
+        ),
     )
     if result.get("ok") and result.get("status") in ("completed", "no_change"):
         completed_revision = result.get("revision") or maintenance_base
