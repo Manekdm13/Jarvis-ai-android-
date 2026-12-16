@@ -226,6 +226,101 @@ class CapabilityGrowthEngine:
         record["promotion"] = None
         return self._write(record)
 
+
+    def identify_gap(self, decision: dict) -> dict:
+        """Persist an evaluator finding as a capability-growth work item.
+
+        This records a gap only. It does not claim an artifact exists, validate
+        generated code, promote a capability, or grant any permission.
+        """
+        if not isinstance(decision, dict):
+            raise CapabilityGrowthError("An evaluator decision is required.")
+        evaluation_id = decision.get("evaluation_id")
+        decision_type = decision.get("decision_type")
+        objective = decision.get("objective")
+        selected = decision.get("selected")
+        if not isinstance(evaluation_id, str) or not re.fullmatch(r"[0-9a-f]{16}", evaluation_id):
+            raise CapabilityGrowthError("Evaluator decision ID is invalid.")
+        if not isinstance(decision_type, str) or not re.fullmatch(r"[a-z_]{3,64}", decision_type):
+            raise CapabilityGrowthError("Evaluator decision type is invalid.")
+        if not isinstance(objective, str) or not 12 <= len(objective.strip()) <= 2000:
+            raise CapabilityGrowthError("Evaluator objective is invalid.")
+        if selected is not None and not isinstance(selected, dict):
+            raise CapabilityGrowthError("Evaluator target must be an object or null.")
+        target_id = str((selected or {}).get("target_id") or decision_type)
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,96}", target_id):
+            raise CapabilityGrowthError("Evaluator target identifier is invalid.")
+        gap_id = hashlib.sha256((evaluation_id + ":" + target_id).encode("utf-8")).hexdigest()[:24]
+        gaps_root = _safe_store(self.root / "gaps")
+        path = gaps_root / (gap_id + ".json")
+        if path.is_symlink():
+            raise CapabilityGrowthError("Capability gap record cannot be a symbolic link.")
+        if path.exists():
+            try:
+                existing = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise CapabilityGrowthError("Capability gap record is unreadable.") from exc
+            if not isinstance(existing, dict) or existing.get("integrity") != _digest(
+                {key: value for key, value in existing.items() if key != "integrity"}
+            ):
+                raise CapabilityGrowthError("Capability gap record integrity check failed.")
+            if existing.get("evaluation_id") != evaluation_id or existing.get("target_id") != target_id:
+                raise CapabilityGrowthError("Capability gap ID collision detected.")
+            return existing
+        payload = {
+            "schema_version": 1,
+            "gap_id": gap_id,
+            "evaluation_id": evaluation_id,
+            "decision_type": decision_type,
+            "target_id": target_id,
+            "target": str((selected or {}).get("target") or target_id)[:300],
+            "objective": objective.strip(),
+            "rationale": str(decision.get("rationale") or "")[:1000],
+            "status": "identified",
+            "artifact_sha256": None,
+            "capability_name": None,
+            "created_at_ms": int(time.time() * 1000),
+            "updated_at_ms": int(time.time() * 1000),
+        }
+        payload["integrity"] = _digest(payload)
+        encoded = _canonical(payload) + b"\\n"
+        fd, temporary = tempfile.mkstemp(prefix=".gap-", dir=gaps_root)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+        return payload
+
+    def list_gaps(self) -> list[dict]:
+        """Return integrity-checked evaluator gaps without implying implementation."""
+        gaps_root = self.root / "gaps"
+        if not gaps_root.exists():
+            return []
+        if gaps_root.is_symlink() or not gaps_root.is_dir():
+            raise CapabilityGrowthError("Capability gap registry is unsafe.")
+        records = []
+        for path in sorted(gaps_root.glob("*.json")):
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_RECORD_BYTES:
+                raise CapabilityGrowthError("Capability gap registry contains an unsafe record.")
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise CapabilityGrowthError("Capability gap record is unreadable.") from exc
+            if not isinstance(record, dict) or record.get("integrity") != _digest(
+                {key: value for key, value in record.items() if key != "integrity"}
+            ):
+                raise CapabilityGrowthError("Capability gap record integrity check failed.")
+            records.append(record)
+        return records
+
     def list_records(self) -> list[dict]:
         records = []
         for path in sorted(self.root.glob("*.json")):
