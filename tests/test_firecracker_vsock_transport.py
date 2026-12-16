@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from sandbox.firecracker_host.observer_client import ObserverUnixClient
 from sandbox.firecracker_host.supervisor import TeardownEvidence
 from sandbox.firecracker_host.vsock_transport import (
-    VsockTransportError, _recv_exact, _recv_frame, _send_frame,
+    VsockTransportError, _perform_proxy_handshake, _recv_exact, _recv_frame, _send_frame,
 )
 
 
@@ -33,6 +33,39 @@ class _Writer:
 
 
 class VsockFrameTests(unittest.TestCase):
+
+    def test_firecracker_proxy_handshake_uses_protocol_newlines(self):
+        class Proxy:
+            def __init__(self):
+                self.sent = bytearray()
+                self.response = bytearray(b"OK 4050\n")
+
+            def sendall(self, payload):
+                self.sent.extend(payload)
+
+            def recv(self, count):
+                if not self.response:
+                    return b""
+                value = self.response[:count]
+                del self.response[:count]
+                return bytes(value)
+
+        proxy = Proxy()
+        _perform_proxy_handshake(proxy, 4050)
+        self.assertEqual(b"CONNECT 4050\n", bytes(proxy.sent))
+
+    def test_firecracker_proxy_handshake_rejects_wrong_port(self):
+        class Proxy:
+            def sendall(self, payload):
+                self.sent = payload
+
+            def recv(self, count):
+                return b"OK 4051\n"
+
+        proxy = Proxy()
+        with self.assertRaises(VsockTransportError):
+            _perform_proxy_handshake(proxy, 4050)
+
     def test_frame_round_trip_with_fragmented_reads(self):
         writer = _Writer()
         payload = b'{"schema_version":1}'
