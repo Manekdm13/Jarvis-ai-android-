@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import sys
 
 from .guest_init import GuestInitError, create_vsock_listener, serve_vsock_connection
 from .guest_runtime import FixedProfileExecutor
@@ -48,7 +49,10 @@ def main() -> int:
         finally:
             listener.close()
         return 0
-    except (OSError, GuestInitError):
+    except (OSError, GuestInitError) as exc:
+        # Preserve the concrete startup failure in the guest serial/journal log;
+        # never silently turn a broken listener or confinement check into exit 1.
+        print(f"jarvis-guest startup/RPC failed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return 1
 
 
