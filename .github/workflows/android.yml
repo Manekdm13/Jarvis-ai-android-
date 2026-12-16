@@ -85,10 +85,11 @@ jobs:
           test -w /dev/kvm
           VERSION="v1.18.0"
           BASE="https://github.com/firecracker-microvm/firecracker/releases/download/${VERSION}"
-          curl --fail --location --silent --show-error "${BASE}/SHA256SUMS" -o "${RUNNER_TEMP}/firecracker-SHA256SUMS"
           ARCHIVE="firecracker-${VERSION}-x86_64.tgz"
           curl --fail --location --silent --show-error "${BASE}/${ARCHIVE}" -o "${RUNNER_TEMP}/${ARCHIVE}"
-          grep -F "${ARCHIVE}" "${RUNNER_TEMP}/firecracker-SHA256SUMS" | (cd "${RUNNER_TEMP}" && sha256sum --check)
+          # Pin the digest published in the official Firecracker v1.18.0 release metadata.
+          EXPECTED_SHA256="1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd"
+          printf '%s  %s\n' "${EXPECTED_SHA256}" "${RUNNER_TEMP}/${ARCHIVE}" | sha256sum --check --status
           mkdir -p "${RUNNER_TEMP}/firecracker-release"
           tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}/firecracker-release"
           FIRECRACKER_BIN="$(find "${RUNNER_TEMP}/firecracker-release" -type f -name "firecracker-${VERSION}-x86_64" -print -quit)"
