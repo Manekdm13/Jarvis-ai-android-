@@ -67,7 +67,7 @@ class VsockGuestTransportTests(unittest.TestCase):
             "output_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c4968b6c0e5d",
             "output_b64": "b2s=",
         }, separators=(",", ":")).encode()
-        return b"OK 52\n" + struct.pack("!I", len(body)) + body
+        return b"OK 1052\n" + struct.pack("!I", len(body)) + body
 
     def test_uses_unix_socket_handshake_and_bounded_framing(self):
         fake = FakeSocket(self.make_response())
@@ -77,7 +77,7 @@ class VsockGuestTransportTests(unittest.TestCase):
         ))
         self.assertEqual(result["attempt_id"], "attempt-1")
         self.assertEqual(fake.path, "/srv/jailer/firecracker/attempt-1/root/vsock.sock")
-        self.assertEqual(fake.sent[0], b"CONNECT 52\n")
+        self.assertEqual(fake.sent[0], b"CONNECT 1052\n")
         self.assertTrue(fake.closed)
 
     def test_rejects_bad_proxy_handshake(self):
