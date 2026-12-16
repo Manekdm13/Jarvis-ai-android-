@@ -16,7 +16,7 @@ StandardInput=null
 StandardOutput=null
 # Send startup failures to the Firecracker serial console so the host smoke
 # test can retain the concrete exception instead of only seeing exit status 1.
-StandardError=console
+StandardError=append:/dev/console
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
