@@ -297,7 +297,6 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             patch.object(workspace, "validate", return_value=validation),
         ):
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
-
         self.assertTrue(result["ok"], result)
         self.assertEqual("completed", result["status"])
         self.assertEqual("tools", result["task_id"])
@@ -597,8 +596,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("paused", result["status"])
         self.assertEqual(2, result["completed_in_batch"])
-        self.assertEqual("brain", result["next_task"]["id"])
-        self.assertEqual(2, execute.call_count)
+        self.assertEqual("brain", result["next_task"]["id"])        self.assertEqual(2, execute.call_count)
         self.assertTrue(all(call.args[0]["base_revision"] == self.base for call in execute.call_args_list))
 
     def test_run_mission_resumes_durable_ledger_after_executor_reload(self):
@@ -609,9 +607,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "@@ -1 +1 @@\n"
             "-export const answer = 1;\n"
             "+export const answer = 42;\n"
-            "diff --git a/tests/test_specialist_brain.py b/tests/test_specialist_brain.py\n"
-            "--- a/tests/test_specialist_brain.py\n"
-            "+++ b/tests/test_specialist_brain.py\n"
+            "diff --git a/tests/test_specialist_tools.py b/tests/test_specialist_tools.py\n"
+            "--- a/tests/test_specialist_tools.py\n"
+            "+++ b/tests/test_specialist_tools.py\n"
             "@@ -1,2 +1,2 @@\n"
             "-def test_specialist_output_matches_implementation():\n"
             "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
@@ -897,8 +895,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         replies = [
-            json.dumps({"summary": "Candidate Brain improvement", "patch": first_patch}),
-            json.dumps({"summary": "Repair after measured acceptance failure", "patch": repair_patch}),
+            json.dumps({"summary": "Candidate Brain improvement", "patch": first_patch}),            json.dumps({"summary": "Repair after measured acceptance failure", "patch": repair_patch}),
         ]
         check_code = (
             "from pathlib import Path; import sys; "
