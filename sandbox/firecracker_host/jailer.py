@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .guest_artifacts import GuestArtifactError, verify_guest_artifacts
+
 
 class JailerError(RuntimeError):
     """Firecracker could not be launched or stopped safely."""
@@ -38,10 +40,14 @@ class JailerConfig:
     uid: int
     gid: int
     kernel_image: str
+    initrd_image: str
     rootfs_image: str
+    image_manifest: str
     vcpu_count: int
     memory_mib: int
     boot_args: str
+    workspace_image: str | None = None
+    output_image: str | None = None
     startup_timeout_seconds: int = 15
 
     def validate(self, attempt_id: str) -> None:
@@ -49,13 +55,24 @@ class JailerConfig:
             raise JailerError("Invalid attempt identity.")
         if os.geteuid() != 0:
             raise JailerError("Jailer controller must run as the dedicated root host service.")
-        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.rootfs_image):
+        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.initrd_image, self.rootfs_image, self.image_manifest, self.workspace_image, self.output_image):
+            if path is None:
+                raise JailerError("Per-attempt workspace and output images must be provisioned before VM launch.")
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
             info = p.stat(follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise JailerError("Host binaries and guest images must be root-owned and not group/world writable.")
+        try:
+            verify_guest_artifacts(
+                kernel_path=self.kernel_image,
+                rootfs_path=self.rootfs_image,
+                initrd_path=self.initrd_image,
+                manifest_path=self.image_manifest,
+            )
+        except GuestArtifactError as exc:
+            raise JailerError("Pinned guest kernel/rootfs manifest verification failed.") from exc
         for path in (self.chroot_base, self.cgroup_parent, self.cgroup_root, self.netns_root):
             p = Path(path)
             if not p.is_absolute() or not p.is_dir() or p.is_symlink():
@@ -75,6 +92,9 @@ class JailerConfig:
             raise JailerError("Jailer configuration exceeds hard resource bounds.")
         if not self.boot_args or len(self.boot_args) > 2048 or "\\x00" in self.boot_args:
             raise JailerError("Guest boot arguments are invalid.")
+        boot_tokens = set(self.boot_args.split())
+        if not {"root=/dev/vda", "ro", "console=ttyS0"}.issubset(boot_tokens):
+            raise JailerError("Guest boot arguments must select the read-only virtio root disk and serial console.")
         if isinstance(self.startup_timeout_seconds, bool) or not isinstance(self.startup_timeout_seconds, int) or not 1 <= self.startup_timeout_seconds <= 60:
             raise JailerError("Jailer startup timeout is outside hard bounds.")
 
@@ -101,7 +121,7 @@ class JailerProcess:
         self._sleep = sleep
 
     @staticmethod
-    def _stage_readonly_image(source: str, destination: Path, uid: int, gid: int) -> str:
+    def _stage_image(source: str, destination: Path, uid: int, gid: int, *, read_only: bool = True) -> str:
         """Copy a root-owned immutable image into the jail without following links."""
         source_fd = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         target_fd = -1
@@ -124,7 +144,7 @@ class JailerProcess:
                     view = view[written:]
             os.fsync(target_fd)
             os.fchown(target_fd, uid, gid)
-            os.fchmod(target_fd, 0o440)
+            os.fchmod(target_fd, 0o440 if read_only else 0o600)
             if os.fstat(source_fd).st_ino != source_stat.st_ino or os.fstat(source_fd).st_size != source_stat.st_size:
                 raise JailerError("Guest image changed while being staged.")
             return digest.hexdigest()
@@ -199,8 +219,11 @@ class JailerProcess:
 
         try:
             jail_root.mkdir(parents=True, mode=0o700)
-            self._stage_readonly_image(cfg.kernel_image, jail_root / "kernel", cfg.uid, cfg.gid)
-            self._stage_readonly_image(cfg.rootfs_image, jail_root / "rootfs", cfg.uid, cfg.gid)
+            self._stage_image(cfg.kernel_image, jail_root / "kernel", cfg.uid, cfg.gid)
+            self._stage_image(cfg.initrd_image, jail_root / "initrd", cfg.uid, cfg.gid)
+            self._stage_image(cfg.rootfs_image, jail_root / "rootfs", cfg.uid, cfg.gid)
+            self._stage_image(cfg.workspace_image, jail_root / "workspace-drive", cfg.uid, cfg.gid)
+            self._stage_image(cfg.output_image, jail_root / "output-drive", cfg.uid, cfg.gid, read_only=False)
         except Exception as exc:
             raise JailerError("Guest image staging failed closed.") from exc
 

@@ -15,10 +15,14 @@ def config(**overrides):
         "uid": 1001,
         "gid": 1001,
         "kernel_image": "/opt/jarvis/kernel",
+        "initrd_image": "/opt/jarvis/initrd.img",
         "rootfs_image": "/opt/jarvis/rootfs.ext4",
+        "image_manifest": "/opt/jarvis/SHA256SUMS",
+        "workspace_image": "/opt/jarvis/workspace.ext4",
+        "output_image": "/opt/jarvis/output.ext4",
         "vcpu_count": 2,
         "memory_mib": 1024,
-        "boot_args": "console=ttyS0 reboot=k panic=1",
+        "boot_args": "console=ttyS0 root=/dev/vda ro reboot=k panic=1",
     }
     values.update(overrides)
     return JailerConfig(**values)

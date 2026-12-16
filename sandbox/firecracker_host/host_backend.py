@@ -14,11 +14,12 @@ import hashlib
 import os
 import shutil
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
 from .firecracker_api import FirecrackerAPI
+from .guest_disks import GuestDiskBuilder, GuestDiskError
 from .jailer import JailedVM, JailerConfig, JailerProcess
 from .linux_resources import Boundary, LinuxResourceManager
 from .staging import stage_workspace
@@ -38,6 +39,7 @@ class _Runtime:
     vm: JailedVM | None = None
     config: JailerConfig | None = None
     observer_attestation: dict[str, Any] | None = None
+    guest_disks_dir: str | None = None
 
 
 def validate_guest_response(result: dict[str, Any], expected_attempt_id: str) -> dict[str, Any]:
@@ -81,6 +83,7 @@ class FirecrackerHostBackend:
         claim_attempt_once: Callable[[AttemptRequest], None],
         guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]] | None = None,
         guest_transport_timeout_seconds: int = 300,
+        guest_disk_builder: GuestDiskBuilder | None = None,
         output_quarantiner: Callable[[AttemptRequest, dict[str, Any]], dict[str, Any]],
         teardown_observer: Callable[[AttemptRequest, dict[str, str]], tuple[TeardownEvidence, dict[str, Any]]],
         verify_observer_attestation: Callable[[TeardownEvidence, dict[str, Any]], bool],
@@ -114,6 +117,7 @@ class FirecrackerHostBackend:
         self.allowed_paths = allowed_paths
         self.claim_attempt_once = claim_attempt_once
         self.guest_runner = guest_runner
+        self.guest_disk_builder = guest_disk_builder or GuestDiskBuilder(expected_owner_uid=os.geteuid())
         self.output_quarantiner = output_quarantiner
         self.teardown_observer = teardown_observer
         self.verify_observer_attestation = verify_observer_attestation
@@ -175,6 +179,29 @@ class FirecrackerHostBackend:
         config = self.jailer_config_factory(request, boundary, staged_path)
         if not isinstance(config, JailerConfig):
             raise HostBackendError("Host configuration factory returned an invalid jailer config.")
+        disk_parent = self.staging_root / "guest-disks"
+        try:
+            disk_parent.mkdir(mode=0o700, exist_ok=True)
+            parent_info = disk_parent.stat(follow_symlinks=False)
+            if disk_parent.is_symlink() or not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != 0 or stat.S_IMODE(parent_info.st_mode) & 0o077:
+                raise HostBackendError("Guest disk parent must be root-owned and private.")
+            disk_dir = disk_parent / request.attempt_id
+            disk_dir.mkdir(mode=0o700)
+            runtime.guest_disks_dir = str(disk_dir)
+            disks = self.guest_disk_builder.build(
+                staged_workspace=staged_path,
+                attempt_directory=str(disk_dir),
+            )
+            config = replace(
+                config,
+                workspace_image=disks.workspace_image,
+                output_image=disks.output_image,
+            )
+        except (OSError, GuestDiskError, TypeError, ValueError) as exc:
+            if runtime.guest_disks_dir:
+                shutil.rmtree(runtime.guest_disks_dir, ignore_errors=True)
+                runtime.guest_disks_dir = None
+            raise HostBackendError("Per-attempt guest workspace/output disk creation failed.") from exc
         jailer = JailerProcess(config)
         runtime.config = config
         runtime.jailer = jailer
@@ -187,11 +214,16 @@ class FirecrackerHostBackend:
             vcpu_count=config.vcpu_count,
             memory_mib=config.memory_mib,
             kernel_path="/kernel",
+            initrd_path="/initrd",
             rootfs_path="/rootfs",
             boot_args=config.boot_args,
             tap_name=boundary.tap_name,
             vsock_path="/vsock.sock",
             guest_cid=3,
+            attempt_id=request.attempt_id,
+            workspace_digest=request.workspace_digest,
+            workspace_drive_path="/workspace-drive",
+            output_drive_path="/output-drive",
         )
         return request.attempt_id
 
@@ -216,6 +248,9 @@ class FirecrackerHostBackend:
                 raise HostBackendError("Firecracker process remains alive after stop request.")
         if runtime.boundary is not None:
             self.resource_manager.terminate(runtime.boundary)
+        if runtime.guest_disks_dir is not None:
+            shutil.rmtree(runtime.guest_disks_dir, ignore_errors=False)
+            runtime.guest_disks_dir = None
         if runtime.config is not None:
             jail_dir = Path(runtime.config.chroot_base) / Path(runtime.config.firecracker_path).name / request.attempt_id
             expected_parent = Path(runtime.config.chroot_base) / Path(runtime.config.firecracker_path).name
