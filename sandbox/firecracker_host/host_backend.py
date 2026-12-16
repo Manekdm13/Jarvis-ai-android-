@@ -37,6 +37,7 @@ class _Runtime:
     vm: JailedVM | None = None
     config: JailerConfig | None = None
     observer_attestation: dict[str, Any] | None = None
+    guest_cid: int | None = None
 
 
 # Keep this identical to guest_init._MAX_RESPONSE. The guest protocol is
@@ -121,6 +122,18 @@ class FirecrackerHostBackend:
         self.quarantine = quarantine
         self._runtime: dict[str, _Runtime] = {}
 
+    def _allocate_guest_cid(self, attempt_id: str) -> int:
+        # Stable per-attempt candidate with collision checks among live runtimes.
+        # Production deployment must also reconcile/reserve CIDs across supervisor
+        # restarts before enabling concurrent VM creation.
+        candidate = 3 + int.from_bytes(hashlib.sha256(attempt_id.encode("ascii")).digest()[:4], "big") % (0xFFFFFFFF - 2)
+        occupied = {item.guest_cid for item in self._runtime.values() if item.guest_cid is not None}
+        for _ in range(len(occupied) + 1):
+            if candidate not in occupied:
+                return candidate
+            candidate = 3 if candidate == 0xFFFFFFFF else candidate + 1
+        raise HostBackendError("No collision-free guest vsock CID is available.")
+
     def _get(self, request: AttemptRequest) -> _Runtime:
         runtime = self._runtime.get(request.attempt_id)
         if runtime is None:
@@ -132,7 +145,7 @@ class FirecrackerHostBackend:
             raise HostBackendError("Attempt identity reuse is forbidden.")
         # Must atomically consume approval + fencing token in durable shared state.
         self.claim_attempt_once(request)
-        self._runtime[request.attempt_id] = _Runtime()
+        self._runtime[request.attempt_id] = _Runtime(guest_cid=self._allocate_guest_cid(request.attempt_id))
 
     def stage_workspace(self, request: AttemptRequest) -> str:
         runtime = self._get(request)
@@ -189,6 +202,8 @@ class FirecrackerHostBackend:
             rootfs_path="/rootfs",
             boot_args=config.boot_args,
             tap_name=boundary.tap_name,
+            guest_cid=runtime.guest_cid,
+            vsock_uds_path="/vsock.sock",
         )
         return request.attempt_id
 
