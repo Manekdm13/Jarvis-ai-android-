@@ -81,7 +81,7 @@ class VsockGuestTransportTests(unittest.TestCase):
         self.assertTrue(fake.closed)
 
     def test_rejects_bad_proxy_handshake(self):
-        fake = FakeSocket(b"ERR 52\n")
+        fake = FakeSocket(b"ERR 1052\n")
         transport = VsockGuestTransport(socket_factory=lambda family, kind: fake)
         with self.assertRaises(VsockTransportError):
             transport(self.make_request(), SimpleNamespace(jail_root="/tmp/jail"))
