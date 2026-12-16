@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
-import json
+import binascii
 import os
 import signal
 import subprocess
@@ -99,7 +99,7 @@ def _validate_response(response: dict[str, object]) -> bytes:
         raise RuntimeError("Guest output encoding is invalid.")
     try:
         output = base64.b64decode(encoded, validate=True)
-    except (ValueError, base64.binascii.Error) as exc:
+    except (ValueError, binascii.Error) as exc:
         raise RuntimeError("Guest output is not valid base64.") from exc
     if response["output_bytes"] != len(output) or response["output_sha256"] != hashlib.sha256(output).hexdigest():
         raise RuntimeError("Guest output length or SHA-256 digest mismatch.")
@@ -176,14 +176,25 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                         raise RuntimeError("Firecracker exited while the guest was booting.")
                     try:
                         response = transport(request, vm)
-                        output = _validate_response(response)
-                        print(output.decode("utf-8", errors="replace"))
-                        print("FIRECRACKER_KVM_VSOCK_SMOKE_OK")
-                        return
                     except Exception as exc:
                         last_error = exc
                         time.sleep(2)
+                        continue
+                    output = _validate_response(response)
+                    print(output.decode("utf-8", errors="replace"))
+                    print("FIRECRACKER_KVM_VSOCK_SMOKE_OK")
+                    return
                 raise RuntimeError(f"Guest did not complete its vsock test before timeout: {last_error}")
+            except Exception:
+                errors.flush()
+                tail = firecracker_log.read_text(encoding="utf-8", errors="replace")[-12000:]
+                if tail:
+                    print(tail, file=sys.stderr)
+                serial.flush()
+                serial_tail = serial_log.read_text(encoding="utf-8", errors="replace")[-12000:]
+                if serial_tail:
+                    print(serial_tail, file=sys.stderr)
+                raise
             finally:
                 if process.poll() is None:
                     process.send_signal(signal.SIGTERM)
@@ -192,10 +203,6 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(timeout=5)
-        if firecracker_log.exists():
-            tail = firecracker_log.read_text(encoding="utf-8", errors="replace")[-12000:]
-            if tail:
-                print(tail, file=sys.stderr)
 
 
 def main() -> int:
