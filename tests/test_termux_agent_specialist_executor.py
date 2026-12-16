@@ -462,6 +462,21 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         target = workspace.workspace_for(self.mission)
         self.assertIn("answer = 42", (target / "worker/src/sample.ts").read_text())
 
+    def test_apply_patch_adds_required_terminal_newline_to_model_diff(self):
+        workspace.inspect({"base_revision": self.base}, self.mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;"
+        )
+        self.assertFalse(patch_text.endswith("\n"))
+        result = workspace.apply_patch({"patch": patch_text}, self.mission)
+        self.assertEqual(["worker/src/sample.ts"], result["paths"])
+        self.assertIn("answer = 42", (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text())
+
     def test_apply_patch_recounts_inaccurate_model_hunk_line_counts(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
