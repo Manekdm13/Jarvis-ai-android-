@@ -671,7 +671,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+++ b/tests/test_specialist_brain.py\n"
             "@@ -1,2 +1,2 @@\n"
             "-def test_specialist_output_matches_implementation():\n"
-            "-    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 43\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
