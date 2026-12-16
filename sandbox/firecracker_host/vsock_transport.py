@@ -102,8 +102,15 @@ class VsockGuestTransport:
                 if not part:
                     raise VsockTransportError("Firecracker vsock proxy closed during handshake.")
                 handshake.extend(part)
-            if bytes(handshake) != f"OK {self.port}\n".encode("ascii"):
-                raise VsockTransportError("Firecracker vsock proxy rejected the guest port.")
+            # Firecracker acknowledges with an ephemeral HOST-SIDE port, not
+            # the guest destination port. Host-initiated connections reserve
+            # [2^30, 2^31) for that assigned port (Firecracker vsock.md).
+            match = re.fullmatch(rb"OK ([0-9]+)\n", bytes(handshake))
+            if match is None:
+                raise VsockTransportError("Firecracker vsock proxy returned an invalid handshake.")
+            assigned_host_port = int(match.group(1))
+            if not (1 << 30) <= assigned_host_port < (1 << 31):
+                raise VsockTransportError("Firecracker vsock proxy returned an invalid host-side port.")
             sock.settimeout(self.timeout_seconds)
             sock.sendall(frame)
             raw = recv_frame(sock, maximum=_MAX_RESPONSE)
