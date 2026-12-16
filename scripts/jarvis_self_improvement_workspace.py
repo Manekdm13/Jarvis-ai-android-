@@ -883,7 +883,10 @@ def normalize_patch_file_separators(patch: str) -> str:
             if output and next_index < len(lines) and lines[next_index].startswith("diff --git "):
                 continue
         output.append(line)
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+    # Git's patch parser requires the patch document itself to end with a newline.
+    # This terminator belongs to the diff stream; it does not change the target file's
+    # content semantics (a no-newline target is represented by Git's explicit marker).
+    return chr(10).join(output) + (chr(10) if output else "")
 
 
 def apply_patch(request: dict, mission: dict) -> dict:
