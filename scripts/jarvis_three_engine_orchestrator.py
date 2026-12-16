@@ -38,11 +38,25 @@ def execute_evaluated_cycle(
     status = str(result.get("status") or "unknown")
     passed = result.get("ok") is True and status in ("completed", "no_change")
     candidate = result.get("capability_candidate")
+    candidate_record = None
+    candidate_error = None
     if candidate is not None:
-        # Candidate metadata is deliberately not promoted here. The candidate
-        # must pass the capability engine's digest, research, attestation and
-        # approval lifecycle through a separately trusted integration.
-        candidate_state = "awaiting_trusted_lifecycle"
+        if not isinstance(candidate, dict):
+            raise ThreeEngineOrchestrationError("Capability candidate metadata must be an object.")
+        try:
+            candidate_record = capability_engine.package_candidate(
+                gap["gap_id"],
+                manifest=candidate.get("manifest"),
+                workspace=candidate.get("workspace"),
+                changed_files=candidate.get("changed_files"),
+            )
+            candidate_state = "candidate_proposed"
+        except Exception as exc:
+            # Do not silently claim capability growth when artifact packaging
+            # or digest binding fails. Preserve the successful code-validation
+            # result separately so the failure remains diagnosable.
+            candidate_error = str(exc)[:500]
+            candidate_state = "candidate_packaging_blocked"
     else:
         candidate_state = "awaiting_implementation_artifact"
 
@@ -56,8 +70,14 @@ def execute_evaluated_cycle(
             "gap_id": gap["gap_id"],
             "status": gap["status"],
             "candidate_state": candidate_state,
+            "capability_name": candidate_record["capability"]["name"] if candidate_record else None,
+            "artifact_sha256": candidate_record["capability"]["artifact_sha256"] if candidate_record else None,
+            "candidate_error": candidate_error,
             "permissions_granted": False,
-            "next_gate": "digest_pinned_artifact_and_trusted_sandbox_attestation",
+            "next_gate": (
+                "independent_research_and_trusted_sandbox_attestation"
+                if candidate_record else "digest_pinned_artifact_and_trusted_sandbox_attestation"
+            ),
         },
         "self_improvement": {
             "status": status,
