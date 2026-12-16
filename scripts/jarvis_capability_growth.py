@@ -283,7 +283,7 @@ class CapabilityGrowthEngine:
             "updated_at_ms": int(time.time() * 1000),
         }
         payload["integrity"] = _digest(payload)
-        encoded = _canonical(payload) + b"\\n"
+        encoded = _canonical(payload) + b"\n"
         fd, temporary = tempfile.mkstemp(prefix=".gap-", dir=gaps_root)
         try:
             os.fchmod(fd, 0o600)
