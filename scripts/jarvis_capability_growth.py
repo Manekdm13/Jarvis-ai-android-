@@ -13,6 +13,8 @@ import os
 import re
 import tempfile
 import time
+import stat
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -330,6 +332,81 @@ class CapabilityGrowthEngine:
                 pass
         return payload
 
+
+
+    def package_candidate(self, gap_id: str, *, manifest: dict, workspace: Path,
+                          changed_files: list[str]) -> dict:
+        """Create a deterministic, bounded source-and-test bundle from an isolated workspace."""
+        if not isinstance(manifest, dict) or set(manifest) != {
+            "name", "version", "description", "required_scopes"
+        }:
+            raise CapabilityGrowthError("Candidate manifest fields are not canonical.")
+        if not isinstance(changed_files, list) or not 2 <= len(changed_files) <= 32:
+            raise CapabilityGrowthError("A candidate must contain 2–32 changed source and test files.")
+        try:
+            root = Path(workspace).resolve(strict=True)
+        except OSError as exc:
+            raise CapabilityGrowthError("Candidate workspace is unavailable.") from exc
+        if not root.is_dir() or Path(workspace).is_symlink():
+            raise CapabilityGrowthError("Candidate workspace must be a real directory.")
+        selected: list[tuple[str, bytes]] = []
+        total = 0
+        has_source = False
+        has_test = False
+        for relative in sorted(set(changed_files)):
+            if not isinstance(relative, str) or not relative or "\\" in relative:
+                raise CapabilityGrowthError("Candidate file path is invalid.")
+            rel = Path(relative)
+            if rel.is_absolute() or any(part in ("", ".", "..", ".git") for part in rel.parts):
+                raise CapabilityGrowthError("Candidate file path escapes the approved workspace.")
+            if re.search(r"(^|/)(\.env([^/]*)?|secrets?([^/]*)?|credentials?([^/]*)?|local\.properties|gradle\.properties|google-services\.json|id_rsa|id_ed25519)(/|$)|\.(pem|key|p12|pfx|keystore|jks)$", relative, re.I):
+                raise CapabilityGrowthError("Candidate bundle cannot contain secrets or signing material.")
+            source = root / rel
+            if source.is_symlink():
+                raise CapabilityGrowthError("Candidate bundle cannot contain symbolic links.")
+            try:
+                resolved = source.resolve(strict=True)
+                resolved.relative_to(root)
+            except (OSError, ValueError) as exc:
+                raise CapabilityGrowthError("Candidate file is missing or outside the approved workspace.") from exc
+            if not resolved.is_file():
+                raise CapabilityGrowthError("Candidate entries must be regular files.")
+            data = resolved.read_bytes()
+            total += len(data)
+            if not data or len(data) > 2 * 1024 * 1024 or total > 10 * 1024 * 1024:
+                raise CapabilityGrowthError("Candidate bundle exceeds its per-file or total size limit.")
+            selected.append((rel.as_posix(), data))
+            lower = rel.as_posix().lower()
+            has_test = has_test or lower.startswith("tests/") or "/test/" in lower or lower.startswith("test_") or ".test." in lower
+            has_source = has_source or not has_test
+        if len(selected) != len(set(changed_files)) or not has_source or not has_test:
+            raise CapabilityGrowthError("Candidate bundle must contain distinct production source and regression-test files.")
+
+        artifact_root = _safe_store(self.root / "artifacts")
+        artifact = artifact_root / (gap_id + ".zip")
+        if artifact.is_symlink():
+            raise CapabilityGrowthError("Candidate artifact path cannot be a symbolic link.")
+        fd, temporary = tempfile.mkstemp(prefix=".candidate-", suffix=".zip", dir=artifact_root)
+        os.close(fd)
+        try:
+            with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+                for relative, data in selected:
+                    info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (stat.S_IFREG | 0o600) << 16
+                    archive.writestr(info, data)
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, artifact)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        complete_manifest = dict(manifest, artifact_sha256=digest)
+        return self.bind_candidate(
+            gap_id, manifest=complete_manifest, artifact_path=artifact, allowed_root=artifact_root
+        )
 
     def bind_candidate(self, gap_id: str, *, manifest: dict, artifact_path: Path,
                        allowed_root: Path) -> dict:
