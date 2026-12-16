@@ -96,6 +96,29 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             ["worker/src/brain.ts", "tests/test_brain.py"], "food"
         ))
 
+    def test_all_21_specialists_require_their_own_acceptance_test_path(self):
+        roadmap = workspace._ROADMAP.SPECIALIST_ROADMAP
+        self.assertEqual(21, len(roadmap))
+        for item in roadmap:
+            specialist_id = item["id"]
+            matching = [
+                "scripts/" + specialist_id + "_specialist.py",
+                "tests/test_specialist_" + specialist_id + ".py",
+            ]
+            self.assertTrue(
+                workspace._specialist_patch_has_source_and_test(matching, specialist_id),
+                specialist_id,
+            )
+            other = next(candidate["id"] for candidate in roadmap if candidate["id"] != specialist_id)
+            mismatched = [
+                "scripts/" + specialist_id + "_specialist.py",
+                "tests/test_specialist_" + other + ".py",
+            ]
+            self.assertFalse(
+                workspace._specialist_patch_has_source_and_test(mismatched, specialist_id),
+                specialist_id + " accepted unrelated " + other + " test",
+            )
+
     def test_specialist_executor_retries_source_only_patch_until_test_is_added(self):
         source_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
