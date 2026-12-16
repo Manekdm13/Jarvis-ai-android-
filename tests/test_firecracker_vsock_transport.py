@@ -67,7 +67,7 @@ class VsockGuestTransportTests(unittest.TestCase):
             "output_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c4968b6c0e5d",
             "output_b64": "b2s=",
         }, separators=(",", ":")).encode()
-        return b"OK 1052\n" + struct.pack("!I", len(body)) + body
+        return b"OK 1073741824\n" + struct.pack("!I", len(body)) + body
 
     def test_uses_unix_socket_handshake_and_bounded_framing(self):
         fake = FakeSocket(self.make_response())
@@ -95,6 +95,13 @@ class VsockGuestTransportTests(unittest.TestCase):
         with self.assertRaises(VsockTransportError):
             transport(request, SimpleNamespace(jail_root="/tmp/jail"))
         self.assertEqual(fake.sent, [])
+
+    def test_rejects_guest_port_echo_instead_of_host_assigned_port(self):
+        fake = FakeSocket(b"OK 1052\n")
+        transport = VsockGuestTransport(socket_factory=lambda family, kind: fake)
+        with self.assertRaises(VsockTransportError):
+            transport(self.make_request(), SimpleNamespace(jail_root="/tmp/jail"))
+        self.assertTrue(fake.closed)
 
 
 if __name__ == "__main__":
