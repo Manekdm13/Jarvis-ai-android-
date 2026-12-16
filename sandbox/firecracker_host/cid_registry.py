@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import stat
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -51,11 +52,15 @@ class DurableGuestCidRegistry:
                        "cid INTEGER PRIMARY KEY, attempt_id TEXT NOT NULL UNIQUE, "
                        "reserved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(str(self.path), timeout=10, isolation_level=None)
-        db.execute("PRAGMA busy_timeout=10000")
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.execute("PRAGMA busy_timeout=10000")
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+        finally:
+            db.close()
 
     @staticmethod
     def _validate_attempt(attempt_id: str) -> None:
