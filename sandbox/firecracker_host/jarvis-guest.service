@@ -14,7 +14,9 @@ WorkingDirectory=/workspace
 Environment=PYTHONPYCACHEPREFIX=/tmp/pycache
 StandardInput=null
 StandardOutput=null
-StandardError=journal
+# Send startup failures to the Firecracker serial console so the host smoke
+# test can retain the concrete exception instead of only seeing exit status 1.
+StandardError=console
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
