@@ -341,8 +341,9 @@ class CapabilityGrowthEngine:
             "name", "version", "description", "required_scopes"
         }:
             raise CapabilityGrowthError("Candidate manifest fields are not canonical.")
-        if not isinstance(changed_files, list) or not 2 <= len(changed_files) <= 32:
-            raise CapabilityGrowthError("A candidate must contain 2–32 changed source and test files.")
+        if (not isinstance(changed_files, list) or not 2 <= len(changed_files) <= 32
+                or any(not isinstance(item, str) for item in changed_files)):
+            raise CapabilityGrowthError("A candidate must contain 2–32 changed source and test file paths.")
         try:
             root = Path(workspace).resolve(strict=True)
         except OSError as exc:
@@ -377,8 +378,9 @@ class CapabilityGrowthEngine:
                 raise CapabilityGrowthError("Candidate bundle exceeds its per-file or total size limit.")
             selected.append((rel.as_posix(), data))
             lower = rel.as_posix().lower()
-            has_test = has_test or lower.startswith("tests/") or "/test/" in lower or lower.startswith("test_") or ".test." in lower
-            has_source = has_source or not has_test
+            is_test = lower.startswith("tests/") or "/test/" in lower or lower.startswith("test_") or ".test." in lower
+            has_test = has_test or is_test
+            has_source = has_source or not is_test
         if len(selected) != len(set(changed_files)) or not has_source or not has_test:
             raise CapabilityGrowthError("Candidate bundle must contain distinct production source and regression-test files.")
 
@@ -448,6 +450,14 @@ class CapabilityGrowthEngine:
         actual_digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
         if not isinstance(manifest, dict) or manifest.get("artifact_sha256") != actual_digest:
             raise CapabilityGrowthError("Capability manifest digest does not match the actual artifact bytes.")
+        if gap.get("status") == "candidate_proposed":
+            existing_name = gap.get("capability_name")
+            if existing_name != manifest.get("name"):
+                raise CapabilityGrowthError("Capability gap is already bound to a different candidate.")
+            existing = self._read(existing_name)
+            if existing.get("artifact_sha256") != actual_digest:
+                raise CapabilityGrowthError("Capability gap retry produced a different artifact digest.")
+            return {"gap": gap, "capability": existing}
         record = self.propose(manifest)
         gap["status"] = "candidate_proposed"
         gap["artifact_sha256"] = actual_digest
