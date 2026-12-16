@@ -239,7 +239,7 @@ class CapabilityGrowthEngine:
         decision_type = decision.get("decision_type")
         objective = decision.get("objective")
         selected = decision.get("selected")
-        if not isinstance(evaluation_id, str) or not re.fullmatch(r"[0-9a-f]{16}", evaluation_id):
+        if not isinstance(evaluation_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", evaluation_id):
             raise CapabilityGrowthError("Evaluator decision ID is invalid.")
         if not isinstance(decision_type, str) or not re.fullmatch(r"[a-z_]{3,64}", decision_type):
             raise CapabilityGrowthError("Evaluator decision type is invalid.")
