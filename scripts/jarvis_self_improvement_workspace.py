@@ -883,7 +883,10 @@ def normalize_patch_file_separators(patch: str) -> str:
             if output and next_index < len(lines) and lines[next_index].startswith("diff --git "):
                 continue
         output.append(line)
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+    # Git's patch parser requires the patch document itself to end with a newline.
+    # This terminator belongs to the diff stream; it does not change the target file's
+    # content semantics (a no-newline target is represented by Git's explicit marker).
+    return chr(10).join(output) + (chr(10) if output else "")
 
 
 def apply_patch(request: dict, mission: dict) -> dict:
@@ -1449,14 +1452,14 @@ def _persist_repository_index(mission_id, index):
     return path
 
 
-def _specialist_patch_has_source_and_test(paths):
-    """Require each specialist implementation patch to include source and test changes."""
+def _specialist_patch_has_source_and_test(paths, specialist_id=None):
+    """Require production code plus a regression test for the exact specialist."""
     normalized = [Path(str(path)).as_posix().lower() for path in paths if isinstance(path, str)]
-    test_changed = any(
-        Path(path).name.startswith("test_") or ".test." in Path(path).name or
+    test_paths = [
+        path for path in normalized
+        if Path(path).name.startswith("test_") or ".test." in Path(path).name or
         ".spec." in Path(path).name or Path(path).name.endswith("test.kt")
-        for path in normalized
-    )
+    ]
     source_suffixes = {".py", ".ts", ".tsx", ".js", ".jsx", ".kt", ".java", ".swift", ".go", ".rs"}
     source_changed = any(
         Path(path).suffix in source_suffixes and
@@ -1465,7 +1468,16 @@ def _specialist_patch_has_source_and_test(paths):
         ".test." not in Path(path).name and ".spec." not in Path(path).name
         for path in normalized
     )
-    return source_changed and test_changed
+    if not source_changed or not test_paths:
+        return False
+    if specialist_id is None:
+        return True
+    if not isinstance(specialist_id, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,40}", specialist_id):
+        return False
+    # A generic test file is not proof that this specialist's acceptance
+    # contract was exercised. Require the specialist ID as a path token.
+    token = re.compile(r"(^|[/_.-])" + re.escape(specialist_id.lower()) + r"([/_.-]|$)")
+    return any(token.search(path) for path in test_paths)
 
 
 def execute_next_task(request, mission):
@@ -1541,15 +1553,21 @@ def execute_next_task(request, mission):
     index_text = index_path.read_text(encoding="utf-8")
     if len(index_text) > 1000000:
         raise WorkspaceError("Persisted repository index exceeds the bounded executor context.")
+    specialist_id = mission.get("specialist_target_id") or task["id"]
     roadmap_item = next(
-        (item for item in _ROADMAP.SPECIALIST_ROADMAP if item["id"] == task["id"]),
+        (item for item in _ROADMAP.SPECIALIST_ROADMAP if item["id"] == specialist_id),
         None,
     )
-    acceptance = task["title"]
-    if roadmap_item is not None:
-        acceptance += "\\nAcceptance requirements:\\n- " + "\\n- ".join(
-            str(item) for item in roadmap_item.get("acceptance", [])
-        )
+    if roadmap_item is None:
+        raise WorkspaceError("Specialist task is not present in the canonical 21-specialist roadmap.")
+    acceptance = "Specialist ID: " + specialist_id + "\\n" + task["title"]
+    acceptance += "\\nAcceptance requirements:\\n- " + "\\n- ".join(
+        str(item) for item in roadmap_item.get("acceptance", [])
+    )
+    acceptance += (
+        "\\nRegression-test requirement: modify at least one automated test file whose "
+        "path contains the exact specialist ID token '" + specialist_id + "'."
+    )
     failure = ""
     attempts = []
     for attempt in range(1, 3):
@@ -1605,11 +1623,13 @@ def execute_next_task(request, mission):
                 evidence={"passed": False, "attempt": attempt, "patch_error": str(exc)},
             )
             continue
-        if not _specialist_patch_has_source_and_test(applied["paths"]):
+        specialist_id = mission.get("specialist_target_id") or task["id"]
+        if not _specialist_patch_has_source_and_test(applied["paths"], specialist_id):
             failure = (
-                "Specialist acceptance rejected the patch: it must change at least one "
-                "production implementation file and one automated test file. Generic "
-                "project validation alone cannot establish specialist completion."
+                "Specialist acceptance rejected the patch: it must change production code "
+                "and an automated regression-test path containing specialist ID '"
+                + str(specialist_id) + "'. Generic or unrelated tests cannot establish "
+                "this specialist's completion."
             )
             attempts.append({
                 "attempt": attempt, "summary": summary, "changed_files": applied["paths"],
