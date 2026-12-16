@@ -92,6 +92,7 @@ class FirecrackerHostBackend:
         receipt_signer: Callable[[AttemptRequest, dict[str, Any], TeardownEvidence, dict[str, Any]], dict[str, Any]],
         receipt_verifier: Callable[[AttemptRequest, dict[str, Any]], bool],
         quarantine: Callable[[AttemptRequest, str], None],
+        guest_cid_registry: Any,
     ):
         if os.geteuid() != 0:
             raise HostBackendError("Firecracker host backend must run as its dedicated root service.")
@@ -108,6 +109,9 @@ class FirecrackerHostBackend:
         )
         if any(dep is None or not callable(dep) and dep is not resource_manager for dep in dependencies):
             raise HostBackendError("Every privileged host dependency must be explicitly configured.")
+        if (not callable(getattr(guest_cid_registry, "reserve", None))
+                or not callable(getattr(guest_cid_registry, "release_after_verified_teardown", None))):
+            raise HostBackendError("A durable guest-CID registry is mandatory; in-memory CID allocation is forbidden.")
         self.staging_root = root
         self.resource_manager = resource_manager
         self.jailer_config_factory = jailer_config_factory
@@ -120,19 +124,8 @@ class FirecrackerHostBackend:
         self.receipt_signer = receipt_signer
         self.receipt_verifier = receipt_verifier
         self.quarantine = quarantine
+        self.guest_cid_registry = guest_cid_registry
         self._runtime: dict[str, _Runtime] = {}
-
-    def _allocate_guest_cid(self, attempt_id: str) -> int:
-        # Stable per-attempt candidate with collision checks among live runtimes.
-        # Production deployment must also reconcile/reserve CIDs across supervisor
-        # restarts before enabling concurrent VM creation.
-        candidate = 3 + int.from_bytes(hashlib.sha256(attempt_id.encode("ascii")).digest()[:4], "big") % (0xFFFFFFFF - 2)
-        occupied = {item.guest_cid for item in self._runtime.values() if item.guest_cid is not None}
-        for _ in range(len(occupied) + 1):
-            if candidate not in occupied:
-                return candidate
-            candidate = 3 if candidate == 0xFFFFFFFF else candidate + 1
-        raise HostBackendError("No collision-free guest vsock CID is available.")
 
     def _get(self, request: AttemptRequest) -> _Runtime:
         runtime = self._runtime.get(request.attempt_id)
@@ -143,9 +136,14 @@ class FirecrackerHostBackend:
     def claim_attempt(self, request: AttemptRequest) -> None:
         if request.attempt_id in self._runtime:
             raise HostBackendError("Attempt identity reuse is forbidden.")
-        # Must atomically consume approval + fencing token in durable shared state.
+        # Consume approval/fencing first, then reserve a CID transactionally in
+        # persistent storage. If reservation fails, execution remains blocked.
         self.claim_attempt_once(request)
-        self._runtime[request.attempt_id] = _Runtime(guest_cid=self._allocate_guest_cid(request.attempt_id))
+        try:
+            cid = self.guest_cid_registry.reserve(request.attempt_id)
+        except Exception as exc:
+            raise HostBackendError("Durable guest-CID reservation failed; refusing to launch a VM.") from exc
+        self._runtime[request.attempt_id] = _Runtime(guest_cid=cid)
 
     def stage_workspace(self, request: AttemptRequest) -> str:
         runtime = self._get(request)
@@ -260,6 +258,12 @@ class FirecrackerHostBackend:
             raise HostBackendError("Independent observer signature failed pinned-key verification.")
         if not evidence.complete(request.attempt_id) or evidence.observer_id in ("", "host-observer-unqualified"):
             raise HostBackendError("Independent teardown evidence is incomplete or not qualified.")
+        # A CID is reusable only after the independently signed, pinned-key
+        # teardown proof has been verified and accepted as complete.
+        try:
+            self.guest_cid_registry.release_after_verified_teardown(request.attempt_id, runtime.guest_cid)
+        except Exception as exc:
+            raise HostBackendError("Verified teardown succeeded but durable CID release failed; reservation retained.") from exc
         runtime.observer_attestation = attestation
         return evidence
 
