@@ -40,6 +40,20 @@ def _recv_exact(sock: Any, count: int) -> bytes:
     return bytes(chunks)
 
 
+
+
+def _perform_proxy_handshake(sock: Any, guest_port: int) -> None:
+    """Complete Firecracker's newline-delimited CONNECT/OK proxy handshake."""
+    sock.sendall(f"CONNECT {guest_port}\n".encode("ascii"))
+    handshake = bytearray()
+    while not handshake.endswith(b"\n") and len(handshake) <= 128:
+        part = sock.recv(1)
+        if not part:
+            break
+        handshake.extend(part)
+    if bytes(handshake) != f"OK {guest_port}\n".encode("ascii"):
+        raise VsockTransportError("Firecracker rejected the guest vsock port handshake.")
+
 def _send_frame(sock: Any, payload: bytes) -> None:
     if not isinstance(payload, bytes) or not 1 <= len(payload) <= _MAX_FRAME:
         raise VsockTransportError("Guest frame is empty or exceeds 64 KiB.")
@@ -117,16 +131,7 @@ class VsockGuestTransport:
             raw_socket = self.socket_factory(socket.AF_UNIX, socket.SOCK_STREAM)
             raw_socket.settimeout(self.timeout_seconds)
             raw_socket.connect(vsock_uds_path)
-            raw_socket.sendall(("CONNECT " + str(guest_port) + "\\n").encode("ascii"))
-            handshake = bytearray()
-            while not handshake.endswith(b"\\n") and len(handshake) <= 128:
-                part = raw_socket.recv(1)
-                if not part:
-                    break
-                handshake.extend(part)
-            expected_handshake = ("OK " + str(guest_port) + "\\n").encode("ascii")
-            if bytes(handshake) != expected_handshake:
-                raise VsockTransportError("Firecracker rejected the guest vsock port handshake.")
+            _perform_proxy_handshake(raw_socket, guest_port)
             tls_socket = self.tls_context.wrap_socket(raw_socket, server_hostname=self.guest_server_name)
             raw_socket = None
             cert = tls_socket.getpeercert(binary_form=True)
