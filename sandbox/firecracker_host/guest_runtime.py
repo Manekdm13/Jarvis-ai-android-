@@ -6,7 +6,6 @@ expected read-only workspace / writable output mounts.
 """
 from __future__ import annotations
 
-import os
 import selectors
 import signal
 import subprocess
@@ -49,6 +48,18 @@ def _mount_fields(line: str) -> tuple[str, set[str]]:
         raise GuestInitError("Guest mountinfo is malformed.") from exc
 
 
+def _identity_values(fields: dict[str, str], key: str) -> tuple[int, int, int, int]:
+    """Read Linux's four real/effective/saved/filesystem IDs from proc status."""
+    raw = fields.get(key, "").split()
+    if len(raw) != 4:
+        raise GuestInitError(f"Guest {key.lower()} identity is missing or malformed.")
+    try:
+        values = tuple(int(value, 10) for value in raw)
+    except ValueError as exc:
+        raise GuestInitError(f"Guest {key.lower()} identity is malformed.") from exc
+    return values  # type: ignore[return-value]
+
+
 def verify_guest_confinement(
     *,
     status_text: str | None = None,
@@ -60,8 +71,6 @@ def verify_guest_confinement(
     try:
         status = status_text if status_text is not None else Path("/proc/self/status").read_text()
         mountinfo = mountinfo_text if mountinfo_text is not None else Path("/proc/self/mountinfo").read_text()
-        uids = uid_values if uid_values is not None else tuple(os.getresuid())
-        gids = gid_values if gid_values is not None else tuple(os.getresgid())
         fields = {}
         for line in status.splitlines():
             if ":" in line:
@@ -72,6 +81,10 @@ def verify_guest_confinement(
         cap_eff = fields.get("CapEff")
         if no_new_privs != "1" or seccomp != "2" or cap_eff is None or int(cap_eff, 16) != 0:
             raise GuestInitError("Guest service lacks no-new-privileges, seccomp, or zero capabilities.")
+        # Python's os.getresuid()/getresgid() expose only three IDs on Linux.
+        # /proc/self/status supplies all four, including filesystem UID/GID.
+        uids = uid_values if uid_values is not None else _identity_values(fields, "Uid")
+        gids = gid_values if gid_values is not None else _identity_values(fields, "Gid")
         if len(uids) != 4 or any(isinstance(uid, bool) or not isinstance(uid, int) or uid <= 0 for uid in uids):
             raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs UID.")
         if len(gids) != 4 or any(isinstance(gid, bool) or not isinstance(gid, int) or gid <= 0 for gid in gids):
