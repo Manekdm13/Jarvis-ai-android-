@@ -866,6 +866,26 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
+def normalize_patch_file_separators(patch: str) -> str:
+    """Drop bare blank separators between diff file blocks.
+
+    Unified-diff blank context lines carry a leading space. A zero-character
+    line between completed file blocks is therefore malformed model formatting,
+    not source content, and can be removed without changing the patch meaning.
+    """
+    lines = patch.splitlines()
+    output = []
+    for index, line in enumerate(lines):
+        if line == "":
+            next_index = index + 1
+            while next_index < len(lines) and lines[next_index] == "":
+                next_index += 1
+            if output and next_index < len(lines) and lines[next_index].startswith("diff --git "):
+                continue
+        output.append(line)
+    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+
+
 def apply_patch(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -901,6 +921,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
         patch = "".join(normalized)
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
+    patch = normalize_patch_file_separators(patch)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
