@@ -32,10 +32,15 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "export const foodScience = 'HACCP and moisture analysis';\n", encoding="utf-8"
         )
         (self.root / "tests").mkdir(parents=True)
-        (self.root / "tests" / "test_specialist_acceptance.py").write_text(
+        fixture_test = (
             'def test_specialist_output_matches_implementation():\n'
-            '    assert "answer = 1" in open("worker/src/sample.ts", encoding="utf-8").read()\n',
-            encoding="utf-8",
+            '    assert "answer = 1" in open("worker/src/sample.ts", encoding="utf-8").read()\n'
+        )
+        (self.root / "tests" / "test_specialist_tools.py").write_text(
+            fixture_test, encoding="utf-8"
+        )
+        (self.root / "tests" / "test_specialist_brain.py").write_text(
+            fixture_test, encoding="utf-8"
         )
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
         subprocess.run(["git", "commit", "-qm", "executor acceptance fixture"], cwd=self.root, check=True)
