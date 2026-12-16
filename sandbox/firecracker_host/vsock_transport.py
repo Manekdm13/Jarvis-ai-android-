@@ -20,7 +20,7 @@ class VsockTransportError(RuntimeError):
     """The guest vsock channel could not complete a bounded RPC."""
 
 
-_PORT = 52
+_PORT = 1052
 _MAX_REQUEST = 64 * 1024
 _MAX_RESPONSE = 64 * 1024
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
