@@ -60,6 +60,47 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+
+  firecracker-kvm-vsock-smoke:
+    needs: [guest-image-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Download the unqualified guest image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: jarvis-firecracker-guest-amd64
+          path: ${{ runner.temp }}/jarvis-firecracker-guest
+      - name: Install Firecracker and guest disk tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes e2fsprogs curl tar
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          VERSION="v1.18.0"
+          BASE="https://github.com/firecracker-microvm/firecracker/releases/download/${VERSION}"
+          curl --fail --location --silent --show-error "${BASE}/SHA256SUMS" -o "${RUNNER_TEMP}/firecracker-SHA256SUMS"
+          ARCHIVE="firecracker-${VERSION}-x86_64.tgz"
+          curl --fail --location --silent --show-error "${BASE}/${ARCHIVE}" -o "${RUNNER_TEMP}/${ARCHIVE}"
+          grep -F "${ARCHIVE}" "${RUNNER_TEMP}/firecracker-SHA256SUMS" | (cd "${RUNNER_TEMP}" && sha256sum --check)
+          mkdir -p "${RUNNER_TEMP}/firecracker-release"
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}/firecracker-release"
+          FIRECRACKER_BIN="$(find "${RUNNER_TEMP}/firecracker-release" -type f -name "firecracker-${VERSION}-x86_64" -print -quit)"
+          test -n "${FIRECRACKER_BIN}"
+          test -x "${FIRECRACKER_BIN}"
+          echo "FIRECRACKER_BIN=${FIRECRACKER_BIN}" >> "${GITHUB_ENV}"
+      - name: Boot the real guest and execute one bounded test over Firecracker vsock
+        run: |
+          sudo python3 scripts/firecracker_kvm_vsock_smoke.py \
+            --firecracker-bin "${FIRECRACKER_BIN}" \
+            --image-dir "${RUNNER_TEMP}/jarvis-firecracker-guest"
+
   worker-typecheck:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
