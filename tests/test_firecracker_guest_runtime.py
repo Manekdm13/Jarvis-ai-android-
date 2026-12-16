@@ -121,9 +121,10 @@ class GuestRuntimeTests(unittest.TestCase):
             )
 
     def test_mountinfo_octal_escapes_are_decoded(self):
-        mountpoint, options = _mount_fields(
+        mount_id, parent_id, mountpoint, options = _mount_fields(
             "38 25 0:34 / /workspace\\040data ro,relatime - ext4 /dev/vdc ro"
         )
+        self.assertEqual((mount_id, parent_id), (38, 25))
         self.assertEqual(mountpoint, "/workspace data")
         self.assertIn("ro", options)
 
