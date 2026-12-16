@@ -33,20 +33,60 @@ PROFILES: dict[str, tuple[str, ...]] = {
 }
 
 
-def _mount_fields(line: str) -> tuple[str, set[str]]:
+def _mount_fields(line: str) -> tuple[int, int, str, set[str]]:
+    """Parse mount identity and flags without assuming mountpoints are unique.
+
+    Linux permits mounts to be stacked at one pathname. The mount ID and
+    parent ID encode that relationship; duplicate mount IDs or an invalid
+    same-path parent chain remain a hard failure.
+    """
     try:
         left, right = line.split(" - ", 1)
         fields = left.split()
+        if len(fields) < 6 or not right.strip():
+            raise ValueError("missing mount fields")
+        mount_id, parent_id = int(fields[0], 10), int(fields[1], 10)
+        if mount_id <= 0 or parent_id <= 0:
+            raise ValueError("invalid mount identity")
         mountpoint = fields[4]
         options = set(fields[5].split(","))
         # Mountinfo escapes space, tab, newline and backslash as octal sequences.
         for escaped, char in (("\\040", " "), ("\\011", "\t"), ("\\012", "\n"), ("\\134", "\\")):
             mountpoint = mountpoint.replace(escaped, char)
-        if not right:
-            raise ValueError("missing filesystem details")
-        return mountpoint, options
+        return mount_id, parent_id, mountpoint, options
     except (ValueError, IndexError) as exc:
         raise GuestInitError("Guest mountinfo is malformed.") from exc
+
+
+def _topmost_mount_options(
+    records: list[tuple[int, int, set[str]]],
+) -> set[str]:
+    """Return options for the visible top mount in a valid same-path stack."""
+    by_id = {mount_id: parent_id for mount_id, parent_id, _ in records}
+    if len(by_id) != len(records):
+        raise GuestInitError("Guest mountinfo contains duplicate mount IDs.")
+    ids = set(by_id)
+    children: dict[int, list[int]] = {mount_id: [] for mount_id in ids}
+    roots = []
+    for mount_id, parent_id, _ in records:
+        if parent_id in ids:
+            children[parent_id].append(mount_id)
+        else:
+            roots.append(mount_id)
+    if len(roots) != 1 or any(len(items) > 1 for items in children.values()):
+        raise GuestInitError("Guest mountinfo contains an invalid stacked-mount chain.")
+    visited: set[int] = set()
+    current = roots[0]
+    while current not in visited:
+        visited.add(current)
+        next_ids = children[current]
+        if not next_ids:
+            break
+        current = next_ids[0]
+    if len(visited) != len(ids):
+        raise GuestInitError("Guest mountinfo contains a cyclic or disconnected mount stack.")
+    options_by_id = {mount_id: options for mount_id, _, options in records}
+    return options_by_id[current]
 
 
 def _identity_values(fields: dict[str, str], key: str) -> tuple[int, int, int, int]:
@@ -90,14 +130,22 @@ def verify_guest_confinement(
             raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs UID.")
         if len(gids) != 4 or any(isinstance(gid, bool) or not isinstance(gid, int) or gid <= 0 for gid in gids):
             raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs GID.")
-        mounts = {}
+        mounts: dict[str, list[tuple[int, int, set[str]]]] = {}
+        seen_mount_ids: set[int] = set()
         for line in mountinfo.splitlines():
-            mountpoint, options = _mount_fields(line)
-            if mountpoint in mounts:
-                raise GuestInitError("Guest mountinfo contains duplicate mountpoints.")
-            mounts[mountpoint] = options
-        workspace_options = mounts.get("/workspace", set())
-        output_options = mounts.get("/output", set())
+            mount_id, parent_id, mountpoint, options = _mount_fields(line)
+            if mount_id in seen_mount_ids:
+                raise GuestInitError("Guest mountinfo contains duplicate mount IDs.")
+            seen_mount_ids.add(mount_id)
+            mounts.setdefault(mountpoint, []).append((mount_id, parent_id, options))
+        workspace_options = (
+            _topmost_mount_options(mounts["/workspace"])
+            if "/workspace" in mounts else set()
+        )
+        output_options = (
+            _topmost_mount_options(mounts["/output"])
+            if "/output" in mounts else set()
+        )
         if not {"ro", "nosuid", "nodev", "noexec"}.issubset(workspace_options):
             raise GuestInitError("Approved workspace lacks required read-only/noexec/nosuid/nodev mount flags.")
         if not {"rw", "nosuid", "nodev", "noexec"}.issubset(output_options):
