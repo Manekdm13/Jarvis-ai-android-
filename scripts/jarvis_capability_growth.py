@@ -49,11 +49,26 @@ def _safe_store(root: Path) -> Path:
 class CapabilityGrowthEngine:
     """Persistent propose -> research -> sandbox-validate -> promote -> rollback flow."""
 
-    def __init__(self, root: Path, *, attestation_verifier: Callable[[dict], bool]):
+    def __init__(
+        self,
+        root: Path,
+        *,
+        attestation_verifier: Callable[[dict], bool],
+        approval_verifier: Callable[[str, dict], bool] | None = None,
+        permission_verifier: Callable[[str, list[str]], bool] | None = None,
+    ):
         if not callable(attestation_verifier):
             raise CapabilityGrowthError("A trusted sandbox attestation verifier is required.")
+        if approval_verifier is not None and not callable(approval_verifier):
+            raise CapabilityGrowthError("Owner approval verifier must be callable.")
+        if permission_verifier is not None and not callable(permission_verifier):
+            raise CapabilityGrowthError("Permission grant verifier must be callable.")
         self.root = _safe_store(Path(root))
         self._verify_attestation = attestation_verifier
+        # Missing external trust providers fail closed. A syntactically valid
+        # reference or caller-supplied scope list is not proof of authorization.
+        self._verify_approval = approval_verifier or (lambda _reference, _record: False)
+        self._verify_permissions = permission_verifier or (lambda _scope, _granted: False)
 
     def _path(self, name: str) -> Path:
         if not isinstance(name, str) or not _NAME.fullmatch(name):
@@ -193,6 +208,12 @@ class CapabilityGrowthEngine:
         else:
             if not isinstance(owner_approval_ref, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", owner_approval_ref):
                 raise CapabilityGrowthError("Capabilities requiring permissions need a separately verified owner approval reference.")
+            try:
+                approved = self._verify_approval(owner_approval_ref, record) is True
+            except Exception:
+                approved = False
+            if not approved:
+                raise CapabilityGrowthError("Owner approval reference is not verified by the trusted approval provider.")
             approval = owner_approval_ref
         record["promotion"] = {
             "approved_scope_reference": approval,
@@ -208,8 +229,18 @@ class CapabilityGrowthEngine:
             raise CapabilityGrowthError("Capability is not promoted and cannot be activated.")
         if not isinstance(granted_scopes, list):
             raise CapabilityGrowthError("Granted scopes must be an explicit list.")
+        if (any(not isinstance(scope, str) or not _SCOPE.fullmatch(scope) for scope in granted_scopes)
+                or len(set(granted_scopes)) != len(granted_scopes)):
+            raise CapabilityGrowthError("Granted permission scopes are malformed or duplicated.")
         if not set(record["required_scopes"]).issubset(set(granted_scopes)):
             raise CapabilityGrowthError("Capability remains dormant: required permission scopes are not granted.")
+        for scope in record["required_scopes"]:
+            try:
+                trusted = self._verify_permissions(scope, granted_scopes) is True
+            except Exception:
+                trusted = False
+            if not trusted:
+                raise CapabilityGrowthError("Permission grant is not verified by the trusted permission provider.")
         # Return metadata only. The caller's registry adapter loads the exact
         # digest-pinned artifact; this method never imports or executes it.
         return {key: record[key] for key in ("name", "version", "description", "artifact_sha256", "required_scopes", "status")}
@@ -298,6 +329,70 @@ class CapabilityGrowthEngine:
             except FileNotFoundError:
                 pass
         return payload
+
+
+    def bind_candidate(self, gap_id: str, *, manifest: dict, artifact_path: Path,
+                       allowed_root: Path) -> dict:
+        """Bind an evaluator gap to a real, digest-verified candidate artifact.
+
+        The artifact must be a regular file beneath the executor's approved
+        workspace. This creates only a proposed registry record; research,
+        trusted sandbox validation, owner approval and permissions remain
+        independent lifecycle gates.
+        """
+        if not isinstance(gap_id, str) or not re.fullmatch(r"[0-9a-f]{24}", gap_id):
+            raise CapabilityGrowthError("Capability gap identifier is invalid.")
+        gaps_root = self.root / "gaps"
+        path = gaps_root / (gap_id + ".json")
+        if path.is_symlink() or not path.is_file():
+            raise CapabilityGrowthError("Capability gap does not exist as a regular record.")
+        try:
+            gap = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise CapabilityGrowthError("Capability gap record is unreadable.") from exc
+        if not isinstance(gap, dict) or gap.get("integrity") != _digest(
+            {key: value for key, value in gap.items() if key != "integrity"}
+        ):
+            raise CapabilityGrowthError("Capability gap record integrity check failed.")
+        if gap.get("status") not in ("identified", "candidate_proposed"):
+            raise CapabilityGrowthError("Capability gap is not eligible for candidate binding.")
+
+        try:
+            root = Path(allowed_root).resolve(strict=True)
+            candidate = Path(artifact_path)
+            if candidate.is_symlink():
+                raise CapabilityGrowthError("Capability artifact cannot be a symbolic link.")
+            resolved = candidate.resolve(strict=True)
+            resolved.relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise CapabilityGrowthError("Capability artifact must exist inside the approved executor workspace.") from exc
+        if not resolved.is_file() or resolved.stat().st_size < 1 or resolved.stat().st_size > 10 * 1024 * 1024:
+            raise CapabilityGrowthError("Capability artifact must be a non-empty regular file within the 10 MiB limit.")
+        actual_digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        if not isinstance(manifest, dict) or manifest.get("artifact_sha256") != actual_digest:
+            raise CapabilityGrowthError("Capability manifest digest does not match the actual artifact bytes.")
+        record = self.propose(manifest)
+        gap["status"] = "candidate_proposed"
+        gap["artifact_sha256"] = actual_digest
+        gap["capability_name"] = record["name"]
+        gap["capability_version"] = record["version"]
+        gap["updated_at_ms"] = int(time.time() * 1000)
+        gap["integrity"] = _digest({key: value for key, value in gap.items() if key != "integrity"})
+        encoded = _canonical(gap) + b"\\n"
+        fd, temporary = tempfile.mkstemp(prefix=".gap-", dir=gaps_root)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+        return {"gap": gap, "capability": record}
 
     def list_gaps(self) -> list[dict]:
         """Return integrity-checked evaluator gaps without implying implementation."""
