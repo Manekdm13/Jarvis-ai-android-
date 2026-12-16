@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -395,11 +396,28 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
                          evaluation_decision=decision,
                          specialist_target_id=str(target_id))
     result = execute_next_task({"base_revision": base_revision}, cycle_mission)
+    changed_files = result.get("changed_files", [])
+    capability_candidate = None
+    if result.get("ok") is True and result.get("status") == "completed" and isinstance(changed_files, list):
+        target_slug = re.sub(r"[^a-z0-9-]+", "-", str(target_id).lower()).strip("-")
+        target_slug = (target_slug or "specialist")[:38].strip("-")
+        candidate_name = target_slug + "-" + hashlib.sha256(cycle_id.encode("utf-8")).hexdigest()[:8]
+        capability_candidate = {
+            "manifest": {
+                "name": candidate_name,
+                "version": "1.0.0",
+                "description": goal[:500],
+                "required_scopes": ["jarvis:internal"],
+            },
+            "workspace": str(workspace_for(cycle_mission)),
+            "changed_files": changed_files,
+        }
     return {
         "ok": bool(result.get("ok")),
         "status": result.get("status", "failed"),
         "revision": result.get("revision"),
-        "changed_files": result.get("changed_files", []),
+        "changed_files": changed_files,
+        "capability_candidate": capability_candidate,
         "attempts": result.get("attempts", []),
         "summary": title,
         "specialist_target_id": str(target_id),
