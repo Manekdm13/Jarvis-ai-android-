@@ -14,9 +14,10 @@ WorkingDirectory=/workspace
 Environment=PYTHONPYCACHEPREFIX=/tmp/pycache
 StandardInput=null
 StandardOutput=null
-# Send startup failures to the Firecracker serial console so the host smoke
-# test can retain the concrete exception instead of only seeing exit status 1.
-StandardError=append:/dev/console
+# Forward startup failures through systemd's journal and kernel console.
+# Avoid opening /dev/console inside the PrivateDevices=yes sandbox, where the
+# device node is intentionally unavailable to the guest service.
+StandardError=journal+console
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
