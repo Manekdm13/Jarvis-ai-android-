@@ -65,11 +65,42 @@ class GuestRuntimeTests(unittest.TestCase):
                 uid_values=(1001, 1001, 1001, 1001),
             )
 
-    def test_rejects_duplicate_mountpoints_in_mountinfo(self):
+    def test_accepts_valid_stacked_mountpoint_chain(self):
+        stacked = MOUNTS + (
+            "38 36 0:35 / /workspace ro,nosuid,nodev,noexec,relatime - ext4 /dev/vdd ro\\n"
+        )
+        verify_guest_confinement(
+            status_text=STATUS, mountinfo_text=stacked,
+            uid_values=(1001, 1001, 1001, 1001),
+        )
+
+    def test_rejects_unrelated_duplicate_mountpoint_roots(self):
+        unrelated = MOUNTS + (
+            "38 25 0:35 / /workspace ro,nosuid,nodev,noexec,relatime - ext4 /dev/vdd ro\\n"
+        )
         with self.assertRaises(GuestInitError):
             verify_guest_confinement(
-                status_text=STATUS,
-                mountinfo_text=MOUNTS + "38 25 0:35 / /workspace rw,relatime - ext4 /dev/vdd rw\\n",
+                status_text=STATUS, mountinfo_text=unrelated,
+                uid_values=(1001, 1001, 1001, 1001),
+            )
+
+    def test_checks_flags_on_visible_topmost_stacked_mount(self):
+        writable_top = MOUNTS + (
+            "38 36 0:35 / /workspace rw,nosuid,nodev,noexec,relatime - ext4 /dev/vdd rw\\n"
+        )
+        with self.assertRaises(GuestInitError):
+            verify_guest_confinement(
+                status_text=STATUS, mountinfo_text=writable_top,
+                uid_values=(1001, 1001, 1001, 1001),
+            )
+
+    def test_rejects_duplicate_mount_ids_even_at_different_paths(self):
+        duplicate_id = MOUNTS + (
+            "36 25 0:35 / /extra ro,nosuid,nodev,noexec,relatime - ext4 /dev/vdd ro\\n"
+        )
+        with self.assertRaises(GuestInitError):
+            verify_guest_confinement(
+                status_text=STATUS, mountinfo_text=duplicate_id,
                 uid_values=(1001, 1001, 1001, 1001),
             )
 
