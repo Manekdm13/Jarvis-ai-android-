@@ -75,6 +75,37 @@ class EncryptedJarvisToolRegistryStateStoreTest {
     }
 
     @Test
+    fun rateLimitHistorySurvivesRegistryRecreation() {
+        context.getSharedPreferences("jarvis_tool_registry_state", Context.MODE_PRIVATE).edit().clear().commit()
+        val firstExecutor = Executors.newSingleThreadExecutor()
+        val firstRegistry = JarvisToolRegistry(
+            approvals = JarvisActionApprovalLedger { _, _, _, _ -> false },
+            executor = firstExecutor,
+            stateStore = EncryptedJarvisToolRegistryStateStore(context)
+        )
+        firstRegistry.register(definition(maxCalls = 1) {
+            JarvisToolExecution(JSONObject().put("answer", "first"), "https://example.org")
+        })
+        val first = firstRegistry.invoke("browser.research", input(), invocation())
+        assertTrue(first.error.orEmpty(), first.ok)
+        firstExecutor.shutdownNow()
+
+        val secondExecutor = Executors.newSingleThreadExecutor()
+        val secondRegistry = JarvisToolRegistry(
+            approvals = JarvisActionApprovalLedger { _, _, _, _ -> false },
+            executor = secondExecutor,
+            stateStore = EncryptedJarvisToolRegistryStateStore(context)
+        )
+        secondRegistry.register(definition(maxCalls = 1) {
+            JarvisToolExecution(JSONObject().put("answer", "must be rate limited"), "https://example.org")
+        })
+        val second = secondRegistry.invoke("browser.research", input(), invocation(key = "key-2"))
+        assertFalse(second.ok)
+        assertTrue(second.error.orEmpty().contains("rate limit"))
+        secondExecutor.shutdownNow()
+    }
+
+    @Test
     fun unresolvedDurableReservationBlocksReplayAfterRestart() {
         context.getSharedPreferences("jarvis_tool_registry_state", Context.MODE_PRIVATE).edit().clear().commit()
         val store = EncryptedJarvisToolRegistryStateStore(context)
@@ -100,12 +131,13 @@ class EncryptedJarvisToolRegistryStateStoreTest {
         executor.shutdownNow()
     }
 
-    private fun definition(execute: () -> JarvisToolExecution) = JarvisToolDefinition(
+    private fun definition(maxCalls: Int = 30, execute: () -> JarvisToolExecution) = JarvisToolDefinition(
         id = "browser.research",
         description = "Read-only research fixture.",
         actionKind = JarvisAgentActionKind.PUBLIC_RESEARCH,
         inputSchema = mapOf("query" to JarvisToolValueType.STRING),
         requiredFields = setOf("query"),
+        maxCallsPerWindow = maxCalls,
         execute = { execute() }
     )
 
@@ -118,7 +150,7 @@ class EncryptedJarvisToolRegistryStateStoreTest {
             .joinToString("") { "%02x".format(it) }
     }
 
-    private fun invocation() = JarvisToolInvocation(
+    private fun invocation(key: String = "key-1") = JarvisToolInvocation(
         mission = JarvisAgentMissionScope(
             missionId = "mission-1",
             approved = true,
@@ -126,7 +158,7 @@ class EncryptedJarvisToolRegistryStateStoreTest {
             expiresAtMillis = System.currentTimeMillis() + 60_000L
         ),
         taskId = "task-1",
-        idempotencyKey = "key-1",
+        idempotencyKey = key,
         actionFingerprint = "fingerprint-1",
         nowMillis = System.currentTimeMillis()
     )
