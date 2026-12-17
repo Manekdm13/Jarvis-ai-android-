@@ -58,6 +58,7 @@ def _verified_result():
         "output_sha256": "e" * 64,
         "exit_code": 0,
         "command_profile": request.command_profile,
+        "output_text": "Ran tests",
         "quarantined": True,
     }
     receipt = {
