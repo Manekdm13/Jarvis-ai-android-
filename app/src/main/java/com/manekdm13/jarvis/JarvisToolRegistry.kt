@@ -172,20 +172,6 @@ internal class JarvisToolRegistry(
         if (!stateAvailable) return failure("Durable tool state is unavailable; execution is blocked.")
 
         val digest = digest(toolId + "|" + canonical(input))
-        val cacheKey = toolId + "|" + invocation.idempotencyKey
-        val cached = idempotency[cacheKey]
-        if (cached != null) {
-            if (cached.inputDigest != digest) return failure("Idempotency key was reused with a different tool input.")
-            if (cached.inProgress || cached.result == null) {
-                return failure("A previous execution with this key has an unknown outcome; replay is blocked.")
-            }
-            val previous = cached.result
-            return previous.copy(
-                output = previous.output?.let { JSONObject(it.toString()) },
-                provenance = previous.provenance?.copy(cached = true)
-            )
-        }
-
         val action = JarvisAgentAction(
             missionId = invocation.mission.missionId,
             taskId = invocation.taskId,
@@ -198,6 +184,22 @@ internal class JarvisToolRegistry(
         )
         if (authorization.decision != JarvisActionAuthorizationDecision.ALLOW_WITHIN_MISSION) {
             return failure(authorization.reason)
+        }
+
+        // Scope the durable key to its mission so one mission cannot retrieve another
+        // mission's cached result merely by reusing a caller-controlled idempotency key.
+        val cacheKey = invocation.mission.missionId + "|" + toolId + "|" + invocation.idempotencyKey
+        val cached = idempotency[cacheKey]
+        if (cached != null) {
+            if (cached.inputDigest != digest) return failure("Idempotency key was reused with a different tool input.")
+            if (cached.inProgress || cached.result == null) {
+                return failure("A previous execution with this key has an unknown outcome; replay is blocked.")
+            }
+            val previous = cached.result
+            return previous.copy(
+                output = previous.output?.let { JSONObject(it.toString()) },
+                provenance = previous.provenance?.copy(cached = true)
+            )
         }
 
         val timestamp = now()
