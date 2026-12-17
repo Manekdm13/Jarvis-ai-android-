@@ -39,6 +39,17 @@ BASE_VALIDATION_CHECKS = ["python_tests", "worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
 
+def normalize_patch_file_separators(patch_text: str) -> str:
+    """Remove model-added blank separators between adjacent unified-diff files.
+
+    Git's apply parser expects the next diff header immediately after the
+    previous file block. Preserve blank lines inside hunks and file content;
+    normalize only whitespace directly before a new file header.
+    """
+    if not isinstance(patch_text, str):
+        raise WorkspaceError("Patch content must be text.")
+    return re.sub(r"\\n[ \\t]*\\n(?=diff --git )", "\\n", patch_text)
+
 def validation_checks_for_paths(paths):
     """Run Android checks only when the changed paths belong to the Android build."""
     normalized = [Path(str(path)).as_posix() for path in paths if isinstance(path, str)]
