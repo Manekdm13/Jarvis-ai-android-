@@ -36,11 +36,31 @@ def execute_evaluated_cycle(
         raise ThreeEngineOrchestrationError("Self-improvement executor returned no structured result.")
 
     status = str(result.get("status") or "unknown")
-    passed = result.get("ok") is True and status in ("completed", "no_change")
+    revision = result.get("revision")
+    changed_files = result.get("changed_files")
+    attempt_id = result.get("validation_attempt_id")
+    receipt_digest = result.get("validation_receipt_sha256")
+    passed = (
+        result.get("ok") is True
+        and status == "completed"
+        and isinstance(revision, str)
+        and len(revision) == 40
+        and all(char in "0123456789abcdef" for char in revision)
+        and isinstance(changed_files, list)
+        and bool(changed_files)
+        and isinstance(attempt_id, str)
+        and 1 <= len(attempt_id) <= 64
+        and isinstance(receipt_digest, str)
+        and len(receipt_digest) == 64
+        and all(char in "0123456789abcdef" for char in receipt_digest)
+    )
     candidate = result.get("capability_candidate")
     candidate_record = None
     candidate_error = None
-    if candidate is not None:
+    if candidate is not None and not passed:
+        candidate_state = "candidate_blocked_unverified_execution"
+        candidate_error = "Candidate packaging requires a changed revision and verified supervisor receipt."
+    elif candidate is not None:
         if not isinstance(candidate, dict):
             raise ThreeEngineOrchestrationError("Capability candidate metadata must be an object.")
         try:
@@ -52,9 +72,8 @@ def execute_evaluated_cycle(
             )
             candidate_state = "candidate_proposed"
         except Exception as exc:
-            # Do not silently claim capability growth when artifact packaging
-            # or digest binding fails. Preserve the successful code-validation
-            # result separately so the failure remains diagnosable.
+            # Preserve the successful execution proof separately from a failed
+            # capability artifact packaging attempt.
             candidate_error = str(exc)[:500]
             candidate_state = "candidate_packaging_blocked"
     else:
