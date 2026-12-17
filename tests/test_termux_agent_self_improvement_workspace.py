@@ -24,6 +24,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=self.root, check=True)
         (self.root / "worker" / "src").mkdir(parents=True)
         (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n")
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_existing.py").write_text("def test_existing():\n    assert True\n")
         self.outside = Path(self.temp.name) / "outside.txt"
         self.outside.write_text("do not modify\n")
         (self.root / "worker" / "src" / "linked.ts").symlink_to(self.outside)
