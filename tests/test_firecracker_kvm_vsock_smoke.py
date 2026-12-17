@@ -13,7 +13,7 @@ from firecracker_kvm_vsock_smoke import _exchange_guest_request
 
 class _FakeVsockProxy:
     def __init__(self, response):
-        self.response = bytearray(b"OK 1073741824\\n" + response)
+        self.response = bytearray(b"OK 1073741824\n" + response)
         self.sent = bytearray()
         self.address = None
         self.timeout = None
@@ -56,8 +56,8 @@ class FirecrackerKvmSmokeTransportTests(unittest.TestCase):
         self.assertEqual(response, result)
         self.assertEqual("/tmp/vsock.sock", fake.address)
         self.assertEqual(20, fake.timeout)
-        self.assertTrue(fake.sent.startswith(b"CONNECT 1052\\n"))
-        framed_request = fake.sent[len(b"CONNECT 1052\\n"):]
+        self.assertTrue(fake.sent.startswith(b"CONNECT 1052\n"))
+        framed_request = fake.sent[len(b"CONNECT 1052\n"):]
         size = struct.unpack("!I", framed_request[:4])[0]
         self.assertEqual(size, len(framed_request) - 4)
         self.assertEqual(request, json.loads(framed_request[4:].decode()))
