@@ -262,6 +262,24 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         self.assertIs(workspace._SECURE_VALIDATION_EXECUTOR, adapter)
         workspace.configure_secure_validation_executor(None)
 
+    def test_request_cannot_widen_owner_approved_resource_limits(self):
+        supervisor = _VerifiedSupervisor(_verified_result())
+        request = _request()
+        widened_limits = dict(request.limits, memory_bytes=request.limits["memory_bytes"] * 2)
+        request = replace(request, limits=widened_limits)
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: request,
+            output_decoder=lambda **kwargs: self.decoded,
+        )
+        with self.assertRaises(WorkspaceAdapterError):
+            adapter(
+                target="/workspace", mission=_mission(),
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+        self.assertEqual([], supervisor.requests)
+
     def test_request_cannot_widen_owner_approved_path_scope(self):
         supervisor = _VerifiedSupervisor(_verified_result())
         request = replace(_request(), allowed_paths=["scripts", "tests", "worker"])
