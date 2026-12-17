@@ -79,6 +79,7 @@ class GuestRuntimeTests(unittest.TestCase):
         for duplicate in (
             "38 25 0:35 / /workspace rw,nosuid,nodev,noexec - ext4 /dev/vdd rw\n",
             "38 25 0:35 / /output ro,nosuid,nodev,noexec - ext4 /dev/vdd ro\n",
+            "38 25 0:35 / /run/jarvis/credentials rw,nosuid,nodev,noexec - ext4 /dev/vde rw\n",
         ):
             with self.subTest(duplicate=duplicate):
                 with self.assertRaisesRegex(GuestInitError, "ambiguous"):
