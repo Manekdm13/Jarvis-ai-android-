@@ -1182,6 +1182,7 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
             "attempt_id": attempt_id, "revision": revision,
             "workspace_digest": workspace_digest, "results": results,
             "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
+            "workspace_digest": workspace_digest,
             "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
 
 
@@ -1629,6 +1630,7 @@ def autonomous_improve(request, mission):
                 "attempt_id": result.get("attempt_id"),
                 "workspace_digest": result.get("workspace_digest"),
                 "receipt_sha256": result.get("receipt_sha256"),
+                "workspace_digest": result.get("workspace_digest"),
             }
             record_validation_evidence(
                 target, mission, summary, checks, result.get("results", []),
@@ -1909,6 +1911,7 @@ def execute_next_task(request, mission):
                 "attempt_id": result.get("attempt_id"),
                 "workspace_digest": result.get("workspace_digest"),
                 "receipt_sha256": result.get("receipt_sha256"),
+                "workspace_digest": result.get("workspace_digest"),
             }
             record_validation_evidence(
                 target, mission, summary, checks, result["results"], revision, base,
