@@ -54,6 +54,7 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
         approval = {
             "schema_version": 1,
             "owner_id": "owner-1",
+            "mission_id": "mission-001",
             "attempt_id": "attempt-001",
             "task_id": "specialist-voice",
             "workspace_digest": "0" * 64,
