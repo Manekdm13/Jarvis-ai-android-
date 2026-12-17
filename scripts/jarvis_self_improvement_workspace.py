@@ -1081,6 +1081,12 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
     supervisor is provisioned and wired, validation fails closed. The private
     test-only override exists solely for controlled stub-executable unit tests.
     """
+    target = workspace_for(mission)
+    if not target.is_dir():
+        raise WorkspaceError("Mission workspace does not exist.")
+    checks = request.get("checks")
+    if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
+        raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
     if _allow_local_execution_for_test is not True:
         return {
             "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
@@ -1091,12 +1097,6 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
             ),
             "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
         }
-    target = workspace_for(mission)
-    if not target.is_dir():
-        raise WorkspaceError("Mission workspace does not exist.")
-    checks = request.get("checks")
-    if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
-        raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
     if any(check in ANDROID_VALIDATION_CHECKS for check in checks) and not android_sdk_configured():
         return {
             "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
@@ -1154,6 +1154,7 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
             "revision": git(target, "rev-parse", "HEAD"), "results": results,
             "evidence": "Every requested allowlisted validation command exited successfully."}
+
 
 def redact_model_context(value):
     value = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}", r"\1[REDACTED]", value)
