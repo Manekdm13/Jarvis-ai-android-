@@ -75,6 +75,20 @@ class GuestTLSAuthorityTests(unittest.TestCase):
             transport_factory=_FakeTransport,
         )
 
+    def test_expected_owner_uid_rejects_boolean_and_negative_values(self):
+        for invalid_uid in (True, -1, "0"):
+            with self.subTest(invalid_uid=invalid_uid):
+                with self.assertRaises(ValueError):
+                    PerAttemptGuestTLSAuthority(
+                        issuer=self.issuer,
+                        revoker=lambda _request, _cert: None,
+                        host_ca_cert_path=str(self.ca),
+                        host_client_cert_path=str(self.host_cert),
+                        host_client_key_path=str(self.host_key),
+                        expected_owner_uid=invalid_uid,
+                        transport_factory=_FakeTransport,
+                    )
+
     def test_issuer_material_is_shared_by_guest_disk_and_mtls_runner(self):
         authority = self.make_authority()
         request = SimpleNamespace(
