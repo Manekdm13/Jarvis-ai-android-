@@ -1873,7 +1873,6 @@ def execute_next_task(request, mission):
         )
         if result.get("ok"):
             changed, revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, checks, result["results"], revision, base)
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
                 "receipt_sha256": result.get("receipt_sha256"),
