@@ -44,8 +44,25 @@ class DurableGuestCidRegistry:
                     or stat.S_IMODE(info.st_mode) & 0o077):
                 raise CidRegistryError("CID database must be a private regular file owned by the service identity.")
         else:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            os.close(fd)
+            try:
+                fd = os.open(
+                    path,
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
+            except FileExistsError:
+                # Concurrent service workers may initialize the same private
+                # registry. The winner creates the inode; every loser must
+                # independently re-check that exact inode before SQLite opens it.
+                try:
+                    info = path.stat(follow_symlinks=False)
+                except OSError as exc:
+                    raise CidRegistryError("Concurrent CID database creation could not be verified.") from exc
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or stat.S_IMODE(info.st_mode) & 0o077):
+                    raise CidRegistryError("Concurrent CID database is not a private service-owned regular file.")
+            else:
+                os.close(fd)
         self.path = path
         with self._connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS cid_reservations ("
