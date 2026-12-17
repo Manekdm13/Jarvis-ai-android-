@@ -60,6 +60,15 @@ def execute_evaluated_cycle(
     else:
         candidate_state = "awaiting_implementation_artifact"
 
+    execution_record = capability_engine.record_execution_outcome(
+        gap["gap_id"],
+        evaluation_id=decision["evaluation_id"],
+        execution=result,
+        candidate_state=candidate_state,
+    )
+    execution_history = execution_record.get("execution_history", [])
+    execution_record_id = execution_history[-1]["event_id"] if execution_history else None
+
     handoffs = {
         "evaluation": {
             "evaluation_id": decision["evaluation_id"],
@@ -78,6 +87,8 @@ def execute_evaluated_cycle(
                 "independent_research_and_trusted_sandbox_attestation"
                 if candidate_record else "digest_pinned_artifact_and_trusted_sandbox_attestation"
             ),
+            "execution_evidence_record_id": execution_record_id,
+            "execution_evidence_count": len(execution_history),
         },
         "self_improvement": {
             "status": status,
