@@ -151,7 +151,9 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         self.assertEqual("attempt-001", result["attempt_id"])
         self.assertEqual("signed-receipt", result["receipt"]["signature"])
         self.assertEqual(1, len(supervisor.requests))
-        self.assertEqual({"quarantined": True}, decoded_inputs[0]["output"])
+        self.assertTrue(decoded_inputs[0]["output"]["quarantined"])
+        self.assertEqual("Ran tests", decoded_inputs[0]["output"]["output_text"])
+        self.assertEqual("c" * 64, decoded_inputs[0]["output"]["workspace_digest"])
 
     def test_receipt_for_a_different_workspace_snapshot_is_rejected(self):
         supervisor = _VerifiedSupervisor({
