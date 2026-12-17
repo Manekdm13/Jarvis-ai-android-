@@ -53,8 +53,12 @@ debootstrap --arch="$ARCH" --variant=minbase \
 install -d "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host"
 install -m 0644 "$REPO_ROOT/sandbox/__init__.py" "$ROOTFS/usr/lib/python3/dist-packages/sandbox/__init__.py"
 install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/"*.py "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host/"
-install -d "$ROOTFS/etc/systemd/system" "$ROOTFS/etc/modules-load.d" "$ROOTFS/workspace" "$ROOTFS/output" "$ROOTFS/run/jarvis/credentials"
+install -d "$ROOTFS/etc/systemd/system" "$ROOTFS/etc/modules-load.d" "$ROOTFS/etc/tmpfiles.d" "$ROOTFS/workspace" "$ROOTFS/output"
 install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/jarvis-guest.service" "$ROOTFS/etc/systemd/system/jarvis-guest.service"
+cat > "$ROOTFS/etc/tmpfiles.d/jarvis-credentials.conf" <<'TMPFILES'
+d /run/jarvis 0755 root root -
+d /run/jarvis/credentials 0755 root root -
+TMPFILES
 printf '%s\n' 'vsock' 'vmw_vsock_virtio_transport' > "$ROOTFS/etc/modules-load.d/jarvis-vsock.conf"
 
 cat > "$ROOTFS/etc/initramfs-tools/modules" <<'MODULES'
