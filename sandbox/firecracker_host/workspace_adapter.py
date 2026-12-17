@@ -46,6 +46,11 @@ class SupervisorWorkspaceAdapter:
         self._request_builder = request_builder
         self._output_decoder = output_decoder
 
+    @property
+    def request_builder(self) -> Callable[..., AttemptRequest]:
+        """Expose the trusted request builder for bootstrap identity checks."""
+        return self._request_builder
+
     def __call__(
         self, *, target, mission: dict[str, Any], checks: list[str],
         profiles: list[str], base_revision: str,
