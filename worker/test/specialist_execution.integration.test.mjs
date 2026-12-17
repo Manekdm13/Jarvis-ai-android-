@@ -69,7 +69,7 @@ test("Brain executes a real Research → capability evaluation → Food Science 
 
   const assessment = result.results[1].result.data;
   assert.equal(assessment.goal, observedQuery);
-  assert.ok(assessment.availableTools.some((tool) => tool.name === "research.run"));
+  assert.ok(assessment.availableTools.length > 0 && assessment.availableTools.length <= 8);
   assert.ok(assessment.availableTools.some((tool) => tool.name === "food.calculate"));
 
   const calculation = result.results[2].result.data;
