@@ -1267,6 +1267,13 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                 "error": "A fresh owner-signed execution approval is required for this exact workspace snapshot.",
                 "evidence": "Fail-closed: no supervisor request or local command was created without a persisted owner grant.",
             }
+        if execution_approval.get("mission_id") != mission["id"]:
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": "The persisted owner approval is bound to a different mission.",
+                "evidence": "Fail-closed: no supervisor request or local command was created for a cross-mission grant.",
+            }
         task_ids = {
             task.get("id") for task in persisted_tasks if isinstance(task, dict)
         } if isinstance(persisted_tasks, list) else set()
