@@ -1,9 +1,9 @@
 """Production trust adapters for JARVIS capability lifecycle.
 
-Trust is established by HMAC-SHA256 tokens issued by separately controlled
-services. This module verifies evidence only; it never issues tokens, grants
-permissions, or runs candidate artifacts. Configure distinct 32+ character
-secrets in the trusted runtime, never in the repository.
+Trust is established by HMAC-SHA256 evidence from independently controlled
+attestation and owner authorities. Permission grants are issued directly by the
+authenticated owner authority; there is no permission-broker service. This module
+verifies evidence only; it never issues tokens, grants permissions, or runs code.
 """
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def _verify(token: str, *, secret_name: str, issuer: str, audience: str,
 
 
 def _permission_tokens() -> list[str]:
-    configured = os.environ.get("JARVIS_PERMISSION_GRANTS_FILE", "")
+    configured = os.environ.get("JARVIS_OWNER_PERMISSION_GRANTS_FILE", "")
     if not configured:
         raise TrustProviderError("Trusted permission-grant bundle is not configured.")
     path = Path(configured).expanduser()
@@ -100,7 +100,7 @@ def build_trust_verifiers(*, now_provider=None):
     Required runtime configuration:
       JARVIS_SANDBOX_ATTESTATION_HMAC_KEY
       JARVIS_OWNER_APPROVAL_HMAC_KEY
-      JARVIS_PERMISSION_GRANT_HMAC_KEY
+      JARVIS_OWNER_PERMISSION_GRANT_HMAC_KEY
       JARVIS_OWNER_SUBJECT
       JARVIS_PERMISSION_GRANTS_FILE
 
@@ -158,7 +158,7 @@ def build_trust_verifiers(*, now_provider=None):
             try:
                 claims = _verify(
                     token, secret_name="JARVIS_PERMISSION_GRANT_HMAC_KEY",
-                    issuer="jarvis-permission-broker", audience="jarvis-capability-activation",
+                    issuer="jarvis-owner-permission-grant", audience="jarvis-capability-activation",
                     subject=owner_subject, now=now_provider(),
                 )
             except TrustProviderError:
