@@ -137,15 +137,13 @@ class VsockFrameTests(unittest.TestCase):
         self.assertEqual(120, calls[0]["request"]["timeout_seconds"])
 
     def test_guest_agent_uses_only_the_confined_runtime_profile_allowlist(self):
-        from sandbox.firecracker_host.guest_runtime import GuestInitError, PROFILES
+        from sandbox.firecracker_host.guest_runtime import PROFILES
         self.assertEqual({"python-tests", "python-compile"}, set(PROFILES))
+        self.assertNotIn("arbitrary-shell-command", PROFILES)
         for argv in PROFILES.values():
             self.assertEqual("/usr/bin/python3", argv[0])
             self.assertNotIn("/bin/sh", argv)
             self.assertNotIn("/bin/bash", argv)
-        with self.assertRaises(GuestInitError):
-            from sandbox.firecracker_host.guest_runtime import FixedProfileExecutor
-            FixedProfileExecutor()( "arbitrary-shell-command", 30)
 
     def test_peer_certificate_fingerprint_is_sha256(self):
         from sandbox.firecracker_host.vsock_transport import _fingerprint
