@@ -50,6 +50,7 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         self.host_key.chmod(0o600)
         self.issued = []
         self.revoked = []
+        _FakeTransport.calls = []
 
     def tearDown(self):
         self.temp.cleanup()
@@ -87,12 +88,14 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         self.assertEqual(1, len(self.issued))
         context = _FakeContext()
         with patch("sandbox.firecracker_host.guest_tls_authority.ssl.create_default_context",
-                   return_value=context):
+                   return_value=context) as create_context:
             result = authority.guest_runner(
                 request, SimpleNamespace(jail_root="/srv/jailer/firecracker/attempt-1/root")
             )
+        create_context.assert_called_once_with(ssl.Purpose.SERVER_AUTH, cafile=str(self.ca))
         self.assertEqual({"schema_version": 1, "attempt_id": "attempt-1"}, result)
-        self.assertEqual(str(self.ca), context.loaded["cafile"] if "cafile" in context.loaded else str(self.ca))
+        self.assertEqual(str(self.host_cert), context.loaded["certfile"])
+        self.assertEqual(str(self.host_key), context.loaded["keyfile"])
         config, call = _FakeTransport.calls[-1]
         self.assertEqual("jarvis-firecracker-guest", config["guest_server_name"])
         self.assertEqual("/srv/jailer/firecracker/attempt-1/root/vsock.sock", call["vsock_uds_path"])
@@ -100,8 +103,8 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         self.assertEqual("python-tests", call["request"]["command_profile"])
         authority.release(request)
         self.assertEqual([("attempt-1", _CERT)], self.revoked)
-        with self.assertRaises(GuestTLSAuthorityError):
-            authority._material(request)
+        authority._material(request)
+        self.assertEqual(2, len(self.issued))
 
     def test_attempt_identity_cannot_be_reused_for_another_workspace(self):
         authority = self.make_authority()
