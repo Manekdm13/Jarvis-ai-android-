@@ -21,6 +21,7 @@ class OwnerApprovalTests(unittest.TestCase):
         self.addCleanup(self.ledger.close)
         self.expected = {
             "expected_owner_id": "owner-1",
+            "expected_mission_id": "mission-1",
             "expected_signing_key_id": "owner-ed25519-1",
             "expected_attempt_id": "attempt-1",
             "expected_task_id": "task-1",
@@ -37,6 +38,7 @@ class OwnerApprovalTests(unittest.TestCase):
         return {
             "schema_version": 1,
             "owner_id": "owner-1",
+            "mission_id": "mission-1",
             "attempt_id": "attempt-1",
             "task_id": "task-1",
             "workspace_digest": "c" * 64,
