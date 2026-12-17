@@ -1628,7 +1628,6 @@ def autonomous_improve(request, mission):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
-                "workspace_digest": result.get("workspace_digest"),
                 "receipt_sha256": result.get("receipt_sha256"),
                 "workspace_digest": result.get("workspace_digest"),
             }
