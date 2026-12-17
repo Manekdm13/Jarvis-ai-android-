@@ -490,6 +490,7 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
         "attempts": result.get("attempts", []),
         "validation_attempt_id": result.get("validation_attempt_id"),
         "validation_receipt_sha256": result.get("validation_receipt_sha256"),
+        "validation_workspace_digest": result.get("validation_workspace_digest"),
         "summary": title,
         "specialist_target_id": str(target_id),
         "error": result.get("error"),
@@ -1644,6 +1645,7 @@ def autonomous_improve(request, mission):
                     "changed_files": changed_files, "attempts": attempts,
                     "validation_attempt_id": supervisor_evidence["attempt_id"],
                     "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
+                    "validation_workspace_digest": supervisor_evidence["workspace_digest"],
                     "evidence": "AI-generated scoped patch passed the applicable validation checks (" + ", ".join(checks) + "), then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     ledger_finish(mission["id"], "failed",
@@ -1925,6 +1927,7 @@ def execute_next_task(request, mission):
                 "changed_files": changed, "attempts": attempts,
                 "validation_attempt_id": supervisor_evidence["attempt_id"],
                 "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
+                "validation_workspace_digest": supervisor_evidence["workspace_digest"],
                 "next_task": _LEDGER.next_ready_task(record),
                 "evidence": "One specialist task was implemented in an isolated worktree, passed the applicable checks (" + ", ".join(checks) + "), and was committed locally. Nothing was pushed, merged, or deployed.",
             }
