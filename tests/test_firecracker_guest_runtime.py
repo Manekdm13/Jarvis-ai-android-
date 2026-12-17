@@ -16,6 +16,7 @@ CapEff: 0000000000000000
 """
 MOUNTS = """36 25 0:32 / /workspace ro,nosuid,nodev,noexec,relatime - ext4 /dev/vda ro
 37 25 0:33 / /output rw,nosuid,nodev,noexec,relatime - ext4 /dev/vdb rw
+38 25 0:34 / /run/jarvis/credentials ro,nosuid,nodev,noexec,relatime - ext4 /dev/vdd ro
 """
 
 
@@ -92,6 +93,14 @@ class GuestRuntimeTests(unittest.TestCase):
                 status_text=STATUS, mountinfo_text=MOUNTS,
                 uid_values=(1001, 1001, 1001, 1001),
                 gid_values=(0, 0, 0, 0),
+            )
+
+    def test_credentials_mount_must_be_read_only_and_non_executable(self):
+        with self.assertRaises(GuestInitError):
+            verify_guest_confinement(
+                status_text=STATUS,
+                mountinfo_text=MOUNTS.replace("/run/jarvis/credentials ro,", "/run/jarvis/credentials rw,"),
+                uid_values=(1001, 1001, 1001, 1001),
             )
 
     def test_output_mount_must_be_writable(self):
