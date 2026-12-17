@@ -1160,8 +1160,9 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
         raise WorkspaceError("Guest validation evidence contains a malformed result entry.")
     expected_profiles = ["python-tests"]
     actual_profiles = [item.get("profile") for item in results]
-    if actual_profiles != expected_profiles:
-        raise WorkspaceError("Guest evidence does not match the qualified fixed command profiles.")
+    if (actual_profiles != expected_profiles
+            or any(item.get("check") != "python_tests" for item in results)):
+        raise WorkspaceError("Guest evidence does not match the qualified fixed command profile and validation check.")
     if any(item.get("exit_code") != 0 for item in results):
         return {"ok": False, "operation": "validate", "mission_id": mission["id"],
                 "attempt_id": attempt_id, "workspace_digest": workspace_digest,
