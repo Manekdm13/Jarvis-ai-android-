@@ -7,8 +7,11 @@ ConditionPathIsMountPoint=/output
 
 [Service]
 Type=oneshot
-User=jarvis
-Group=jarvis
+# Use the image builder's pinned numeric identity directly. This avoids NSS/name
+# lookup ambiguity in the minimal immutable guest rootfs and guarantees systemd
+# applies the intended non-root UID/GID before the Python confinement check.
+User=10001
+Group=10001
 ExecStart=/usr/bin/python3 -I -m sandbox.firecracker_host.guest_daemon
 WorkingDirectory=/workspace
 Environment=PYTHONPYCACHEPREFIX=/tmp/pycache
