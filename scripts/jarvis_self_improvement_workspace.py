@@ -488,6 +488,8 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
         "changed_files": changed_files,
         "capability_candidate": capability_candidate,
         "attempts": result.get("attempts", []),
+        "validation_attempt_id": result.get("validation_attempt_id"),
+        "validation_receipt_sha256": result.get("validation_receipt_sha256"),
         "summary": title,
         "specialist_target_id": str(target_id),
         "error": result.get("error"),
@@ -1139,10 +1141,18 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     revision = result.get("revision")
     if revision != expected_revision or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise WorkspaceError("Guest validation evidence is not bound to the approved source revision.")
+    try:
+        receipt_bytes = json.dumps(
+            receipt, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise WorkspaceError("Supervisor receipt is not canonical JSON evidence.") from exc
+    if not receipt_bytes or len(receipt_bytes) > 65536:
+        raise WorkspaceError("Supervisor receipt exceeds the bounded evidence size.")
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
             "attempt_id": attempt_id, "revision": revision, "results": results,
-            "receipt": receipt,
-            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; the signed receipt and teardown proof were verified by AttemptSupervisor."}
+            "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
+            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
 
 
 def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: bool = False) -> dict:
@@ -1585,15 +1595,25 @@ def autonomous_improve(request, mission):
                           {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, checks, result.get("results", []), commit_revision, base)
+            supervisor_evidence = {
+                "attempt_id": result.get("attempt_id"),
+                "receipt_sha256": result.get("receipt_sha256"),
+            }
+            record_validation_evidence(
+                target, mission, summary, checks, result.get("results", []),
+                commit_revision, base, supervisor_evidence=supervisor_evidence,
+            )
             ledger_finish(mission["id"], "completed",
                           {"phase": "committed_and_validated", "revision": commit_revision,
                            "base_revision": base},
-                          {"passed": True, "checks": result.get("results", [])})
+                          {"passed": True, "checks": result.get("results", []),
+                           "supervisor_evidence": supervisor_evidence})
             return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
                     "workspace": str(target), "branch": branch, "base_revision": base,
                     "revision": commit_revision, "summary": summary,
                     "changed_files": changed_files, "attempts": attempts,
+                    "validation_attempt_id": supervisor_evidence["attempt_id"],
+                    "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
                     "evidence": "AI-generated scoped patch passed the applicable validation checks (" + ", ".join(checks) + "), then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     ledger_finish(mission["id"], "failed",
@@ -1854,17 +1874,27 @@ def execute_next_task(request, mission):
         if result.get("ok"):
             changed, revision = commit_isolated_changes(target, mission, summary)
             record_validation_evidence(target, mission, summary, checks, result["results"], revision, base)
+            supervisor_evidence = {
+                "attempt_id": result.get("attempt_id"),
+                "receipt_sha256": result.get("receipt_sha256"),
+            }
+            record_validation_evidence(
+                target, mission, summary, checks, result["results"], revision, base,
+                supervisor_evidence=supervisor_evidence,
+            )
             record = _task_transition(
                 mission_id, task["id"], "completed",
                 checkpoint={"phase": "committed_and_validated", "revision": revision,
                             "base_revision": base},
                 evidence={"passed": True, "revision": revision, "changed_files": changed,
-                          "checks": result["results"]},
+                          "checks": result["results"], "supervisor_evidence": supervisor_evidence},
             )
             return {
                 "ok": True, "operation": "execute_next_task", "mission_id": mission_id,
                 "task_id": task["id"], "status": "completed", "revision": revision,
                 "changed_files": changed, "attempts": attempts,
+                "validation_attempt_id": supervisor_evidence["attempt_id"],
+                "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
                 "next_task": _LEDGER.next_ready_task(record),
                 "evidence": "One specialist task was implemented in an isolated worktree, passed the applicable checks (" + ", ".join(checks) + "), and was committed locally. Nothing was pushed, merged, or deployed.",
             }
@@ -1948,12 +1978,15 @@ def validation_report_path(mission):
     return WORKSPACES / (mission["id"] + ".validation.json")
 
 
-def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision):
+def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision,
+                               *, supervisor_evidence=None):
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
         "checks": checks,
-        "results": results, "validated_at_ms": int(time.time() * 1000),
+        "results": results,
+        "supervisor_evidence": supervisor_evidence or {},
+        "validated_at_ms": int(time.time() * 1000),
     }
     path = validation_report_path(mission)
     path.parent.mkdir(parents=True, exist_ok=True)
