@@ -129,7 +129,7 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
             "revision": self.revision,
             "workspace_digest": "c" * 64,
             "checks": ["python_tests"],
-            "results": [{"profile": "python-tests", "exit_code": 0, "output": "Ran tests"}],
+            "results": [{"check": "python_tests", "profile": "python-tests", "exit_code": 0, "output": "Ran tests"}],
         }
 
     def test_only_verified_supervisor_output_reaches_workspace(self):
