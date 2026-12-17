@@ -53,7 +53,7 @@ debootstrap --arch="$ARCH" --variant=minbase \
 install -d "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host"
 install -m 0644 "$REPO_ROOT/sandbox/__init__.py" "$ROOTFS/usr/lib/python3/dist-packages/sandbox/__init__.py"
 install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/"*.py "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host/"
-install -d "$ROOTFS/etc/systemd/system" "$ROOTFS/etc/modules-load.d" "$ROOTFS/workspace" "$ROOTFS/output"
+install -d "$ROOTFS/etc/systemd/system" "$ROOTFS/etc/modules-load.d" "$ROOTFS/workspace" "$ROOTFS/output" "$ROOTFS/run/jarvis/credentials"
 install -m 0644 "$REPO_ROOT/sandbox/firecracker_host/jarvis-guest.service" "$ROOTFS/etc/systemd/system/jarvis-guest.service"
 printf '%s\n' 'vsock' 'vmw_vsock_virtio_transport' > "$ROOTFS/etc/modules-load.d/jarvis-vsock.conf"
 
@@ -70,6 +70,7 @@ MODULES
 cat > "$ROOTFS/etc/fstab" <<'FSTAB'
 /dev/vdb /workspace ext4 ro,nosuid,nodev,noexec 0 2
 /dev/vdc /output ext4 rw,nosuid,nodev,noexec 0 2
+/dev/vdd /run/jarvis/credentials ext4 ro,nosuid,nodev,noexec 0 2
 FSTAB
 
 cat > "$ROOTFS/etc/hostname" <<'HOSTNAME'
