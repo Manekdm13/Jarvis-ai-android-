@@ -1111,7 +1111,10 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     results = result.get("results")
     if not isinstance(results, list) or not results:
         raise WorkspaceError("Secure validation result contains no test evidence.")
-    if any(not isinstance(item, dict) for item in results):
+    if any(not isinstance(item, dict) or not isinstance(item.get("output"), str)
+           or isinstance(item.get("exit_code"), bool)
+           or not isinstance(item.get("exit_code"), int)
+           for item in results):
         raise WorkspaceError("Guest validation evidence contains a malformed result entry.")
     expected_profiles = ["python-tests"]
     actual_profiles = [item.get("profile") for item in results]
@@ -1142,8 +1145,9 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
     if not target.is_dir():
         raise WorkspaceError("Mission workspace does not exist.")
     checks = request.get("checks")
-    if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
-        raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
+    if (not isinstance(checks, list) or not checks or len(set(checks)) != len(checks)
+            or any(c not in CHECKS for c in checks)):
+        raise WorkspaceError("Validation checks must be unique entries from the fixed allowlist: " + ", ".join(CHECKS))
     if _allow_local_execution_for_test is not True:
         executor = _SECURE_VALIDATION_EXECUTOR
         if executor is None:
