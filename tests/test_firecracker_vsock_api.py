@@ -51,6 +51,21 @@ class FirecrackerVsockAPIConfigTests(unittest.TestCase):
         paths = [call[1] for call in api.calls]
         self.assertLess(paths.index("/drives/output"), paths.index("/actions"))
 
+    def test_attaches_credentials_read_only_before_start(self):
+        api = RecordingAPI()
+        api.configure_and_start(
+            vcpu_count=1,
+            memory_mib=256,
+            boot_args="console=ttyS0",
+            tap_name="tap-test",
+            credentials_drive_path="/credentials-drive",
+        )
+        credentials = next(call[2] for call in api.calls if call[1] == "/drives/credentials")
+        self.assertTrue(credentials["is_read_only"])
+        self.assertFalse(credentials["is_root_device"])
+        paths = [call[1] for call in api.calls]
+        self.assertLess(paths.index("/drives/credentials"), paths.index("/actions"))
+
     def test_rejects_aliased_or_parent_traversal_data_drive_paths(self):
         for workspace_path, output_path in (
             ("/workspace-drive", "/workspace-drive"),
