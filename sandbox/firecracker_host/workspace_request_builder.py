@@ -194,6 +194,7 @@ class OwnerApprovedWorkspaceRequestBuilder:
             verified_approval = verify_owner_approval(
                 approval,
                 expected_owner_id=self.expected_owner_id,
+                expected_mission_id=mission["id"],
                 expected_signing_key_id=self.expected_signing_key_id,
                 expected_attempt_id=approval["attempt_id"],
                 expected_task_id=approval["task_id"],
