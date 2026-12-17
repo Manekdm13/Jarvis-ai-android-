@@ -38,7 +38,7 @@ class VsockFrameTests(unittest.TestCase):
         class Proxy:
             def __init__(self):
                 self.sent = bytearray()
-                self.response = bytearray(b"OK 4050\n")
+                self.response = bytearray(b"OK 1073741824\n")
 
             def sendall(self, payload):
                 self.sent.extend(payload)
