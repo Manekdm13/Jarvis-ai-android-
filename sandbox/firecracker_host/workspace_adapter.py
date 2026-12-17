@@ -118,7 +118,7 @@ class SupervisorWorkspaceAdapter:
         )
         if not isinstance(decoded, dict):
             raise WorkspaceAdapterError("Quarantined output decoder returned no structured evidence.")
-        required = {"mission_id", "base_revision", "revision", "checks", "results"}
+        required = {"mission_id", "base_revision", "revision", "workspace_digest", "checks", "results"}
         if set(decoded) != required:
             raise WorkspaceAdapterError("Decoded validation evidence has a non-canonical schema.")
         decoded_results = decoded["results"]
@@ -133,14 +133,18 @@ class SupervisorWorkspaceAdapter:
         if (decoded["mission_id"] != mission["id"]
                 or decoded["base_revision"] != base_revision
                 or decoded["revision"] != base_revision
+                or decoded["workspace_digest"] != request.workspace_digest
                 or decoded["checks"] != checks):
-            raise WorkspaceAdapterError("Decoded validation evidence is not bound to the exact mission revision.")
+            raise WorkspaceAdapterError("Decoded validation evidence is not bound to the exact mission revision and staged workspace.")
+        if receipt.get("workspace_digest") != request.workspace_digest:
+            raise WorkspaceAdapterError("Signed supervisor receipt is not bound to the exact staged workspace digest.")
         return {
             "state": "verified",
             "attempt_id": request.attempt_id,
             "mission_id": decoded["mission_id"],
             "base_revision": decoded["base_revision"],
             "revision": decoded["revision"],
+            "workspace_digest": decoded["workspace_digest"],
             "checks": decoded["checks"],
             "results": decoded["results"],
             "workspace_digest": request.workspace_digest,
