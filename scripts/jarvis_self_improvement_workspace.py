@@ -1626,6 +1626,7 @@ def autonomous_improve(request, mission):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
+                "workspace_digest": result.get("workspace_digest"),
                 "receipt_sha256": result.get("receipt_sha256"),
             }
             record_validation_evidence(
@@ -1904,6 +1905,7 @@ def execute_next_task(request, mission):
             changed, revision = commit_isolated_changes(target, mission, summary)
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
+                "workspace_digest": result.get("workspace_digest"),
                 "receipt_sha256": result.get("receipt_sha256"),
             }
             record_validation_evidence(
@@ -2013,6 +2015,7 @@ def record_validation_evidence(target, mission, summary, checks, results, revisi
         "revision": revision, "summary": summary[:500],
         "checks": checks,
         "results": results,
+        "workspace_digest": (supervisor_evidence or {}).get("workspace_digest"),
         "supervisor_evidence": supervisor_evidence or {},
         "validated_at_ms": int(time.time() * 1000),
     }
