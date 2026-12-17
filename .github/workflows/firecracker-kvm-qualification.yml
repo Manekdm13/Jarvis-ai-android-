@@ -34,6 +34,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_*.py' -v
       - name: Run vsock API and transport tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_*.py' -v
+      - name: Test durable guest CID reservation and release
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_cid_registry.py' -v
       - name: Verify numeric non-root guest service identity
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_service_identity.py' -v
       - name: Validate guest image builder and compile sandbox modules
