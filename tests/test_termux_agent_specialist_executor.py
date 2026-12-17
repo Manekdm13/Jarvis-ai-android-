@@ -247,9 +247,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+++ b/tests/test_specialist_acceptance.py\n"
             "@@ -1,2 +1,2 @@\n"
             "-def test_specialist_output_matches_implementation():\n"
-            "-    assert \\"answer = 1\\" in open(\\"worker/src/sample.ts\\", encoding=\\"utf-8\\").read()\n"
+            "-    assert \"answer = 1\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
             "+def test_specialist_output_matches_implementation():\n"
-            "+    assert \\"answer = 42\\" in open(\\"worker/src/sample.ts\\", encoding=\\"utf-8\\").read()\n"
+            "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         model_reply = json.dumps({
             "summary": "Improve the evaluator-selected tools specialist with a verified source/test change",
@@ -304,7 +304,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         unchanged_root = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
         tools_task = next(item for item in unchanged_root["tasks"] if item["id"] == "tools")
         self.assertEqual("pending", tools_task["status"])
-        self.assertTrue(tools_task["evidence"][-1]["passed"] is False if tools_task["evidence"] else True)
+        self.assertEqual([], tools_task["evidence"])
 
     def test_malformed_specialist_patch_is_retried_and_failure_is_durable(self):
         valid_patch = (
