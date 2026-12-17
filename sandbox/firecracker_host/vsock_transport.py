@@ -52,7 +52,7 @@ def _perform_proxy_handshake(sock: Any, guest_port: int) -> None:
         if not part:
             break
         handshake.extend(part)
-    match = re.fullmatch(rb"OK ([0-9]+)\\n", bytes(handshake))
+    match = re.fullmatch(rb"OK ([0-9]+)\n", bytes(handshake))
     if match is None:
         raise VsockTransportError("Firecracker returned an invalid vsock proxy handshake.")
     assigned_host_port = int(match.group(1))
