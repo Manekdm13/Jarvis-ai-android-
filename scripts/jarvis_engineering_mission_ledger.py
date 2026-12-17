@@ -235,8 +235,29 @@ def attach_execution_approval(
             raise LedgerError("Mission revision conflict; reload before attaching execution approval.")
         if mission.get("status") != "active":
             raise LedgerError("Execution approval can only be attached to an active mission.")
-        if approval["task_id"] not in {task.get("id") for task in mission.get("tasks", []) if isinstance(task, dict)}:
-            raise LedgerError("Execution approval task is not part of the active mission.")
+        task = next(
+            (item for item in mission.get("tasks", [])
+             if isinstance(item, dict) and item.get("id") == approval["task_id"]),
+            None,
+        )
+        if task is None or task.get("status") in {"completed", "cancelled"}:
+            raise LedgerError("Execution approval must target an unfinished task in this mission.")
+        authorization = mission.get("authorization")
+        authorized_paths = authorization.get("allowed_paths") if isinstance(authorization, dict) else None
+        if not isinstance(authorized_paths, list) or not authorized_paths:
+            raise LedgerError("Mission has no persisted path authorization for execution.")
+        for approved_path in approval["allowed_paths"]:
+            if (not isinstance(approved_path, str) or not approved_path
+                    or approved_path.startswith("/") or "\\" in approved_path
+                    or any(part in ("", ".", "..") for part in approved_path.split("/"))):
+                raise LedgerError("Execution approval contains an unsafe path scope.")
+            if not any(
+                isinstance(scope, str) and (
+                    approved_path == scope or approved_path.startswith(scope.rstrip("/") + "/")
+                )
+                for scope in authorized_paths
+            ):
+                raise LedgerError("Execution approval cannot widen the mission's persisted path authorization.")
         previous = mission.get("execution_approval")
         if isinstance(previous, dict) and previous.get("expires_at_ms", 0) > now:
             raise LedgerError("An unexpired execution approval is already attached to this mission.")
