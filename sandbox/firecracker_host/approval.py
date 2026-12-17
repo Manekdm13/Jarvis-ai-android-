@@ -176,6 +176,7 @@ def verify_and_register_owner_approval(
     *,
     ledger: AttemptLedger,
     expected_owner_id: str,
+    expected_mission_id: str,
     expected_signing_key_id: str,
     expected_attempt_id: str,
     expected_task_id: str,
