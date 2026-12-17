@@ -181,6 +181,7 @@ class SupervisorWorkspaceAdapter:
         result_entry = decoded_results[0]
         if (not isinstance(result_entry, dict)
                 or result_entry.get("profile") != request.command_profile
+                or result_entry.get("check") != "python_tests"
                 or result_entry.get("exit_code") != output["exit_code"]
                 or not isinstance(result_entry.get("output"), str)
                 or result_entry.get("output") != output["output_text"]):
