@@ -221,6 +221,7 @@ class FirecrackerHostBackend:
                 config,
                 workspace_image=disks.workspace_image,
                 output_image=disks.output_image,
+                credentials_image=str(credentials_path),
             )
         except (OSError, GuestDiskError, GuestCredentialError, HostBackendError, TypeError, ValueError) as exc:
             if runtime.guest_disks_dir:
