@@ -110,6 +110,16 @@ class FirecrackerHostBackend:
             raise HostBackendError("A trusted per-attempt guest TLS credential disk builder is mandatory.")
         if not callable(credential_releaser):
             raise HostBackendError("A per-attempt guest credential revoker is mandatory.")
+        credential_authority = getattr(
+            getattr(guest_credential_disk_builder, "credential_provider", None),
+            "__self__", None,
+        )
+        if (credential_authority is None
+                or getattr(guest_runner, "__self__", None) is not credential_authority
+                or getattr(credential_releaser, "__self__", None) is not credential_authority):
+            raise HostBackendError(
+                "Guest disk issuance, mTLS execution, and revocation must share one per-attempt TLS authority."
+            )
         dependencies = (
             resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
             guest_runner, credential_releaser, output_quarantiner, teardown_observer,
