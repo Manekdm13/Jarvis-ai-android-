@@ -144,9 +144,8 @@ class SupervisorWorkspaceAdapter:
             "mission_id": decoded["mission_id"],
             "base_revision": decoded["base_revision"],
             "revision": decoded["revision"],
-            "workspace_digest": decoded["workspace_digest"],
+            "workspace_digest": request.workspace_digest,
             "checks": decoded["checks"],
             "results": decoded["results"],
-            "workspace_digest": request.workspace_digest,
             "receipt": receipt,
         }
