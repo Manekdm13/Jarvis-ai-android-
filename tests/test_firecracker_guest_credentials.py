@@ -54,7 +54,7 @@ class GuestCredentialDiskBuilderTests(unittest.TestCase):
         self.assertTrue(image.is_file())
         self.assertEqual(0o440, image.stat().st_mode & 0o777)
         self.assertTrue(any("root_owner=10001:10001" in arg for argv, _ in self.commands for arg in argv))
-        self.assertEqual(2, len(self.ownership))
+        self.assertEqual(5, len(self.ownership))
         self.assertTrue(all(uid == 10001 and gid == 10001 for _, uid, gid in self.ownership))
         self.assertFalse(any(path.name.startswith(".credentials-") for path in self.attempt.iterdir()))
 
