@@ -95,7 +95,14 @@ class GuestTLSAuthorityTests(unittest.TestCase):
             attempt_id="attempt-1",
             workspace_digest="a" * 64,
             command_profile="python-tests",
-            limits={"wall_clock_seconds": 30},
+            limits={
+                "cpu_millis": 1000,
+                "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024,
+                "pids": 32,
+                "wall_clock_ms": 30_000,
+                "output_bytes": 65_536,
+            },
         )
         material = authority._material(request)
         self.assertEqual(_CERT, material["guest.crt"])
@@ -124,12 +131,26 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         authority = self.make_authority()
         request = SimpleNamespace(
             attempt_id="attempt-1", workspace_digest="a" * 64,
-            command_profile="python-tests", limits={"wall_clock_seconds": 30},
+            command_profile="python-tests", limits={
+                "cpu_millis": 1000,
+                "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024,
+                "pids": 32,
+                "wall_clock_ms": 30_000,
+                "output_bytes": 65_536,
+            },
         )
         authority._material(request)
         changed = SimpleNamespace(
             attempt_id="attempt-1", workspace_digest="b" * 64,
-            command_profile="python-tests", limits={"wall_clock_seconds": 30},
+            command_profile="python-tests", limits={
+                "cpu_millis": 1000,
+                "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024,
+                "pids": 32,
+                "wall_clock_ms": 30_000,
+                "output_bytes": 65_536,
+            },
         )
         with self.assertRaises(GuestTLSAuthorityError):
             authority._material(changed)
