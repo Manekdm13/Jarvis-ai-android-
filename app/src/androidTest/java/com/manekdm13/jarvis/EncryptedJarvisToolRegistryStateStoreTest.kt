@@ -31,7 +31,7 @@ class EncryptedJarvisToolRegistryStateStoreTest {
 
         val recovered = EncryptedJarvisToolRegistryStateStore(context).load()
         assertEquals(listOf(11L, 12L), recovered.rateWindows["browser.research"])
-        val cached = recovered.idempotency.getValue("browser.research|key-1")
+        val cached = recovered.idempotency.getValue("mission-1|browser.research|key-1")
         assertFalse(cached.inProgress)
         assertEquals("persisted", cached.result?.output?.getString("value"))
         assertEquals("https://example.org", cached.result?.provenance?.source)
@@ -79,7 +79,7 @@ class EncryptedJarvisToolRegistryStateStoreTest {
         context.getSharedPreferences("jarvis_tool_registry_state", Context.MODE_PRIVATE).edit().clear().commit()
         val store = EncryptedJarvisToolRegistryStateStore(context)
         assertTrue(store.save(JarvisToolRegistrySnapshot(
-            idempotency = mapOf("browser.research|key-1" to
+            idempotency = mapOf("mission-1|browser.research|key-1" to
                 JarvisToolRegistryCachedExecution(inputDigest(), null, true))
         )))
         var calls = 0
