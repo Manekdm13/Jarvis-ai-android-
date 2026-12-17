@@ -112,6 +112,13 @@ class TrustProviderTests(unittest.TestCase):
             with self.assertRaises(trust.TrustProviderError):
                 trust.build_trust_verifiers()
 
+    def test_authorities_must_not_share_key_material(self):
+        with patch.dict(os.environ, {
+            "JARVIS_OWNER_APPROVAL_HMAC_KEY": self.keys["JARVIS_SANDBOX_ATTESTATION_HMAC_KEY"],
+        }):
+            with self.assertRaisesRegex(trust.TrustProviderError, "distinct key material"):
+                trust.build_trust_verifiers()
+
 
 if __name__ == "__main__":
     unittest.main()
