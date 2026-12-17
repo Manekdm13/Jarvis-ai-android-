@@ -205,7 +205,8 @@ class RealValidationRunnerTests(unittest.TestCase):
         payload = {
             "state": "verified", "mission_id": self.mission["id"],
             "attempt_id": "attempt-validation-002", "base_revision": base,
-            "revision": "f" * 40, "checks": ["python_tests"],
+            "revision": "f" * 40, "workspace_digest": "a" * 64,
+            "checks": ["python_tests"],
             "results": [{"profile": "python-tests",
                          "exit_code": 0, "output": "Ran 1 test"}],
             "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "f" * 64},
