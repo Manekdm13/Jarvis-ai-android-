@@ -26,9 +26,9 @@ class TrustProviderTests(unittest.TestCase):
         self.keys = {
             "JARVIS_SANDBOX_ATTESTATION_HMAC_KEY": "sandbox-secret-" + "a" * 40,
             "JARVIS_OWNER_APPROVAL_HMAC_KEY": "owner-secret-" + "b" * 40,
-            "JARVIS_PERMISSION_GRANT_HMAC_KEY": "permission-secret-" + "c" * 40,
+            "JARVIS_OWNER_PERMISSION_GRANT_HMAC_KEY": "permission-secret-" + "c" * 40,
             "JARVIS_OWNER_SUBJECT": "owner:primary",
-            "JARVIS_PERMISSION_GRANTS_FILE": str(self.path),
+            "JARVIS_OWNER_PERMISSION_GRANTS_FILE": str(self.path),
         }
         self.env = patch.dict(os.environ, self.keys, clear=False)
         self.env.start()
@@ -84,9 +84,9 @@ class TrustProviderTests(unittest.TestCase):
         record["artifact_sha256"] = "e" * 64
         self.assertFalse(self.verifiers[1](token, record))
 
-    def test_permission_grant_requires_owner_bound_signed_bundle_and_private_file(self):
+    def test_direct_owner_permission_grant_requires_signed_bundle_and_private_file(self):
         claims = self.claims(
-            "jarvis-permission-broker", "jarvis-capability-activation",
+            "jarvis-owner-permission-grant", "jarvis-capability-activation",
             scope="jarvis:internal", decision="grant",
         )
         token = signed(claims, self.keys["JARVIS_PERMISSION_GRANT_HMAC_KEY"])
