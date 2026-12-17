@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import socket
 from pathlib import Path
 import ssl
@@ -51,8 +52,12 @@ def _perform_proxy_handshake(sock: Any, guest_port: int) -> None:
         if not part:
             break
         handshake.extend(part)
-    if bytes(handshake) != f"OK {guest_port}\n".encode("ascii"):
-        raise VsockTransportError("Firecracker rejected the guest vsock port handshake.")
+    match = re.fullmatch(rb"OK ([0-9]+)\\n", bytes(handshake))
+    if match is None:
+        raise VsockTransportError("Firecracker returned an invalid vsock proxy handshake.")
+    assigned_host_port = int(match.group(1))
+    if not (1 << 30) <= assigned_host_port < (1 << 31):
+        raise VsockTransportError("Firecracker returned an invalid host-side vsock port.")
 
 def _send_frame(sock: Any, payload: bytes) -> None:
     if not isinstance(payload, bytes) or not 1 <= len(payload) <= _MAX_FRAME:
