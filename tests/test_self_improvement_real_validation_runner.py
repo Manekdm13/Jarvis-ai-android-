@@ -129,7 +129,10 @@ class RealValidationRunnerTests(unittest.TestCase):
         (worker / "package.json").write_text('{"name":"validation-fixture"}', encoding="utf-8")
         self._command("npm")
 
-        result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+        result = workspace.validate(
+            {"checks": ["worker_tests"]}, self.mission,
+            _allow_local_execution_for_test=True,
+        )
 
         self.assertTrue(result["ok"], result)
         self.assertEqual(3, len(result["results"]))
@@ -160,7 +163,8 @@ class RealValidationRunnerTests(unittest.TestCase):
     def test_android_validation_blocks_closed_without_an_sdk(self):
         with patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}):
             result = workspace.validate(
-                {"checks": ["android_unit", "android_build"]}, self.mission
+                {"checks": ["android_unit", "android_build"]}, self.mission,
+                _allow_local_execution_for_test=True,
             )
         self.assertFalse(result["ok"])
         self.assertTrue(result["blocked"])
@@ -173,7 +177,10 @@ class RealValidationRunnerTests(unittest.TestCase):
         gradle.write_text("#!/bin/sh\necho should-not-run\nexit 0\n", encoding="utf-8")
         gradle.chmod(0o755)
 
-        result = workspace.validate({"checks": ["worker_tests", "android_unit"]}, self.mission)
+        result = workspace.validate(
+            {"checks": ["worker_tests", "android_unit"]}, self.mission,
+            _allow_local_execution_for_test=True,
+        )
 
         self.assertFalse(result["ok"])
         self.assertEqual(1, len(result["results"]))
