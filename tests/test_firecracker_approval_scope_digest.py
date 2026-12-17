@@ -8,6 +8,7 @@ class ApprovalScopeDigestTests(unittest.TestCase):
         self.approval = {
             "schema_version": 1,
             "owner_id": "owner-1",
+            "mission_id": "mission-1",
             "attempt_id": "attempt-1",
             "task_id": "mission-1",
             "workspace_digest": "a" * 64,
