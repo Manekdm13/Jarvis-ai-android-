@@ -89,7 +89,7 @@ class TrustProviderTests(unittest.TestCase):
             "jarvis-owner-permission-grant", "jarvis-capability-activation",
             scope="jarvis:internal", decision="grant",
         )
-        token = signed(claims, self.keys["JARVIS_PERMISSION_GRANT_HMAC_KEY"])
+        token = signed(claims, self.keys["JARVIS_OWNER_PERMISSION_GRANT_HMAC_KEY"])
         self.path.write_text(json.dumps([token]), encoding="utf-8")
         self.path.chmod(0o600)
         self.assertTrue(self.verifiers[2]("jarvis:internal", ["jarvis:internal"]))
