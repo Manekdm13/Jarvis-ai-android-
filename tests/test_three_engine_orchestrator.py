@@ -46,6 +46,9 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertEqual("completed", result["engine_handoffs"]["self_improvement"]["status"])
         self.assertTrue(result["engine_handoffs"]["self_improvement"]["validated_execution"])
         self.assertFalse(result["engine_handoffs"]["capability_growth"]["permissions_granted"])
+        self.assertEqual(1, result["engine_handoffs"]["capability_growth"]["execution_evidence_count"])
+        self.assertTrue(result["engine_handoffs"]["capability_growth"]["execution_evidence_record_id"])
+        self.assertEqual(1, len(self.engine.list_gaps()[0]["execution_history"]))
 
     def test_failed_execution_keeps_gap_open_and_never_claims_growth(self):
         result = orchestrator.execute_evaluated_cycle(
@@ -86,6 +89,38 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertEqual("candidate_proposed", self.engine.list_gaps()[0]["status"])
         self.assertFalse(handoff["permissions_granted"])
         self.assertIsNone(self.engine.list_records()[0]["validation"])
+
+    def test_execution_evidence_is_durable_and_idempotent_across_engine_restart(self):
+        gap = self.engine.identify_gap(self.decision)
+        execution = {
+            "ok": True,
+            "status": "completed",
+            "revision": "d" * 40,
+            "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+            "evidence": "Independent validation passed.",
+        }
+        first = self.engine.record_execution_outcome(
+            gap["gap_id"], evaluation_id=self.decision["evaluation_id"],
+            execution=execution, candidate_state="awaiting_implementation_artifact",
+        )
+        recovered_engine = growth.CapabilityGrowthEngine(
+            Path(self.temp.name) / "registry",
+            attestation_verifier=lambda _attestation: False,
+        )
+        recovered = recovered_engine.list_gaps()[0]
+        self.assertEqual(1, len(recovered["execution_history"]))
+        self.assertEqual("completed", recovered["execution_history"][0]["status"])
+        self.assertTrue(recovered["execution_history"][0]["validated_execution"])
+        self.assertEqual("d" * 40, recovered["execution_history"][0]["revision"])
+        duplicate = recovered_engine.record_execution_outcome(
+            gap["gap_id"], evaluation_id=self.decision["evaluation_id"],
+            execution=execution, candidate_state="awaiting_implementation_artifact",
+        )
+        self.assertEqual(1, len(duplicate["execution_history"]))
+        self.assertEqual(
+            first["execution_history"][0]["event_id"],
+            duplicate["execution_history"][0]["event_id"],
+        )
 
     def test_gap_recording_is_idempotent_for_same_evaluation_and_target(self):
         first = self.engine.identify_gap(self.decision)
