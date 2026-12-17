@@ -235,6 +235,8 @@ def attach_execution_approval(
             raise LedgerError("Mission revision conflict; reload before attaching execution approval.")
         if mission.get("status") != "active":
             raise LedgerError("Execution approval can only be attached to an active mission.")
+        if approval["task_id"] not in {task.get("id") for task in mission.get("tasks", []) if isinstance(task, dict)}:
+            raise LedgerError("Execution approval task is not part of the active mission.")
         previous = mission.get("execution_approval")
         if isinstance(previous, dict) and previous.get("expires_at_ms", 0) > now:
             raise LedgerError("An unexpired execution approval is already attached to this mission.")
