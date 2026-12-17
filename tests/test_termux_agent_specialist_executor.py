@@ -229,6 +229,83 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
 
+    def test_evaluator_dispatches_selected_specialist_through_real_executor_and_commits(self):
+        root_record = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        decision = workspace._EVALUATOR.evaluate_and_decide(root_record, {"cycle_history": []})
+        self.assertEqual("tools", decision["selected"]["target_id"])
+        self.assertGreater(decision["selected"]["score"], 0)
+
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n"
+            "+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n"
+            "-export const answer = 1;\n"
+            "+export const answer = 42;\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\n"
+            "--- a/tests/test_specialist_acceptance.py\n"
+            "+++ b/tests/test_specialist_acceptance.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def test_specialist_output_matches_implementation():\n"
+            "-    assert \\"answer = 1\\" in open(\\"worker/src/sample.ts\\", encoding=\\"utf-8\\").read()\n"
+            "+def test_specialist_output_matches_implementation():\n"
+            "+    assert \\"answer = 42\\" in open(\\"worker/src/sample.ts\\", encoding=\\"utf-8\\").read()\n"
+        )
+        model_reply = json.dumps({
+            "summary": "Improve the evaluator-selected tools specialist with a verified source/test change",
+            "patch": patch_text,
+        })
+        check_code = (
+            "from pathlib import Path; import sys; "
+            "sys.exit(0 if 'answer = 42' in Path('worker/src/sample.ts').read_text() "
+            "and 'answer = 42' in Path('tests/test_specialist_acceptance.py').read_text() else 7)"
+        )
+        real_checks = {
+            name: [[sys.executable, "-c", check_code]]
+            for name in ("python_tests", "worker_tests")
+        }
+        cycle_id = "executor-acceptance-c1"
+        with (
+            patch.object(workspace, "ask_model", return_value=model_reply) as ask,
+            patch.object(workspace, "CHECKS", real_checks),
+        ):
+            result = workspace._execute_evaluated_specialist_cycle(
+                {"base_revision": self.base}, self.mission, root_record,
+                decision, cycle_id, self.base,
+            )
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("completed", result["status"])
+        self.assertEqual("tools", result["specialist_target_id"])
+        self.assertEqual(1, ask.call_count)
+        self.assertEqual(
+            ["tests/test_specialist_acceptance.py", "worker/src/sample.ts"],
+            result["changed_files"],
+        )
+        self.assertNotEqual(self.base, result["revision"])
+
+        cycle_mission = dict(
+            self.mission, id=cycle_id, goal=decision["objective"],
+            evaluation_decision=decision, specialist_target_id="tools",
+        )
+        cycle_record = workspace._LEDGER.load_mission(cycle_id, workspace.MISSION_LEDGER_ROOT)
+        implementation_task = next(item for item in cycle_record["tasks"] if item["id"] == "implement")
+        self.assertEqual("completed", implementation_task["status"])
+        self.assertTrue(implementation_task["evidence"][-1]["passed"])
+        self.assertEqual(result["revision"], implementation_task["evidence"][-1]["revision"])
+        self.assertEqual(
+            result["revision"],
+            json.loads(workspace.validation_report_path(cycle_mission).read_text())["revision"],
+        )
+        self.assertIn("answer = 42", (
+            workspace.workspace_for(cycle_mission) / "worker/src/sample.ts"
+        ).read_text(encoding="utf-8"))
+
+        unchanged_root = workspace._LEDGER.load_mission(self.mission["id"], workspace.MISSION_LEDGER_ROOT)
+        tools_task = next(item for item in unchanged_root["tasks"] if item["id"] == "tools")
+        self.assertEqual("pending", tools_task["status"])
+        self.assertTrue(tools_task["evidence"][-1]["passed"] is False if tools_task["evidence"] else True)
+
     def test_malformed_specialist_patch_is_retried_and_failure_is_durable(self):
         valid_patch = (
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
