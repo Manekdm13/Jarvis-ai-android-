@@ -2067,14 +2067,26 @@ def publish_draft_pr(request, mission):
         report = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raise WorkspaceError("The validation evidence report is unreadable.")
+    supervisor_evidence = report.get("supervisor_evidence")
+    workspace_digest = report.get("workspace_digest")
     if (report.get("mission_id") != mission["id"] or report.get("revision") != head
             or report.get("base_revision") != base
             or report.get("checks") != expected_checks
             or not isinstance(report.get("results"), list) or not report["results"]
             or any(item.get("exit_code") != 0 for item in report["results"])
             or not set(expected_checks).issubset(
-                {item.get("check") for item in report["results"]})):
-        raise WorkspaceError("Validation evidence does not match the exact committed revision.")
+                {item.get("check") for item in report["results"]})
+            or not isinstance(workspace_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
+            or not isinstance(supervisor_evidence, dict)
+            or supervisor_evidence.get("workspace_digest") != workspace_digest
+            or not isinstance(supervisor_evidence.get("attempt_id"), str)
+            or not MISSION_ID.fullmatch(supervisor_evidence["attempt_id"])
+            or not isinstance(supervisor_evidence.get("receipt_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", supervisor_evidence["receipt_sha256"])):
+        raise WorkspaceError(
+            "Draft PR delivery requires exact-revision validation plus a verified supervisor receipt bound to the staged workspace."
+        )
     remote = git(target, "remote", "get-url", "origin")
     if not re.search(r"(?:github\.com[:/])Manekdm13/Jarvis-ai-android-(?:\.git)?$", remote, re.IGNORECASE):
         raise WorkspaceError("Origin is not the exact approved JARVIS GitHub repository.")
