@@ -175,6 +175,11 @@ class OwnerApprovedWorkspaceRequestBuilder:
         approval = mission.get("execution_approval") if isinstance(mission, dict) else None
         if not isinstance(approval, dict):
             raise WorkspaceRequestBuilderError("A direct owner-signed execution approval is required.")
+        tasks = mission.get("tasks") if isinstance(mission, dict) else None
+        if not isinstance(tasks, list) or approval.get("task_id") not in {
+            task.get("id") for task in tasks if isinstance(task, dict)
+        }:
+            raise WorkspaceRequestBuilderError("Owner approval task is not part of the supplied mission.")
         limits = approval.get("resource_limits")
         allowed_paths = approval.get("allowed_paths")
         if (not isinstance(limits, dict) or set(limits) != _RESOURCE_LIMIT_KEYS
