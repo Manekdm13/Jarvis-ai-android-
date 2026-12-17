@@ -104,7 +104,16 @@ class SupervisorWorkspaceAdapter:
             or output["task_id"] != request.task_id
             or output["workspace_digest"] != request.workspace_digest
             or output["command_profile"] != request.command_profile
+            or not isinstance(output["output_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", output["output_sha256"])
+            or not isinstance(receipt["output_digest"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", receipt["output_digest"])
             or receipt["output_digest"] != output["output_sha256"]
+            or isinstance(output["exit_code"], bool)
+            or not isinstance(output["exit_code"], int)
+            or not 0 <= output["exit_code"] <= 255
+            or isinstance(receipt["exit_code"], bool)
+            or not isinstance(receipt["exit_code"], int)
             or receipt["exit_code"] != output["exit_code"]
             or not isinstance(receipt["checks"], dict)
             or receipt["checks"].get(request.command_profile) != "passed"
