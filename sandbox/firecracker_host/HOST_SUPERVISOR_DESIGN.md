@@ -1,7 +1,10 @@
 # JARVIS Firecracker host supervisor design
 
-Status: implementation plan only. This document does not authorize host purchase,
-provisioning, deployment, or execution of generated code.
+Status: source-level implementation candidate with CI KVM/mTLS qualification.
+The dedicated host service, production owner-key verifier, production certificate
+issuer/revoker, and independently credentialed observer are not provisioned.
+This document does not authorize host purchase, provisioning, deployment, or
+enabling generated-code execution.
 
 ## Security objective
 
@@ -28,10 +31,14 @@ proof of isolation or destruction.
 
 ## One-attempt lifecycle
 
-1. Receive a typed request over an authenticated local Unix socket. Reject
-   unknown fields, replayed request IDs, stale fencing tokens, oversized frames,
-   and requests without a persisted owner approval for the exact workspace
-   digest, allowed paths, command profile, resource limits, and network policy.
+1. The source request path now has an owner-approved workspace builder and
+   adapter. A future host service must receive the request over an authenticated
+   local Unix socket, reject unknown fields/replay/stale fencing, and require a
+   persisted direct owner-signed approval bound to the exact workspace digest,
+   allowed paths, command profile, resource limits, and deny-all network policy.
+   The mission ledger can persist a short-lived approval; the host request
+   builder verifies its signature against a pinned owner key before registering
+   it in the one-time attempt ledger.
 2. Atomically claim the one-time attempt/fencing token in durable host state.
    A retry must use a new attempt ID and fresh approval binding.
 3. Validate the manifest and all file bytes. Stage only regular files into a
@@ -46,16 +53,23 @@ proof of isolation or destruction.
    policy from the host namespace. Do not attach a control-plane credential,
    cloud metadata route, host socket, or host filesystem to the guest.
 6. Launch a fresh Firecracker process through the jailer with a pinned,
-   reviewed configuration. Use a minimal read-only guest root image, a
-   per-attempt writable scratch disk, no host directory passthrough, no
-   vsock/serial control channel beyond the narrow guest-init protocol, and no
-   inherited file descriptors except explicitly allowlisted ones.
-7. Guest init accepts only a fixed command profile selected by the trusted
-   supervisor. It does not accept arbitrary shell strings. Apply a wall-clock
-   watchdog from outside the VM. Bound stdout/stderr at the host transport.
-8. Collect outputs into a separate quarantine area. Verify file types, paths,
-   sizes, digests, and the exact approved output allowlist. Never automatically
-   apply a patch or commit it. Return a reviewable artifact to the approval flow.
+   reviewed configuration. Use a minimal read-only guest root image, per-attempt
+   workspace/output disks, and a separate read-only credential disk. The guest
+   service now starts the fixed mTLS agent; host access is limited to the
+   authenticated AF_VSOCK endpoint through Firecracker's Unix-socket proxy.
+   CI KVM smoke uses disposable certificates and does not qualify production
+   certificate issuance or host key custody.
+7. The mTLS guest agent accepts only the fixed Python test/compile profiles
+   selected by the trusted supervisor. It does not accept arbitrary shell
+   strings. The guest fixed-profile executor verifies OS confinement and the
+   read-only credential mount before execution. The current transport caps
+   responses at 64 KiB and command execution at 60 seconds; broader profiles
+   remain unsupported.
+8. The host now has an immutable output-quarantine component: it stores bounded
+   UTF-8 guest output under a private host-owned root, prevents overwrite, and
+   rechecks ownership, mode, length, and SHA-256 during decoding. The workspace
+   adapter binds decoded output to the supervisor-signed receipt. Never
+   automatically apply a patch or commit it.
 9. Terminate the Firecracker process group, kill all remaining cgroup processes,
    remove TAP/netns resources, close all descriptors, and delete ephemeral
    disks/staging. An independent host observer must verify: VM process absent,
@@ -111,8 +125,9 @@ another non-isolated host is allowed.
 
 ## Cost and authorization boundary
 
-This is a design only. Before any host is purchased or provisioned, present a
-provider-neutral bill of materials, expected monthly cost, storage/egress costs,
-operational burden, threat model, and teardown/backup plan for owner review.
+Source components and CI qualification do not provision a host. Before any
+host is purchased or provisioned, present a provider-neutral bill of materials,
+expected monthly cost, storage/egress costs, operational burden, threat model,
+and teardown/backup plan for owner review.
 A request to fix the software is not authorization to spend money or deploy
 infrastructure. No paid resources are created by this document.
