@@ -81,8 +81,37 @@ class SupervisorWorkspaceAdapter:
         output = verified.get("output")
         if not isinstance(receipt, dict) or not receipt or not isinstance(output, dict):
             raise WorkspaceAdapterError("Verified attempt lacks a signed receipt or quarantined output.")
-        if receipt.get("workspace_digest") != request.workspace_digest:
-            raise WorkspaceAdapterError("Signed supervisor receipt is not bound to the staged workspace digest.")
+        receipt_fields = (
+            "attempt_id", "task_id", "approval_scope_digest", "workspace_digest",
+            "fencing_token", "output_digest", "exit_code", "checks",
+            "signing_key_id", "signature",
+        )
+        if any(field not in receipt for field in receipt_fields):
+            raise WorkspaceAdapterError("Signed receipt is missing a required request or output binding.")
+        output_fields = (
+            "attempt_id", "task_id", "workspace_digest", "output_sha256",
+            "exit_code", "command_profile",
+        )
+        if any(field not in output for field in output_fields):
+            raise WorkspaceAdapterError("Quarantined output manifest is missing a required identity or digest.")
+        if (
+            receipt["attempt_id"] != request.attempt_id
+            or receipt["task_id"] != request.task_id
+            or receipt["approval_scope_digest"] != request.approval_scope_digest
+            or receipt["workspace_digest"] != request.workspace_digest
+            or receipt["fencing_token"] != request.fencing_token
+            or output["attempt_id"] != request.attempt_id
+            or output["task_id"] != request.task_id
+            or output["workspace_digest"] != request.workspace_digest
+            or output["command_profile"] != request.command_profile
+            or receipt["output_digest"] != output["output_sha256"]
+            or receipt["exit_code"] != output["exit_code"]
+            or not isinstance(receipt["checks"], dict)
+            or receipt["checks"].get(request.command_profile) != "passed"
+            or not isinstance(receipt["signature"], str) or not receipt["signature"]
+            or not isinstance(receipt["signing_key_id"], str) or not receipt["signing_key_id"]
+        ):
+            raise WorkspaceAdapterError("Supervisor receipt, quarantined output, and request identities do not match.")
         decoded = self._output_decoder(
             output=output, request=request, mission=dict(mission),
             checks=list(checks), profiles=list(profiles), base_revision=base_revision,
@@ -92,6 +121,15 @@ class SupervisorWorkspaceAdapter:
         required = {"mission_id", "base_revision", "revision", "checks", "results"}
         if set(decoded) != required:
             raise WorkspaceAdapterError("Decoded validation evidence has a non-canonical schema.")
+        decoded_results = decoded["results"]
+        if not isinstance(decoded_results, list) or len(decoded_results) != 1:
+            raise WorkspaceAdapterError("Decoded output must contain exactly one fixed-profile result.")
+        result_entry = decoded_results[0]
+        if (not isinstance(result_entry, dict)
+                or result_entry.get("profile") != request.command_profile
+                or result_entry.get("exit_code") != output["exit_code"]
+                or not isinstance(result_entry.get("output"), str)):
+            raise WorkspaceAdapterError("Decoded result does not match the signed guest output manifest.")
         if (decoded["mission_id"] != mission["id"]
                 or decoded["base_revision"] != base_revision
                 or decoded["revision"] != base_revision
