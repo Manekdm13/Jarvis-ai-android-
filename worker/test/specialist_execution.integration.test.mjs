@@ -113,3 +113,35 @@ test("specialist mission preflights a protected later action before research can
   assert.match(result.reason, /authorization denied/i);
   assert.equal(researchCalls, 0);
 });
+
+test("failed upstream specialist stops the mission and never invokes downstream specialists", async () => {
+  const order = [];
+  const router = buildSpecialistRouter(order, async () => {
+    throw new Error("trusted research adapter unavailable");
+  });
+
+  const result = await router.routeMission({
+    steps: [
+      { tool: "research.run", input: { query: "food formulation reference" } },
+      {
+        tool: "capabilities.assess",
+        input: { goal: { "$ref": { step: 0, path: ["query"] } } },
+      },
+      {
+        tool: "food.calculate",
+        input: {
+          operation: "mass_fraction_percent",
+          ingredientMass: 12,
+          totalMass: 80,
+        },
+      },
+    ],
+  }, { grantedScopes: [], requestId: "three-specialist-proof-failure" });
+
+  assert.equal(result.routed, true);
+  assert.equal(result.completed, false);
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].tool, "research.run");
+  assert.equal(result.results[0].result.ok, false);
+  assert.deepEqual(order, ["research.run"]);
+});
