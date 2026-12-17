@@ -37,11 +37,16 @@ class OutputQuarantiner:
         task_id = getattr(request, "task_id", None)
         workspace_digest = getattr(request, "workspace_digest", None)
         command_profile = getattr(request, "command_profile", None)
+        limits = getattr(request, "limits", None)
         if (not isinstance(attempt_id, str) or not _ATTEMPT_ID.fullmatch(attempt_id)
                 or not isinstance(task_id, str) or not task_id
                 or not isinstance(workspace_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
-                or command_profile != "python-tests"):
-            raise OutputQuarantineError("Output request identity or fixed guest profile is invalid.")
+                or command_profile != "python-tests"
+                or not isinstance(limits, dict)
+                or isinstance(limits.get("output_bytes"), bool)
+                or not isinstance(limits.get("output_bytes"), int)
+                or limits["output_bytes"] <= 0):
+            raise OutputQuarantineError("Output request identity, approved budget, or fixed guest profile is invalid.")
         if not isinstance(result, dict):
             raise OutputQuarantineError("Guest output response must be an object.")
         required = {"schema_version", "attempt_id", "exit_code", "output_bytes", "output_sha256", "output_b64"}
@@ -53,7 +58,7 @@ class OutputQuarantiner:
         digest = result["output_sha256"]
         if (isinstance(exit_code, bool) or not isinstance(exit_code, int) or not 0 <= exit_code <= 255
                 or isinstance(output_bytes, bool) or not isinstance(output_bytes, int)
-                or not 0 <= output_bytes <= _MAX_OUTPUT_BYTES
+                or not 0 <= output_bytes <= min(_MAX_OUTPUT_BYTES, limits["output_bytes"])
                 or not isinstance(encoded, str) or len(encoded) > 4 * ((_MAX_OUTPUT_BYTES + 2) // 3)
                 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
             raise OutputQuarantineError("Guest output exceeds its hard bounds.")
