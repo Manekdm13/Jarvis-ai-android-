@@ -653,7 +653,7 @@ def inspect(request: dict, mission: dict) -> dict:
 
 def _hunk_counts_match(header: str, body: list[str]) -> bool:
     """Check whether a unified hunk body satisfies its declared old/new line counts."""
-    match = re.match(r"^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@", header)
+    match = re.match(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", header)
     if not match:
         return False
     expected_old = int(match.group(1) or 1)
