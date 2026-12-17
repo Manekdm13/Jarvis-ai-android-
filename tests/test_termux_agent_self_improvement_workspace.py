@@ -501,8 +501,12 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
-             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}):
+             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}) as validate_mock:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+        self.assertEqual(
+            ["python_tests", "worker_tests"],
+            validate_mock.call_args.args[0]["checks"],
+        )
         self.assertTrue(result["ok"], result)
         self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
