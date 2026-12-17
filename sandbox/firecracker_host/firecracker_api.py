@@ -71,7 +71,8 @@ class FirecrackerAPI:
                             attempt_id: str | None = None,
                             workspace_digest: str | None = None,
                             workspace_drive_path: str = "/workspace-drive",
-                            output_drive_path: str = "/output-drive") -> None:
+                            output_drive_path: str = "/output-drive",
+                            credentials_drive_path: str = "/credentials-drive") -> None:
         if not 1 <= vcpu_count <= 16 or not 128 <= memory_mib <= 16384:
             raise FirecrackerAPIError("VM dimensions exceed hard limits.")
         for path in (kernel_path, initrd_path, rootfs_path):
@@ -99,10 +100,13 @@ class FirecrackerAPI:
         if isinstance(guest_cid, bool) or not isinstance(guest_cid, int) or not 3 <= guest_cid <= 0xFFFFFFFF:
             raise FirecrackerAPIError("Guest vsock CID is invalid.")
 
-        for drive_path in (workspace_drive_path, output_drive_path):
-            if not drive_path.startswith("/") or ".." in drive_path.split("/"):
-                raise FirecrackerAPIError("Guest data drive paths must be absolute jail paths.")
-        if workspace_drive_path == output_drive_path or workspace_drive_path in (kernel_path, rootfs_path) or output_drive_path in (kernel_path, rootfs_path):
+        drive_paths = (workspace_drive_path, output_drive_path, credentials_drive_path)
+        for drive_path in drive_paths:
+            if not drive_path.startswith("/") or ".." in drive_path.split("/") or len(drive_path) > 100:
+                raise FirecrackerAPIError("Guest data drive paths must be absolute bounded jail paths.")
+        if len(set(drive_paths)) != len(drive_paths) or any(
+            drive_path in (kernel_path, initrd_path, rootfs_path) for drive_path in drive_paths
+        ):
             raise FirecrackerAPIError("Guest drive paths must be distinct.")
 
         self.request("PUT", "/machine-config", {
@@ -133,6 +137,12 @@ class FirecrackerAPI:
             "path_on_host": output_drive_path,
             "is_root_device": False,
             "is_read_only": False,
+        })
+        self.request("PUT", "/drives/credentials", {
+            "drive_id": "credentials",
+            "path_on_host": credentials_drive_path,
+            "is_root_device": False,
+            "is_read_only": True,
         })
         self.request("PUT", "/network-interfaces/eth0", {
             "iface_id": "eth0",
