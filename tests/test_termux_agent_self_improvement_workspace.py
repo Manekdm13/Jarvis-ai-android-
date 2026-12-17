@@ -46,7 +46,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "expires_at_ms": now + 3_600_000,
             "max_changed_files": 2,
             "max_build_minutes": 1,
-            "allowed_paths": ["worker/src"],
+            "allowed_paths": ["worker/src", "tests"],
         }
 
     def tearDown(self):
@@ -92,6 +92,42 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(2, result["mission_revision"])
         self.assertEqual(approval, persisted["execution_approval"])
         self.assertEqual("execution_approval_attached", persisted["history"][-1]["event"])
+
+    def test_execution_approval_cannot_widen_mission_paths(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+            authorization={
+                "allowed_paths": self.mission["allowed_paths"],
+                "max_changed_files": self.mission["max_changed_files"],
+                "max_build_minutes": self.mission["max_build_minutes"],
+            },
+        )
+        now = int(time.time() * 1000)
+        approval = {
+            "schema_version": 1, "owner_id": "owner-1",
+            "attempt_id": "attempt-approval-002", "task_id": record["tasks"][0]["id"],
+            "workspace_digest": "a" * 64, "fencing_token": "c" * 64,
+            "command_profile": "python-tests", "allowed_paths": ["worker/src", "tests", "app"],
+            "resource_limits": {
+                "cpu_millis": 1000, "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024, "pids": 32,
+                "wall_clock_ms": 60000, "output_bytes": 65536,
+            },
+            "network_policy": "deny_all", "issued_at_ms": now,
+            "expires_at_ms": now + 120000, "signing_key_id": "owner-key-1",
+            "signature": "detached-owner-signature",
+        }
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.attach_execution_approval_operation(
+                {"execution_approval": approval, "expected_mission_revision": record["revision"]},
+                self.mission,
+            )
+        persisted = workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )
+        self.assertNotIn("execution_approval", persisted)
 
     def test_standing_authorization_resumes_only_from_persisted_approved_ledger(self):
         plan = workspace._ROADMAP.build_mission_plan()
