@@ -222,6 +222,8 @@ class FirecrackerHostBackend:
         # can still stop a VM when an API call fails midway through boot.
         vm = jailer.launch(request.attempt_id)
         runtime.vm = vm
+        if runtime.guest_cid is None:
+            raise HostBackendError("A durable guest-CID reservation is required before VM start.")
         api = FirecrackerAPI(vm.api_socket)
         api.configure_and_start(
             vcpu_count=config.vcpu_count,
@@ -298,6 +300,8 @@ class FirecrackerHostBackend:
             raise HostBackendError("Independent teardown evidence is incomplete or not qualified.")
         # A CID is reusable only after pinned-key verification of complete,
         # independent teardown evidence. Any failure retains the reservation.
+        if runtime.guest_cid is None:
+            raise HostBackendError("Cannot release a guest CID without its durable reservation identity.")
         try:
             self.guest_cid_registry.release_after_verified_teardown(request.attempt_id, runtime.guest_cid)
         except Exception as exc:
