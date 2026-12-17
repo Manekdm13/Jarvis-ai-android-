@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import unittest
 from pathlib import Path
@@ -55,7 +56,7 @@ def _verified_result():
         "attempt_id": request.attempt_id,
         "task_id": request.task_id,
         "workspace_digest": request.workspace_digest,
-        "output_sha256": "e" * 64,
+        "output_sha256": hashlib.sha256(b"Ran tests").hexdigest(),
         "exit_code": 0,
         "command_profile": request.command_profile,
         "output_text": "Ran tests",
