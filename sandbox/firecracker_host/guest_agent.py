@@ -157,7 +157,7 @@ def _trusted_file(path: Path, *, private: bool = False) -> None:
     if not path.is_absolute() or path.is_symlink() or not path.is_file():
         raise GuestAgentError("Guest TLS credential path is not a regular absolute file.")
     info = path.stat(follow_symlinks=False)
-    if info.st_uid != 0 or (private and (info.st_mode & 0o077)):
+    if info.st_uid != os.geteuid() or (private and (info.st_mode & 0o077)):
         raise GuestAgentError("Guest TLS credential ownership or permissions are unsafe.")
 
 
@@ -165,8 +165,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=_DEFAULT_PORT)
     parser.add_argument("--credentials", type=Path, default=Path("/run/jarvis/credentials"))
-    parser.add_argument("--guest-uid", type=int, default=1000)
-    parser.add_argument("--guest-gid", type=int, default=1000)
+    parser.add_argument("--guest-uid", type=int, default=10001)
+    parser.add_argument("--guest-gid", type=int, default=10001)
     args = parser.parse_args()
     if isinstance(args.port, bool) or not 1 <= args.port <= 0xFFFFFFFF:
         raise GuestAgentError("Guest vsock port is invalid.")
