@@ -137,9 +137,16 @@ class PerAttemptGuestTLSAuthority:
             limits = self._field(request, "limits")
             if not isinstance(limits, dict):
                 raise GuestTLSAuthorityError("Attempt resource limits are missing.")
-            timeout = limits.get("wall_clock_seconds", limits.get("timeout_seconds", 60))
-            if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 60:
-                raise GuestTLSAuthorityError("Guest command timeout must be between 1 and 60 seconds.")
+            wall_clock_ms = limits.get("wall_clock_ms")
+            output_budget = limits.get("output_bytes")
+            if (isinstance(wall_clock_ms, bool) or not isinstance(wall_clock_ms, int)
+                    or not 1000 <= wall_clock_ms <= 60 * 60 * 1000
+                    or isinstance(output_budget, bool) or not isinstance(output_budget, int)
+                    or not 1 <= output_budget <= 64 * 1024 * 1024):
+                raise GuestTLSAuthorityError("Approved wall-clock or output budget is outside hard bounds.")
+            # The current guest transport caps one response at 64 KiB and the
+            # guest profile is intentionally limited to a 60-second command.
+            timeout = min(60, wall_clock_ms // 1000)
             attempt_id = self._field(request, "attempt_id")
             workspace_digest = self._field(request, "workspace_digest")
             profile = self._field(request, "command_profile")
