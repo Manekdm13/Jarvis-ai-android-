@@ -110,23 +110,6 @@ if _GROWTH_SPEC is None or _GROWTH_SPEC.loader is None:
 _GROWTH = importlib.util.module_from_spec(_GROWTH_SPEC)
 _GROWTH_SPEC.loader.exec_module(_GROWTH)
 
-_TRUST_SPEC = importlib.util.spec_from_file_location(
-    "jarvis_trust_providers", Path(__file__).with_name("jarvis_trust_providers.py")
-)
-if _TRUST_SPEC is None or _TRUST_SPEC.loader is None:
-    raise RuntimeError("Capability trust-provider module is unavailable.")
-_TRUST = importlib.util.module_from_spec(_TRUST_SPEC)
-_TRUST_SPEC.loader.exec_module(_TRUST)
-try:
-    _ATTESTATION_VERIFIER, _APPROVAL_VERIFIER, _PERMISSION_VERIFIER = _TRUST.build_trust_verifiers()
-except _TRUST.TrustProviderError:
-    # Normal development/device environments may not have the independent
-    # trust services provisioned. Improvement execution continues, but
-    # candidate promotion and activation remain cryptographically fail-closed.
-    _ATTESTATION_VERIFIER = lambda _attestation: False
-    _APPROVAL_VERIFIER = lambda _reference, _record: False
-    _PERMISSION_VERIFIER = lambda _scope, _granted: False
-
 _ORCHESTRATOR_SPEC = importlib.util.spec_from_file_location(
     "jarvis_three_engine_orchestrator", Path(__file__).with_name("jarvis_three_engine_orchestrator.py")
 )
@@ -521,9 +504,7 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
     # intentionally fail-closed until a trusted sandbox verifier is wired.
     capability_growth = _GROWTH.CapabilityGrowthEngine(
         MISSION_LEDGER_ROOT / "capability-growth",
-        attestation_verifier=_ATTESTATION_VERIFIER,
-        approval_verifier=_APPROVAL_VERIFIER,
-        permission_verifier=_PERMISSION_VERIFIER,
+        attestation_verifier=lambda _attestation: False,
     )
     result = _ORCHESTRATOR.execute_evaluated_cycle(
         decision,
@@ -715,11 +696,50 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def _hunk_counts_match(header: str, body: list[str]) -> bool:
+    """Check whether a unified hunk body satisfies its declared old/new line counts."""
+    match = re.match(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", header)
+    if not match:
+        return False
+    expected_old = int(match.group(1) or 1)
+    expected_new = int(match.group(2) or 1)
+    actual_old = sum(1 for line in body if line.startswith((" ", "-")))
+    actual_new = sum(1 for line in body if line.startswith((" ", "+")))
+    return actual_old == expected_old and actual_new == expected_new
+
+
 def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
-    """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
-    # Unified diffs encode blank file lines with a prefix ("+", "-", or space).
-    # Bare empty separator lines between model-generated file blocks are invalid.
-    lines = [line for line in patch.splitlines() if line != ""]
+    """Normalize safe multi-file separators and add Git's required new-file mode header."""
+    raw_lines = patch.splitlines()
+    lines = []
+    current_hunk_header = None
+    hunk_body_start = None
+    for line in raw_lines:
+        candidate = line.lstrip(" \\t")
+        if candidate != line and candidate.startswith("diff --git a/") and current_hunk_header:
+            body = lines[hunk_body_start:] if hunk_body_start is not None else []
+            trimmed_body = list(body)
+            # Remove whitespace-only separators only when the declared hunk is
+            # already complete without them. A genuine blank context line stays.
+            while trimmed_body and not _hunk_counts_match(current_hunk_header, trimmed_body) and not trimmed_body[-1].strip():
+                trimmed_body.pop()
+            if _hunk_counts_match(current_hunk_header, trimmed_body):
+                if hunk_body_start is not None:
+                    del lines[hunk_body_start:]
+                    lines.extend(trimmed_body)
+                line = candidate
+        if line.startswith("diff --git "):
+            current_hunk_header = None
+            hunk_body_start = None
+        elif line.startswith("@@"):
+            current_hunk_header = line
+            hunk_body_start = len(lines) + 1
+        lines.append(line)
+
+    # Unified diffs encode blank source lines with a prefix ("+", "-", or space).
+    # Bare empty lines between model-generated file blocks are not valid patch
+    # content; remove them so Git sees adjacent diff headers without stray lines.
+    lines = [line for line in lines if line != ""]
     output = []
     index = 0
     while index < len(lines):
@@ -763,8 +783,7 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
                     block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
-
+    return chr(10).join(output) + (chr(10) if output else "")
 
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""
@@ -885,26 +904,6 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
-def normalize_patch_file_separators(patch: str) -> str:
-    """Drop bare blank separators between diff file blocks.
-
-    Unified-diff blank context lines carry a leading space. A zero-character
-    line between completed file blocks is therefore malformed model formatting,
-    not source content, and can be removed without changing the patch meaning.
-    """
-    lines = patch.splitlines()
-    output = []
-    for index, line in enumerate(lines):
-        if line == "":
-            next_index = index + 1
-            while next_index < len(lines) and lines[next_index] == "":
-                next_index += 1
-            if output and next_index < len(lines) and lines[next_index].startswith("diff --git "):
-                continue
-        output.append(line)
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
-
-
 def apply_patch(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -940,7 +939,6 @@ def apply_patch(request: dict, mission: dict) -> dict:
         patch = "".join(normalized)
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
-    patch = normalize_patch_file_separators(patch)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)

@@ -322,6 +322,26 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
         self.assertIn("42", text)
 
+    def test_multifile_patch_normalizes_prefixed_separator_and_missing_final_newline(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.inspect({"base_revision": self.base}, mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
+            " diff --git a/tests/test_sample.py b/tests/test_sample.py\n"
+            "--- /dev/null\n+++ b/tests/test_sample.py\n"
+            "@@ -0,0 +1,2 @@\n"
+            "+from pathlib import Path\n"
+            "+assert '42' in Path('worker/src/sample.ts').read_text()"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["paths"])
+        target = workspace.workspace_for(mission)
+        self.assertIn("42", (target / "worker/src/sample.ts").read_text())
+        self.assertTrue((target / "tests/test_sample.py").is_file())
+
     def test_patch_outside_scope_is_rejected(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
