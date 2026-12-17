@@ -7,6 +7,7 @@ host-specific decoder has validated the quarantined output manifest.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from .supervisor import AttemptRequest, AttemptSupervisor, SupervisorError
@@ -50,8 +51,14 @@ class SupervisorWorkspaceAdapter:
         )
         if not isinstance(request, AttemptRequest):
             raise WorkspaceAdapterError("Trusted request builder did not return AttemptRequest.")
+        if not isinstance(request.attempt_id, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9-]{0,47}", request.attempt_id
+        ):
+            raise WorkspaceAdapterError("Supervisor request has no valid attempt identity.")
         if not isinstance(request.task_id, str) or not request.task_id:
             raise WorkspaceAdapterError("Supervisor request has no stable task identity.")
+        if request.command_profile != "python-tests":
+            raise WorkspaceAdapterError("Supervisor request command profile does not match the fixed Python guest.")
         try:
             verified = self._supervisor.run(request)
         except SupervisorError as exc:
