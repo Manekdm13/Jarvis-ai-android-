@@ -64,6 +64,31 @@ class RealValidationRunnerTests(unittest.TestCase):
         )
         path.chmod(0o755)
 
+    def test_model_patch_blank_separator_between_file_blocks_is_normalized(self):
+        source = self.target / "worker" / "src" / "answer.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("answer = 1\n", encoding="utf-8")
+        test_file = self.target / "tests" / "test_answer.py"
+        test_file.parent.mkdir()
+        test_file.write_text("assert 'answer = 1' in open('worker/src/answer.py').read()\n", encoding="utf-8")
+        patch_text = (
+            "diff --git a/worker/src/answer.py b/worker/src/answer.py\n"
+            "--- a/worker/src/answer.py\n+++ b/worker/src/answer.py\n"
+            "@@ -1 +1 @@\n-answer = 1\n+answer = 42\n\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- a/tests/test_answer.py\n+++ b/tests/test_answer.py\n"
+            "@@ -1 +1 @@\n-assert 'answer = 1' in open('worker/src/answer.py').read()\n"
+            "+assert 'answer = 42' in open('worker/src/answer.py').read()\n"
+        )
+        normalized = workspace.normalize_patch_file_separators(patch_text)
+        self.assertNotIn("@@ -1 +1 @@\n-answer = 1\n+answer = 42\n\ndiff --git", normalized)
+        patch_path = Path(self.temp.name) / "fixture.patch"
+        patch_path.write_text(normalized, encoding="utf-8")
+        subprocess.run(["git", "apply", "--check", str(patch_path)], cwd=self.target, check=True)
+        subprocess.run(["git", "apply", str(patch_path)], cwd=self.target, check=True)
+        self.assertEqual("answer = 42\n", source.read_text(encoding="utf-8"))
+        self.assertIn("answer = 42", test_file.read_text(encoding="utf-8"))
+
     def test_allowlisted_commands_really_execute_and_capture_results(self):
         self._command("npm")
         gradle = self.target / "gradlew"

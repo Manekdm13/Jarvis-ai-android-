@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -100,6 +101,22 @@ if _EVALUATOR_SPEC is None or _EVALUATOR_SPEC.loader is None:
     raise RuntimeError("Self-improvement evaluator module is unavailable.")
 _EVALUATOR = importlib.util.module_from_spec(_EVALUATOR_SPEC)
 _EVALUATOR_SPEC.loader.exec_module(_EVALUATOR)
+
+_GROWTH_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_capability_growth", Path(__file__).with_name("jarvis_capability_growth.py")
+)
+if _GROWTH_SPEC is None or _GROWTH_SPEC.loader is None:
+    raise RuntimeError("Capability growth engine module is unavailable.")
+_GROWTH = importlib.util.module_from_spec(_GROWTH_SPEC)
+_GROWTH_SPEC.loader.exec_module(_GROWTH)
+
+_ORCHESTRATOR_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_three_engine_orchestrator", Path(__file__).with_name("jarvis_three_engine_orchestrator.py")
+)
+if _ORCHESTRATOR_SPEC is None or _ORCHESTRATOR_SPEC.loader is None:
+    raise RuntimeError("Three-engine orchestration module is unavailable.")
+_ORCHESTRATOR = importlib.util.module_from_spec(_ORCHESTRATOR_SPEC)
+_ORCHESTRATOR_SPEC.loader.exec_module(_ORCHESTRATOR)
 
 
 _PATCH_REVIEW_SPEC = importlib.util.spec_from_file_location(
@@ -379,11 +396,28 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
                          evaluation_decision=decision,
                          specialist_target_id=str(target_id))
     result = execute_next_task({"base_revision": base_revision}, cycle_mission)
+    changed_files = result.get("changed_files", [])
+    capability_candidate = None
+    if result.get("ok") is True and result.get("status") == "completed" and isinstance(changed_files, list):
+        target_slug = re.sub(r"[^a-z0-9-]+", "-", str(target_id).lower()).strip("-")
+        target_slug = (target_slug or "specialist")[:38].strip("-")
+        candidate_name = target_slug + "-" + hashlib.sha256(cycle_id.encode("utf-8")).hexdigest()[:8]
+        capability_candidate = {
+            "manifest": {
+                "name": candidate_name,
+                "version": "1.0.0",
+                "description": goal[:500],
+                "required_scopes": ["jarvis:internal"],
+            },
+            "workspace": str(workspace_for(cycle_mission)),
+            "changed_files": changed_files,
+        }
     return {
         "ok": bool(result.get("ok")),
         "status": result.get("status", "failed"),
         "revision": result.get("revision"),
-        "changed_files": result.get("changed_files", []),
+        "changed_files": changed_files,
+        "capability_candidate": capability_candidate,
         "attempts": result.get("attempts", []),
         "summary": title,
         "specialist_target_id": str(target_id),
@@ -465,9 +499,20 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         goal=decision["objective"],
         evaluation_decision=decision,
     )
-    result = _execute_evaluated_specialist_cycle(
-        {"base_revision": maintenance_base}, mission, root_record,
-        decision, cycle_id, maintenance_base,
+    # Persist the evaluator's capability gap before dispatching the existing
+    # isolated specialist/self-improvement executor. Production attestation is
+    # intentionally fail-closed until a trusted sandbox verifier is wired.
+    capability_growth = _GROWTH.CapabilityGrowthEngine(
+        MISSION_LEDGER_ROOT / "capability-growth",
+        attestation_verifier=lambda _attestation: False,
+    )
+    result = _ORCHESTRATOR.execute_evaluated_cycle(
+        decision,
+        capability_growth,
+        lambda: _execute_evaluated_specialist_cycle(
+            {"base_revision": maintenance_base}, mission, root_record,
+            decision, cycle_id, maintenance_base,
+        ),
     )
     if result.get("ok") and result.get("status") in ("completed", "no_change"):
         completed_revision = result.get("revision") or maintenance_base
@@ -821,6 +866,26 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
+def normalize_patch_file_separators(patch: str) -> str:
+    """Drop bare blank separators between diff file blocks.
+
+    Unified-diff blank context lines carry a leading space. A zero-character
+    line between completed file blocks is therefore malformed model formatting,
+    not source content, and can be removed without changing the patch meaning.
+    """
+    lines = patch.splitlines()
+    output = []
+    for index, line in enumerate(lines):
+        if line == "":
+            next_index = index + 1
+            while next_index < len(lines) and lines[next_index] == "":
+                next_index += 1
+            if output and next_index < len(lines) and lines[next_index].startswith("diff --git "):
+                continue
+        output.append(line)
+    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+
+
 def apply_patch(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -856,6 +921,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
         patch = "".join(normalized)
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
+    patch = normalize_patch_file_separators(patch)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)

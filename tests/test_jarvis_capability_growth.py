@@ -20,6 +20,9 @@ class CapabilityGrowthTests(unittest.TestCase):
             self.root,
             attestation_verifier=lambda value: value.get("issuer") == "jarvis-firecracker-sandbox"
             and value.get("attestation_id") == "firecracker-run-0001",
+            approval_verifier=lambda reference, record: reference == "owner-approval-001"
+            and record.get("name") == "browser-workflow",
+            permission_verifier=lambda scope, granted: scope in granted,
         )
         self.artifact = hashlib.sha256(b"audited capability artifact").hexdigest()
         self.manifest = {
@@ -101,6 +104,70 @@ class CapabilityGrowthTests(unittest.TestCase):
         promoted = self.engine.promote("local-calculator")
         self.assertEqual("promoted", promoted["status"])
         self.assertEqual("not_required_no_external_scopes", promoted["promotion"]["approved_scope_reference"])
+
+
+    def test_candidate_binding_requires_real_artifact_inside_approved_workspace(self):
+        gap = self.engine.identify_gap({
+            "evaluation_id": "candidate-test-001",
+            "decision_type": "targeted_repair_or_quality_improvement",
+            "objective": "Build the missing read-only browser workflow capability.",
+            "selected": {"target_id": "browser", "target": "Browser specialist"},
+        })
+        workspace = self.root.parent / "workspace"
+        workspace.mkdir()
+        artifact = workspace / "browser_adapter.py"
+        artifact.write_bytes(b"def read_public_page(url): return url\\n")
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        manifest = dict(self.manifest, artifact_sha256=digest)
+        bound = self.engine.bind_candidate(
+            gap["gap_id"], manifest=manifest, artifact_path=artifact, allowed_root=workspace
+        )
+        self.assertEqual("candidate_proposed", bound["gap"]["status"])
+        self.assertEqual(digest, bound["capability"]["artifact_sha256"])
+        self.assertEqual("proposed", bound["capability"]["status"])
+
+    def test_candidate_binding_rejects_digest_mismatch_and_path_escape(self):
+        gap = self.engine.identify_gap({
+            "evaluation_id": "candidate-test-002",
+            "decision_type": "targeted_repair_or_quality_improvement",
+            "objective": "Build a missing safe capability with verified source bytes.",
+            "selected": {"target_id": "browser", "target": "Browser specialist"},
+        })
+        workspace = self.root.parent / "workspace"
+        workspace.mkdir()
+        artifact = workspace / "adapter.py"
+        artifact.write_text("print('candidate')\\n")
+        with self.assertRaises(growth.CapabilityGrowthError):
+            self.engine.bind_candidate(
+                gap["gap_id"], manifest=self.manifest, artifact_path=artifact, allowed_root=workspace
+            )
+        outside = self.root.parent / "outside.py"
+        outside.write_text("print('outside')\\n")
+        manifest = dict(self.manifest, artifact_sha256=hashlib.sha256(outside.read_bytes()).hexdigest())
+        with self.assertRaises(growth.CapabilityGrowthError):
+            self.engine.bind_candidate(
+                gap["gap_id"], manifest=manifest, artifact_path=outside, allowed_root=workspace
+            )
+
+    def test_owner_approval_reference_is_not_trusted_without_verifier(self):
+        self.research()
+        self.engine.record_validation("browser-workflow", attestation=self.attestation())
+        untrusted = growth.CapabilityGrowthEngine(
+            self.root, attestation_verifier=lambda _value: True
+        )
+        with self.assertRaises(growth.CapabilityGrowthError):
+            untrusted.promote("browser-workflow", owner_approval_ref="owner-approval-001")
+
+    def test_permission_list_is_not_trusted_without_permission_verifier(self):
+        self.research()
+        self.engine.record_validation("browser-workflow", attestation=self.attestation())
+        self.engine.promote("browser-workflow", owner_approval_ref="owner-approval-001")
+        untrusted = growth.CapabilityGrowthEngine(
+            self.root, attestation_verifier=lambda _value: True,
+            approval_verifier=lambda _ref, _record: True,
+        )
+        with self.assertRaises(growth.CapabilityGrowthError):
+            untrusted.resolve("browser-workflow", granted_scopes=["browser:read"])
 
     def test_rollback_removes_capability_from_resolution(self):
         self.research()
