@@ -9,6 +9,11 @@ function buildSpecialistRouter(order, webSearch) {
   const registry = new ToolRegistry();
   registerCoreTools(registry, webSearch);
   registerFoodScienceTools(registry);
+  const execute = registry.execute.bind(registry);
+  registry.execute = async (name, input, options) => {
+    order.push(name);
+    return execute(name, input, options);
+  };
   return new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
 }
 
@@ -16,7 +21,6 @@ test("Brain executes a real Research → capability evaluation → Food Science 
   const order = [];
   let observedQuery = "";
   const router = buildSpecialistRouter(order, async (query, signal) => {
-    order.push("research");
     observedQuery = query;
     assert.equal(signal instanceof AbortSignal, true);
     return {
@@ -53,12 +57,8 @@ test("Brain executes a real Research → capability evaluation → Food Science 
   assert.equal(result.routed, true);
   assert.equal(result.completed, true);
   assert.equal(observedQuery, "food formulation mass fraction reference");
-  assert.equal(order.join(","), "research");
-  assert.deepEqual(result.results.map((step) => step.tool), [
-    "research.run",
-    "capabilities.assess",
-    "food.calculate",
-  ]);
+  assert.deepEqual(order, ["research.run", "capabilities.assess", "food.calculate"]);
+  assert.deepEqual(result.results.map((step) => step.tool), order);
   assert.equal(result.results.every((step) => step.result.ok), true);
 
   const research = result.results[0].result.data;
@@ -84,13 +84,6 @@ test("Brain executes a real Research → capability evaluation → Food Science 
 
 test("specialist mission preflights a protected later action before research can run", async () => {
   let researchCalls = 0;
-  const router = buildSpecialistRouter([], async (query) => {
-    researchCalls += 1;
-    return { query, results: [] };
-  });
-
-  // A model cannot smuggle a consequential action into the plan unless the
-  // server has registered it and the trusted caller has granted its scope.
   const registry = new ToolRegistry();
   registerCoreTools(registry, async (query) => {
     researchCalls += 1;
@@ -119,5 +112,4 @@ test("specialist mission preflights a protected later action before research can
   assert.equal(result.routed, false);
   assert.match(result.reason, /authorization denied/i);
   assert.equal(researchCalls, 0);
-  assert.equal(router !== null, true);
 });
