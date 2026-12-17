@@ -64,6 +64,30 @@ class RealValidationRunnerTests(unittest.TestCase):
         )
         path.chmod(0o755)
 
+    def test_validation_profiles_follow_changed_engine_paths(self):
+        self.assertEqual(
+            ["python_tests"],
+            workspace.validation_checks_for_paths([
+                "scripts/jarvis_three_engine_orchestrator.py",
+                "tests/test_three_engine_orchestrator.py",
+            ]),
+        )
+        self.assertEqual(
+            ["python_tests", "worker_tests"],
+            workspace.validation_checks_for_paths([
+                "worker/src/specialist.ts",
+                "worker/test/specialist_execution.integration.test.mjs",
+            ]),
+        )
+        self.assertEqual(
+            ["python_tests", "android_unit", "android_build"],
+            workspace.validation_checks_for_paths(["app/src/main/java/Jarvis.kt"]),
+        )
+        self.assertEqual(
+            ["python_tests", "worker_tests", "android_unit", "android_build"],
+            workspace.validation_checks_for_paths(["worker/src/specialist.ts", "app/build.gradle.kts"]),
+        )
+
     def test_model_patch_blank_separator_between_file_blocks_is_normalized(self):
         source = self.target / "worker" / "src" / "answer.py"
         source.parent.mkdir(parents=True)
@@ -158,7 +182,7 @@ class RealValidationRunnerTests(unittest.TestCase):
                 "state": "verified", "mission_id": self.mission["id"],
                 "attempt_id": "attempt-validation-001", "base_revision": base,
                 "revision": base, "checks": ["python_tests"],
-                "results": [{"command": " ".join(workspace.CHECKS["python_tests"][0]),
+                "results": [{"profile": "python-tests",
                              "exit_code": 0, "output": "Ran 1 test"}],
                 "receipt": {"signature": "supervisor-verified-receipt"},
             }
@@ -181,7 +205,7 @@ class RealValidationRunnerTests(unittest.TestCase):
             "state": "verified", "mission_id": self.mission["id"],
             "attempt_id": "attempt-validation-002", "base_revision": base,
             "revision": "f" * 40, "checks": ["python_tests"],
-            "results": [{"command": " ".join(workspace.CHECKS["python_tests"][0]),
+            "results": [{"profile": "python-tests",
                          "exit_code": 0, "output": "Ran 1 test"}],
             "receipt": {"signature": "supervisor-verified-receipt"},
         }
