@@ -90,7 +90,7 @@ class SupervisorWorkspaceAdapter:
             raise WorkspaceAdapterError("Signed receipt is missing a required request or output binding.")
         output_fields = (
             "attempt_id", "task_id", "workspace_digest", "output_sha256",
-            "exit_code", "command_profile",
+            "exit_code", "command_profile", "output_text",
         )
         if any(field not in output for field in output_fields):
             raise WorkspaceAdapterError("Quarantined output manifest is missing a required identity or digest.")
@@ -137,7 +137,8 @@ class SupervisorWorkspaceAdapter:
         if (not isinstance(result_entry, dict)
                 or result_entry.get("profile") != request.command_profile
                 or result_entry.get("exit_code") != output["exit_code"]
-                or not isinstance(result_entry.get("output"), str)):
+                or not isinstance(result_entry.get("output"), str)
+                or result_entry.get("output") != output["output_text"]):
             raise WorkspaceAdapterError("Decoded result does not match the signed guest output manifest.")
         if (decoded["mission_id"] != mission["id"]
                 or decoded["base_revision"] != base_revision
