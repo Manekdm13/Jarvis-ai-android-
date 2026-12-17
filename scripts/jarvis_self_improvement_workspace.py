@@ -110,6 +110,23 @@ if _GROWTH_SPEC is None or _GROWTH_SPEC.loader is None:
 _GROWTH = importlib.util.module_from_spec(_GROWTH_SPEC)
 _GROWTH_SPEC.loader.exec_module(_GROWTH)
 
+_TRUST_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_trust_providers", Path(__file__).with_name("jarvis_trust_providers.py")
+)
+if _TRUST_SPEC is None or _TRUST_SPEC.loader is None:
+    raise RuntimeError("Capability trust-provider module is unavailable.")
+_TRUST = importlib.util.module_from_spec(_TRUST_SPEC)
+_TRUST_SPEC.loader.exec_module(_TRUST)
+try:
+    _ATTESTATION_VERIFIER, _APPROVAL_VERIFIER, _PERMISSION_VERIFIER = _TRUST.build_trust_verifiers()
+except _TRUST.TrustProviderError:
+    # Normal development/device environments may not have the independent
+    # trust services provisioned. Improvement execution continues, but
+    # candidate promotion and activation remain cryptographically fail-closed.
+    _ATTESTATION_VERIFIER = lambda _attestation: False
+    _APPROVAL_VERIFIER = lambda _reference, _record: False
+    _PERMISSION_VERIFIER = lambda _scope, _granted: False
+
 _ORCHESTRATOR_SPEC = importlib.util.spec_from_file_location(
     "jarvis_three_engine_orchestrator", Path(__file__).with_name("jarvis_three_engine_orchestrator.py")
 )
@@ -504,7 +521,9 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
     # intentionally fail-closed until a trusted sandbox verifier is wired.
     capability_growth = _GROWTH.CapabilityGrowthEngine(
         MISSION_LEDGER_ROOT / "capability-growth",
-        attestation_verifier=lambda _attestation: False,
+        attestation_verifier=_ATTESTATION_VERIFIER,
+        approval_verifier=_APPROVAL_VERIFIER,
+        permission_verifier=_PERMISSION_VERIFIER,
     )
     result = _ORCHESTRATOR.execute_evaluated_cycle(
         decision,
