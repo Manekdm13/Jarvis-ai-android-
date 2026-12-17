@@ -148,6 +148,52 @@ class RealValidationRunnerTests(unittest.TestCase):
             self.log.read_text(encoding="utf-8").splitlines(),
         )
 
+    def test_configured_supervisor_adapter_accepts_only_verified_revision_bound_guest_evidence(self):
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.target,
+                              check=True, text=True, capture_output=True).stdout.strip()
+        calls = []
+        def executor(**kwargs):
+            calls.append(kwargs)
+            return {
+                "state": "verified", "mission_id": self.mission["id"],
+                "attempt_id": "attempt-validation-001", "base_revision": base,
+                "revision": base, "checks": ["python_tests"],
+                "results": [{"command": " ".join(workspace.CHECKS["python_tests"][0]),
+                             "exit_code": 0, "output": "Ran 1 test"}],
+                "receipt": {"signature": "supervisor-verified-receipt"},
+            }
+        workspace.configure_secure_validation_executor(executor)
+        try:
+            result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+        finally:
+            workspace.configure_secure_validation_executor(None)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("attempt-validation-001", result["attempt_id"])
+        self.assertEqual(base, result["revision"])
+        self.assertEqual(1, len(calls))
+        self.assertEqual(self.target, calls[0]["target"])
+        self.assertIn("receipt", result)
+
+    def test_configured_supervisor_adapter_rejects_unverified_or_wrong_revision_evidence(self):
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.target,
+                              check=True, text=True, capture_output=True).stdout.strip()
+        payload = {
+            "state": "verified", "mission_id": self.mission["id"],
+            "attempt_id": "attempt-validation-002", "base_revision": base,
+            "revision": "f" * 40, "checks": ["python_tests"],
+            "results": [{"command": " ".join(workspace.CHECKS["python_tests"][0]),
+                         "exit_code": 0, "output": "Ran 1 test"}],
+            "receipt": {"signature": "supervisor-verified-receipt"},
+        }
+        workspace.configure_secure_validation_executor(lambda **_kwargs: payload)
+        try:
+            result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+        finally:
+            workspace.configure_secure_validation_executor(None)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("approved source revision", result["error"])
+
     def test_validation_fails_closed_without_qualified_firecracker_executor(self):
         self._command("npm")
         result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
