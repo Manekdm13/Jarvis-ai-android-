@@ -94,7 +94,7 @@ def verify_guest_confinement(
         # legitimately stack unrelated mountpoints. Only the two mounts that
         # define the guest trust boundary must be unique; ambiguity there fails closed.
         mounts = {}
-        required_mountpoints = {"/workspace", "/output"}
+        required_mountpoints = {"/workspace", "/output", "/run/jarvis/credentials"}
         for line in mountinfo.splitlines():
             mountpoint, options = _mount_fields(line)
             if mountpoint not in required_mountpoints:
@@ -106,10 +106,13 @@ def verify_guest_confinement(
             mounts[mountpoint] = options
         workspace_options = mounts.get("/workspace", set())
         output_options = mounts.get("/output", set())
+        credential_options = mounts.get("/run/jarvis/credentials", set())
         if not {"ro", "nosuid", "nodev", "noexec"}.issubset(workspace_options):
             raise GuestInitError("Approved workspace lacks required read-only/noexec/nosuid/nodev mount flags.")
         if not {"rw", "nosuid", "nodev", "noexec"}.issubset(output_options):
             raise GuestInitError("Quarantined output mount lacks required writable/noexec/nosuid/nodev flags.")
+        if not {"ro", "nosuid", "nodev", "noexec"}.issubset(credential_options):
+            raise GuestInitError("Guest TLS credentials lack required read-only/noexec/nosuid/nodev mount flags.")
     except (OSError, ValueError, TypeError) as exc:
         raise GuestInitError("Guest confinement state could not be verified.") from exc
 
