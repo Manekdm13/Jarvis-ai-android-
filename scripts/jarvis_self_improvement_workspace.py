@@ -1186,6 +1186,28 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
             "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
 
 
+def attach_execution_approval_operation(request: dict, mission: dict) -> dict:
+    """Persist a fresh owner-signed per-attempt grant before a specialist task runs."""
+    approval = request.get("execution_approval")
+    expected_revision = request.get("expected_mission_revision")
+    if not isinstance(approval, dict):
+        raise WorkspaceError("An owner-signed execution_approval object is required.")
+    if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 1:
+        raise WorkspaceError("A positive expected_mission_revision is required.")
+    attached = attach_execution_approval(
+        mission["id"], approval, expected_revision=expected_revision
+    )
+    return {
+        "ok": True,
+        "operation": "attach_execution_approval",
+        "mission_id": mission["id"],
+        "mission_revision": attached["revision"],
+        "attempt_id": approval["attempt_id"],
+        "expires_at_ms": approval["expires_at_ms"],
+        "evidence": "The short-lived owner-signed grant was structurally checked and persisted. The dedicated host must still verify its signature and exact workspace digest before execution.",
+    }
+
+
 def attach_execution_approval(mission_id: str, approval: dict, *, expected_revision: int) -> dict:
     """Persist an owner-signed per-attempt grant; host verification remains mandatory."""
     try:
@@ -2185,7 +2207,7 @@ def mission_execution_lock(mission_id: str):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "attach_execution_approval", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -2193,8 +2215,8 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation]
-        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"}:
+        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "attach_execution_approval": attach_execution_approval_operation, "publish_draft_pr": publish_draft_pr}[args.operation]
+        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "attach_execution_approval", "publish_draft_pr"}:
             with mission_execution_lock(mission["id"]):
                 result = operation(request, mission)
         else:
