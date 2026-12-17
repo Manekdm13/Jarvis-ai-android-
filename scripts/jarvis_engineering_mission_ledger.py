@@ -196,7 +196,7 @@ def attach_execution_approval(
     against its pinned public key before registering the grant in AttemptLedger.
     """
     required = {
-        "schema_version", "owner_id", "attempt_id", "task_id", "workspace_digest",
+        "schema_version", "owner_id", "mission_id", "attempt_id", "task_id", "workspace_digest",
         "fencing_token", "command_profile", "allowed_paths", "resource_limits",
         "network_policy", "issued_at_ms", "expires_at_ms", "signing_key_id", "signature",
     }
@@ -204,7 +204,7 @@ def attach_execution_approval(
         raise LedgerError("Execution approval has missing or unsupported fields.")
     if approval.get("schema_version") != 1 or approval.get("network_policy") != "deny_all":
         raise LedgerError("Execution approval schema or network policy is invalid.")
-    for key in ("owner_id", "attempt_id", "task_id", "command_profile", "signing_key_id", "signature"):
+    for key in ("owner_id", "mission_id", "attempt_id", "task_id", "command_profile", "signing_key_id", "signature"):
         if not isinstance(approval.get(key), str) or not approval[key] or len(approval[key]) > 256:
             raise LedgerError("Execution approval identity fields are invalid.")
     if (not isinstance(approval.get("workspace_digest"), str)
@@ -235,6 +235,8 @@ def attach_execution_approval(
             raise LedgerError("Mission revision conflict; reload before attaching execution approval.")
         if mission.get("status") != "active":
             raise LedgerError("Execution approval can only be attached to an active mission.")
+        if approval.get("mission_id") != mission_id:
+            raise LedgerError("Execution approval is bound to a different mission.")
         task = next(
             (item for item in mission.get("tasks", [])
              if isinstance(item, dict) and item.get("id") == approval["task_id"]),
