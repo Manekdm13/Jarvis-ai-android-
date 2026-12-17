@@ -27,7 +27,7 @@ _LIMIT_CAPS = {
     "output_bytes": 64 * 1024**2,
 }
 _REQUIRED_FIELDS = {
-    "schema_version", "owner_id", "attempt_id", "task_id", "workspace_digest",
+    "schema_version", "owner_id", "mission_id", "attempt_id", "task_id", "workspace_digest",
     "fencing_token", "command_profile", "allowed_paths", "resource_limits",
     "network_policy", "issued_at_ms", "expires_at_ms", "signing_key_id", "signature",
 }
@@ -68,6 +68,7 @@ def verify_owner_approval(
     approval: dict[str, Any],
     *,
     expected_owner_id: str,
+    expected_mission_id: str,
     expected_signing_key_id: str,
     expected_attempt_id: str,
     expected_task_id: str,
@@ -96,6 +97,9 @@ def verify_owner_approval(
 
     if approval.get("owner_id") != expected_owner_id:
         raise ApprovalError("Approval owner identity mismatch.")
+    if (not isinstance(expected_mission_id, str) or not expected_mission_id
+            or approval.get("mission_id") != expected_mission_id):
+        raise ApprovalError("Approval mission identity mismatch.")
     if approval.get("attempt_id") != expected_attempt_id:
         raise ApprovalError("Approval attempt identity mismatch.")
     if approval.get("task_id") != expected_task_id:
@@ -152,6 +156,7 @@ def verify_owner_approval(
 
     return {
         "owner_id": expected_owner_id,
+        "mission_id": expected_mission_id,
         "attempt_id": expected_attempt_id,
         "task_id": expected_task_id,
         "workspace_digest": expected_workspace_digest,
@@ -184,6 +189,7 @@ def verify_and_register_owner_approval(
     verified = verify_owner_approval(
         approval,
         expected_owner_id=expected_owner_id,
+        expected_mission_id=expected_mission_id,
         expected_signing_key_id=expected_signing_key_id,
         expected_attempt_id=expected_attempt_id,
         expected_task_id=expected_task_id,
