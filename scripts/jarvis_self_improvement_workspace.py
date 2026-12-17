@@ -569,6 +569,7 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
             decision, cycle_id, maintenance_base,
         ),
     )
+    result["capability_trust_provider_status"] = capability_trust_status
     if result.get("ok") and result.get("status") in ("completed", "no_change"):
         completed_revision = result.get("revision") or maintenance_base
         if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
