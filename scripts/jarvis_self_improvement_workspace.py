@@ -1073,7 +1073,24 @@ def review_before_tests(target: Path, mission: dict) -> dict:
     }
 
 
-def validate(request: dict, mission: dict) -> dict:
+def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: bool = False) -> dict:
+    """Validate in the qualified guest only; local execution is test-fixture-only.
+
+    Model-generated source and dependency code must never run in the Android,
+    Termux, Worker, or ordinary host process. Until the dedicated Firecracker
+    supervisor is provisioned and wired, validation fails closed. The private
+    test-only override exists solely for controlled stub-executable unit tests.
+    """
+    if _allow_local_execution_for_test is not True:
+        return {
+            "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+            "results": [],
+            "error": (
+                "Secure Firecracker execution is not provisioned. Refusing to run repository "
+                "tests, build scripts, package tools, or model-generated code as local subprocesses."
+            ),
+            "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
+        }
     target = workspace_for(mission)
     if not target.is_dir():
         raise WorkspaceError("Mission workspace does not exist.")
