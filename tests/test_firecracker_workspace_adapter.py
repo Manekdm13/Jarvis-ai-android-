@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from sandbox.firecracker_host.supervisor import AttemptRequest, AttemptSupervisor, SupervisorError
+from sandbox.firecracker_host.approval import approval_scope_digest
 from sandbox.firecracker_host.workspace_adapter import (
     SupervisorWorkspaceAdapter,
     WorkspaceAdapterError,
@@ -36,19 +37,59 @@ class _VerifiedSupervisor(AttemptSupervisor):
         return self.result
 
 
+def _approval():
+    return {
+        "schema_version": 1,
+        "owner_id": "owner-1",
+        "attempt_id": "attempt-001",
+        "task_id": "specialist-voice",
+        "workspace_digest": "c" * 64,
+        "fencing_token": "b" * 64,
+        "command_profile": "python-tests",
+        "allowed_paths": ["scripts", "tests"],
+        "resource_limits": {
+            "cpu_millis": 1000,
+            "memory_bytes": 512 * 1024 * 1024,
+            "disk_bytes": 1024 * 1024 * 1024,
+            "pids": 32,
+            "wall_clock_ms": 60000,
+            "output_bytes": 65536,
+        },
+        "network_policy": "deny_all",
+        "issued_at_ms": 1000,
+        "expires_at_ms": 2000,
+        "signing_key_id": "owner-key-1",
+        "signature": "owner-signed-grant",
+    }
+
+
+def _mission():
+    return {"id": "mission-001", "execution_approval": _approval()}
+
+
 def _request():
+    approval = _approval()
+    scope = approval_scope_digest(approval)
+    manifest = {
+        "schema_version": 1,
+        "attempt_id": approval["attempt_id"],
+        "task_id": approval["task_id"],
+        "approval_scope_digest": scope,
+        "fencing_token": approval["fencing_token"],
+        "allowed_paths": approval["allowed_paths"],
+        "workspace_digest": approval["workspace_digest"],
+    }
     return AttemptRequest(
-        attempt_id="attempt-001",
-        task_id="specialist-voice",
-        approval_scope_digest="a" * 64,
-        fencing_token="b" * 64,
-        workspace_digest="c" * 64,
-        manifest={"schema_version": 1, "workspace_digest": "c" * 64},
+        attempt_id=approval["attempt_id"],
+        task_id=approval["task_id"],
+        approval_scope_digest=scope,
+        fencing_token=approval["fencing_token"],
+        workspace_digest=approval["workspace_digest"],
+        manifest=manifest,
         payloads={"scripts/voice.py": b"def transcribe(x): return x"},
-        command_profile="python-tests",
+        command_profile=approval["command_profile"],
         limits={"cpu_millis": 1000},
     )
-
 
 def _verified_result():
     request = _request()
@@ -80,7 +121,7 @@ def _verified_result():
 
 class SupervisorWorkspaceAdapterTests(unittest.TestCase):
     def setUp(self):
-        self.mission = {"id": "mission-001"}
+        self.mission = _mission()
         self.revision = "d" * 40
         self.decoded = {
             "mission_id": "mission-001",
@@ -211,6 +252,38 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         self.assertIsInstance(adapter, SupervisorWorkspaceAdapter)
         self.assertIs(workspace._SECURE_VALIDATION_EXECUTOR, adapter)
         workspace.configure_secure_validation_executor(None)
+
+    def test_missing_owner_approval_is_rejected_before_supervisor(self):
+        supervisor = _VerifiedSupervisor()
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: _request(),
+            output_decoder=lambda **kwargs: self.decoded,
+        )
+        with self.assertRaises(WorkspaceAdapterError):
+            adapter(
+                target="/workspace", mission={"id": "mission-001"},
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+        self.assertEqual([], supervisor.requests)
+
+    def test_owner_approval_path_scope_must_match_staged_manifest(self):
+        supervisor = _VerifiedSupervisor()
+        mission = _mission()
+        mission["execution_approval"]["allowed_paths"] = ["scripts"]
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: _request(),
+            output_decoder=lambda **kwargs: self.decoded,
+        )
+        with self.assertRaises(WorkspaceAdapterError):
+            adapter(
+                target="/workspace", mission=mission,
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+        self.assertEqual([], supervisor.requests)
 
     def test_unsupported_profile_is_rejected_before_supervisor(self):
         supervisor = _VerifiedSupervisor()
