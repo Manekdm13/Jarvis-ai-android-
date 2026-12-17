@@ -47,6 +47,11 @@ class SupervisorWorkspaceAdapter:
         self._output_decoder = output_decoder
 
     @property
+    def supervisor(self) -> AttemptSupervisor:
+        """Expose the exact supervisor instance installed by the trusted bootstrap."""
+        return self._supervisor
+
+    @property
     def request_builder(self) -> Callable[..., AttemptRequest]:
         """Expose the trusted request builder for bootstrap identity checks."""
         return self._request_builder
