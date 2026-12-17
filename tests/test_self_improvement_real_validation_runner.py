@@ -194,6 +194,18 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertTrue(result["blocked"])
         self.assertIn("approved source revision", result["error"])
 
+    def test_secure_executor_does_not_claim_unqualified_worker_or_android_profiles(self):
+        calls = []
+        workspace.configure_secure_validation_executor(lambda **kwargs: calls.append(kwargs))
+        try:
+            result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+        finally:
+            workspace.configure_secure_validation_executor(None)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("worker_tests", result["error"])
+        self.assertEqual([], calls)
+
     def test_validation_fails_closed_without_qualified_firecracker_executor(self):
         self._command("npm")
         result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
