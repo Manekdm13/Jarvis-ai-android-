@@ -85,6 +85,7 @@ def _request():
         fencing_token=approval["fencing_token"],
         workspace_digest=approval["workspace_digest"],
         manifest=manifest,
+        allowed_paths=list(approval["allowed_paths"]),
         payloads={"scripts/voice.py": b"def transcribe(x): return x"},
         command_profile=approval["command_profile"],
         limits={"cpu_millis": 1000},
