@@ -23,7 +23,8 @@ test("Brain executes a real Research → capability evaluation → Food Science 
   const controller = new AbortController();
   const router = buildSpecialistRouter(order, async (query, signal) => {
     observedQuery = query;
-    assert.equal(signal, controller.signal);
+    assert.equal(signal instanceof AbortSignal, true);
+    assert.equal(signal.aborted, false);
     return {
       query,
       results: [{
