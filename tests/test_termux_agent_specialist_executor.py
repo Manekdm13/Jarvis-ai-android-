@@ -148,23 +148,23 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertNotIn("createCapabilityAcquisitionMission", command)
 
     def test_validation_checks_follow_changed_project_paths(self):
-        base = ["python_tests", "worker_tests"]
+        python_only = ["python_tests"]
         self.assertEqual(
-            base,
+            python_only + ["worker_tests"],
             workspace.validation_checks_for_paths([
                 "worker/src/brain.ts", "worker/test/brain.test.mjs",
                 "tests/test_specialist.py",
             ]),
         )
         self.assertEqual(
-            base + ["android_unit", "android_build"],
+            python_only + ["android_unit", "android_build"],
             workspace.validation_checks_for_paths([
                 "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt",
                 "app/src/test/java/com/manekdm13/jarvis/MainActivityTest.kt",
             ]),
         )
         self.assertEqual(
-            base + ["android_unit", "android_build"],
+            python_only + ["android_unit", "android_build"],
             workspace.validation_checks_for_paths(["gradle/wrapper/gradle-wrapper.properties"]),
         )
 
