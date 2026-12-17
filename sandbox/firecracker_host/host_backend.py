@@ -81,6 +81,8 @@ class FirecrackerHostBackend:
         *,
         staging_root: str,
         resource_manager: LinuxResourceManager,
+        io_read_bps: int = 100_000_000,
+        io_write_bps: int = 100_000_000,
         jailer_config_factory: Callable[[AttemptRequest, Boundary, str], JailerConfig],
         allowed_paths: Callable[[AttemptRequest], list[str]],
         claim_attempt_once: Callable[[AttemptRequest], None],
@@ -131,7 +133,12 @@ class FirecrackerHostBackend:
                 or not callable(getattr(guest_cid_registry, "release_after_verified_teardown", None))):
             raise HostBackendError("A durable guest-CID registry is mandatory; in-memory CID allocation is forbidden.")
         self.staging_root = root
+        if any(isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 10 * 1024**3
+               for value in (io_read_bps, io_write_bps)):
+            raise HostBackendError("Host I/O enforcement rates must be positive and within hard caps.")
         self.resource_manager = resource_manager
+        self.io_read_bps = io_read_bps
+        self.io_write_bps = io_write_bps
         self.jailer_config_factory = jailer_config_factory
         self.allowed_paths = allowed_paths
         self.claim_attempt_once = claim_attempt_once
@@ -178,7 +185,7 @@ class FirecrackerHostBackend:
                 expected_task_id=request.task_id,
                 expected_approval_scope_digest=request.approval_scope_digest,
                 expected_fencing_token=request.fencing_token,
-                allowed_paths=self.allowed_paths(request),
+                allowed_paths=self._effective_allowed_paths(request),
                 expected_owner_uid=0,
             )
         except Exception as exc:
@@ -188,15 +195,38 @@ class FirecrackerHostBackend:
         runtime.staged_path = str(destination)
         return runtime.staged_path
 
+    def _effective_allowed_paths(self, request: AttemptRequest) -> list[str]:
+        approved = request.allowed_paths
+        effective = self.allowed_paths(request)
+        if (not isinstance(approved, list) or not approved
+                or not isinstance(effective, list) or not effective):
+            raise HostBackendError("A non-empty owner-approved and host-enforced path scope is required.")
+        for path in effective:
+            if not isinstance(path, str) or not any(
+                path == owner_path or path.startswith(owner_path.rstrip("/") + "/")
+                for owner_path in approved if isinstance(owner_path, str)
+            ):
+                raise HostBackendError("Host path scope exceeds the direct owner-approved allowlist.")
+        if len(set(effective)) != len(effective):
+            raise HostBackendError("Host path scope contains duplicate entries.")
+        return effective
+
     def create_resource_boundary(self, request: AttemptRequest, staged_path: str) -> str:
         runtime = self._get(request)
         if runtime.staged_path != staged_path:
             raise HostBackendError("Staged workspace identity mismatch.")
         limits = request.limits
-        expected = {"cpu_millis", "memory_bytes", "pids", "io_read_bps", "io_write_bps"}
+        expected = {"cpu_millis", "memory_bytes", "disk_bytes", "pids", "wall_clock_ms", "output_bytes"}
         if not isinstance(limits, dict) or set(limits) != expected:
-            raise HostBackendError("Exact host-enforced CPU, memory, PID and I/O limits are required.")
-        runtime.boundary = self.resource_manager.create(request.attempt_id, limits)
+            raise HostBackendError("Exact owner-approved CPU, memory, disk, PID, wall-clock and output limits are required.")
+        enforced = {
+            "cpu_millis": limits["cpu_millis"],
+            "memory_bytes": limits["memory_bytes"],
+            "pids": limits["pids"],
+            "io_read_bps": self.io_read_bps,
+            "io_write_bps": self.io_write_bps,
+        }
+        runtime.boundary = self.resource_manager.create(request.attempt_id, enforced)
         return request.attempt_id
 
     def launch_firecracker(self, request: AttemptRequest, staged_path: str, boundary_id: str) -> str:
@@ -231,6 +261,12 @@ class FirecrackerHostBackend:
                     or stat.S_IMODE(credentials_path.stat(follow_symlinks=False).st_mode) != 0o440):
                 raise HostBackendError("Guest credential image failed host ownership and mode verification.")
             runtime.guest_credentials_image = str(credentials_path)
+            disk_images = (
+                Path(disks.workspace_image), Path(disks.output_image), credentials_path,
+            )
+            total_disk_bytes = sum(path.stat(follow_symlinks=False).st_size for path in disk_images)
+            if total_disk_bytes > request.limits["disk_bytes"]:
+                raise HostBackendError("Provisioned guest disk images exceed the owner-approved disk budget.")
             config = replace(
                 config,
                 workspace_image=disks.workspace_image,
