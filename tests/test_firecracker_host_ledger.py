@@ -162,6 +162,7 @@ class AttemptLedgerTests(unittest.TestCase):
             fencing_token="b" * 64,
             workspace_digest="c" * 64,
             manifest={},
+            allowed_paths=["scripts", "tests"],
             payloads={},
             command_profile="test-profile",
             limits={"cpu_millis": 1000},
