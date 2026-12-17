@@ -127,6 +127,13 @@ class OwnerApprovedWorkspaceRequestBuilder:
             start = root / prefix
             if start.is_symlink() or not start.exists():
                 raise WorkspaceRequestBuilderError("An owner-approved workspace path is missing or symlinked.")
+            try:
+                resolved_start = start.resolve(strict=True)
+                resolved_start.relative_to(root)
+            except (OSError, ValueError) as exc:
+                raise WorkspaceRequestBuilderError("Owner-approved path escapes the canonical workspace root.") from exc
+            if resolved_start != start:
+                raise WorkspaceRequestBuilderError("Owner-approved path contains a symlinked parent component.")
             if start.is_file():
                 add_file(start)
                 continue

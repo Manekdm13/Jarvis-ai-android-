@@ -143,6 +143,18 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
             self._build()
         self.assertEqual([], self.ledger.registrations)
 
+    def test_symlinked_parent_of_approved_prefix_is_rejected(self):
+        external = Path(self.temp.name) / "external"
+        external.mkdir()
+        (external / "voice.py").write_bytes(self.files["scripts/voice.py"])
+        scripts = self.root / "scripts"
+        scripts.rmdir()
+        scripts.symlink_to(external, target_is_directory=True)
+        self.approval["allowed_paths"] = ["scripts"]
+        with self.assertRaises(WorkspaceRequestBuilderError):
+            self._build()
+        self.assertEqual([], self.ledger.registrations)
+
     def test_unsupported_profile_is_rejected_before_ledger_registration(self):
         with self.assertRaises(WorkspaceRequestBuilderError):
             self.builder(
