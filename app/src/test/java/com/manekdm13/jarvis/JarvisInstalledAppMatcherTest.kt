@@ -34,6 +34,16 @@ class JarvisInstalledAppMatcherTest {
     }
 
     @Test
+    fun partialSearchFindsAppsWithoutAuthorizingLaunch() {
+        assertEquals(
+            setOf("com.google.android.youtube", "com.whatsapp"),
+            JarvisInstalledAppMatcher.partialMatches("oo", apps + JarvisLaunchableApp("com.example.foo", "Foo"))
+                .map { it.packageName }.toSet().intersect(setOf("com.whatsapp", "com.google.android.youtube"))
+        )
+        assertEquals(emptyList<JarvisLaunchableApp>(), JarvisInstalledAppMatcher.partialMatches("x", apps))
+    }
+
+    @Test
     fun supportsExactPackageSuffixAndRejectsFuzzyMatches() {
         assertEquals(
             listOf("com.google.android.youtube"),
