@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class EncryptedJarvisToolRegistryStateStoreTest {
@@ -79,7 +80,7 @@ class EncryptedJarvisToolRegistryStateStoreTest {
         val store = EncryptedJarvisToolRegistryStateStore(context)
         assertTrue(store.save(JarvisToolRegistrySnapshot(
             idempotency = mapOf("browser.research|key-1" to
-                JarvisToolRegistryCachedExecution("digest-1", null, true))
+                JarvisToolRegistryCachedExecution(inputDigest(), null, true))
         )))
         var calls = 0
         val executor = Executors.newSingleThreadExecutor()
@@ -109,6 +110,13 @@ class EncryptedJarvisToolRegistryStateStoreTest {
     )
 
     private fun input() = JSONObject().put("query", "same research question")
+
+    private fun inputDigest(): String {
+        val canonicalInput = "{\"query\":same research question}"
+        return MessageDigest.getInstance("SHA-256")
+            .digest(("browser.research|" + canonicalInput).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
 
     private fun invocation() = JarvisToolInvocation(
         mission = JarvisAgentMissionScope(
