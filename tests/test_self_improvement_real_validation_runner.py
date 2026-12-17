@@ -108,6 +108,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         result = workspace.validate(
             {"checks": ["python_tests", "worker_tests", "android_unit", "android_build"]},
             self.mission,
+            _allow_local_execution_for_test=True,
         )
 
         self.assertTrue(result["ok"])
@@ -143,6 +144,15 @@ class RealValidationRunnerTests(unittest.TestCase):
             ],
             self.log.read_text(encoding="utf-8").splitlines(),
         )
+
+    def test_validation_fails_closed_without_qualified_firecracker_executor(self):
+        self._command("npm")
+        result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("Secure Firecracker execution is not provisioned", result["error"])
+        self.assertEqual([], result["results"])
+        self.assertFalse(self.log.exists())
 
     def test_validation_subprocess_disables_python_bytecode_artifacts(self):
         self.assertEqual("1", workspace._safe_subprocess_environment()["PYTHONDONTWRITEBYTECODE"])
