@@ -60,6 +60,7 @@ class FirecrackerApprovalGateTests(unittest.TestCase):
         return {
             "schema_version": 1,
             "owner_id": "owner-1",
+            "mission_id": "mission-001",
             "attempt_id": "attempt-001",
             "task_id": "specialist-voice",
             "workspace_digest": "a" * 64,
