@@ -20,9 +20,10 @@ function buildSpecialistRouter(order, webSearch) {
 test("Brain executes a real Research → capability evaluation → Food Science specialist mission", async () => {
   const order = [];
   let observedQuery = "";
+  const controller = new AbortController();
   const router = buildSpecialistRouter(order, async (query, signal) => {
     observedQuery = query;
-    assert.equal(signal instanceof AbortSignal, true);
+    assert.equal(signal, controller.signal);
     return {
       query,
       results: [{
@@ -52,7 +53,7 @@ test("Brain executes a real Research → capability evaluation → Food Science 
         },
       },
     ],
-  }, { grantedScopes: [], requestId: "three-specialist-proof-1" });
+  }, { grantedScopes: [], requestId: "three-specialist-proof-1", signal: controller.signal });
 
   assert.equal(result.routed, true);
   assert.equal(result.completed, true);
