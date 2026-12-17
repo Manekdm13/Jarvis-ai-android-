@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from .supervisor import AttemptRequest, AttemptSupervisor, SupervisorError
+from .supervisor import AttemptRequest, AttemptSupervisor
 
 
 class WorkspaceAdapterError(RuntimeError):
@@ -61,8 +61,13 @@ class SupervisorWorkspaceAdapter:
             raise WorkspaceAdapterError("Supervisor request command profile does not match the fixed Python guest.")
         try:
             verified = self._supervisor.run(request)
-        except SupervisorError as exc:
-            raise WorkspaceAdapterError("Firecracker supervisor rejected or quarantined the attempt.") from exc
+        except Exception as exc:
+            # Claim failures may occur before AttemptSupervisor enters its
+            # teardown lifecycle. Surface every such failure as a blocked
+            # validation; never retry through a local executor.
+            raise WorkspaceAdapterError(
+                "Firecracker supervisor rejected or quarantined the attempt."
+            ) from exc
         if not isinstance(verified, dict) or verified.get("state") != "verified":
             raise WorkspaceAdapterError("Supervisor did not return a verified attempt.")
         if verified.get("attempt_id") != request.attempt_id:
