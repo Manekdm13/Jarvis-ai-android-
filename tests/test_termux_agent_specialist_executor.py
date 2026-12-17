@@ -892,6 +892,23 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
                 root=workspace.MISSION_LEDGER_ROOT,
             )
 
+        # Memory is an independent, dependency-ready specialist after Tools.
+        # Keep it failed too so the next evaluator pass has a second real target.
+        record = workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )
+        record = workspace._LEDGER.transition_task(
+            self.mission["id"], "memory", "running",
+            expected_revision=record["revision"],
+            root=workspace.MISSION_LEDGER_ROOT,
+        )
+        workspace._LEDGER.transition_task(
+            self.mission["id"], "memory", "failed",
+            expected_revision=record["revision"],
+            evidence={"passed": False, "reason": "fixture reproduces missing Memory acceptance evidence"},
+            root=workspace.MISSION_LEDGER_ROOT,
+        )
+
         # The repair executor must consume the same bounded, secret-filtered index
         # and authorization scope as the approved standing mission.
         workspace._persist_repository_index(self.mission["id"], {
@@ -1000,6 +1017,81 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertTrue(all(item["exit_code"] == 0 for item in report["results"]))
         self.assertEqual("", subprocess.check_output(
             ["git", "status", "--porcelain"], cwd=target, text=True
+        ))
+
+        # A second evaluator/executor cycle must rotate to Memory, start from
+        # Brain's verified revision, and persist a separate acceptance record.
+        second_patch = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "@@ -1 +1 @@\\n"
+            "-export const answer = 43;\\n"
+            "+export const answer = 44;\\n"
+            "diff --git a/tests/test_specialist_acceptance.py b/tests/test_specialist_acceptance.py\\n"
+            "--- a/tests/test_specialist_acceptance.py\\n"
+            "+++ b/tests/test_specialist_acceptance.py\\n"
+            "@@ -1,2 +1,2 @@\\n"
+            "-def test_specialist_output_matches_implementation():\\n"
+            "-    assert \\"answer = 43\\" in open(\\"worker/src/sample.ts\\", encoding=\\"utf-8\\").read()\\n"
+            "+def test_specialist_output_matches_implementation():\\n"
+            "+    assert \\"answer = 44\\" in open(\\"worker/src/sample.ts\\", encoding=\\"utf-8\\").read()\\n"
+        )
+        second_check_code = (
+            "from pathlib import Path; import sys; "
+            "sys.exit(0 if 'answer = 44' in Path('worker/src/sample.ts').read_text() else 7)"
+        )
+        second_checks = {
+            name: [[sys.executable, "-c", second_check_code]]
+            for name in ("python_tests", "worker_tests", "android_unit", "android_build")
+        }
+        with (
+            patch.object(workspace, "ask_model", return_value=json.dumps({
+                "summary": "Verified Memory specialist follow-up", "patch": second_patch
+            })) as second_ask,
+            patch.object(workspace, "CHECKS", second_checks),
+            patch.object(workspace, "MIN_CONTINUOUS_CYCLE_INTERVAL_MS", 0),
+        ):
+            second = workspace._run_continuous_improvement_cycle(
+                {"base_revision": state["latest_revision"]}, self.mission
+            )
+
+        self.assertTrue(second["ok"], second)
+        self.assertEqual("memory", second["evaluation"]["selected_target"])
+        self.assertEqual(2, second["continuous_cycle"])
+        self.assertEqual(2, second["verified_improvement_count"])
+        second_ask.assert_called_once()
+
+        final_state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual(["brain", "memory"], [
+            item["target_id"] for item in final_state["cycle_history"][-2:]
+        ])
+        self.assertTrue(all(item["outcome"] == "improved"
+                            for item in final_state["cycle_history"][-2:]))
+        self.assertNotEqual(state["latest_revision"], final_state["latest_revision"])
+
+        second_cycle_id = self.mission["id"] + "-c2"
+        second_cycle = workspace._LEDGER.load_mission(
+            second_cycle_id, workspace.MISSION_LEDGER_ROOT
+        )
+        second_task = next(item for item in second_cycle["tasks"] if item["id"] == "implement")
+        self.assertEqual("completed", second_task["status"])
+        self.assertTrue(second_task["evidence"][-1]["passed"])
+        self.assertEqual(final_state["latest_revision"], second_task["evidence"][-1]["revision"])
+        self.assertEqual("memory", second_cycle["specialist_target_id"])
+        self.assertEqual(
+            self.mission["allowed_paths"],
+            second_cycle["authorization"]["allowed_paths"],
+        )
+        second_target = workspace.workspace_for(dict(self.mission, id=second_cycle_id))
+        self.assertIn("answer = 44", (second_target / "worker/src/sample.ts").read_text())
+        second_report = json.loads(
+            workspace.validation_report_path(dict(self.mission, id=second_cycle_id)).read_text()
+        )
+        self.assertEqual(final_state["latest_revision"], second_report["revision"])
+        self.assertTrue(all(item["exit_code"] == 0 for item in second_report["results"]))
+        self.assertEqual("", subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=second_target, text=True
         ))
 
 
