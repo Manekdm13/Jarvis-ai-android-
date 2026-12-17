@@ -131,17 +131,19 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
             signature_verifier=lambda *_args: False,
             now_ms=lambda: 1500,
         )
-        with self.assertRaises(WorkspaceRequestBuilderError):
-            builder(
-                target=str(self.root),
-                mission={
-                    "id": "mission-001",
-                    "tasks": [{"id": "specialist-voice"}],
-                    "execution_approval": self.approval,
-                },
-                checks=["python_tests"], profiles=["python-tests"],
-                base_revision="c" * 40,
-            )
+        from unittest.mock import patch
+        with patch.object(builder, "_snapshot", side_effect=AssertionError("snapshot must not run")):
+            with self.assertRaises(WorkspaceRequestBuilderError):
+                builder(
+                    target=str(self.root),
+                    mission={
+                        "id": "mission-001",
+                        "tasks": [{"id": "specialist-voice"}],
+                        "execution_approval": self.approval,
+                    },
+                    checks=["python_tests"], profiles=["python-tests"],
+                    base_revision="c" * 40,
+                )
         self.assertEqual([], self.ledger.registrations)
 
     def test_symlink_inside_approved_scope_is_rejected(self):
