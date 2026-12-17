@@ -1,4 +1,6 @@
+// @ts-ignore -- Node test runner types are supplied at runtime by the built-in test harness.
 import test from "node:test";
+// @ts-ignore -- Node test runner types are supplied at runtime by the built-in test harness.
 import assert from "node:assert/strict";
 import { sanitizeBrowserObservation } from "./browser_observation.ts";
 
