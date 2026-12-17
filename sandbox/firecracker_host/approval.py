@@ -48,10 +48,19 @@ def _canonical(value: dict[str, Any]) -> bytes:
 
 
 def approval_scope_digest(approval: dict[str, Any]) -> str:
-    """Digest every signed approval field except the detached signature."""
+    """Digest the authorization scope before workspace binding.
+
+    The detached signature still covers workspace_digest. Excluding that one
+    field here breaks the manifest/approval digest cycle: the manifest includes
+    this scope digest, while the final owner signature binds the resulting
+    workspace digest.
+    """
     if not isinstance(approval, dict):
         raise ApprovalError("Approval must be an object.")
-    unsigned = {key: value for key, value in approval.items() if key != "signature"}
+    unsigned = {
+        key: value for key, value in approval.items()
+        if key not in {"signature", "workspace_digest"}
+    }
     return hashlib.sha256(_canonical(unsigned)).hexdigest()
 
 
