@@ -102,15 +102,15 @@ def _exchange_guest_request(request: dict[str, object], *, vsock_uds_path: str,
     with socket_factory(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(20)
         conn.connect(vsock_uds_path)
-        conn.sendall(b"CONNECT 1052\\n")
+        conn.sendall(b"CONNECT 1052\n")
         handshake = bytearray()
-        while not handshake.endswith(b"\\n") and len(handshake) <= 128:
+        while not handshake.endswith(b"\n") and len(handshake) <= 128:
             part = conn.recv(1)
             if not part:
                 break
             handshake.extend(part)
         import re
-        if re.fullmatch(rb"OK ([0-9]+)\\n", bytes(handshake)) is None:
+        if re.fullmatch(rb"OK ([0-9]+)\n", bytes(handshake)) is None:
             raise RuntimeError("Firecracker returned an invalid vsock proxy handshake.")
         host_port = int(handshake.split(b" ")[1])
         if not (1 << 30) <= host_port < (1 << 31):
