@@ -109,7 +109,7 @@ class FirecrackerHostBackend:
             raise HostBackendError("A trusted per-attempt guest TLS credential disk builder is mandatory.")
         dependencies = (
             resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
-            guest_runner, guest_credential_disk_builder, output_quarantiner, teardown_observer,
+            guest_runner, output_quarantiner, teardown_observer,
             verify_observer_attestation, receipt_signer, receipt_verifier, quarantine,
         )
         if any(dep is None or not callable(dep) and dep is not resource_manager for dep in dependencies):
