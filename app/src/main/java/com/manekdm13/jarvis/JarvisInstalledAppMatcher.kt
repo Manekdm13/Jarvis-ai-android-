@@ -20,6 +20,16 @@ internal object JarvisInstalledAppMatcher {
         .trim()
         .replace(Regex("\\s+"), " ")
 
+    fun partialMatches(query: String, apps: List<JarvisLaunchableApp>): List<JarvisLaunchableApp> {
+        val requested = normalize(query)
+        if (requested.length < 2) return emptyList()
+        return apps.asSequence()
+            .filter { normalize(it.label).contains(requested) || normalize(it.packageName).contains(requested) }
+            .distinctBy { it.packageName }
+            .sortedBy { normalize(it.label) }
+            .toList()
+    }
+
     fun exactMatches(requestedName: String, apps: List<JarvisLaunchableApp>): List<JarvisLaunchableApp> {
         val requested = normalize(requestedName)
         if (requested.isBlank()) return emptyList()
