@@ -333,6 +333,95 @@ class CapabilityGrowthEngine:
         return payload
 
 
+    def record_execution_outcome(self, gap_id: str, *, evaluation_id: str, execution: dict,
+                                 candidate_state: str) -> dict:
+        """Persist specialist execution evidence on the evaluator's capability gap.
+
+        The record links all three engines without treating a passing code change as
+        a promoted capability. Raw evidence is reduced to a digest before storage.
+        """
+        if not isinstance(gap_id, str) or not re.fullmatch(r"[0-9a-f]{24}", gap_id):
+            raise CapabilityGrowthError("Capability gap identifier is invalid.")
+        if not isinstance(evaluation_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", evaluation_id):
+            raise CapabilityGrowthError("Evaluator decision ID is invalid.")
+        if not isinstance(execution, dict):
+            raise CapabilityGrowthError("Specialist execution result must be an object.")
+        status = execution.get("status")
+        if status not in ("completed", "no_change", "failed", "blocked", "unknown"):
+            raise CapabilityGrowthError("Specialist execution status is invalid.")
+        if not isinstance(execution.get("ok"), bool):
+            raise CapabilityGrowthError("Specialist execution must explicitly report its success state.")
+        revision = execution.get("revision")
+        if revision is not None and (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{7,64}", revision)):
+            raise CapabilityGrowthError("Specialist execution revision is invalid.")
+        changed_files = execution.get("changed_files", [])
+        if not isinstance(changed_files, list) or len(changed_files) > 128 or any(
+            not isinstance(item, str) or not item or len(item) > 512 for item in changed_files
+        ):
+            raise CapabilityGrowthError("Specialist changed-file evidence is invalid.")
+        evidence = execution.get("evidence", "")
+        if not isinstance(evidence, str) or len(evidence) > 20_000:
+            raise CapabilityGrowthError("Specialist execution evidence exceeds its storage budget.")
+        if candidate_state not in (
+            "candidate_proposed", "candidate_packaging_blocked", "awaiting_implementation_artifact"
+        ):
+            raise CapabilityGrowthError("Capability candidate state is invalid.")
+
+        gaps_root = self.root / "gaps"
+        path = gaps_root / (gap_id + ".json")
+        if path.is_symlink() or not path.is_file():
+            raise CapabilityGrowthError("Capability gap does not exist as a regular record.")
+        try:
+            gap = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise CapabilityGrowthError("Capability gap record is unreadable.") from exc
+        if not isinstance(gap, dict) or gap.get("integrity") != _digest(
+            {key: value for key, value in gap.items() if key != "integrity"}
+        ):
+            raise CapabilityGrowthError("Capability gap record integrity check failed.")
+        if gap.get("evaluation_id") != evaluation_id:
+            raise CapabilityGrowthError("Execution evidence does not match the capability gap's evaluator decision.")
+
+        event = {
+            "status": status,
+            "validated_execution": execution.get("ok") is True and status in ("completed", "no_change"),
+            "revision": revision,
+            "changed_files_count": len(changed_files),
+            "evidence_sha256": hashlib.sha256(evidence.encode("utf-8")).hexdigest(),
+            "candidate_state": candidate_state,
+            "recorded_at_ms": int(time.time() * 1000),
+        }
+        event_id = hashlib.sha256((gap_id + ":" + _canonical({
+            key: value for key, value in event.items() if key != "recorded_at_ms"
+        }).decode("utf-8")).encode("utf-8")).hexdigest()[:24]
+        history = gap.get("execution_history", [])
+        if not isinstance(history, list):
+            raise CapabilityGrowthError("Capability gap execution history is corrupt.")
+        if any(item.get("event_id") == event_id for item in history if isinstance(item, dict)):
+            return gap
+        if len(history) >= 20:
+            raise CapabilityGrowthError("Capability gap execution history is full.")
+        history.append({"event_id": event_id, **event})
+        gap["execution_history"] = history
+        gap["updated_at_ms"] = int(time.time() * 1000)
+        gap["integrity"] = _digest({key: value for key, value in gap.items() if key != "integrity"})
+        encoded = _canonical(gap) + b"\\n"
+        fd, temporary = tempfile.mkstemp(prefix=".gap-", dir=gaps_root)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+        return gap
+
+
 
     def package_candidate(self, gap_id: str, *, manifest: dict, workspace: Path,
                           changed_files: list[str]) -> dict:
