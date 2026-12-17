@@ -222,7 +222,7 @@ class FirecrackerHostBackend:
                 workspace_image=disks.workspace_image,
                 output_image=disks.output_image,
             )
-        except (OSError, GuestDiskError, GuestCredentialError, TypeError, ValueError) as exc:
+        except (OSError, GuestDiskError, GuestCredentialError, HostBackendError, TypeError, ValueError) as exc:
             if runtime.guest_disks_dir:
                 shutil.rmtree(runtime.guest_disks_dir, ignore_errors=True)
                 runtime.guest_disks_dir = None
