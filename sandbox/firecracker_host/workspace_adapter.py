@@ -11,6 +11,7 @@ import hashlib
 import re
 from typing import Any, Callable
 
+from .approval import approval_scope_digest
 from .supervisor import AttemptRequest, AttemptSupervisor
 
 
@@ -46,6 +47,16 @@ class SupervisorWorkspaceAdapter:
             raise WorkspaceAdapterError("A full source revision is required.")
         if checks != ["python_tests"] or profiles != ["python-tests"]:
             raise WorkspaceAdapterError("Only the currently fixed Python test profile is supported.")
+        approval = mission.get("execution_approval")
+        if not isinstance(approval, dict):
+            raise WorkspaceAdapterError("A direct owner-signed execution approval is required.")
+        approval_fields = {
+            "owner_id", "attempt_id", "task_id", "workspace_digest",
+            "fencing_token", "command_profile", "allowed_paths",
+            "resource_limits", "signing_key_id", "signature",
+        }
+        if not approval_fields.issubset(approval):
+            raise WorkspaceAdapterError("Owner execution approval is incomplete.")
         request = self._request_builder(
             target=target, mission=dict(mission), checks=list(checks),
             profiles=list(profiles), base_revision=base_revision,
@@ -65,6 +76,28 @@ class SupervisorWorkspaceAdapter:
                 or not isinstance(request.manifest, dict)
                 or request.manifest.get("workspace_digest") != request.workspace_digest):
             raise WorkspaceAdapterError("Supervisor request does not bind the exact staged workspace manifest.")
+        try:
+            expected_scope = approval_scope_digest(approval)
+        except Exception as exc:
+            raise WorkspaceAdapterError("Owner approval scope digest is invalid.") from exc
+        if (
+            approval["attempt_id"] != request.attempt_id
+            or approval["task_id"] != request.task_id
+            or approval["workspace_digest"] != request.workspace_digest
+            or approval["fencing_token"] != request.fencing_token
+            or approval["command_profile"] != request.command_profile
+            or expected_scope != request.approval_scope_digest
+            or request.manifest.get("attempt_id") != request.attempt_id
+            or request.manifest.get("task_id") != request.task_id
+            or request.manifest.get("approval_scope_digest") != request.approval_scope_digest
+            or request.manifest.get("fencing_token") != request.fencing_token
+            or request.manifest.get("allowed_paths") != approval["allowed_paths"]
+            or not isinstance(approval["allowed_paths"], list)
+            or not isinstance(approval["resource_limits"], dict)
+            or not isinstance(approval["signature"], str) or not approval["signature"]
+            or not isinstance(approval["signing_key_id"], str) or not approval["signing_key_id"]
+        ):
+            raise WorkspaceAdapterError("Owner approval, manifest, and supervisor request identities do not match.")
         try:
             verified = self._supervisor.run(request)
         except Exception as exc:
