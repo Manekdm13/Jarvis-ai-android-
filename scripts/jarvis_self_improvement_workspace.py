@@ -651,12 +651,50 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def _hunk_counts_match(header: str, body: list[str]) -> bool:
+    """Check whether a unified hunk body satisfies its declared old/new line counts."""
+    match = re.match(r"^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@", header)
+    if not match:
+        return False
+    expected_old = int(match.group(1) or 1)
+    expected_new = int(match.group(2) or 1)
+    actual_old = sum(1 for line in body if line.startswith((" ", "-")))
+    actual_new = sum(1 for line in body if line.startswith((" ", "+")))
+    return actual_old == expected_old and actual_new == expected_new
+
+
 def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
-    """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
+    """Normalize safe multi-file separators and add Git's required new-file mode header."""
+    raw_lines = patch.splitlines()
+    lines = []
+    current_hunk_header = None
+    hunk_body_start = None
+    for line in raw_lines:
+        candidate = line.lstrip(" \\t")
+        if candidate != line and candidate.startswith("diff --git a/") and current_hunk_header:
+            body = lines[hunk_body_start:] if hunk_body_start is not None else []
+            trimmed_body = list(body)
+            # Remove whitespace-only separators only when the declared hunk is
+            # already complete without them. A genuine blank context line stays.
+            while trimmed_body and not _hunk_counts_match(current_hunk_header, trimmed_body) and not trimmed_body[-1].strip():
+                trimmed_body.pop()
+            if _hunk_counts_match(current_hunk_header, trimmed_body):
+                if hunk_body_start is not None:
+                    del lines[hunk_body_start:]
+                    lines.extend(trimmed_body)
+                line = candidate
+        if line.startswith("diff --git "):
+            current_hunk_header = None
+            hunk_body_start = None
+        elif line.startswith("@@"):
+            current_hunk_header = line
+            hunk_body_start = len(lines) + 1
+        lines.append(line)
+
     # Unified diffs encode blank source lines with a prefix ("+", "-", or space).
     # Bare empty lines between model-generated file blocks are not valid patch
     # content; remove them so Git sees adjacent diff headers without stray lines.
-    lines = [line for line in patch.splitlines() if line != ""]
+    lines = [line for line in lines if line != ""]
     output = []
     index = 0
     while index < len(lines):
@@ -700,7 +738,7 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
                     block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+    return chr(10).join(output) + (chr(10) if output else "")
 
 
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
@@ -857,6 +895,10 @@ def apply_patch(request: dict, mission: dict) -> dict:
         patch = "".join(normalized)
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
+    # Git's patch parser requires a terminated final line. Model responses may
+    # omit it even when every individual hunk is otherwise valid.
+    if not patch.endswith(newline):
+        patch += newline
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
