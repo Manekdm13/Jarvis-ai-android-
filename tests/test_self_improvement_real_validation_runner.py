@@ -184,7 +184,7 @@ class RealValidationRunnerTests(unittest.TestCase):
                 "revision": base, "workspace_digest": "f" * 64, "checks": ["python_tests"],
                 "results": [{"check": "python_tests", "profile": "python-tests",
                              "exit_code": 0, "output": "Ran 1 test"}],
-                "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "f" * 64},
+                "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "a" * 64},
             }
         workspace.configure_secure_validation_executor(executor)
         try:

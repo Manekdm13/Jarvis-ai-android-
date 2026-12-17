@@ -127,6 +127,7 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
                 "validation_attempt_id": "attempt-candidate-001",
                 "validation_receipt_sha256": "a" * 64,
+                "validation_workspace_digest": "b" * 64,
                 "capability_candidate": {
                     "manifest": {
                         "name": "voice-capability-v1", "version": "1.0.0",
