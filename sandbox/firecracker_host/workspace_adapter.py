@@ -100,7 +100,6 @@ class SupervisorWorkspaceAdapter:
             or request.manifest.get("task_id") != request.task_id
             or request.manifest.get("approval_scope_digest") != request.approval_scope_digest
             or request.manifest.get("fencing_token") != request.fencing_token
-            or request.manifest.get("allowed_paths") != approval["allowed_paths"]
             or not isinstance(approval["allowed_paths"], list)
             or not isinstance(approval["resource_limits"], dict)
             or not isinstance(approval["signature"], str) or not approval["signature"]

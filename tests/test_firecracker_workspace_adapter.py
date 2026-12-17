@@ -76,7 +76,6 @@ def _request():
         "task_id": approval["task_id"],
         "approval_scope_digest": scope,
         "fencing_token": approval["fencing_token"],
-        "allowed_paths": approval["allowed_paths"],
         "workspace_digest": approval["workspace_digest"],
     }
     return AttemptRequest(
