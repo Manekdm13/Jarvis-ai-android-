@@ -10,14 +10,8 @@ import argparse
 import ctypes
 import hashlib
 import os
-import resource
-import selectors
-import signal
-import socket
 import ssl
-import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -32,111 +26,6 @@ class GuestAgentError(RuntimeError):
 _WORKSPACE = Path("/workspace")
 _MAX_OUTPUT = 64 * 1024
 _DEFAULT_PORT = 4050
-
-
-def _command_for_profile(profile: str) -> list[str]:
-    if profile == "python-tests":
-        return [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
-    raise GuestAgentError("Command profile is not in the guest allowlist.")
-
-
-def _child_limits(timeout_seconds: int) -> None:
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024, 64 * 1024 * 1024))
-    resource.setrlimit(resource.RLIMIT_CPU, (timeout_seconds + 1, timeout_seconds + 1))
-    if hasattr(resource, "RLIMIT_NPROC"):
-        resource.setrlimit(resource.RLIMIT_NPROC, (128, 128))
-
-
-def _kill_group(process: subprocess.Popen) -> None:
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-
-
-def _execute_bounded(
-    argv: list[str],
-    *,
-    timeout_seconds: int,
-    workspace: Path = _WORKSPACE,
-    popen: Callable[..., subprocess.Popen] = subprocess.Popen,
-    monotonic: Callable[[], float] = time.monotonic,
-) -> tuple[int, bytes]:
-    if not 1 <= timeout_seconds <= 3600 or workspace != _WORKSPACE:
-        raise GuestAgentError("Guest execution bounds or workspace identity are invalid.")
-    if not workspace.is_dir() or workspace.is_symlink():
-        return 125, b"Approved workspace is unavailable."
-    env = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": "/nonexistent",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "PYTHONNOUSERSITE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-    }
-    process = popen(
-        argv,
-        cwd=str(workspace),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        close_fds=True,
-        start_new_session=True,
-        preexec_fn=lambda: _child_limits(timeout_seconds),
-    )
-    assert process.stdout is not None
-    selector = selectors.DefaultSelector()
-    output = bytearray()
-    timed_out = False
-    overflow = False
-    deadline = monotonic() + timeout_seconds
-    try:
-        os.set_blocking(process.stdout.fileno(), False)
-        selector.register(process.stdout, selectors.EVENT_READ)
-        while selector.get_map():
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                timed_out = True
-                _kill_group(process)
-                break
-            events = selector.select(min(0.2, remaining))
-            for key, _ in events:
-                try:
-                    chunk = os.read(key.fd, 8192)
-                except BlockingIOError:
-                    continue
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                available = _MAX_OUTPUT - len(output)
-                output.extend(chunk[:max(0, available)])
-                if len(chunk) > available:
-                    overflow = True
-                    _kill_group(process)
-                    break
-            if overflow:
-                break
-            if process.poll() is not None and not selector.get_map():
-                break
-        if timed_out or overflow:
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                _kill_group(process)
-                process.wait()
-            if timed_out:
-                return 124, bytes(output)
-            return 125, bytes(output)
-        return process.wait(), bytes(output)
-    finally:
-        selector.close()
-        process.stdout.close()
-        if process.poll() is None:
-            _kill_group(process)
-            process.wait()
 
 
 def run_profile(request: dict[str, Any]) -> tuple[int, bytes]:
