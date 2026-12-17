@@ -47,6 +47,21 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertTrue(result["engine_handoffs"]["self_improvement"]["validated_execution"])
         self.assertFalse(result["engine_handoffs"]["capability_growth"]["permissions_granted"])
 
+    def test_verified_supervisor_receipt_identity_reaches_three_engine_handoff(self):
+        result = orchestrator.execute_evaluated_cycle(
+            self.decision, self.engine,
+            lambda: {
+                "ok": True, "status": "completed", "revision": "d" * 40,
+                "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "validation_attempt_id": "attempt-voice-001",
+                "validation_receipt_sha256": "e" * 64,
+            },
+        )
+        handoff = result["engine_handoffs"]["self_improvement"]
+        self.assertEqual("attempt-voice-001", handoff["validation_attempt_id"])
+        self.assertEqual("e" * 64, handoff["validation_receipt_sha256"])
+        self.assertTrue(handoff["validated_execution"])
+
     def test_failed_execution_keeps_gap_open_and_never_claims_growth(self):
         result = orchestrator.execute_evaluated_cycle(
             self.decision, self.engine,
