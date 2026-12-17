@@ -76,8 +76,12 @@ class IndependentTeardownObserver:
             mountinfo = entry / "mountinfo"
             try:
                 lines = mountinfo.read_text(encoding="utf-8").splitlines()
-            except FileNotFoundError:
-                # Process exited between enumeration and inspection.
+            except FileNotFoundError as exc:
+                # A vanished /proc/<pid> entry means the process exited after
+                # enumeration. If the directory still exists, missing mountinfo
+                # is an unreadable live namespace and absence cannot be proven.
+                if entry.exists():
+                    raise ObservationError("Cannot inspect a live process mount namespace.") from exc
                 continue
             except PermissionError as exc:
                 raise ObservationError("Cannot inspect a process mount namespace.") from exc
