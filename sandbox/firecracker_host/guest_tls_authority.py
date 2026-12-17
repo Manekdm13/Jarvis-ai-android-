@@ -45,10 +45,15 @@ class PerAttemptGuestTLSAuthority:
     ):
         if not callable(issuer) or not callable(revoker):
             raise ValueError("A trusted per-attempt issuer and revoker are mandatory.")
+        if (isinstance(expected_owner_uid, bool) or not isinstance(expected_owner_uid, int)
+                or expected_owner_uid < 0):
+            raise ValueError("Expected host TLS material owner UID must be a non-negative integer.")
+        # Set the ownership policy before validating any trust files; the
+        # validator reads this attribute while checking the CA and host identity.
+        self.expected_owner_uid = expected_owner_uid
         self.host_ca_cert_path = self._trusted_host_file(host_ca_cert_path, private=False)
         self.host_client_cert_path = self._trusted_host_file(host_client_cert_path, private=False)
         self.host_client_key_path = self._trusted_host_file(host_client_key_path, private=True)
-        self.expected_owner_uid = expected_owner_uid
         self.guest_server_name = guest_server_name
         self.issuer = issuer
         self.revoker = revoker
