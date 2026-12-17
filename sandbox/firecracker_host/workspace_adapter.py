@@ -7,6 +7,7 @@ host-specific decoder has validated the quarantined output manifest.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any, Callable
 
@@ -106,6 +107,8 @@ class SupervisorWorkspaceAdapter:
             or output["command_profile"] != request.command_profile
             or not isinstance(output["output_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", output["output_sha256"])
+            or not isinstance(output["output_text"], str)
+            or hashlib.sha256(output["output_text"].encode("utf-8")).hexdigest() != output["output_sha256"]
             or not isinstance(receipt["output_digest"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", receipt["output_digest"])
             or receipt["output_digest"] != output["output_sha256"]
