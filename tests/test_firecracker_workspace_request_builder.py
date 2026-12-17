@@ -158,6 +158,7 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
         external.mkdir()
         (external / "voice.py").write_bytes(self.files["scripts/voice.py"])
         scripts = self.root / "scripts"
+        (scripts / "voice.py").unlink()
         scripts.rmdir()
         scripts.symlink_to(external, target_is_directory=True)
         self.approval["allowed_paths"] = ["scripts"]
