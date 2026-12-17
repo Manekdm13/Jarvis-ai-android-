@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .vsock_transport import VsockGuestServer
+from .guest_runtime import FixedProfileExecutor, verify_guest_confinement
 
 
 class GuestAgentError(RuntimeError):
@@ -144,13 +145,9 @@ def run_profile(request: dict[str, Any]) -> tuple[int, bytes]:
     if isinstance(timeout, bool) or not isinstance(timeout, int):
         return 126, b"Invalid command timeout."
     try:
-        argv = _command_for_profile(profile)
-    except GuestAgentError as exc:
-        return 126, str(exc).encode("utf-8")[:_MAX_OUTPUT]
-    try:
-        return _execute_bounded(argv, timeout_seconds=timeout)
-    except (OSError, GuestAgentError, subprocess.SubprocessError) as exc:
-        return 125, (type(exc).__name__ + ": guest command failed").encode("utf-8")
+        return FixedProfileExecutor()(profile, timeout)
+    except Exception as exc:
+        return 125, (type(exc).__name__ + ": confined guest command failed").encode("utf-8")[:_MAX_OUTPUT]
 
 
 def _trusted_file(path: Path, *, private: bool = False) -> None:
@@ -197,6 +194,7 @@ def main() -> int:
     if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
         raise GuestAgentError("Could not enable no_new_privs in the guest agent.")
     os.umask(0o077)
+    verify_guest_confinement()
     server = VsockGuestServer(
         tls_context=context,
         expected_host_cert_sha256=host_fingerprint,
