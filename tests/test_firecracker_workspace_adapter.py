@@ -1,4 +1,5 @@
 import hashlib
+from dataclasses import replace
 import importlib.util
 import unittest
 from pathlib import Path
