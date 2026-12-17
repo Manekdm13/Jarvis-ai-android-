@@ -70,16 +70,82 @@ internal data class JarvisToolInvocation(
  * expired approvals, rate-limit excesses, and timeouts never become successful results.
  * Successful results are cached by tool + idempotency key + canonical input digest.
  */
+internal data class JarvisToolRegistryCachedExecution(
+    val inputDigest: String,
+    val result: JarvisToolResult? = null,
+    val inProgress: Boolean = false
+)
+
+internal data class JarvisToolRegistrySnapshot(
+    val rateWindows: Map<String, List<Long>> = emptyMap(),
+    val idempotency: Map<String, JarvisToolRegistryCachedExecution> = emptyMap()
+)
+
+internal interface JarvisToolRegistryStateStore {
+    fun load(): JarvisToolRegistrySnapshot
+    fun save(snapshot: JarvisToolRegistrySnapshot): Boolean
+}
+
+internal class InMemoryJarvisToolRegistryStateStore : JarvisToolRegistryStateStore {
+    private var snapshot = JarvisToolRegistrySnapshot()
+    @Synchronized override fun load() = snapshot
+    @Synchronized override fun save(snapshot: JarvisToolRegistrySnapshot): Boolean {
+        this.snapshot = snapshot
+        return true
+    }
+}
+
 internal class JarvisToolRegistry(
     private val approvals: JarvisActionApprovalLedger,
     private val executor: ExecutorService,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    private val stateStore: JarvisToolRegistryStateStore = InMemoryJarvisToolRegistryStateStore()
 ) {
-    private data class CachedResult(val inputDigest: String, val result: JarvisToolResult)
-
     private val definitions = linkedMapOf<String, JarvisToolDefinition>()
     private val rateWindows = mutableMapOf<String, ArrayDeque<Long>>()
-    private val idempotency = mutableMapOf<String, CachedResult>()
+    private val idempotency = mutableMapOf<String, JarvisToolRegistryCachedExecution>()
+    private var stateAvailable = true
+
+    init {
+        val snapshot = try { stateStore.load() } catch (_: Exception) {
+            stateAvailable = false
+            JarvisToolRegistrySnapshot()
+        }
+        snapshot.rateWindows.forEach { (tool, timestamps) ->
+            rateWindows[tool] = ArrayDeque(timestamps.takeLast(MAX_RATE_EVENTS_PER_TOOL))
+        }
+        snapshot.idempotency.forEach { (key, value) -> idempotency[key] = value }
+    }
+
+    @Synchronized
+    private fun persistState(): Boolean {
+        if (!stateAvailable) return false
+        val snapshot = JarvisToolRegistrySnapshot(
+            rateWindows = rateWindows.mapValues { it.value.toList() },
+            idempotency = idempotency.toMap()
+        )
+        val saved = runCatching { stateStore.save(snapshot) }.getOrDefault(false)
+        if (!saved) stateAvailable = false
+        return saved
+    }
+
+    private fun releaseReservation(cacheKey: String) {
+        idempotency.remove(cacheKey)
+        persistState()
+    }
+
+    private fun pruneCompletedCache() {
+        val completed = idempotency.filterValues { !it.inProgress && it.result != null }
+            .entries.sortedBy { it.value.result?.provenance?.completedAtMillis ?: 0L }
+        if (completed.size > MAX_CACHED_RESULTS) {
+            completed.take(completed.size - MAX_CACHED_RESULTS).forEach { idempotency.remove(it.key) }
+        }
+    }
+
+    private companion object {
+        const val MAX_CACHED_RESULTS = 256
+        const val MAX_RATE_EVENTS_PER_TOOL = 1_000
+    }
 
     @Synchronized
     fun register(definition: JarvisToolDefinition) {
@@ -97,32 +163,27 @@ internal class JarvisToolRegistry(
         input: JSONObject,
         invocation: JarvisToolInvocation
     ): JarvisToolResult {
-        val definition = synchronized(this) { definitions[toolId] }
-            ?: return failure("Unknown tool: $toolId")
+        val definition = definitions[toolId] ?: return failure("Unknown tool: " + toolId)
         if (invocation.taskId.isBlank() || invocation.idempotencyKey.isBlank()) {
             return failure("Task ID and idempotency key are required.")
         }
         val validationError = validateInput(definition, input)
         if (validationError != null) return failure(validationError)
+        if (!stateAvailable) return failure("Durable tool state is unavailable; execution is blocked.")
 
         val digest = digest(toolId + "|" + canonical(input))
-        val cacheKey = "$toolId|"+invocation.idempotencyKey
-        synchronized(this) {
-            val cached = idempotency[cacheKey]
-            if (cached != null) {
-                if (cached.inputDigest != digest) {
-                    return failure("Idempotency key was reused with a different tool input.")
-                }
-                val previous = cached.result
-                val provenance = previous.provenance?.copy(cached = true)
-                return previous.copy(
-                    output = previous.output?.let { JSONObject(it.toString()) },
-                    provenance = provenance
-                )
+        val cacheKey = toolId + "|" + invocation.idempotencyKey
+        val cached = idempotency[cacheKey]
+        if (cached != null) {
+            if (cached.inputDigest != digest) return failure("Idempotency key was reused with a different tool input.")
+            if (cached.inProgress || cached.result == null) {
+                return failure("A previous execution with this key has an unknown outcome; replay is blocked.")
             }
-            if (!allowRate(definition, now())) {
-                return failure("Tool rate limit exceeded; retry after the current window.")
-            }
+            val previous = cached.result
+            return previous.copy(
+                output = previous.output?.let { JSONObject(it.toString()) },
+                provenance = previous.provenance?.copy(cached = true)
+            )
         }
 
         val action = JarvisAgentAction(
@@ -139,22 +200,40 @@ internal class JarvisToolRegistry(
             return failure(authorization.reason)
         }
 
+        val timestamp = now()
+        val queue = rateWindows.getOrPut(definition.id) { ArrayDeque() }
+        while (queue.isNotEmpty() && timestamp - queue.first() >= definition.rateLimitWindowMillis) queue.removeFirst()
+        if (queue.size >= definition.maxCallsPerWindow) {
+            return failure("Tool rate limit exceeded; retry after the current window.")
+        }
+        queue.addLast(timestamp)
+        while (queue.size > MAX_RATE_EVENTS_PER_TOOL) queue.removeFirst()
+
+        // Commit an in-flight reservation before executing. A crash after an external
+        // side effect but before result persistence must never silently replay the action.
+        idempotency[cacheKey] = JarvisToolRegistryCachedExecution(digest, null, true)
+        if (!persistState()) {
+            return failure("Could not durably reserve this tool execution; nothing was started.")
+        }
+
         val started = now()
         val future = try {
-            executor.submit<JarvisToolExecution> {
-                definition.execute(JSONObject(input.toString()))
-            }
+            executor.submit<JarvisToolExecution> { definition.execute(JSONObject(input.toString())) }
         } catch (error: RuntimeException) {
-            return failure("Tool executor is unavailable: ${error.message ?: "unknown error"}")
+            releaseReservation(cacheKey)
+            return failure("Tool executor is unavailable: " + (error.message ?: "unknown error"))
         }
         val execution = try {
             future.get(definition.timeoutMillis, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             future.cancel(true)
-            return failure("Tool timed out after ${definition.timeoutMillis} ms.")
+            return failure("Tool timed out after " + definition.timeoutMillis +
+                " ms; replay is blocked pending recovery.")
         } catch (error: Exception) {
             future.cancel(true)
-            return failure("Tool execution failed: ${error.cause?.message ?: error.message ?: "unknown error"}")
+            releaseReservation(cacheKey)
+            return failure("Tool execution failed: " +
+                (error.cause?.message ?: error.message ?: "unknown error"))
         }
 
         val result = JarvisToolResult(
@@ -165,16 +244,14 @@ internal class JarvisToolRegistry(
                 idempotencyKey = invocation.idempotencyKey,
                 startedAtMillis = started,
                 completedAtMillis = now(),
-                source = execution.source.ifBlank { "tool:${definition.id}" }
+                source = execution.source.ifBlank { "tool:" + definition.id }
             )
         )
-        synchronized(this) {
-            // A concurrent duplicate may have completed while this call was running.
-            val existing = idempotency[cacheKey]
-            if (existing != null && existing.inputDigest != digest) {
-                return failure("Concurrent idempotency-key collision detected.")
-            }
-            idempotency[cacheKey] = CachedResult(digest, result)
+        idempotency[cacheKey] = JarvisToolRegistryCachedExecution(digest, result, false)
+        pruneCompletedCache()
+        if (!persistState()) {
+            idempotency[cacheKey] = JarvisToolRegistryCachedExecution(digest, null, true)
+            return failure("Tool completed, but its result could not be durably recorded; replay is blocked.")
         }
         return result
     }
