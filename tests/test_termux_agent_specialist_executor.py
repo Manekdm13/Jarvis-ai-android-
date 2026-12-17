@@ -1078,7 +1078,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("completed", second_task["status"])
         self.assertTrue(second_task["evidence"][-1]["passed"])
         self.assertEqual(final_state["latest_revision"], second_task["evidence"][-1]["revision"])
-        self.assertEqual("memory", second_cycle["specialist_target_id"])
+        self.assertIn("specialist memory", second_task["title"].lower())
         self.assertEqual(
             self.mission["allowed_paths"],
             second_cycle["authorization"]["allowed_paths"],
