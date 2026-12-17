@@ -11,21 +11,22 @@ import argparse
 import base64
 import hashlib
 import binascii
+import json
 import os
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from sandbox.firecracker_host.firecracker_api import FirecrackerAPI
 from sandbox.firecracker_host.guest_disks import GuestDiskBuilder
-from sandbox.firecracker_host.vsock_transport import VsockGuestTransport
 
 
 def _run(argv: list[str], *, cwd: Path | None = None) -> None:
@@ -84,6 +85,39 @@ def _workspace_digest(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+
+def _exchange_guest_request(request: dict[str, object], *, socket_factory=socket.socket) -> dict[str, object]:
+    """Exercise the immutable image's bounded legacy guest-init endpoint.
+
+    This disposable KVM smoke checks boot, workspace visibility, and bounded
+    AF_VSOCK framing. It does not qualify production mTLS credential delivery.
+    """
+    raw = json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if not 1 <= len(raw) <= 64 * 1024:
+        raise RuntimeError("Guest smoke request exceeds the protocol byte budget.")
+    with socket_factory(socket.AF_VSOCK, socket.SOCK_STREAM) as conn:
+        conn.settimeout(20)
+        conn.connect((3, 1052))
+        conn.sendall(struct.pack("!I", len(raw)) + raw)
+        header = bytearray()
+        while len(header) < 4:
+            part = conn.recv(4 - len(header))
+            if not part:
+                raise RuntimeError("Guest closed the vsock channel before its response header.")
+            header.extend(part)
+        size = struct.unpack("!I", header)[0]
+        if not 1 <= size <= 64 * 1024:
+            raise RuntimeError("Guest response frame exceeds the protocol byte budget.")
+        payload = bytearray()
+        while len(payload) < size:
+            part = conn.recv(size - len(payload))
+            if not part:
+                raise RuntimeError("Guest closed the vsock channel before its response completed.")
+            payload.extend(part)
+    response = json.loads(payload.decode("utf-8"))
+    if not isinstance(response, dict):
+        raise RuntimeError("Guest response is not a JSON object.")
+    return response
 
 def _validate_response(response: dict[str, object]) -> bytes:
     required = {"schema_version", "attempt_id", "exit_code", "output_bytes",
@@ -163,19 +197,20 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     output_drive=output_drive, vsock_path=vsock_path,
                     attempt_id=attempt_id, workspace_digest=digest,
                 )
-                request = SimpleNamespace(
-                    attempt_id=attempt_id, workspace_digest=digest,
-                    command_profile="python-tests",
-                )
-                vm = SimpleNamespace(jail_root=str(root))
-                transport = VsockGuestTransport(timeout_seconds=20)
+                request = {
+                    "schema_version": 1,
+                    "attempt_id": attempt_id,
+                    "workspace_digest": digest,
+                    "command_profile": "python-tests",
+                    "timeout_seconds": 30,
+                }
                 deadline = time.monotonic() + 120
                 last_error: Exception | None = None
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Firecracker exited while the guest was booting.")
                     try:
-                        response = transport(request, vm)
+                        response = _exchange_guest_request(request)
                     except Exception as exc:
                         last_error = exc
                         time.sleep(2)
