@@ -42,7 +42,7 @@ def _request():
         approval_scope_digest="a" * 64,
         fencing_token="b" * 64,
         workspace_digest="c" * 64,
-        manifest={"schema_version": 1},
+        manifest={"schema_version": 1, "workspace_digest": "c" * 64},
         payloads={"scripts/voice.py": b"def transcribe(x): return x"},
         command_profile="python-tests",
         limits={"cpu_millis": 1000},
@@ -110,6 +110,24 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         self.assertEqual("signed-receipt", result["receipt"]["signature"])
         self.assertEqual(1, len(supervisor.requests))
         self.assertEqual({"quarantined": True}, decoded_inputs[0]["output"])
+
+    def test_receipt_for_a_different_workspace_snapshot_is_rejected(self):
+        supervisor = _VerifiedSupervisor({
+            "state": "verified", "attempt_id": "attempt-001",
+            "output": {"quarantined": True},
+            "receipt": {"signature": "signed", "workspace_digest": "f" * 64},
+        })
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: _request(),
+            output_decoder=lambda **kwargs: self.decoded,
+        )
+        with self.assertRaises(WorkspaceAdapterError):
+            adapter(
+                target="/workspace", mission=self.mission,
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
 
     def test_supervisor_failure_never_reaches_decoder(self):
         supervisor = _VerifiedSupervisor(error=SupervisorError("quarantined"))
