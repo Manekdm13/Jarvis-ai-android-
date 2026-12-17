@@ -81,7 +81,14 @@ def request():
         allowed_paths=["scripts"],
         payloads={},
         command_profile="unit-test-profile",
-        limits={"cpu_millicores": 1000, "memory_bytes": 536870912},
+        limits={
+            "cpu_millis": 1000,
+            "memory_bytes": 512 * 1024 * 1024,
+            "disk_bytes": 1024 * 1024 * 1024,
+            "pids": 32,
+            "wall_clock_ms": 60_000,
+            "output_bytes": 65_536,
+        },
     )
 
 
