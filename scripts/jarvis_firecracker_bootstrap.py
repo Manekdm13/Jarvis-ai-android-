@@ -61,9 +61,12 @@ def configure_firecracker_validation(
     )
     if configure_executor is None:
         try:
-            from jarvis_self_improvement_workspace import configure_secure_validation_executor
-        except ImportError as exc:
-            raise FirecrackerBootstrapError("JARVIS workspace validation hook is unavailable.") from exc
+            from scripts.jarvis_self_improvement_workspace import configure_secure_validation_executor
+        except ImportError:
+            try:
+                from jarvis_self_improvement_workspace import configure_secure_validation_executor
+            except ImportError as exc:
+                raise FirecrackerBootstrapError("JARVIS workspace validation hook is unavailable.") from exc
         configure_executor = configure_secure_validation_executor
     configure_executor(adapter)
     return adapter
