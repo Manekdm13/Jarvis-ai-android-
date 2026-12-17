@@ -25,7 +25,7 @@ class EncryptedJarvisToolRegistryStateStoreTest {
         )
         assertTrue(store.save(JarvisToolRegistrySnapshot(
             rateWindows = mapOf("browser.research" to listOf(11L, 12L)),
-            idempotency = mapOf("browser.research|key-1" to
+            idempotency = mapOf("mission-1|browser.research|key-1" to
                 JarvisToolRegistryCachedExecution("digest-1", result, false))
         )))
 
