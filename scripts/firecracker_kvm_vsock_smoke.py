@@ -14,8 +14,7 @@ import binascii
 import json
 import os
 import signal
-import socket
-import struct
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -27,6 +26,8 @@ sys.path.insert(0, str(ROOT))
 
 from sandbox.firecracker_host.firecracker_api import FirecrackerAPI
 from sandbox.firecracker_host.guest_disks import GuestDiskBuilder
+from sandbox.firecracker_host.guest_credentials import GuestCredentialDiskBuilder
+from sandbox.firecracker_host.vsock_transport import VsockGuestTransport
 
 
 def _run(argv: list[str], *, cwd: Path | None = None) -> None:
@@ -45,8 +46,8 @@ def _verify_guest_artifacts(image_dir: Path) -> None:
 
 
 def _configure(api: FirecrackerAPI, *, image_dir: Path, work_drive: Path,
-               output_drive: Path, vsock_path: Path, attempt_id: str,
-               workspace_digest: str) -> None:
+               output_drive: Path, credentials_drive: Path, vsock_path: Path,
+               attempt_id: str, workspace_digest: str) -> None:
     api.request("PUT", "/machine-config", {
         "vcpu_count": 2, "mem_size_mib": 1024, "smt": False,
         "track_dirty_pages": False,
@@ -74,6 +75,10 @@ def _configure(api: FirecrackerAPI, *, image_dir: Path, work_drive: Path,
         "drive_id": "output", "path_on_host": str(output_drive),
         "is_root_device": False, "is_read_only": False,
     })
+    api.request("PUT", "/drives/credentials", {
+        "drive_id": "credentials", "path_on_host": str(credentials_drive),
+        "is_root_device": False, "is_read_only": True,
+    })
     api.request("PUT", "/vsock", {"guest_cid": 3, "uds_path": str(vsock_path)})
     api.request("PUT", "/actions", {"action_type": "InstanceStart"})
 
@@ -86,55 +91,65 @@ def _workspace_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _exchange_guest_request(request: dict[str, object], *, vsock_uds_path: str,
-                            socket_factory=socket.socket) -> dict[str, object]:
-    """Exercise the immutable image's bounded legacy guest-init endpoint.
-
-    Firecracker exposes guest AF_VSOCK through a host Unix-domain proxy socket;
-    the host must issue CONNECT <port>\n and receive OK <host-port>\n first.
-    This disposable smoke does not qualify production mTLS credential delivery.
-    """
-    raw = json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    if not 1 <= len(raw) <= 64 * 1024:
-        raise RuntimeError("Guest smoke request exceeds the protocol byte budget.")
+def _exchange_guest_request(
+    request: dict[str, object],
+    *,
+    vsock_uds_path: str,
+    tls_context: ssl.SSLContext,
+    guest_cert_sha256: str,
+    transport_factory=VsockGuestTransport,
+) -> dict[str, object]:
+    """Run the mTLS guest-agent request through Firecracker's UDS proxy."""
     if not isinstance(vsock_uds_path, str) or not vsock_uds_path.startswith("/") or len(vsock_uds_path) > 100:
         raise RuntimeError("Firecracker vsock proxy path must be absolute and bounded.")
-    with socket_factory(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(20)
-        conn.connect(vsock_uds_path)
-        conn.sendall(b"CONNECT 1052\n")
-        handshake = bytearray()
-        while not handshake.endswith(b"\n") and len(handshake) <= 128:
-            part = conn.recv(1)
-            if not part:
-                break
-            handshake.extend(part)
-        import re
-        if re.fullmatch(rb"OK ([0-9]+)\n", bytes(handshake)) is None:
-            raise RuntimeError("Firecracker returned an invalid vsock proxy handshake.")
-        host_port = int(handshake.split(b" ")[1])
-        if not (1 << 30) <= host_port < (1 << 31):
-            raise RuntimeError("Firecracker returned an invalid host-side vsock port.")
-        conn.sendall(struct.pack("!I", len(raw)) + raw)
-        header = bytearray()
-        while len(header) < 4:
-            part = conn.recv(4 - len(header))
-            if not part:
-                raise RuntimeError("Guest closed the vsock channel before its response header.")
-            header.extend(part)
-        size = struct.unpack("!I", header)[0]
-        if not 1 <= size <= 64 * 1024:
-            raise RuntimeError("Guest response frame exceeds the protocol byte budget.")
-        payload = bytearray()
-        while len(payload) < size:
-            part = conn.recv(size - len(payload))
-            if not part:
-                raise RuntimeError("Guest closed the vsock channel before its response completed.")
-            payload.extend(part)
-    response = json.loads(payload.decode("utf-8"))
-    if not isinstance(response, dict):
-        raise RuntimeError("Guest response is not a JSON object.")
-    return response
+    transport = transport_factory(
+        tls_context=tls_context,
+        expected_guest_cert_sha256=guest_cert_sha256,
+        guest_server_name="jarvis-firecracker-guest",
+        timeout_seconds=20,
+    )
+    return transport.run(vsock_uds_path=vsock_uds_path, guest_port=4050, request=request)
+
+
+def _create_test_pki(directory: Path) -> dict[str, Path]:
+    """Create disposable CI-only CA, guest server, and host client certificates."""
+    directory.mkdir(mode=0o700)
+    ca_key, ca_cert = directory / "ca.key", directory / "ca.crt"
+    _run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-keyout", str(ca_key), "-out", str(ca_cert), "-subj", "/CN=JARVIS-CI-CA",
+        "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+    ])
+    result: dict[str, Path] = {"ca_cert": ca_cert}
+    for role, eku, subject, san in (
+        ("guest", "serverAuth", "/CN=jarvis-firecracker-guest", "DNS:jarvis-firecracker-guest"),
+        ("host", "clientAuth", "/CN=jarvis-firecracker-host", ""),
+    ):
+        key, csr, cert, ext = (
+            directory / f"{role}.key", directory / f"{role}.csr",
+            directory / f"{role}.crt", directory / f"{role}.ext",
+        )
+        _run([
+            "openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", str(key), "-out", str(csr), "-subj", subject,
+        ])
+        extension_lines = [f"extendedKeyUsage={eku}", "keyUsage=critical,digitalSignature,keyEncipherment"]
+        if san:
+            extension_lines.append("subjectAltName=" + san)
+        ext.write_text("
+".join(extension_lines) + "
+", encoding="ascii")
+        _run([
+            "openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca_cert),
+            "-CAkey", str(ca_key), "-CAcreateserial", "-out", str(cert),
+            "-days", "1", "-extfile", str(ext),
+        ])
+        result[f"{role}_key"] = key
+        result[f"{role}_cert"] = cert
+    for key in (ca_key, result["guest_key"], result["host_key"]):
+        key.chmod(0o600)
+    return result
 
 def _validate_response(response: dict[str, object]) -> bytes:
     required = {"schema_version", "attempt_id", "exit_code", "output_bytes",
@@ -184,8 +199,23 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
         disks = GuestDiskBuilder(expected_owner_uid=0).build(
             staged_workspace=str(workspace), attempt_directory=str(disk_dir)
         )
+        pki = _create_test_pki(root / "pki")
+        credentials_drive = Path(GuestCredentialDiskBuilder(
+            credential_provider=lambda _request: {
+                "guest.crt": pki["guest_cert"].read_bytes(),
+                "guest.key": pki["guest_key"].read_bytes(),
+                "host-ca.crt": pki["ca_cert"].read_bytes(),
+                "host-client.crt": pki["host_cert"].read_bytes(),
+            },
+            expected_owner_uid=0,
+        ).build(request={"attempt_id": "ci-fc-smoke"}, attempt_directory=str(disk_dir)))
         work_drive = Path(disks.workspace_image)
         output_drive = Path(disks.output_image)
+        guest_der = ssl.PEM_cert_to_DER_cert(pki["guest_cert"].read_text(encoding="ascii"))
+        guest_cert_sha256 = hashlib.sha256(guest_der).hexdigest()
+        tls_context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=str(pki["ca_cert"]))
+        tls_context.load_cert_chain(certfile=str(pki["host_cert"]), keyfile=str(pki["host_key"]))
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
         digest = _workspace_digest(work_drive)
         attempt_id = "ci-fc-smoke"
         api_socket = root / "api.sock"
@@ -211,8 +241,8 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                 api = FirecrackerAPI(str(api_socket), timeout_seconds=5)
                 _configure(
                     api, image_dir=image_dir, work_drive=work_drive,
-                    output_drive=output_drive, vsock_path=vsock_path,
-                    attempt_id=attempt_id, workspace_digest=digest,
+                    output_drive=output_drive, credentials_drive=credentials_drive,
+                    vsock_path=vsock_path, attempt_id=attempt_id, workspace_digest=digest,
                 )
                 request = {
                     "schema_version": 1,
@@ -227,7 +257,10 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     if process.poll() is not None:
                         raise RuntimeError("Firecracker exited while the guest was booting.")
                     try:
-                        response = _exchange_guest_request(request, vsock_uds_path=str(vsock_path))
+                        response = _exchange_guest_request(
+                            request, vsock_uds_path=str(vsock_path),
+                            tls_context=tls_context, guest_cert_sha256=guest_cert_sha256,
+                        )
                     except Exception as exc:
                         last_error = exc
                         time.sleep(2)
