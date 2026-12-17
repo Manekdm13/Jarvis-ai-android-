@@ -70,12 +70,14 @@ class SupervisorWorkspaceAdapter:
         if not isinstance(approval, dict):
             raise WorkspaceAdapterError("A direct owner-signed execution approval is required.")
         approval_fields = {
-            "owner_id", "attempt_id", "task_id", "workspace_digest",
+            "owner_id", "mission_id", "attempt_id", "task_id", "workspace_digest",
             "fencing_token", "command_profile", "allowed_paths",
             "resource_limits", "signing_key_id", "signature",
         }
         if not approval_fields.issubset(approval):
             raise WorkspaceAdapterError("Owner execution approval is incomplete.")
+        if approval.get("mission_id") != mission["id"]:
+            raise WorkspaceAdapterError("Owner execution approval is bound to a different mission.")
         request = self._request_builder(
             target=target, mission=dict(mission), checks=list(checks),
             profiles=list(profiles), base_revision=base_revision,
