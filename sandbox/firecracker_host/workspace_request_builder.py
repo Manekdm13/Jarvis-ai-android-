@@ -1,0 +1,229 @@
+"""Build exact staged workspace requests from direct owner-signed approvals."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import stat
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from .approval import approval_scope_digest, verify_and_register_owner_approval
+from .protocol import (
+    ProtocolError,
+    _MAX_FILE_BYTES,
+    _MAX_TOTAL_BYTES,
+    _safe_relative_path,
+    validate_workspace_manifest,
+    workspace_manifest_digest,
+)
+from .supervisor import AttemptRequest
+
+
+class WorkspaceRequestBuilderError(RuntimeError):
+    """Owner-approved workspace request could not be safely constructed."""
+
+
+_IGNORED_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".gradle", "build"}
+_RESOURCE_LIMIT_KEYS = {
+    "cpu_millis", "memory_bytes", "disk_bytes", "pids", "wall_clock_ms", "output_bytes",
+}
+
+
+class OwnerApprovedWorkspaceRequestBuilder:
+    """Snapshot only owner-approved paths, bind their digest, then register the signed grant."""
+
+    def __init__(
+        self,
+        *,
+        ledger: Any,
+        expected_owner_id: str,
+        expected_signing_key_id: str,
+        signature_verifier: Callable[[bytes, str, str], bool],
+        now_ms: Callable[[], int] | None = None,
+        allowed_command_profiles: set[str] | None = None,
+    ):
+        if ledger is None or not callable(signature_verifier):
+            raise ValueError("A durable attempt ledger and pinned owner signature verifier are mandatory.")
+        if not expected_owner_id or not expected_signing_key_id:
+            raise ValueError("Pinned owner and signing-key identities are mandatory.")
+        self.ledger = ledger
+        self.expected_owner_id = expected_owner_id
+        self.expected_signing_key_id = expected_signing_key_id
+        self.signature_verifier = signature_verifier
+        self.now_ms = now_ms or (lambda: int(time.time() * 1000))
+        self.allowed_command_profiles = allowed_command_profiles or {"python-tests"}
+
+    @staticmethod
+    def _read_regular_file(path: Path, *, root: Path) -> tuple[bytes, int]:
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or stat.S_ISLNK(before.st_mode):
+            raise WorkspaceRequestBuilderError("Approved workspace contains a non-regular file or symlink.")
+        if before.st_mode & 0o022 or before.st_nlink != 1:
+            raise WorkspaceRequestBuilderError("Approved workspace file is writable by others or hard-linked.")
+        if before.st_size < 0 or before.st_size > _MAX_FILE_BYTES:
+            raise WorkspaceRequestBuilderError("Approved workspace file exceeds the per-file byte budget.")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+        try:
+            opened = os.fstat(fd)
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_ino != before.st_ino
+                    or opened.st_dev != before.st_dev or opened.st_nlink != 1):
+                raise WorkspaceRequestBuilderError("Workspace file identity changed while opening.")
+            chunks = []
+            total = 0
+            while True:
+                chunk = os.read(fd, min(1024 * 1024, _MAX_FILE_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > _MAX_FILE_BYTES:
+                    raise WorkspaceRequestBuilderError("Approved workspace file exceeded its read budget.")
+            payload = b"".join(chunks)
+            if len(payload) != opened.st_size:
+                raise WorkspaceRequestBuilderError("Workspace file changed while being snapshotted.")
+            relative = path.relative_to(root).as_posix()
+            mode = 0o755 if opened.st_mode & 0o111 else 0o644
+            return payload, mode
+        finally:
+            os.close(fd)
+
+    def _snapshot(
+        self, target: str, allowed_paths: list[str], disk_budget: int
+    ) -> tuple[dict[str, Any], dict[str, bytes]]:
+        root_path = Path(target)
+        if not root_path.is_absolute() or root_path.is_symlink() or not root_path.is_dir():
+            raise WorkspaceRequestBuilderError("Workspace target must be an absolute real directory.")
+        root = root_path.resolve(strict=True)
+        normalized_allowed = [_safe_relative_path(item).rstrip("/") for item in allowed_paths]
+        payloads: dict[str, bytes] = {}
+        entries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        total = 0
+
+        def add_file(path: Path) -> None:
+            nonlocal total
+            relative = path.relative_to(root).as_posix()
+            relative = _safe_relative_path(relative)
+            key = relative.casefold()
+            if key in seen:
+                return
+            payload, mode = self._read_regular_file(path, root=root)
+            total += len(payload)
+            if total > min(disk_budget, _MAX_TOTAL_BYTES):
+                raise WorkspaceRequestBuilderError("Approved workspace exceeds its signed staging budget.")
+            seen.add(key)
+            payloads[relative] = payload
+            entries.append({
+                "path": relative,
+                "size": len(payload),
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "mode": mode,
+            })
+
+        for prefix in normalized_allowed:
+            start = root / prefix
+            if start.is_symlink() or not start.exists():
+                raise WorkspaceRequestBuilderError("An owner-approved workspace path is missing or symlinked.")
+            if start.is_file():
+                add_file(start)
+                continue
+            if not start.is_dir():
+                raise WorkspaceRequestBuilderError("Owner-approved workspace path is not a file or directory.")
+            for current, directories, files in os.walk(start, topdown=True, followlinks=False):
+                current_path = Path(current)
+                retained = []
+                for name in directories:
+                    child = current_path / name
+                    if child.is_symlink():
+                        raise WorkspaceRequestBuilderError("Approved workspace contains a symlinked directory.")
+                    if name in _IGNORED_DIRS:
+                        continue
+                    retained.append(name)
+                directories[:] = retained
+                for name in files:
+                    child = current_path / name
+                    if child.is_symlink():
+                        raise WorkspaceRequestBuilderError("Approved workspace contains a symlinked file.")
+                    add_file(child)
+
+        if not entries:
+            raise WorkspaceRequestBuilderError("Owner-approved workspace snapshot contains no files.")
+        entries.sort(key=lambda item: item["path"])
+        return {"files": entries}, payloads
+
+    def __call__(
+        self,
+        *,
+        target: str,
+        mission: dict[str, Any],
+        checks: list[str],
+        profiles: list[str],
+        base_revision: str,
+    ) -> AttemptRequest:
+        if checks != ["python_tests"] or profiles != ["python-tests"]:
+            raise WorkspaceRequestBuilderError("Only the currently qualified Python test profile is supported.")
+        approval = mission.get("execution_approval") if isinstance(mission, dict) else None
+        if not isinstance(approval, dict):
+            raise WorkspaceRequestBuilderError("A direct owner-signed execution approval is required.")
+        limits = approval.get("resource_limits")
+        allowed_paths = approval.get("allowed_paths")
+        if (not isinstance(limits, dict) or set(limits) != _RESOURCE_LIMIT_KEYS
+                or not isinstance(allowed_paths, list) or not allowed_paths):
+            raise WorkspaceRequestBuilderError("Owner approval resource or path scope is incomplete.")
+        if approval.get("command_profile") not in self.allowed_command_profiles:
+            raise WorkspaceRequestBuilderError("Owner approval requests an unsupported command profile.")
+        scope_digest = approval_scope_digest(approval)
+        snapshot, payloads = self._snapshot(
+            target, allowed_paths, limits["disk_bytes"]
+        )
+        manifest: dict[str, Any] = {
+            "schema_version": 1,
+            "attempt_id": approval["attempt_id"],
+            "task_id": approval["task_id"],
+            "approval_scope_digest": scope_digest,
+            "fencing_token": approval["fencing_token"],
+            "files": snapshot["files"],
+        }
+        manifest["workspace_digest"] = workspace_manifest_digest(manifest)
+        if manifest["workspace_digest"] != approval.get("workspace_digest"):
+            raise WorkspaceRequestBuilderError("Owner signature is not bound to the current exact workspace snapshot.")
+        try:
+            validate_workspace_manifest(
+                manifest,
+                expected_attempt_id=approval["attempt_id"],
+                expected_task_id=approval["task_id"],
+                expected_approval_scope_digest=scope_digest,
+                expected_fencing_token=approval["fencing_token"],
+                allowed_paths=allowed_paths,
+                max_total_bytes=limits["disk_bytes"],
+            )
+            verify_and_register_owner_approval(
+                approval,
+                ledger=self.ledger,
+                expected_owner_id=self.expected_owner_id,
+                expected_signing_key_id=self.expected_signing_key_id,
+                expected_attempt_id=approval["attempt_id"],
+                expected_task_id=approval["task_id"],
+                expected_workspace_digest=manifest["workspace_digest"],
+                expected_fencing_token=approval["fencing_token"],
+                allowed_command_profiles=self.allowed_command_profiles,
+                now_ms=self.now_ms(),
+                signature_verifier=self.signature_verifier,
+            )
+        except Exception as exc:
+            raise WorkspaceRequestBuilderError("Owner approval or workspace manifest verification failed.") from exc
+        return AttemptRequest(
+            attempt_id=approval["attempt_id"],
+            task_id=approval["task_id"],
+            approval_scope_digest=scope_digest,
+            fencing_token=approval["fencing_token"],
+            workspace_digest=manifest["workspace_digest"],
+            manifest=manifest,
+            allowed_paths=list(allowed_paths),
+            payloads=payloads,
+            command_profile=approval["command_profile"],
+            limits=dict(limits),
+        )
