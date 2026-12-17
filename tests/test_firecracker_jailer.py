@@ -20,6 +20,7 @@ def config(**overrides):
         "image_manifest": "/opt/jarvis/SHA256SUMS",
         "workspace_image": "/opt/jarvis/workspace.ext4",
         "output_image": "/opt/jarvis/output.ext4",
+        "credentials_image": "/opt/jarvis/credentials.ext4",
         "vcpu_count": 2,
         "memory_mib": 1024,
         "boot_args": "console=ttyS0 root=/dev/vda ro reboot=k panic=1",
