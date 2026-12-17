@@ -108,7 +108,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         )
         now = int(time.time() * 1000)
         approval = {
-            "schema_version": 1, "owner_id": "owner-1",
+            "schema_version": 1, "owner_id": "owner-1", "mission_id": self.mission["id"],
             "attempt_id": "attempt-approval-002", "task_id": record["tasks"][0]["id"],
             "workspace_digest": "a" * 64, "fencing_token": "c" * 64,
             "command_profile": "python-tests", "allowed_paths": ["worker/src", "tests", "app"],
