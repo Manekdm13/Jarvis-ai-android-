@@ -24,6 +24,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=self.root, check=True)
         (self.root / "worker" / "src").mkdir(parents=True)
         (self.root / "worker" / "src" / "sample.ts").write_text("export const answer = 1;\n")
+        (self.root / "tests").mkdir()
+        (self.root / "tests" / "test_existing.py").write_text("def test_existing():\n    assert True\n")
         self.outside = Path(self.temp.name) / "outside.txt"
         self.outside.write_text("do not modify\n")
         (self.root / "worker" / "src" / "linked.ts").symlink_to(self.outside)
@@ -46,13 +48,88 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "expires_at_ms": now + 3_600_000,
             "max_changed_files": 2,
             "max_build_minutes": 1,
-            "allowed_paths": ["worker/src"],
+            "allowed_paths": ["worker/src", "tests"],
         }
 
     def tearDown(self):
         for item in reversed(self.patches):
             item.stop()
         self.temp.cleanup()
+
+    def test_owner_execution_approval_can_be_attached_to_persisted_mission(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+            authorization={
+                "allowed_paths": self.mission["allowed_paths"],
+                "max_changed_files": self.mission["max_changed_files"],
+                "max_build_minutes": self.mission["max_build_minutes"],
+            },
+        )
+        now = int(time.time() * 1000)
+        task_id = record["tasks"][0]["id"]
+        approval = {
+            "schema_version": 1, "owner_id": "owner-1", "mission_id": self.mission["id"],
+            "attempt_id": "attempt-approval-001", "task_id": task_id,
+            "workspace_digest": "a" * 64, "fencing_token": "b" * 64,
+            "command_profile": "python-tests", "allowed_paths": ["worker/src", "tests"],
+            "resource_limits": {
+                "cpu_millis": 1000, "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024, "pids": 32,
+                "wall_clock_ms": 60000, "output_bytes": 65536,
+            },
+            "network_policy": "deny_all", "issued_at_ms": now,
+            "expires_at_ms": now + 120000, "signing_key_id": "owner-key-1",
+            "signature": "detached-owner-signature",
+        }
+        result = workspace.attach_execution_approval_operation(
+            {"execution_approval": approval, "expected_mission_revision": record["revision"]},
+            self.mission,
+        )
+        persisted = workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(2, result["mission_revision"])
+        self.assertEqual(approval, persisted["execution_approval"])
+        self.assertEqual("execution_approval_attached", persisted["history"][-1]["event"])
+
+    def test_execution_approval_cannot_widen_mission_paths(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+            authorization={
+                "allowed_paths": self.mission["allowed_paths"],
+                "max_changed_files": self.mission["max_changed_files"],
+                "max_build_minutes": self.mission["max_build_minutes"],
+            },
+        )
+        now = int(time.time() * 1000)
+        approval = {
+            "schema_version": 1, "owner_id": "owner-1", "mission_id": self.mission["id"],
+            "attempt_id": "attempt-approval-002", "task_id": record["tasks"][0]["id"],
+            "workspace_digest": "a" * 64, "fencing_token": "c" * 64,
+            "command_profile": "python-tests", "allowed_paths": ["worker/src", "tests", "app"],
+            "resource_limits": {
+                "cpu_millis": 1000, "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024, "pids": 32,
+                "wall_clock_ms": 60000, "output_bytes": 65536,
+            },
+            "network_policy": "deny_all", "issued_at_ms": now,
+            "expires_at_ms": now + 120000, "signing_key_id": "owner-key-1",
+            "signature": "detached-owner-signature",
+        }
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.attach_execution_approval_operation(
+                {"execution_approval": approval, "expected_mission_revision": record["revision"]},
+                self.mission,
+            )
+        persisted = workspace._LEDGER.load_mission(
+            self.mission["id"], workspace.MISSION_LEDGER_ROOT
+        )
+        self.assertNotIn("execution_approval", persisted)
 
     def test_standing_authorization_resumes_only_from_persisted_approved_ledger(self):
         plan = workspace._ROADMAP.build_mission_plan()
@@ -322,6 +399,26 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         text = (workspace.workspace_for(self.mission) / "worker/src/sample.ts").read_text()
         self.assertIn("42", text)
 
+    def test_multifile_patch_normalizes_prefixed_separator_and_missing_final_newline(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.inspect({"base_revision": self.base}, mission)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
+            " diff --git a/tests/test_sample.py b/tests/test_sample.py\n"
+            "--- /dev/null\n+++ b/tests/test_sample.py\n"
+            "@@ -0,0 +1,2 @@\n"
+            "+from pathlib import Path\n"
+            "+assert '42' in Path('worker/src/sample.ts').read_text()"
+        )
+        result = workspace.apply_patch({"patch": patch_text}, mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["paths"])
+        target = workspace.workspace_for(mission)
+        self.assertIn("42", (target / "worker/src/sample.ts").read_text())
+        self.assertTrue((target / "tests/test_sample.py").is_file())
+
     def test_patch_outside_scope_is_rejected(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
@@ -481,8 +578,12 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
-             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}):
+             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}) as validate_mock:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
+        self.assertEqual(
+            ["python_tests", "worker_tests"],
+            validate_mock.call_args.args[0]["checks"],
+        )
         self.assertTrue(result["ok"], result)
         self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())

@@ -1,0 +1,149 @@
+name: JARVIS Firecracker sandbox qualification
+
+on:
+  push:
+    branches:
+      - main
+      - feat/three-engine-integrated-acceptance-20261217
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "sandbox/firecracker_host/**"
+      - "scripts/firecracker_kvm_vsock_smoke.py"
+      - "tests/test_firecracker_*.py"
+      - ".github/workflows/firecracker-kvm-qualification.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
+  # Keep qualification runs alive: cancelling a guest-image build mid-build wastes
+  # the expensive immutable-image job and leaves the PR without a complete result.
+  cancel-in-progress: false
+
+jobs:
+  firecracker-unit-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Run host protocol, supervisor, resource and observer tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
+      - name: Run confined guest runtime and image tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_*.py' -v
+      - name: Run mutually authenticated vsock transport tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_transport.py' -v
+      - name: Run Firecracker vsock API tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_api.py' -v
+      - name: Run separately credentialed observer service tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_*.py' -v
+      - name: Test supervisor-to-workspace receipt and owner approval binding
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_workspace_adapter.py' -v
+      - name: Test workspace requires persisted owner approval before supervisor hand-off
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_firecracker_approval_gate.py' -v
+      - name: Test persisted owner execution approval lifecycle
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_mission_execution_approval.py' -v
+      - name: Test JARVIS supervisor bootstrap trust wiring
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_firecracker_bootstrap.py' -v
+      - name: Test owner-approved workspace snapshot and request builder
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_workspace_request_builder.py' -v
+      - name: Test immutable guest output quarantine and evidence decoding
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_output_quarantine.py' -v
+      - name: Test reproducible immutable guest image builder
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_image.py' -v
+      - name: Test durable guest CID reservation and release
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_cid_registry.py' -v
+      - name: Test ephemeral per-attempt guest mTLS credential disk builder
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_credentials.py' -v
+      - name: Test non-circular owner approval scope digest
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_approval_scope_digest.py' -v
+      - name: Test bound per-attempt mTLS issuer, runner, and revocation authority
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_tls_authority.py' -v
+      - name: Verify numeric non-root guest service identity
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_service_identity.py' -v
+      - name: Test mTLS guest-agent smoke transport and bounded response handling
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_kvm_vsock_smoke.py' -v
+      - name: Verify self-improvement cannot fall back to local source-code execution
+        run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
+      - name: Validate guest image builder and compile sandbox modules
+        run: |
+          bash -n sandbox/firecracker_host/build_guest_image.sh
+          python3 -m py_compile sandbox/firecracker_host/*.py scripts/firecracker_kvm_vsock_smoke.py
+
+  guest-image-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned guest image build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes debootstrap e2fsprogs systemd
+      - name: Build pinned Firecracker guest kernel, initramfs and rootfs
+        run: sudo bash sandbox/firecracker_host/build_guest_image.sh /tmp/jarvis-firecracker-guest
+      - name: Verify emitted guest image manifest
+        run: |
+          cd /tmp/jarvis-firecracker-guest
+          sudo sha256sum --check SHA256SUMS
+          test -s vmlinux
+          test -s initrd.img
+          test -s rootfs.ext4
+          test -s kernel.config
+          test "$(grep '^kernel_config_sha256=' BUILD-METADATA | cut -d= -f2)" = "$(sha256sum kernel.config | cut -d' ' -f1)"
+      - name: Upload unqualified guest image build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-firecracker-guest-amd64
+          path: |
+            /tmp/jarvis-firecracker-guest/vmlinux
+            /tmp/jarvis-firecracker-guest/initrd.img
+            /tmp/jarvis-firecracker-guest/rootfs.ext4
+            /tmp/jarvis-firecracker-guest/SHA256SUMS
+            /tmp/jarvis-firecracker-guest/BUILD-METADATA
+            /tmp/jarvis-firecracker-guest/kernel.config
+          if-no-files-found: error
+          retention-days: 7
+
+  firecracker-kvm-vsock-smoke:
+    needs: [guest-image-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Download the unqualified guest image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: jarvis-firecracker-guest-amd64
+          path: ${{ runner.temp }}/jarvis-firecracker-guest
+      - name: Install pinned Firecracker and guest disk tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes e2fsprogs curl tar openssl
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          VERSION="v1.18.0"
+          BASE="https://github.com/firecracker-microvm/firecracker/releases/download/${VERSION}"
+          ARCHIVE="firecracker-${VERSION}-x86_64.tgz"
+          curl --fail --location --silent --show-error "${BASE}/${ARCHIVE}" -o "${RUNNER_TEMP}/${ARCHIVE}"
+          EXPECTED_SHA256="1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd"
+          printf '%s  %s\n' "${EXPECTED_SHA256}" "${RUNNER_TEMP}/${ARCHIVE}" | sha256sum --check --status
+          mkdir -p "${RUNNER_TEMP}/firecracker-release"
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}/firecracker-release"
+          FIRECRACKER_BIN="$(find "${RUNNER_TEMP}/firecracker-release" -type f -name "firecracker-${VERSION}-x86_64" -print -quit)"
+          test -n "${FIRECRACKER_BIN}"
+          test -x "${FIRECRACKER_BIN}"
+          echo "FIRECRACKER_BIN=${FIRECRACKER_BIN}" >> "${GITHUB_ENV}"
+      - name: Boot the real guest and execute one test over authenticated mTLS Firecracker vsock
+        run: |
+          sudo python3 scripts/firecracker_kvm_vsock_smoke.py \
+            --firecracker-bin "${FIRECRACKER_BIN}" \
+            --image-dir "${RUNNER_TEMP}/jarvis-firecracker-guest"

@@ -1,0 +1,72 @@
+# Firecracker dedicated-host runtime work
+
+## Implemented in this branch
+
+- A strict Firecracker jailer process launcher that uses a non-root guest UID/GID,
+  a delegated cgroup-v2 subtree, and a named network namespace.
+- A bounded HTTP client for the Firecracker Unix-domain API and VM configuration, including a dedicated vsock UDS endpoint.
+- A mutually authenticated TLS guest transport over Firecracker vsock, with pinned peer-certificate fingerprints, bounded length-prefixed frames, attempt/workspace binding, and no TAP/TCP fallback. The Firecracker proxy handshake validates its assigned host-side port range.
+- A wall-clock watchdog that requests termination of the jailed process group.
+- A read-only teardown observer plus a separate Unix-socket observer service/client. The service checks peer UID credentials and signs nonce-bound evidence with an Ed25519 key; the default observer identity remains explicitly unqualified.
+- Bounded guest-init request/response helpers and an mTLS AF_VSOCK guest agent with a fixed command-profile allowlist. Guest and host certificates, trust roots, credential delivery, rotation, and revocation still require dedicated-host provisioning.
+- A single-attempt guest daemon, fixed `python-tests` / `python-compile` argv profiles, bounded output collection, and a systemd unit requiring non-root identity, `NoNewPrivileges`, seccomp, zero capabilities, read-only `/workspace`, writable `/output`, and AF_VSOCK-only network family access.
+- `build_guest_image.sh` now defines a pinned Debian 13 snapshot build for an amd64 kernel, initramfs and ext4 rootfs, installs the guest Python package and systemd unit, creates the unprivileged service account, seeds virtio/vsock modules into initramfs, and emits SHA-256 manifests. CI checks the builder's shell syntax; the artifact itself has not yet been built or boot-tested. The host verifies that exact three-artifact manifest before staging the kernel/initramfs/rootfs. The host backend also builds per-attempt ext4 workspace and output disks, stages them into the jail, and attaches them as read-only `/dev/vdb` and writable `/dev/vdc`; the output filesystem root is owned by guest UID/GID 10001. The daemon binds attempt/workspace identity from the trusted kernel command line. The host now injects those exact identity values into Firecracker kernel arguments from the approved attempt request; the image builder installs the package into system site-packages for isolated `python -I -m` startup.
+- A concrete HostBackend adapter that wires manifest staging, Linux resource creation,
+  jailer launch, Firecracker API startup, guest-result validation, cleanup, and
+  signature-verification hooks into AttemptSupervisor. The backend now requires an explicitly injected mTLS guest runner and a durable SQLite CID registry; there is no plaintext transport or in-memory CID fallback. CID release is permitted only after pinned-key observer verification and complete teardown evidence.
+
+These are host-runtime components, not proof that a dedicated host is deployed.
+The adapter is present, but its authority-bearing dependencies (durable claim/fencing,
+guest TLS credential delivery, separately credentialed observer qualification and pinned verifier,
+receipt signer/verifier, durable attempt fencing, and quarantine store) must be provisioned and tested on the
+dedicated host. It is not wired into the production service or enabled for execution.
+No source-code execution is enabled by adding these primitives.
+
+## Required host provisioning
+
+A dedicated Linux host must be provisioned by an administrator with:
+
+1. KVM available and accessible only to the dedicated service.
+2. Pinned, checksum-verified Firecracker and jailer binaries.
+3. An immutable, minimal guest kernel and rootfs containing the guest init entrypoint.
+4. A cgroup-v2 delegated subtree with cpu, memory, pids, and io controllers enabled.
+5. A private network namespace and TAP lifecycle with no route, no DNS, and deny-all
+   nftables policy independently read back before guest start.
+6. A private jail/chroot base and separate unprivileged guest UID/GID.
+7. A distinct observer service identity, read-only access to required kernel state,
+   and protected authenticated IPC. The observer must not trust launcher-provided
+   booleans or a launcher-generated receipt.
+8. A pinned asymmetric signing key held outside the guest and unavailable to tasks.
+
+## Still required before execution can be enabled
+
+- Complete and provision a production HostBackend: durable attempt claim/fencing,
+  secure staging into the jail, cgroup and netns creation, jailer launch, API
+  configuration, guest start, bounded result collection, and cleanup.
+- Provision and mount kernel/rootfs/workspace/output drives inside the jail with
+  read-only inputs and a bounded writable output disk. Validate image ownership,
+  hashes, file types, and mount flags.
+- Run `build_guest_image.sh` in a disposable, network-restricted image-builder with a reviewed Debian snapshot mirror; independently verify the resulting kernel/rootfs SHA-256 manifest and kernel config. The script is a reproducible build recipe, not a claimed image artifact. Then boot it on a dedicated KVM/Firecracker host and verify device enumeration, ext4 mounts, AF_VSOCK handshake, systemd sandbox state, timeout/output enforcement, and full teardown attestation.
+- Qualify the guest systemd restrictions and both fixed profiles inside a real Firecracker VM. Confirm seccomp mode, no-new-privileges, zero effective capabilities, UID, mount flags, AF_VSOCK connectivity, timeout termination, and output cap at runtime. CI validates policy checks and fixed argv only; it does not establish the guest image or kernel enforcement.
+- Complete dedicated-host observer qualification: exact VM PID/start-time identity, cgroup membership, namespace inode, TAP ifindex, mountinfo, and jail root checks; protected key custody; service isolation; replay resistance; and failure/restart testing. The implemented observer deliberately returns `host-observer-unqualified`, which the supervisor rejects.
+- Add host integration tests on a dedicated KVM runner that launch a real guest,
+  verify deny-all egress, test resource exhaustion and timeout, kill the host
+  supervisor mid-run, reboot/recover, and independently prove teardown.
+- Demonstrate adversarial failure handling and a clean re-run after quarantine.
+
+## Safety gate
+
+Until all items above are implemented and the dedicated-host integration suite
+passes, the runtime must remain disabled. GitHub-hosted CI and fake backends are
+useful for unit tests only; neither qualifies a real Firecracker host. Do not fall
+back to Termux, ordinary subprocess execution, containers, or an unconfined host
+process.
+
+
+## Newly integrated security components (not yet host-qualified)
+
+- `cid_registry.py` provides cross-process SQLite CID leases with immediate transactions. Its persistent database must live outside the guest, jail, and ephemeral workspace on a private service-owned filesystem. Failed teardown or failed attestation must retain the lease.
+- `vsock_transport.py` now requires a caller-supplied TLS client context with certificate verification and a pinned guest certificate fingerprint. The backend refuses to construct a plaintext transport automatically; production wiring must inject `make_guest_runner(...)` with separately provisioned certificates.
+- `guest_agent.py` provides the reciprocal TLS server and fixed command allowlist. The current `build_guest_image.sh` still starts the earlier guest daemon; the credential-drive/mount path and service switch to the TLS guest agent are not complete. Do not treat the CI guest boot as an mTLS production qualification.
+- `observer_service.py` and `observer_client.py` provide separate-UID Unix IPC and signed nonce-bound evidence. The default identity is intentionally unqualified; the supervisor must reject it until an administrator completes independent qualification and pins the qualified identity/key.
+- The three-engine orchestrator still accepts its approved isolated executor as an injected callback. The Firecracker backend is not yet wired as that production executor; the application remains fail-closed and source-code execution remains disabled.

@@ -1,0 +1,4 @@
+#!/usr/bin/python3
+from sandbox.firecracker_host.guest_agent import main
+
+raise SystemExit(main())

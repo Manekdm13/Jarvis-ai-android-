@@ -55,16 +55,14 @@ def main() -> int:
             "max_build_minutes": 3,
             "allowed_paths": ["worker/src", "tests"],
         }
-        validation_code = (
+        marker = temp / "UNSAFE_LOCAL_EXECUTION_MARKER"
+        marker_code = (
             "from pathlib import Path; "
-            "assert 'answer = 42' in Path('worker/src/answer.py').read_text(); "
-            "test = Path('tests/test_answer.py').read_text(); "
-            "assert 'unittest.TestCase' in test and 'test_answer_is_42' in test; "
-            "assert 'assert' in test"
+            + "Path(" + repr(str(marker)) + ").write_text('executed', encoding='utf-8')"
         )
         checks = {
-            "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
-            "worker_tests": [[sys.executable, "-c", validation_code]],
+            "python_tests": [[sys.executable, "-c", marker_code]],
+            "worker_tests": [[sys.executable, "-c", marker_code]],
         }
         patch_previews = []
         real_apply_patch = workspace.apply_patch
@@ -95,59 +93,43 @@ def main() -> int:
             result = workspace.autonomous_improve({"base_revision": base}, mission)
             target = workspace.workspace_for(mission)
 
-        if not result.get("ok"):
-            print(json.dumps({
-                "ok": False,
-                "stage": "live_gateway_autonomous_repair",
-                "error": result.get("error", "The live mission did not complete."),
-                "attempts": result.get("attempts", []),
-                "patch_previews": patch_previews,
-            }, separators=(",", ":")))
-            return 1
-
-        # Verify that the runner's reported commit is the actual HEAD of the
-        # mission worktree under this temporary test root—not the default checkout.
+        # The live gateway must still produce the scoped source-and-test patch,
+        # but execution must stop at the secure Firecracker gate. The sentinel
+        # proves no configured local subprocess was launched.
+        if result.get("ok") or result.get("status") != "blocked":
+            raise RuntimeError("Live gateway did not stop at the secure execution gate: " + repr(result))
+        if "Secure Firecracker execution is not provisioned" not in result.get("error", ""):
+            raise RuntimeError("Blocked result did not identify the missing qualified executor.")
+        if marker.exists():
+            raise RuntimeError("A local validation command ran despite the secure execution gate.")
         target = target.resolve()
         isolated_root = (temp / "workspaces").resolve()
         if isolated_root not in target.parents:
             raise RuntimeError("Mission workspace escaped the temporary integration directory.")
         if Path(git(target, "rev-parse", "--show-toplevel")).resolve() != target:
             raise RuntimeError("Resolved Git worktree root does not match the mission workspace.")
-        actual_revision = git(target, "rev-parse", "HEAD")
-        if actual_revision != result.get("revision"):
-            raise RuntimeError("Runner-reported revision does not match the isolated worktree HEAD.")
-        if git(target, "rev-parse", "HEAD^") != base:
-            raise RuntimeError("Validated commit is not a direct child of the temporary fixture base.")
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
         final_test = (target / "tests" / "test_answer.py").read_text(encoding="utf-8")
-        if "42" not in final_source or "test_answer_is_42" not in final_test or git(target, "status", "--porcelain"):
-            raise RuntimeError("Live gateway result did not produce the expected clean source-and-test commit.")
-        if result.get("revision") == base or not result.get("attempts"):
-            raise RuntimeError("Live gateway mission did not create a validated improvement commit.")
-        successful_attempt = result["attempts"][-1]
-        python_result = next(
-            (item for item in successful_attempt.get("validation", []) if item.get("check") == "python_tests"),
-            None,
-        )
-        if not python_result or "Ran 1 test" not in python_result.get("output", ""):
-            raise RuntimeError("Live gateway did not execute the new regression test.")
-        if set(result.get("changed_files", [])) != {"tests/test_answer.py", "worker/src/answer.py"}:
-            raise RuntimeError(
-                "Live gateway changed-file report does not match the source-and-test fixture: "
-                + repr(result.get("changed_files"))
-            )
-        if not result["attempts"][-1].get("validation_ok"):
-            raise RuntimeError("A live gateway attempt did not pass real validation.")
+        if "42" not in final_source or "test_answer_is_42" not in final_test:
+            raise RuntimeError("Live gateway did not produce the expected source-and-test patch.")
+        if git(target, "status", "--porcelain") == "":
+            raise RuntimeError("The live gateway patch was not retained for later secure validation.")
+        if not result.get("attempts"):
+            raise RuntimeError("Live gateway did not report its patch-generation attempt.")
+        attempt = result["attempts"][-1]
+        if set(attempt.get("changed_files", [])) != {"tests/test_answer.py", "worker/src/answer.py"}:
+            raise RuntimeError("Live gateway patch paths do not match the source-and-test fixture.")
+        if attempt.get("validation_ok") or attempt.get("validation"):
+            raise RuntimeError("A blocked live gateway attempt must not report validation evidence.")
 
         print(json.dumps({
             "ok": True,
-            "stage": "live_gateway_autonomous_repair",
-            "base_revision": base,
-            "validated_revision": result["revision"],
-            "changed_files": result["changed_files"],
+            "stage": "live_gateway_patch_planning_fail_closed",
+            "execution_blocked": True,
+            "changed_files": attempt["changed_files"],
             "attempts": len(result["attempts"]),
-            "validation_commands_per_attempt": sum(len(item.get("validation", [])) for item in result["attempts"]),
-            "evidence": "Real gateway response parsed as a scoped patch; real child-process checks passed; commit exists only in a temporary isolated worktree.",
+            "local_execution_marker_created": False,
+            "evidence": "Live gateway produced a scoped source-and-test patch in a temporary worktree; secure execution gate blocked local subprocess validation and no validation command ran.",
         }, separators=(",", ":")))
         return 0
 
