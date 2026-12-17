@@ -20,7 +20,16 @@ class WorkspaceAdapterError(RuntimeError):
 
 
 class SupervisorWorkspaceAdapter:
-    """Callable adapter matching configure_secure_validation_executor(...)."""
+    """Callable adapter matching configure_secure_validation_executor(...).
+
+    request_builder must verify the direct owner signature against a pinned
+    owner key and register the exact approval in the same one-time ledger used
+    by the supervisor backend before returning the AttemptRequest. The adapter
+    independently checks the approval/request/manifest binding; the supervisor
+    then enforces the registered grant and verifies its signed execution receipt.
+    output_decoder must read only the quarantined output artifact and reproduce
+    the exact output text whose digest is included in that receipt.
+    """
 
     def __init__(
         self,
