@@ -1,7 +1,7 @@
 # Firecracker host prerequisite probe
 
 This is a **read-only** qualification gate for a future, dedicated, non-production
-Linux host. It is deliberately not an executor and cannot start a VM.
+Linux host. It is deliberately not an executor and cannot start a VM. The repository also contains a host-backend adapter and mTLS guest components, but this preflight does not instantiate or authorize them.
 
 ## Run
 
