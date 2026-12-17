@@ -112,12 +112,16 @@ def build_trust_verifiers(*, now_provider=None):
         raise TrustProviderError("Authenticated owner subject is not configured.")
     # Validate all independent authorities at startup. A partially configured
     # trust plane is treated as unavailable rather than failing later mid-cycle.
-    for secret_name in (
+    secret_names = (
         "JARVIS_SANDBOX_ATTESTATION_HMAC_KEY",
         "JARVIS_OWNER_APPROVAL_HMAC_KEY",
         "JARVIS_PERMISSION_GRANT_HMAC_KEY",
-    ):
-        _secret(secret_name)
+    )
+    configured_secrets = [_secret(secret_name) for secret_name in secret_names]
+    # Separate environment-variable names do not establish independent trust.
+    # Refuse startup if two authorities share the same key material.
+    if len(set(configured_secrets)) != len(configured_secrets):
+        raise TrustProviderError("Sandbox, owner-approval, and permission authorities must use distinct key material.")
 
     def verify_attestation(attestation: dict) -> bool:
         try:
