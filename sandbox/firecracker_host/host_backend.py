@@ -25,7 +25,6 @@ from .jailer import JailedVM, JailerConfig, JailerProcess
 from .linux_resources import Boundary, LinuxResourceManager
 from .staging import stage_workspace
 from .supervisor import AttemptRequest, TeardownEvidence
-from .vsock_transport import VsockGuestTransport
 
 
 class HostBackendError(RuntimeError):
@@ -83,8 +82,7 @@ class FirecrackerHostBackend:
         jailer_config_factory: Callable[[AttemptRequest, Boundary, str], JailerConfig],
         allowed_paths: Callable[[AttemptRequest], list[str]],
         claim_attempt_once: Callable[[AttemptRequest], None],
-        guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]] | None = None,
-        guest_transport_timeout_seconds: int = 300,
+        guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]],
         guest_disk_builder: GuestDiskBuilder | None = None,
         output_quarantiner: Callable[[AttemptRequest, dict[str, Any]], dict[str, Any]],
         teardown_observer: Callable[[AttemptRequest, dict[str, str]], tuple[TeardownEvidence, dict[str, Any]]],
@@ -102,11 +100,8 @@ class FirecrackerHostBackend:
         info = root.stat(follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o077:
             raise HostBackendError("Staging root must be root-owned and mode 0700 or stricter.")
-        if guest_runner is None:
-            try:
-                guest_runner = VsockGuestTransport(timeout_seconds=guest_transport_timeout_seconds)
-            except (TypeError, ValueError) as exc:
-                raise HostBackendError("The default vsock guest transport configuration is invalid.") from exc
+        if not callable(guest_runner):
+            raise HostBackendError("An explicitly configured mutually authenticated guest transport is mandatory.")
         dependencies = (
             resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
             guest_runner, output_quarantiner, teardown_observer,
