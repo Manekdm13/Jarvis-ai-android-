@@ -48,7 +48,7 @@ def normalize_patch_file_separators(patch_text: str) -> str:
     """
     if not isinstance(patch_text, str):
         raise WorkspaceError("Patch content must be text.")
-    return re.sub(r"\\n[ \\t]*\\n(?=diff --git )", "\\n", patch_text)
+    return re.sub(r"\n[ \t]*\n(?=diff --git )", "\n", patch_text)
 
 def validation_checks_for_paths(paths):
     """Run Android checks only when the changed paths belong to the Android build."""
