@@ -78,6 +78,7 @@ def request():
         fencing_token="b" * 64,
         workspace_digest="c" * 64,
         manifest={},
+        allowed_paths=["scripts"],
         payloads={},
         command_profile="unit-test-profile",
         limits={"cpu_millicores": 1000, "memory_bytes": 536870912},
