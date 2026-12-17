@@ -56,7 +56,7 @@ test("Brain executes a real Research → capability evaluation → Food Science 
   }, { grantedScopes: [], requestId: "three-specialist-proof-1", signal: controller.signal });
 
   assert.equal(result.routed, true);
-  assert.equal(result.completed, true);
+  assert.equal(result.completed, true, JSON.stringify(result));
   assert.equal(observedQuery, "food formulation mass fraction reference");
   assert.deepEqual(order, ["research.run", "capabilities.assess", "food.calculate"]);
   assert.deepEqual(result.results.map((step) => step.tool), order);
