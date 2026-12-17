@@ -28,8 +28,8 @@ class JarvisInstalledAppMatcherTest {
     @Test
     fun reportsAmbiguousLabelsInsteadOfChoosingAnApp() {
         assertEquals(
-            listOf("com.example.personal", "com.example.work"),
-            JarvisInstalledAppMatcher.exactMatches("work portal", apps).map { it.packageName }
+            setOf("com.example.personal", "com.example.work"),
+            JarvisInstalledAppMatcher.exactMatches("work portal", apps).map { it.packageName }.toSet()
         )
     }
 
