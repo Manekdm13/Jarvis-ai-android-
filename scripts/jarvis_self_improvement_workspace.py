@@ -1104,6 +1104,28 @@ def configure_secure_validation_executor(executor) -> None:
     _SECURE_VALIDATION_EXECUTOR = executor
 
 
+def configure_firecracker_supervisor(supervisor, request_builder, output_decoder):
+    """Wire an already-qualified supervisor into workspace validation.
+
+    This function does not create or qualify a host. The caller must supply a
+    provisioned AttemptSupervisor, trusted approval/request builder, and decoder
+    for the host's quarantined output format.
+    """
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        from sandbox.firecracker_host.workspace_adapter import SupervisorWorkspaceAdapter
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=request_builder,
+            output_decoder=output_decoder,
+        )
+    except Exception as exc:
+        raise WorkspaceError("Unable to configure the qualified Firecracker supervisor adapter.") from exc
+    configure_secure_validation_executor(adapter)
+    return adapter
+
+
 def _validate_secure_executor_result(result, mission, checks, expected_revision):
     """Reject unbound, incomplete, or unverified guest results before acceptance."""
     if not isinstance(result, dict):
