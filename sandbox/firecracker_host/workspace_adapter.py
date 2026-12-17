@@ -59,6 +59,11 @@ class SupervisorWorkspaceAdapter:
             raise WorkspaceAdapterError("Supervisor request has no stable task identity.")
         if request.command_profile != "python-tests":
             raise WorkspaceAdapterError("Supervisor request command profile does not match the fixed Python guest.")
+        if (not isinstance(request.workspace_digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", request.workspace_digest)
+                or not isinstance(request.manifest, dict)
+                or request.manifest.get("workspace_digest") != request.workspace_digest):
+            raise WorkspaceAdapterError("Supervisor request does not bind the exact staged workspace manifest.")
         try:
             verified = self._supervisor.run(request)
         except Exception as exc:
@@ -76,6 +81,8 @@ class SupervisorWorkspaceAdapter:
         output = verified.get("output")
         if not isinstance(receipt, dict) or not receipt or not isinstance(output, dict):
             raise WorkspaceAdapterError("Verified attempt lacks a signed receipt or quarantined output.")
+        if receipt.get("workspace_digest") != request.workspace_digest:
+            raise WorkspaceAdapterError("Signed supervisor receipt is not bound to the staged workspace digest.")
         decoded = self._output_decoder(
             output=output, request=request, mission=dict(mission),
             checks=list(checks), profiles=list(profiles), base_revision=base_revision,
@@ -98,5 +105,6 @@ class SupervisorWorkspaceAdapter:
             "revision": decoded["revision"],
             "checks": decoded["checks"],
             "results": decoded["results"],
+            "workspace_digest": request.workspace_digest,
             "receipt": receipt,
         }
