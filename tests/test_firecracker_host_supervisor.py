@@ -92,6 +92,9 @@ class FirecrackerSupervisorCoreTests(unittest.TestCase):
         result = supervisor.run(request())
 
         self.assertEqual(result["state"], AttemptState.VERIFIED.value)
+        self.assertEqual("attempt-1", result["attempt_id"])
+        self.assertEqual({"files": []}, result["output"])
+        self.assertEqual({"signature": "test-only"}, result["receipt"])
         self.assertLess(backend.calls.index("observe"), backend.calls.index("sign"))
         self.assertLess(backend.calls.index("sign"), backend.calls.index("verify_receipt"))
         self.assertEqual(supervisor.history[-1], AttemptState.VERIFIED.value)
