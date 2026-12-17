@@ -38,12 +38,12 @@ class PreTestPatchReviewTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(target)], check=True)
         subprocess.run(["git", "config", "user.email", "jarvis-test@example.invalid"], cwd=target, check=True)
         subprocess.run(["git", "config", "user.name", "JARVIS tests"], cwd=target, check=True)
-        (target / "worker" / "src" / "answer.py").write_text("answer = 1\\n", encoding="utf-8")
+        (target / "worker" / "src" / "answer.py").write_text("answer = 1\n", encoding="utf-8")
         (target / "tests" / "test_answer.py").write_text(
-            "import unittest\\nfrom pathlib import Path\\n"
-            "class AnswerTests(unittest.TestCase):\\n"
-            "    def test_answer(self):\\n"
-            "        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\\n",
+            "import unittest\nfrom pathlib import Path\n"
+            "class AnswerTests(unittest.TestCase):\n"
+            "    def test_answer(self):\n"
+            "        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n",
             encoding="utf-8",
         )
         subprocess.run(["git", "add", "."], cwd=target, check=True)
@@ -54,16 +54,16 @@ class PreTestPatchReviewTests(unittest.TestCase):
             "max_changed_files": 2,
         }
         patch_text = (
-            "diff --git a/worker/src/answer.py b/worker/src/answer.py\\n"
-            "--- a/worker/src/answer.py\\n"
-            "+++ b/worker/src/answer.py\\n"
-            "@@\\n-answer = 1\\n+answer = 42\\n\\n"
-            "diff --git a/tests/test_answer.py b/tests/test_answer.py\\n"
-            "--- a/tests/test_answer.py\\n"
-            "+++ b/tests/test_answer.py\\n"
-            "@@\\n"
-            "-        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\\n"
-            "+        self.assertIn('answer = 42', Path('worker/src/answer.py').read_text())\\n"
+            "diff --git a/worker/src/answer.py b/worker/src/answer.py\n"
+            "--- a/worker/src/answer.py\n"
+            "+++ b/worker/src/answer.py\n"
+            "@@\n-answer = 1\n+answer = 42\n\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- a/tests/test_answer.py\n"
+            "+++ b/tests/test_answer.py\n"
+            "@@\n"
+            "-        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n"
+            "+        self.assertIn('answer = 42', Path('worker/src/answer.py').read_text())\n"
         )
         with patch.object(workspace, "WORKSPACES", workspaces):
             result = workspace.apply_patch({"patch": patch_text}, mission)
