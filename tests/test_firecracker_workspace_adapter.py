@@ -57,6 +57,7 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
             "mission_id": "mission-001",
             "base_revision": self.revision,
             "revision": self.revision,
+            "workspace_digest": "c" * 64,
             "checks": ["python_tests"],
             "results": [{"profile": "python-tests", "exit_code": 0, "output": "Ran tests"}],
         }
@@ -66,7 +67,7 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
             "state": "verified",
             "attempt_id": "attempt-001",
             "output": {"quarantined": True},
-            "receipt": {"signature": "signed"},
+            "receipt": {"signature": "signed", "workspace_digest": "c" * 64},
         })
         decoded_inputs = []
         def decode(**kwargs):
@@ -107,7 +108,7 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
     def test_mismatched_revision_is_rejected(self):
         supervisor = _VerifiedSupervisor({
             "state": "verified", "attempt_id": "attempt-001",
-            "output": {"quarantined": True}, "receipt": {"signature": "signed"},
+            "output": {"quarantined": True}, "receipt": {"signature": "signed", "workspace_digest": "c" * 64},
         })
         decoded = dict(self.decoded, revision="e" * 40)
         adapter = SupervisorWorkspaceAdapter(
@@ -125,7 +126,7 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
     def test_workspace_startup_helper_installs_the_supervisor_adapter(self):
         supervisor = _VerifiedSupervisor({
             "state": "verified", "attempt_id": "attempt-001",
-            "output": {"quarantined": True}, "receipt": {"signature": "signed"},
+            "output": {"quarantined": True}, "receipt": {"signature": "signed", "workspace_digest": "c" * 64},
         })
         adapter = workspace.configure_firecracker_supervisor(
             supervisor,
