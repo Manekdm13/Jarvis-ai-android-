@@ -181,10 +181,10 @@ class RealValidationRunnerTests(unittest.TestCase):
             return {
                 "state": "verified", "mission_id": self.mission["id"],
                 "attempt_id": "attempt-validation-001", "base_revision": base,
-                "revision": base, "checks": ["python_tests"],
+                "revision": base, "workspace_digest": "f" * 64, "checks": ["python_tests"],
                 "results": [{"profile": "python-tests",
                              "exit_code": 0, "output": "Ran 1 test"}],
-                "receipt": {"signature": "supervisor-verified-receipt"},
+                "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "f" * 64},
             }
         workspace.configure_secure_validation_executor(executor)
         try:
@@ -208,7 +208,7 @@ class RealValidationRunnerTests(unittest.TestCase):
             "revision": "f" * 40, "checks": ["python_tests"],
             "results": [{"profile": "python-tests",
                          "exit_code": 0, "output": "Ran 1 test"}],
-            "receipt": {"signature": "supervisor-verified-receipt"},
+            "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "f" * 64},
         }
         workspace.configure_secure_validation_executor(lambda **_kwargs: payload)
         try:
