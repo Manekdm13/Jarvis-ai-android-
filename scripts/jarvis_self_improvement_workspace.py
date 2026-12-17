@@ -1602,6 +1602,9 @@ def autonomous_improve(request, mission):
                            "changed_files": applied.get("paths", []),
                            "review": review,
                            "workspace_revision": git(target, "rev-parse", "HEAD")})
+        # Select every suite required by the actual changed paths. A Python-only
+        # result must never stand in for Worker or Android validation.
+        checks = validation_checks_for_paths(applied.get("paths", []))
         minutes = max(1, int((deadline - time.monotonic()) / 60))
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
