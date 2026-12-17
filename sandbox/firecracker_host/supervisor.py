@@ -49,6 +49,7 @@ class AttemptRequest:
     fencing_token: str
     workspace_digest: str
     manifest: dict[str, Any]
+    allowed_paths: list[str]
     payloads: dict[str, bytes]
     command_profile: str
     limits: dict[str, int]
