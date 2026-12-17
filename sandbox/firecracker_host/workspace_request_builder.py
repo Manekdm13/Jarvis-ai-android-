@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .approval import approval_scope_digest, verify_and_register_owner_approval
+from .approval import approval_scope_digest, verify_owner_approval
 from .protocol import (
     ProtocolError,
     _MAX_FILE_BYTES,
@@ -188,6 +188,25 @@ class OwnerApprovedWorkspaceRequestBuilder:
         if approval.get("command_profile") not in self.allowed_command_profiles:
             raise WorkspaceRequestBuilderError("Owner approval requests an unsupported command profile.")
         scope_digest = approval_scope_digest(approval)
+        # Verify the detached owner signature before reading workspace bytes.
+        # The signed workspace digest is compared to the exact snapshot below.
+        try:
+            verified_approval = verify_owner_approval(
+                approval,
+                expected_owner_id=self.expected_owner_id,
+                expected_signing_key_id=self.expected_signing_key_id,
+                expected_attempt_id=approval["attempt_id"],
+                expected_task_id=approval["task_id"],
+                expected_workspace_digest=approval["workspace_digest"],
+                expected_fencing_token=approval["fencing_token"],
+                allowed_command_profiles=self.allowed_command_profiles,
+                now_ms=self.now_ms(),
+                signature_verifier=self.signature_verifier,
+            )
+        except Exception as exc:
+            raise WorkspaceRequestBuilderError("Owner approval signature or scope verification failed.") from exc
+        allowed_paths = verified_approval["allowed_paths"]
+        limits = verified_approval["resource_limits"]
         snapshot, payloads = self._snapshot(
             target, allowed_paths, limits["disk_bytes"]
         )
@@ -212,18 +231,14 @@ class OwnerApprovedWorkspaceRequestBuilder:
                 allowed_paths=allowed_paths,
                 max_total_bytes=limits["disk_bytes"],
             )
-            verify_and_register_owner_approval(
-                approval,
-                ledger=self.ledger,
-                expected_owner_id=self.expected_owner_id,
-                expected_signing_key_id=self.expected_signing_key_id,
-                expected_attempt_id=approval["attempt_id"],
-                expected_task_id=approval["task_id"],
-                expected_workspace_digest=manifest["workspace_digest"],
-                expected_fencing_token=approval["fencing_token"],
-                allowed_command_profiles=self.allowed_command_profiles,
-                now_ms=self.now_ms(),
-                signature_verifier=self.signature_verifier,
+            if manifest["workspace_digest"] != verified_approval["workspace_digest"]:
+                raise WorkspaceRequestBuilderError("Signed approval does not match the snapshotted workspace.")
+            self.ledger.register_verified_approval(
+                attempt_id=verified_approval["attempt_id"],
+                task_id=verified_approval["task_id"],
+                approval_scope_digest=verified_approval["approval_scope_digest"],
+                fencing_token=verified_approval["fencing_token"],
+                workspace_digest=verified_approval["workspace_digest"],
             )
         except Exception as exc:
             raise WorkspaceRequestBuilderError("Owner approval or workspace manifest verification failed.") from exc
