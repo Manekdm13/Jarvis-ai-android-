@@ -1990,8 +1990,8 @@ internal fun resolvePhoneAction(
     }
     if (command == "list apps" || command.startsWith("search apps ") || command.startsWith("find app ")) {
         val query = when {
-            command.startsWith("search apps ") -> rawCommand.substringAfter("search apps ").trim()
-            command.startsWith("find app ") -> rawCommand.substringAfter("find app ").trim()
+            command.startsWith("search apps ") -> rawCommand.substringAfter("search apps ", ignoreCase = true).trim()
+            command.startsWith("find app ") -> rawCommand.substringAfter("find app ", ignoreCase = true).trim()
             else -> ""
         }
         val matches = if (query.isBlank()) installedApps().sortedBy { it.label.lowercase(Locale.ROOT) }
