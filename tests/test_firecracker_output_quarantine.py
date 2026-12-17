@@ -20,6 +20,7 @@ class OutputQuarantinerTests(unittest.TestCase):
             task_id="specialist-voice",
             workspace_digest="a" * 64,
             command_profile="python-tests",
+            limits={"output_bytes": 65536},
         )
         self.payload = b"Ran 3 tests\nOK\n"
         self.result = {
