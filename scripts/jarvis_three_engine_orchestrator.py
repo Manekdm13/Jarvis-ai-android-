@@ -40,6 +40,7 @@ def execute_evaluated_cycle(
     changed_files = result.get("changed_files")
     attempt_id = result.get("validation_attempt_id")
     receipt_digest = result.get("validation_receipt_sha256")
+    workspace_digest = result.get("validation_workspace_digest")
     passed = (
         result.get("ok") is True
         and status == "completed"
@@ -53,6 +54,9 @@ def execute_evaluated_cycle(
         and isinstance(receipt_digest, str)
         and len(receipt_digest) == 64
         and all(char in "0123456789abcdef" for char in receipt_digest)
+        and isinstance(workspace_digest, str)
+        and len(workspace_digest) == 64
+        and all(char in "0123456789abcdef" for char in workspace_digest)
     )
     candidate = result.get("capability_candidate")
     candidate_record = None
@@ -104,6 +108,7 @@ def execute_evaluated_cycle(
             "revision": result.get("revision"),
             "validation_attempt_id": result.get("validation_attempt_id"),
             "validation_receipt_sha256": result.get("validation_receipt_sha256"),
+            "validation_workspace_digest": result.get("validation_workspace_digest"),
         },
     }
     return {
