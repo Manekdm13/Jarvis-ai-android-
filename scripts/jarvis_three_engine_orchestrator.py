@@ -83,6 +83,8 @@ def execute_evaluated_cycle(
             "status": status,
             "validated_execution": passed,
             "revision": result.get("revision"),
+            "validation_attempt_id": result.get("validation_attempt_id"),
+            "validation_receipt_sha256": result.get("validation_receipt_sha256"),
         },
     }
     return {
