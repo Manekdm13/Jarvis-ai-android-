@@ -19,7 +19,9 @@ permissions:
 
 concurrency:
   group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Keep qualification runs alive: cancelling a guest-image build mid-build wastes
+  # the expensive immutable-image job and leaves the PR without a complete result.
+  cancel-in-progress: false
 
 jobs:
   firecracker-unit-tests:
