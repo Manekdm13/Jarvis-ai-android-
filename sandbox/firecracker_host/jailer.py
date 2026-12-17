@@ -48,6 +48,7 @@ class JailerConfig:
     boot_args: str
     workspace_image: str | None = None
     output_image: str | None = None
+    credentials_image: str | None = None
     startup_timeout_seconds: int = 15
 
     def validate(self, attempt_id: str) -> None:
@@ -55,9 +56,9 @@ class JailerConfig:
             raise JailerError("Invalid attempt identity.")
         if os.geteuid() != 0:
             raise JailerError("Jailer controller must run as the dedicated root host service.")
-        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.initrd_image, self.rootfs_image, self.image_manifest, self.workspace_image, self.output_image):
+        for path in (self.jailer_path, self.firecracker_path, self.kernel_image, self.initrd_image, self.rootfs_image, self.image_manifest, self.workspace_image, self.output_image, self.credentials_image):
             if path is None:
-                raise JailerError("Per-attempt workspace and output images must be provisioned before VM launch.")
+                raise JailerError("Per-attempt workspace, output, and credential images must be provisioned before VM launch.")
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
@@ -224,6 +225,7 @@ class JailerProcess:
             self._stage_image(cfg.rootfs_image, jail_root / "rootfs", cfg.uid, cfg.gid)
             self._stage_image(cfg.workspace_image, jail_root / "workspace-drive", cfg.uid, cfg.gid)
             self._stage_image(cfg.output_image, jail_root / "output-drive", cfg.uid, cfg.gid, read_only=False)
+            self._stage_image(cfg.credentials_image, jail_root / "credentials-drive", cfg.uid, cfg.gid)
         except Exception as exc:
             raise JailerError("Guest image staging failed closed.") from exc
 
