@@ -219,6 +219,20 @@ class FirecrackerHostBackend:
         expected = {"cpu_millis", "memory_bytes", "disk_bytes", "pids", "wall_clock_ms", "output_bytes"}
         if not isinstance(limits, dict) or set(limits) != expected:
             raise HostBackendError("Exact owner-approved CPU, memory, disk, PID, wall-clock and output limits are required.")
+        hard_caps = {
+            "cpu_millis": 16_000,
+            "memory_bytes": 16 * 1024**3,
+            "disk_bytes": 10 * 1024**3,
+            "pids": 512,
+            "wall_clock_ms": 60 * 60 * 1000,
+            "output_bytes": 64 * 1024**2,
+        }
+        if any(
+            isinstance(value, bool) or not isinstance(value, int)
+            or value <= 0 or value > hard_caps[key]
+            for key, value in limits.items()
+        ):
+            raise HostBackendError("Owner-approved resource limits exceed host hard caps.")
         enforced = {
             "cpu_millis": limits["cpu_millis"],
             "memory_bytes": limits["memory_bytes"],
