@@ -138,20 +138,45 @@ class OutputQuarantiner:
                 or output.get("workspace_digest") != getattr(request, "workspace_digest", None)
                 or output.get("command_profile") != getattr(request, "command_profile", None)):
             raise OutputQuarantineError("Output path or manifest identity does not match the request.")
-        attempt_dir = expected_path.parent
-        if attempt_dir.is_symlink() or not attempt_dir.is_dir():
-            raise OutputQuarantineError("Attempt quarantine directory is missing or unsafe.")
-        dir_info = attempt_dir.stat(follow_symlinks=False)
-        if (not stat.S_ISDIR(dir_info.st_mode) or dir_info.st_uid != self.expected_owner_uid
-                or stat.S_IMODE(dir_info.st_mode) != 0o700):
-            raise OutputQuarantineError("Attempt quarantine directory ownership or mode is unsafe.")
-        if expected_path.is_symlink() or not expected_path.is_file():
-            raise OutputQuarantineError("Quarantined output artifact is missing or unsafe.")
-        info = expected_path.stat(follow_symlinks=False)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != self.expected_owner_uid
-                or stat.S_IMODE(info.st_mode) != 0o400 or info.st_size > _MAX_OUTPUT_BYTES):
-            raise OutputQuarantineError("Quarantined output artifact ownership or mode is unsafe.")
-        payload = expected_path.read_bytes()
+        root_fd = attempt_fd = output_fd = None
+        try:
+            root_fd = os.open(
+                self.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                | getattr(os, "O_NOFOLLOW", 0),
+            )
+            attempt_fd = os.open(
+                str(attempt_id), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                | getattr(os, "O_NOFOLLOW", 0), dir_fd=root_fd,
+            )
+            dir_info = os.fstat(attempt_fd)
+            if (not stat.S_ISDIR(dir_info.st_mode) or dir_info.st_uid != self.expected_owner_uid
+                    or stat.S_IMODE(dir_info.st_mode) != 0o700):
+                raise OutputQuarantineError("Attempt quarantine directory ownership or mode is unsafe.")
+            output_fd = os.open(
+                "stdout.bin", os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=attempt_fd,
+            )
+            info = os.fstat(output_fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != self.expected_owner_uid
+                    or stat.S_IMODE(info.st_mode) != 0o400 or info.st_size > _MAX_OUTPUT_BYTES):
+                raise OutputQuarantineError("Quarantined output artifact ownership or mode is unsafe.")
+            chunks = []
+            total = 0
+            while True:
+                chunk = os.read(output_fd, min(8192, _MAX_OUTPUT_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > _MAX_OUTPUT_BYTES:
+                    raise OutputQuarantineError("Quarantined output artifact exceeds its byte budget.")
+            payload = b"".join(chunks)
+        except OSError as exc:
+            raise OutputQuarantineError("Quarantined output artifact could not be opened safely.") from exc
+        finally:
+            for descriptor in (output_fd, attempt_fd, root_fd):
+                if descriptor is not None:
+                    os.close(descriptor)
         digest = hashlib.sha256(payload).hexdigest()
         if (digest != output.get("output_sha256")
                 or len(payload) != output.get("output_bytes")):
