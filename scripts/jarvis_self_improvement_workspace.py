@@ -1186,6 +1186,16 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
             "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
 
 
+def attach_execution_approval(mission_id: str, approval: dict, *, expected_revision: int) -> dict:
+    """Persist an owner-signed per-attempt grant; host verification remains mandatory."""
+    try:
+        return _LEDGER.attach_execution_approval(
+            mission_id, approval, expected_revision=expected_revision, root=MISSION_LEDGER_ROOT
+        )
+    except Exception as exc:
+        raise WorkspaceError("Unable to attach owner execution approval: " + str(exc)[:300]) from exc
+
+
 def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: bool = False) -> dict:
     """Validate in the qualified guest only; local execution is test-fixture-only.
 
@@ -1221,9 +1231,23 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": "Qualified guest profiles are not yet available for: " + ", ".join(unsupported),
                     "evidence": "No guest or local command was launched for unsupported validation profiles."}
-        base_revision = git(target, "rev-parse", "HEAD")
         try:
-            guest_result = executor(target=target, mission=dict(mission), checks=list(checks),
+            persisted_mission = _LEDGER.load_mission(mission["id"], root=MISSION_LEDGER_ROOT)
+            execution_approval = persisted_mission.get("execution_approval")
+        except Exception:
+            execution_approval = None
+        if not isinstance(execution_approval, dict):
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": "A fresh owner-signed execution approval is required for this exact workspace snapshot.",
+                "evidence": "Fail-closed: no supervisor request or local command was created without a persisted owner grant.",
+            }
+        base_revision = git(target, "rev-parse", "HEAD")
+        secure_mission = dict(mission)
+        secure_mission["execution_approval"] = execution_approval
+        try:
+            guest_result = executor(target=target, mission=secure_mission, checks=list(checks),
                                     profiles=["python-tests"], base_revision=base_revision)
         except Exception as exc:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
