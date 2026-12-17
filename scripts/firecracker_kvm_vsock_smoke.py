@@ -86,18 +86,35 @@ def _workspace_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _exchange_guest_request(request: dict[str, object], *, socket_factory=socket.socket) -> dict[str, object]:
+def _exchange_guest_request(request: dict[str, object], *, vsock_uds_path: str,
+                            socket_factory=socket.socket) -> dict[str, object]:
     """Exercise the immutable image's bounded legacy guest-init endpoint.
 
-    This disposable KVM smoke checks boot, workspace visibility, and bounded
-    AF_VSOCK framing. It does not qualify production mTLS credential delivery.
+    Firecracker exposes guest AF_VSOCK through a host Unix-domain proxy socket;
+    the host must issue CONNECT <port>\n and receive OK <host-port>\n first.
+    This disposable smoke does not qualify production mTLS credential delivery.
     """
     raw = json.dumps(request, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if not 1 <= len(raw) <= 64 * 1024:
         raise RuntimeError("Guest smoke request exceeds the protocol byte budget.")
-    with socket_factory(socket.AF_VSOCK, socket.SOCK_STREAM) as conn:
+    if not isinstance(vsock_uds_path, str) or not vsock_uds_path.startswith("/") or len(vsock_uds_path) > 100:
+        raise RuntimeError("Firecracker vsock proxy path must be absolute and bounded.")
+    with socket_factory(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(20)
-        conn.connect((3, 1052))
+        conn.connect(vsock_uds_path)
+        conn.sendall(b"CONNECT 1052\\n")
+        handshake = bytearray()
+        while not handshake.endswith(b"\\n") and len(handshake) <= 128:
+            part = conn.recv(1)
+            if not part:
+                break
+            handshake.extend(part)
+        import re
+        if re.fullmatch(rb"OK ([0-9]+)\\n", bytes(handshake)) is None:
+            raise RuntimeError("Firecracker returned an invalid vsock proxy handshake.")
+        host_port = int(handshake.split(b" ")[1])
+        if not (1 << 30) <= host_port < (1 << 31):
+            raise RuntimeError("Firecracker returned an invalid host-side vsock port.")
         conn.sendall(struct.pack("!I", len(raw)) + raw)
         header = bytearray()
         while len(header) < 4:
@@ -210,7 +227,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     if process.poll() is not None:
                         raise RuntimeError("Firecracker exited while the guest was booting.")
                     try:
-                        response = _exchange_guest_request(request)
+                        response = _exchange_guest_request(request, vsock_uds_path=str(vsock_path))
                     except Exception as exc:
                         last_error = exc
                         time.sleep(2)
