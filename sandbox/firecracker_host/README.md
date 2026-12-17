@@ -36,11 +36,28 @@ teardown, and only then sign a receipt. Any failure or incomplete teardown
 quarantines the attempt. Its unit tests use a fake backend and validate only
 the orchestration logic.
 
-**This is not yet a runnable host supervisor.** No production `HostBackend`
-exists. In particular, no actual cgroup/network/jailer/Firecracker adapter,
-guest init, independent host observer, or receipt signer is wired in. The
-preflight remains permanently execution-disabled until those components are
-implemented and qualified on a dedicated host.
+**This is not yet a provisioned production host supervisor.** A concrete
+`FirecrackerHostBackend` adapter now connects staging, cgroup/network
+boundaries, jailer/API launch, workspace/output/credential disks, mTLS guest
+transport, teardown observation hooks, and receipt hooks to `AttemptSupervisor`.
+The guest image mounts a per-attempt read-only credential disk and starts the
+mTLS guest agent. CI now boots the immutable image under KVM and exercises the
+mTLS AF_VSOCK path with disposable certificates.
+
+The source tree also includes `PerAttemptGuestTLSAuthority` to bind one
+per-attempt guest certificate to disk issuance, host pinning, execution, and
+revocation; `OwnerApprovedWorkspaceRequestBuilder` to snapshot only signed
+owner-approved paths and register the exact grant; `OutputQuarantiner` to
+persist and re-verify bounded output; and `SupervisorWorkspaceAdapter` plus
+`jarvis_firecracker_bootstrap.py` to connect the verified supervisor to the
+workspace validation hook.
+
+These are implementation candidates, not a production service. No dedicated
+host, production owner-key verifier, production certificate issuer/revoker,
+separately credentialed independent observer, or production receipt-signing
+key is provisioned. The preflight remains permanently
+`execution_enabled=false` until all host controls are independently
+qualified and the owner separately approves enabling the backend.
 
 ## Durable approval/fencing ledger
 
@@ -73,10 +90,14 @@ expired/future/overlong approvals, unsafe paths, unapproved command profiles,
 and limits above hard caps.
 
 The signature verifier is an injected callback and must use the pinned owner's
-real asymmetric public key (for example Ed25519). CI uses a test verifier only;
-no production owner key is embedded in the repository. The verification helper
-registers an approval only after every check passes. A trusted host service
-must still authenticate the caller and protect the pinned key/configuration.
+real asymmetric public key (for example Ed25519). The mission ledger can persist
+a short-lived execution approval after owner consent, but persistence is not
+verification: `OwnerApprovedWorkspaceRequestBuilder` recomputes the exact
+workspace digest and the host verifier must check the signature before
+registering it in the same one-time ledger used by the supervisor. CI uses a
+test verifier only; no production owner key is embedded in the repository. A
+trusted host service must still authenticate the caller and protect the pinned
+key/configuration.
 
 ## Receipt verification ordering
 
