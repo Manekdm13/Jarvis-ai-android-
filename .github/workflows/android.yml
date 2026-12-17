@@ -82,7 +82,7 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Exercise the live gateway through an isolated repair mission
+      - name: Exercise live gateway patch planning and the fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
