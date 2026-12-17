@@ -35,7 +35,8 @@ PROTECTED = re.compile(
     r"\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$",
     re.IGNORECASE,
 )
-BASE_VALIDATION_CHECKS = ["python_tests", "worker_tests"]
+BASE_VALIDATION_CHECKS = ["python_tests"]
+WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
 
@@ -51,8 +52,14 @@ def normalize_patch_file_separators(patch_text: str) -> str:
     return re.sub(r"\n[ \t]*\n(?=diff --git )", "\n", patch_text)
 
 def validation_checks_for_paths(paths):
-    """Run Android checks only when the changed paths belong to the Android build."""
+    """Select only suites affected by the changed source paths.
+
+    Python-only engine changes can use the currently implemented fixed guest
+    profile. Worker and Android changes retain their own required suites; they
+    are never silently represented as Python validation.
+    """
     normalized = [Path(str(path)).as_posix() for path in paths if isinstance(path, str)]
+    worker_changed = any(path.startswith("worker/") for path in normalized)
     android_changed = any(
         path.startswith(("app/", "gradle/", "buildSrc/")) or
         path in {
@@ -62,7 +69,12 @@ def validation_checks_for_paths(paths):
         }
         for path in normalized
     )
-    return BASE_VALIDATION_CHECKS + (ANDROID_VALIDATION_CHECKS if android_changed else [])
+    checks = list(BASE_VALIDATION_CHECKS)
+    if worker_changed:
+        checks.extend(WORKER_VALIDATION_CHECKS)
+    if android_changed:
+        checks.extend(ANDROID_VALIDATION_CHECKS)
+    return checks
 
 
 def android_sdk_configured():
