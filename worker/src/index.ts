@@ -1184,7 +1184,13 @@ export default {
             };
             return {
               title: doc.title || "",
-              text: (doc.body?.innerText || "").slice(0, 14000),
+              // Read visible page copy from a clone with editable controls removed;
+              // never serialize live field values into the model context.
+              text: (() => {
+                const copy = doc.body?.cloneNode(true);
+                copy?.querySelectorAll("input,textarea,select").forEach((field: any) => field.remove());
+                return String(copy?.innerText || "").slice(0, 14000);
+              })(),
               forms: Array.from(doc.querySelectorAll("form")).slice(0, 20).map((form: any) => ({
                 action: String(form.action || ""),
                 method: String(form.method || "get").toLowerCase(),
