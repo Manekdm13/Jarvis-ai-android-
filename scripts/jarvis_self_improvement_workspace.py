@@ -129,6 +129,52 @@ if _ORCHESTRATOR_SPEC is None or _ORCHESTRATOR_SPEC.loader is None:
 _ORCHESTRATOR = importlib.util.module_from_spec(_ORCHESTRATOR_SPEC)
 _ORCHESTRATOR_SPEC.loader.exec_module(_ORCHESTRATOR)
 
+_TRUST_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_trust_providers", Path(__file__).with_name("jarvis_trust_providers.py")
+)
+if _TRUST_SPEC is None or _TRUST_SPEC.loader is None:
+    raise RuntimeError("Capability trust-provider module is unavailable.")
+_TRUST = importlib.util.module_from_spec(_TRUST_SPEC)
+_TRUST_SPEC.loader.exec_module(_TRUST)
+
+
+def _build_capability_growth_engine():
+    """Connect real independent trust verifiers; keep capability promotion fail-closed.
+
+    Missing external issuers must not disable ordinary self-improvement or
+    specialist execution. They only keep candidate validation/promotion dormant
+    until the trusted runtime is provisioned.
+    """
+    try:
+        attestation_verifier, approval_verifier, permission_verifier = (
+            _TRUST.build_trust_verifiers()
+        )
+        trust_status = "configured"
+    except _TRUST.TrustProviderError as exc:
+        reason = str(exc)
+
+        def unavailable_attestation(_attestation):
+            return False
+
+        def unavailable_approval(_reference, _record):
+            return False
+
+        def unavailable_permission(_scope, _granted_scopes):
+            return False
+
+        attestation_verifier = unavailable_attestation
+        approval_verifier = unavailable_approval
+        permission_verifier = unavailable_permission
+        trust_status = "unavailable: " + reason
+
+    engine = _GROWTH.CapabilityGrowthEngine(
+        MISSION_LEDGER_ROOT / "capability-growth",
+        attestation_verifier=attestation_verifier,
+        approval_verifier=approval_verifier,
+        permission_verifier=permission_verifier,
+    )
+    return engine, trust_status
+
 
 _PATCH_REVIEW_SPEC = importlib.util.spec_from_file_location(
     "jarvis_patch_review", Path(__file__).with_name("jarvis_patch_review.py")
@@ -511,12 +557,10 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         evaluation_decision=decision,
     )
     # Persist the evaluator's capability gap before dispatching the existing
-    # isolated specialist/self-improvement executor. Production attestation is
-    # intentionally fail-closed until a trusted sandbox verifier is wired.
-    capability_growth = _GROWTH.CapabilityGrowthEngine(
-        MISSION_LEDGER_ROOT / "capability-growth",
-        attestation_verifier=lambda _attestation: False,
-    )
+    # isolated specialist/self-improvement executor. Real independent trust
+    # verifiers are wired when provisioned; absent authorities block only
+    # capability promotion, never the already-authorized improvement cycle.
+    capability_growth, capability_trust_status = _build_capability_growth_engine()
     result = _ORCHESTRATOR.execute_evaluated_cycle(
         decision,
         capability_growth,
