@@ -115,7 +115,7 @@ def build_trust_verifiers(*, now_provider=None):
     secret_names = (
         "JARVIS_SANDBOX_ATTESTATION_HMAC_KEY",
         "JARVIS_OWNER_APPROVAL_HMAC_KEY",
-        "JARVIS_PERMISSION_GRANT_HMAC_KEY",
+        "JARVIS_OWNER_PERMISSION_GRANT_HMAC_KEY",
     )
     configured_secrets = [_secret(secret_name) for secret_name in secret_names]
     # Separate environment-variable names do not establish independent trust.
@@ -157,7 +157,7 @@ def build_trust_verifiers(*, now_provider=None):
         for token in _permission_tokens():
             try:
                 claims = _verify(
-                    token, secret_name="JARVIS_PERMISSION_GRANT_HMAC_KEY",
+                    token, secret_name="JARVIS_OWNER_PERMISSION_GRANT_HMAC_KEY",
                     issuer="jarvis-owner-permission-grant", audience="jarvis-capability-activation",
                     subject=owner_subject, now=now_provider(),
                 )
