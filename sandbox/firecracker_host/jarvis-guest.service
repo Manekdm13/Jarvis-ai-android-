@@ -1,18 +1,19 @@
 [Unit]
 Description=JARVIS single-attempt Firecracker guest service
 After=local-fs.target
-RequiresMountsFor=/workspace /output
+RequiresMountsFor=/workspace /output /run/jarvis/credentials
 ConditionPathIsMountPoint=/workspace
 ConditionPathIsMountPoint=/output
+ConditionPathIsMountPoint=/run/jarvis/credentials
 
 [Service]
 Type=oneshot
-# Use the image builder's pinned numeric identity directly. This avoids NSS/name
-# lookup ambiguity in the minimal immutable guest rootfs and guarantees systemd
-# applies the intended non-root UID/GID before the Python confinement check.
+# The read-only per-attempt credential disk is mounted by fstab at
+# /run/jarvis/credentials. The guest agent verifies ownership and mTLS peer pins.
+# No private credential is baked into the immutable rootfs.
 User=10001
 Group=10001
-ExecStart=/usr/bin/python3 -I -m sandbox.firecracker_host.guest_daemon
+ExecStart=/usr/bin/python3 -I -m sandbox.firecracker_host.guest_agent --credentials /run/jarvis/credentials --guest-uid 10001 --guest-gid 10001
 WorkingDirectory=/workspace
 Environment=PYTHONPYCACHEPREFIX=/tmp/pycache
 StandardInput=null
