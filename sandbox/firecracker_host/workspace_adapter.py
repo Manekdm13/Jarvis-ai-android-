@@ -50,7 +50,7 @@ class SupervisorWorkspaceAdapter:
         )
         if not isinstance(request, AttemptRequest):
             raise WorkspaceAdapterError("Trusted request builder did not return AttemptRequest.")
-        if request.task_id != mission["id"] and not request.task_id:
+        if not isinstance(request.task_id, str) or not request.task_id:
             raise WorkspaceAdapterError("Supervisor request has no stable task identity.")
         try:
             verified = self._supervisor.run(request)
