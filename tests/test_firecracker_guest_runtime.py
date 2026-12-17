@@ -68,16 +68,16 @@ class GuestRuntimeTests(unittest.TestCase):
     def test_ignores_duplicate_unrelated_mountpoints_but_rejects_ambiguous_boundary_mounts(self):
         unrelated_duplicate = (
             MOUNTS
-            + "38 25 0:35 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw\\n"
-            + "39 25 0:36 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw\\n"
+            + "38 25 0:35 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw\n"
+            + "39 25 0:36 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw\n"
         )
         verify_guest_confinement(
             status_text=STATUS, mountinfo_text=unrelated_duplicate,
             uid_values=(1001, 1001, 1001, 1001),
         )
         for duplicate in (
-            "38 25 0:35 / /workspace rw,nosuid,nodev,noexec - ext4 /dev/vdd rw\\n",
-            "38 25 0:35 / /output ro,nosuid,nodev,noexec - ext4 /dev/vdd ro\\n",
+            "38 25 0:35 / /workspace rw,nosuid,nodev,noexec - ext4 /dev/vdd rw\n",
+            "38 25 0:35 / /output ro,nosuid,nodev,noexec - ext4 /dev/vdd ro\n",
         ):
             with self.subTest(duplicate=duplicate):
                 with self.assertRaisesRegex(GuestInitError, "ambiguous"):
