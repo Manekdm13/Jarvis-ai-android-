@@ -46,7 +46,7 @@ export function sanitizeBrowserObservation(value: unknown): BrowserObservation {
   for (const raw of rawForms) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const form = raw as Record<string, unknown>;
-    const method = form.method === "post" ? "post" : "get";
+    const method = boundedText(form.method, 8).toLowerCase() === "post" ? "post" : "get";
     let action = "";
     try {
       const parsed = new URL(typeof form.action === "string" && form.action ? form.action : "");
