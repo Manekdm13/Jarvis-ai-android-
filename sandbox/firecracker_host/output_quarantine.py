@@ -84,7 +84,12 @@ class OutputQuarantiner:
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
                 0o600,
             )
-            os.write(fd, payload)
+            offset = 0
+            while offset < len(payload):
+                written = os.write(fd, payload[offset:])
+                if written <= 0:
+                    raise OSError("short write while persisting guest output")
+                offset += written
             os.fsync(fd)
             os.fchmod(fd, 0o400)
             os.close(fd)
@@ -126,8 +131,20 @@ class OutputQuarantiner:
         attempt_id = getattr(request, "attempt_id", None)
         expected_path = self.root / str(attempt_id) / "stdout.bin"
         supplied_path = output.get("output_path") if isinstance(output, dict) else None
-        if supplied_path != str(expected_path):
-            raise OutputQuarantineError("Output path does not match the canonical attempt quarantine.")
+        if (not isinstance(output, dict)
+                or supplied_path != str(expected_path)
+                or output.get("attempt_id") != attempt_id
+                or output.get("task_id") != getattr(request, "task_id", None)
+                or output.get("workspace_digest") != getattr(request, "workspace_digest", None)
+                or output.get("command_profile") != getattr(request, "command_profile", None)):
+            raise OutputQuarantineError("Output path or manifest identity does not match the request.")
+        attempt_dir = expected_path.parent
+        if attempt_dir.is_symlink() or not attempt_dir.is_dir():
+            raise OutputQuarantineError("Attempt quarantine directory is missing or unsafe.")
+        dir_info = attempt_dir.stat(follow_symlinks=False)
+        if (not stat.S_ISDIR(dir_info.st_mode) or dir_info.st_uid != self.expected_owner_uid
+                or stat.S_IMODE(dir_info.st_mode) != 0o700):
+            raise OutputQuarantineError("Attempt quarantine directory ownership or mode is unsafe.")
         if expected_path.is_symlink() or not expected_path.is_file():
             raise OutputQuarantineError("Quarantined output artifact is missing or unsafe.")
         info = expected_path.stat(follow_symlinks=False)
