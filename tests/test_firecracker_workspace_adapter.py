@@ -1,10 +1,20 @@
+import importlib.util
 import unittest
+from pathlib import Path
 
 from sandbox.firecracker_host.supervisor import AttemptRequest, AttemptSupervisor, SupervisorError
 from sandbox.firecracker_host.workspace_adapter import (
     SupervisorWorkspaceAdapter,
     WorkspaceAdapterError,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "jarvis_workspace_adapter_integration_test",
+    ROOT / "scripts" / "jarvis_self_improvement_workspace.py",
+)
+workspace = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(workspace)
 
 
 class _Backend:
@@ -111,6 +121,20 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
                 checks=["python_tests"], profiles=["python-tests"],
                 base_revision=self.revision,
             )
+
+    def test_workspace_startup_helper_installs_the_supervisor_adapter(self):
+        supervisor = _VerifiedSupervisor({
+            "state": "verified", "attempt_id": "attempt-001",
+            "output": {"quarantined": True}, "receipt": {"signature": "signed"},
+        })
+        adapter = workspace.configure_firecracker_supervisor(
+            supervisor,
+            lambda **kwargs: _request(),
+            lambda **kwargs: self.decoded,
+        )
+        self.assertIsInstance(adapter, SupervisorWorkspaceAdapter)
+        self.assertIs(workspace._SECURE_VALIDATION_EXECUTOR, adapter)
+        workspace.configure_secure_validation_executor(None)
 
     def test_unsupported_profile_is_rejected_before_supervisor(self):
         supervisor = _VerifiedSupervisor()
