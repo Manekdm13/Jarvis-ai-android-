@@ -1992,18 +1992,37 @@ internal fun resolvePhoneAction(
             Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination)))
         )
     }
-    if (command.startsWith("open ")) {
-        val requested = command.removePrefix("open ").trim()
-        val packageName = launchers[requested]
-        if (packageName != null) {
-            val appIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return null to "I couldn't find $requested installed on this device."
-            return approval(
-                "Open $requested",
-                "Launch $requested. No other app data will be accessed.",
-                appIntent
-            )
+    if (command.startsWith("open ") || command.startsWith("launch ")) {
+        val requested = command.removePrefix("open ").removePrefix("launch ")
+            .removePrefix("app ").trim()
+        if (requested.isBlank()) return null to "Tell me which installed app you want to open."
+        val knownPackage = launchers[requested]
+        val packageName = if (knownPackage != null) {
+            knownPackage
+        } else {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val installedApps = context.packageManager.queryIntentActivities(launcherIntent, 0)
+                .mapNotNull { info ->
+                    val appPackage = info.activityInfo?.packageName ?: return@mapNotNull null
+                    val label = runCatching { info.loadLabel(context.packageManager).toString() }
+                        .getOrDefault(appPackage)
+                    JarvisLaunchableApp(appPackage, label)
+                }
+            val matches = JarvisInstalledAppMatcher.exactMatches(requested, installedApps)
+            if (matches.size > 1) {
+                val choices = matches.map { it.label }.distinct().joinToString(", ")
+                return null to "I found more than one app matching '$requested' ($choices). Tell me the exact app name so I don't open the wrong one."
+            }
+            matches.singleOrNull()?.packageName
+                ?: return null to "I couldn't find an installed app named '$requested'. Try its exact name from your app drawer."
         }
+        val appIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return null to "Android could not launch '$requested' on this device."
+        return approval(
+            "Open $requested",
+            "JARVIS will launch this installed app. It will not read or change the app's data.",
+            appIntent
+        )
     }
     return null
 }
