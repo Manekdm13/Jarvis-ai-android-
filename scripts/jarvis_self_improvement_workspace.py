@@ -1111,11 +1111,13 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     results = result.get("results")
     if not isinstance(results, list) or not results:
         raise WorkspaceError("Secure validation result contains no test evidence.")
-    expected_commands = [" ".join(command) for check in checks for command in CHECKS[check]]
-    actual_commands = [item.get("command") for item in results if isinstance(item, dict)]
-    if actual_commands != expected_commands:
-        raise WorkspaceError("Guest evidence does not match the fixed validation command allowlist.")
-    if any(item.get("exit_code") != 0 for item in results if isinstance(item, dict)):
+    if any(not isinstance(item, dict) for item in results):
+        raise WorkspaceError("Guest validation evidence contains a malformed result entry.")
+    expected_profiles = ["python-tests"]
+    actual_profiles = [item.get("profile") for item in results]
+    if actual_profiles != expected_profiles:
+        raise WorkspaceError("Guest evidence does not match the qualified fixed command profiles.")
+    if any(item.get("exit_code") != 0 for item in results):
         return {"ok": False, "operation": "validate", "mission_id": mission["id"],
                 "attempt_id": attempt_id, "results": results, "receipt": receipt,
                 "evidence": "The independently verified guest completed, but one or more validation checks failed."}
@@ -1154,10 +1156,18 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                 ),
                 "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
             }
+        # The current guest daemon exposes only fixed Python profiles. Never
+        # translate npm/Gradle commands into arbitrary guest argv or pretend they
+        # ran: those profiles must be implemented and qualified separately.
+        unsupported = [check for check in checks if check != "python_tests"]
+        if unsupported:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": "Qualified guest profiles are not yet available for: " + ", ".join(unsupported),
+                    "evidence": "No guest or local command was launched for unsupported validation profiles."}
         base_revision = git(target, "rev-parse", "HEAD")
         try:
             guest_result = executor(target=target, mission=dict(mission), checks=list(checks),
-                                    base_revision=base_revision)
+                                    profiles=["python-tests"], base_revision=base_revision)
         except Exception as exc:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": "Secure Firecracker attempt failed: " + str(exc)[:500],
