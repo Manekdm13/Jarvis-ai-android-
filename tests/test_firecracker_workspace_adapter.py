@@ -164,6 +164,24 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
             )
         self.assertEqual([], called)
 
+    def test_decoder_cannot_substitute_quarantined_output_text(self):
+        supervisor = _VerifiedSupervisor(_verified_result())
+        decoded = dict(self.decoded)
+        decoded["results"] = [{
+            "profile": "python-tests", "exit_code": 0, "output": "invented success",
+        }]
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: _request(),
+            output_decoder=lambda **kwargs: decoded,
+        )
+        with self.assertRaises(WorkspaceAdapterError):
+            adapter(
+                target="/workspace", mission=self.mission,
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+
     def test_mismatched_revision_is_rejected(self):
         supervisor = _VerifiedSupervisor(_verified_result())
         decoded = dict(self.decoded, revision="e" * 40)
