@@ -182,6 +182,75 @@ def load_mission(mission_id: str, root: Path | None = None) -> dict:
     return _read(_mission_path(mission_id, root))
 
 
+def attach_execution_approval(
+    mission_id: str,
+    approval: dict,
+    *,
+    expected_revision: int,
+    root: Path | None = None,
+) -> dict:
+    """Persist one owner-signed per-attempt grant for the host verifier.
+
+    This local ledger performs structural and expiry checks only. The trusted
+    Firecracker request builder must still verify the detached owner signature
+    against its pinned public key before registering the grant in AttemptLedger.
+    """
+    required = {
+        "schema_version", "owner_id", "attempt_id", "task_id", "workspace_digest",
+        "fencing_token", "command_profile", "allowed_paths", "resource_limits",
+        "network_policy", "issued_at_ms", "expires_at_ms", "signing_key_id", "signature",
+    }
+    if not isinstance(approval, dict) or set(approval) != required:
+        raise LedgerError("Execution approval has missing or unsupported fields.")
+    if approval.get("schema_version") != 1 or approval.get("network_policy") != "deny_all":
+        raise LedgerError("Execution approval schema or network policy is invalid.")
+    for key in ("owner_id", "attempt_id", "task_id", "command_profile", "signing_key_id", "signature"):
+        if not isinstance(approval.get(key), str) or not approval[key] or len(approval[key]) > 256:
+            raise LedgerError("Execution approval identity fields are invalid.")
+    if (not isinstance(approval.get("workspace_digest"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", approval["workspace_digest"])
+            or not isinstance(approval.get("fencing_token"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", approval["fencing_token"])):
+        raise LedgerError("Execution approval workspace or fencing digest is invalid.")
+    if (not isinstance(approval.get("allowed_paths"), list) or not approval["allowed_paths"]
+            or len(approval["allowed_paths"]) > 64
+            or not isinstance(approval.get("resource_limits"), dict)):
+        raise LedgerError("Execution approval path or resource scope is invalid.")
+    issued = approval.get("issued_at_ms")
+    expires = approval.get("expires_at_ms")
+    now = int(time.time() * 1000)
+    if (isinstance(issued, bool) or not isinstance(issued, int)
+            or isinstance(expires, bool) or not isinstance(expires, int)
+            or issued > now or expires <= now or expires <= issued
+            or expires - issued > 5 * 60 * 1000):
+        raise LedgerError("Execution approval is expired, not yet valid, or exceeds the five-minute lifetime.")
+    path = _mission_path(mission_id, root)
+    lock_path = path.with_suffix(".lock")
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(lock_fd, "a+") as lock:
+        os.fchmod(lock.fileno(), 0o600)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        mission = _read(path)
+        if mission.get("revision") != expected_revision:
+            raise LedgerError("Mission revision conflict; reload before attaching execution approval.")
+        if mission.get("status") != "active":
+            raise LedgerError("Execution approval can only be attached to an active mission.")
+        previous = mission.get("execution_approval")
+        if isinstance(previous, dict) and previous.get("expires_at_ms", 0) > now:
+            raise LedgerError("An unexpired execution approval is already attached to this mission.")
+        mission["execution_approval"] = dict(approval)
+        mission["revision"] += 1
+        mission["updated_at_ms"] = now
+        mission.setdefault("history", []).append({
+            "revision": mission["revision"],
+            "event": "execution_approval_attached",
+            "attempt_id": approval["attempt_id"],
+            "at_ms": now,
+        })
+        _write_atomic(path, mission)
+        return mission
+
+
 def next_ready_task(mission: dict) -> dict | None:
     completed = {task["id"] for task in mission["tasks"] if task["status"] == "completed"}
     for task in mission["tasks"]:
