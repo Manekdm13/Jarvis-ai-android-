@@ -202,6 +202,8 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertEqual(1, len(calls))
         self.assertEqual(self.target, calls[0]["target"])
         self.assertEqual(["python-tests"], calls[0]["profiles"])
+        self.assertEqual("specialist-voice", calls[0]["mission"]["execution_approval"]["task_id"])
+        self.assertEqual("specialist-voice", calls[0]["mission"]["tasks"][0]["id"])
         self.assertRegex(result["receipt_sha256"], r"^[0-9a-f]{64}$")
 
     def test_configured_supervisor_adapter_rejects_unverified_or_wrong_revision_evidence(self):
