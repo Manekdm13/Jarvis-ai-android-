@@ -188,7 +188,11 @@ class RealValidationRunnerTests(unittest.TestCase):
             }
         workspace.configure_secure_validation_executor(executor)
         try:
-            result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+            with patch.object(
+                workspace._LEDGER, "load_mission",
+                return_value={"execution_approval": {"attempt_id": "attempt-validation-001"}},
+            ):
+                result = workspace.validate({"checks": ["python_tests"]}, self.mission)
         finally:
             workspace.configure_secure_validation_executor(None)
         self.assertTrue(result["ok"], result)
@@ -213,7 +217,11 @@ class RealValidationRunnerTests(unittest.TestCase):
         }
         workspace.configure_secure_validation_executor(lambda **_kwargs: payload)
         try:
-            result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+            with patch.object(
+                workspace._LEDGER, "load_mission",
+                return_value={"execution_approval": {"attempt_id": "attempt-validation-002"}},
+            ):
+                result = workspace.validate({"checks": ["python_tests"]}, self.mission)
         finally:
             workspace.configure_secure_validation_executor(None)
         self.assertFalse(result["ok"])
