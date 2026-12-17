@@ -156,4 +156,12 @@ class GuestCredentialDiskBuilder:
             if fd is not None:
                 os.close(fd)
             if temp_dir is not None:
+                # The credential tree is deliberately made read-only for the
+                # guest image builder. Restore owner write permission before
+                # host-side cleanup so read-only directory modes do not leave
+                # private key material stranded in the attempt directory.
+                try:
+                    os.chmod(temp_dir, 0o700, follow_symlinks=False)
+                except OSError:
+                    pass
                 shutil.rmtree(temp_dir, ignore_errors=True)
