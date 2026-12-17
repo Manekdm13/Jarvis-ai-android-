@@ -1256,8 +1256,10 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
         try:
             persisted_mission = _LEDGER.load_mission(mission["id"], root=MISSION_LEDGER_ROOT)
             execution_approval = persisted_mission.get("execution_approval")
+            persisted_tasks = persisted_mission.get("tasks")
         except Exception:
             execution_approval = None
+            persisted_tasks = None
         if not isinstance(execution_approval, dict):
             return {
                 "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
@@ -1265,8 +1267,19 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                 "error": "A fresh owner-signed execution approval is required for this exact workspace snapshot.",
                 "evidence": "Fail-closed: no supervisor request or local command was created without a persisted owner grant.",
             }
+        task_ids = {
+            task.get("id") for task in persisted_tasks if isinstance(task, dict)
+        } if isinstance(persisted_tasks, list) else set()
+        if execution_approval.get("task_id") not in task_ids:
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": "The persisted owner approval does not target a task in this mission.",
+                "evidence": "Fail-closed: no supervisor request or local command was created for an unbound task grant.",
+            }
         base_revision = git(target, "rev-parse", "HEAD")
         secure_mission = dict(mission)
+        secure_mission["tasks"] = persisted_tasks
         secure_mission["execution_approval"] = execution_approval
         try:
             guest_result = executor(target=target, mission=secure_mission, checks=list(checks),
