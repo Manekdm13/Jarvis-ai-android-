@@ -46,6 +46,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_cid_registry.py' -v
       - name: Test ephemeral per-attempt guest mTLS credential disk builder
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_credentials.py' -v
+      - name: Test non-circular owner approval scope digest
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_approval_scope_digest.py' -v
       - name: Test bound per-attempt mTLS issuer, runner, and revocation authority
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_tls_authority.py' -v
       - name: Verify numeric non-root guest service identity
