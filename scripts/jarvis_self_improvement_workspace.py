@@ -1135,6 +1135,11 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     receipt = result.get("receipt")
     if not isinstance(receipt, dict) or not receipt:
         raise WorkspaceError("Verified Firecracker result is missing its signed execution receipt.")
+    workspace_digest = result.get("workspace_digest")
+    if (not isinstance(workspace_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
+            or receipt.get("workspace_digest") != workspace_digest):
+        raise WorkspaceError("Verified execution receipt is not bound to the exact staged workspace digest.")
     if result.get("mission_id") != mission["id"]:
         raise WorkspaceError("Secure validation result is bound to a different mission.")
     if result.get("base_revision") != expected_revision:
@@ -1158,7 +1163,8 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
         raise WorkspaceError("Guest evidence does not match the qualified fixed command profiles.")
     if any(item.get("exit_code") != 0 for item in results):
         return {"ok": False, "operation": "validate", "mission_id": mission["id"],
-                "attempt_id": attempt_id, "results": results, "receipt": receipt,
+                "attempt_id": attempt_id, "workspace_digest": workspace_digest,
+                "results": results, "receipt": receipt,
                 "evidence": "The independently verified guest completed, but one or more validation checks failed."}
     revision = result.get("revision")
     if revision != expected_revision or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -1172,7 +1178,8 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     if not receipt_bytes or len(receipt_bytes) > 65536:
         raise WorkspaceError("Supervisor receipt exceeds the bounded evidence size.")
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
-            "attempt_id": attempt_id, "revision": revision, "results": results,
+            "attempt_id": attempt_id, "revision": revision,
+            "workspace_digest": workspace_digest, "results": results,
             "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
             "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
 
