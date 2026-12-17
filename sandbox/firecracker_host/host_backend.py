@@ -21,6 +21,7 @@ from typing import Any, Callable
 from .cid_registry import CidRegistryError
 from .firecracker_api import FirecrackerAPI
 from .guest_disks import GuestDiskBuilder, GuestDiskError
+from .guest_credentials import GuestCredentialDiskBuilder, GuestCredentialError
 from .jailer import JailedVM, JailerConfig, JailerProcess
 from .linux_resources import Boundary, LinuxResourceManager
 from .staging import stage_workspace
@@ -40,6 +41,7 @@ class _Runtime:
     config: JailerConfig | None = None
     observer_attestation: dict[str, Any] | None = None
     guest_disks_dir: str | None = None
+    guest_credentials_image: str | None = None
     guest_cid: int | None = None
 
 
@@ -83,6 +85,7 @@ class FirecrackerHostBackend:
         allowed_paths: Callable[[AttemptRequest], list[str]],
         claim_attempt_once: Callable[[AttemptRequest], None],
         guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]],
+        guest_credential_disk_builder: GuestCredentialDiskBuilder,
         guest_disk_builder: GuestDiskBuilder | None = None,
         output_quarantiner: Callable[[AttemptRequest, dict[str, Any]], dict[str, Any]],
         teardown_observer: Callable[[AttemptRequest, dict[str, str]], tuple[TeardownEvidence, dict[str, Any]]],
@@ -102,9 +105,11 @@ class FirecrackerHostBackend:
             raise HostBackendError("Staging root must be root-owned and mode 0700 or stricter.")
         if not callable(guest_runner):
             raise HostBackendError("An explicitly configured mutually authenticated guest transport is mandatory.")
+        if not callable(getattr(guest_credential_disk_builder, "build", None)):
+            raise HostBackendError("A trusted per-attempt guest TLS credential disk builder is mandatory.")
         dependencies = (
             resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
-            guest_runner, output_quarantiner, teardown_observer,
+            guest_runner, guest_credential_disk_builder, output_quarantiner, teardown_observer,
             verify_observer_attestation, receipt_signer, receipt_verifier, quarantine,
         )
         if any(dep is None or not callable(dep) and dep is not resource_manager for dep in dependencies):
@@ -118,6 +123,7 @@ class FirecrackerHostBackend:
         self.allowed_paths = allowed_paths
         self.claim_attempt_once = claim_attempt_once
         self.guest_runner = guest_runner
+        self.guest_credential_disk_builder = guest_credential_disk_builder
         self.guest_disk_builder = guest_disk_builder or GuestDiskBuilder(expected_owner_uid=os.geteuid())
         self.output_quarantiner = output_quarantiner
         self.teardown_observer = teardown_observer
@@ -200,12 +206,23 @@ class FirecrackerHostBackend:
                 staged_workspace=staged_path,
                 attempt_directory=str(disk_dir),
             )
+            credentials_image = self.guest_credential_disk_builder.build(
+                request=request,
+                attempt_directory=str(disk_dir),
+            )
+            credentials_path = Path(credentials_image)
+            if (credentials_path != disk_dir / "credentials-drive"
+                    or credentials_path.is_symlink() or not credentials_path.is_file()
+                    or credentials_path.stat(follow_symlinks=False).st_uid != 0
+                    or stat.S_IMODE(credentials_path.stat(follow_symlinks=False).st_mode) != 0o440):
+                raise HostBackendError("Guest credential image failed host ownership and mode verification.")
+            runtime.guest_credentials_image = str(credentials_path)
             config = replace(
                 config,
                 workspace_image=disks.workspace_image,
                 output_image=disks.output_image,
             )
-        except (OSError, GuestDiskError, TypeError, ValueError) as exc:
+        except (OSError, GuestDiskError, GuestCredentialError, TypeError, ValueError) as exc:
             if runtime.guest_disks_dir:
                 shutil.rmtree(runtime.guest_disks_dir, ignore_errors=True)
                 runtime.guest_disks_dir = None
@@ -234,6 +251,7 @@ class FirecrackerHostBackend:
             workspace_digest=request.workspace_digest,
             workspace_drive_path="/workspace-drive",
             output_drive_path="/output-drive",
+            credentials_drive_path="/credentials-drive",
         )
         return request.attempt_id
 
