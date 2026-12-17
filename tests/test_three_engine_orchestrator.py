@@ -41,6 +41,7 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                     "changed_files": ["app/src/main/Foo.kt"],
                     "validation_attempt_id": "attempt-orchestrator-001",
                     "validation_receipt_sha256": "f" * 64,
+                    "validation_workspace_digest": "c" * 64,
                     "evidence": "Tests passed."}
         result = orchestrator.execute_evaluated_cycle(self.decision, self.engine, execute)
         self.assertEqual([1], observed)
@@ -58,12 +59,25 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
                 "validation_attempt_id": "attempt-voice-001",
                 "validation_receipt_sha256": "e" * 64,
+                "validation_workspace_digest": "a" * 64,
             },
         )
         handoff = result["engine_handoffs"]["self_improvement"]
         self.assertEqual("attempt-voice-001", handoff["validation_attempt_id"])
         self.assertEqual("e" * 64, handoff["validation_receipt_sha256"])
         self.assertTrue(handoff["validated_execution"])
+
+    def test_missing_workspace_digest_never_counts_as_verified_execution(self):
+        result = orchestrator.execute_evaluated_cycle(
+            self.decision, self.engine,
+            lambda: {
+                "ok": True, "status": "completed", "revision": "d" * 40,
+                "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "validation_attempt_id": "attempt-voice-002",
+                "validation_receipt_sha256": "e" * 64,
+            },
+        )
+        self.assertFalse(result["engine_handoffs"]["self_improvement"]["validated_execution"])
 
     def test_no_change_or_missing_receipt_never_counts_as_verified_execution(self):
         result = orchestrator.execute_evaluated_cycle(
