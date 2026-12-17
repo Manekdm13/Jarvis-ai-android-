@@ -137,7 +137,7 @@ def _create_test_pki(directory: Path) -> dict[str, Path]:
         extension_lines = [f"extendedKeyUsage={eku}", "keyUsage=critical,digitalSignature,keyEncipherment"]
         if san:
             extension_lines.append("subjectAltName=" + san)
-        ext.write_text("\\n".join(extension_lines) + "\\n", encoding="ascii")
+        ext.write_text("\n".join(extension_lines) + "\n", encoding="ascii")
         _run([
             "openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca_cert),
             "-CAkey", str(ca_key), "-CAcreateserial", "-out", str(cert),
