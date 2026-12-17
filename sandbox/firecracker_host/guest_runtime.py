@@ -90,11 +90,19 @@ def verify_guest_confinement(
             raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs UID.")
         if len(gids) != 4 or any(isinstance(gid, bool) or not isinstance(gid, int) or gid <= 0 for gid in gids):
             raise GuestInitError("Guest service must run with a non-root real/effective/saved/fs GID.")
+        # systemd's PrivateTmp/PrivateDevices and other namespace setup can
+        # legitimately stack unrelated mountpoints. Only the two mounts that
+        # define the guest trust boundary must be unique; ambiguity there fails closed.
         mounts = {}
+        required_mountpoints = {"/workspace", "/output"}
         for line in mountinfo.splitlines():
             mountpoint, options = _mount_fields(line)
+            if mountpoint not in required_mountpoints:
+                continue
             if mountpoint in mounts:
-                raise GuestInitError("Guest mountinfo contains duplicate mountpoints.")
+                raise GuestInitError(
+                    f"Guest mountinfo contains an ambiguous {mountpoint} mount."
+                )
             mounts[mountpoint] = options
         workspace_options = mounts.get("/workspace", set())
         output_options = mounts.get("/output", set())
