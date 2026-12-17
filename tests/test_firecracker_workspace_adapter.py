@@ -49,6 +49,33 @@ def _request():
     )
 
 
+def _verified_result():
+    request = _request()
+    output = {
+        "attempt_id": request.attempt_id,
+        "task_id": request.task_id,
+        "workspace_digest": request.workspace_digest,
+        "output_sha256": "e" * 64,
+        "exit_code": 0,
+        "command_profile": request.command_profile,
+        "quarantined": True,
+    }
+    receipt = {
+        "attempt_id": request.attempt_id,
+        "task_id": request.task_id,
+        "approval_scope_digest": request.approval_scope_digest,
+        "workspace_digest": request.workspace_digest,
+        "fencing_token": request.fencing_token,
+        "output_digest": output["output_sha256"],
+        "exit_code": 0,
+        "checks": {"python-tests": "passed"},
+        "signing_key_id": "host-key-1",
+        "signature": "signed-receipt",
+    }
+    return {"state": "verified", "attempt_id": request.attempt_id,
+            "output": output, "receipt": receipt}
+
+
 class SupervisorWorkspaceAdapterTests(unittest.TestCase):
     def setUp(self):
         self.mission = {"id": "mission-001"}
@@ -63,12 +90,7 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         }
 
     def test_only_verified_supervisor_output_reaches_workspace(self):
-        supervisor = _VerifiedSupervisor({
-            "state": "verified",
-            "attempt_id": "attempt-001",
-            "output": {"quarantined": True},
-            "receipt": {"signature": "signed", "workspace_digest": "c" * 64},
-        })
+        supervisor = _VerifiedSupervisor(_verified_result())
         decoded_inputs = []
         def decode(**kwargs):
             decoded_inputs.append(kwargs)
@@ -85,7 +107,7 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         )
         self.assertEqual("verified", result["state"])
         self.assertEqual("attempt-001", result["attempt_id"])
-        self.assertEqual({"signature": "signed"}, result["receipt"])
+        self.assertEqual("signed-receipt", result["receipt"]["signature"])
         self.assertEqual(1, len(supervisor.requests))
         self.assertEqual({"quarantined": True}, decoded_inputs[0]["output"])
 
@@ -105,11 +127,26 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
             )
         self.assertEqual([], called)
 
+    def test_receipt_output_digest_mismatch_is_rejected_before_decoder(self):
+        verified = _verified_result()
+        verified["output"]["output_sha256"] = "f" * 64
+        supervisor = _VerifiedSupervisor(verified)
+        called = []
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: _request(),
+            output_decoder=lambda **kwargs: called.append(True),
+        )
+        with self.assertRaises(WorkspaceAdapterError):
+            adapter(
+                target="/workspace", mission=self.mission,
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+        self.assertEqual([], called)
+
     def test_mismatched_revision_is_rejected(self):
-        supervisor = _VerifiedSupervisor({
-            "state": "verified", "attempt_id": "attempt-001",
-            "output": {"quarantined": True}, "receipt": {"signature": "signed", "workspace_digest": "c" * 64},
-        })
+        supervisor = _VerifiedSupervisor(_verified_result())
         decoded = dict(self.decoded, revision="e" * 40)
         adapter = SupervisorWorkspaceAdapter(
             supervisor=supervisor,
