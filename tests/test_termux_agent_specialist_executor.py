@@ -1063,6 +1063,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             })) as second_ask,
             patch.object(workspace, "CHECKS", second_checks),
             patch.object(workspace, "MIN_CONTINUOUS_CYCLE_INTERVAL_MS", 0),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
+                req, mission, _allow_local_execution_for_test=True
+            )),
         ):
             second = workspace._run_continuous_improvement_cycle(
                 {"base_revision": state["latest_revision"]}, self.mission
