@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -37,6 +38,17 @@ PROTECTED = re.compile(
 BASE_VALIDATION_CHECKS = ["python_tests", "worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
+
+def normalize_patch_file_separators(patch_text: str) -> str:
+    """Remove model-added blank separators between adjacent unified-diff files.
+
+    Git's apply parser expects the next diff header immediately after the
+    previous file block. Preserve blank lines inside hunks and file content;
+    normalize only whitespace directly before a new file header.
+    """
+    if not isinstance(patch_text, str):
+        raise WorkspaceError("Patch content must be text.")
+    return re.sub(r"\n[ \t]*\n(?=diff --git )", "\n", patch_text)
 
 def validation_checks_for_paths(paths):
     """Run Android checks only when the changed paths belong to the Android build."""
@@ -100,6 +112,22 @@ if _EVALUATOR_SPEC is None or _EVALUATOR_SPEC.loader is None:
     raise RuntimeError("Self-improvement evaluator module is unavailable.")
 _EVALUATOR = importlib.util.module_from_spec(_EVALUATOR_SPEC)
 _EVALUATOR_SPEC.loader.exec_module(_EVALUATOR)
+
+_GROWTH_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_capability_growth", Path(__file__).with_name("jarvis_capability_growth.py")
+)
+if _GROWTH_SPEC is None or _GROWTH_SPEC.loader is None:
+    raise RuntimeError("Capability growth engine module is unavailable.")
+_GROWTH = importlib.util.module_from_spec(_GROWTH_SPEC)
+_GROWTH_SPEC.loader.exec_module(_GROWTH)
+
+_ORCHESTRATOR_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_three_engine_orchestrator", Path(__file__).with_name("jarvis_three_engine_orchestrator.py")
+)
+if _ORCHESTRATOR_SPEC is None or _ORCHESTRATOR_SPEC.loader is None:
+    raise RuntimeError("Three-engine orchestration module is unavailable.")
+_ORCHESTRATOR = importlib.util.module_from_spec(_ORCHESTRATOR_SPEC)
+_ORCHESTRATOR_SPEC.loader.exec_module(_ORCHESTRATOR)
 
 
 _PATCH_REVIEW_SPEC = importlib.util.spec_from_file_location(
@@ -379,11 +407,28 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
                          evaluation_decision=decision,
                          specialist_target_id=str(target_id))
     result = execute_next_task({"base_revision": base_revision}, cycle_mission)
+    changed_files = result.get("changed_files", [])
+    capability_candidate = None
+    if result.get("ok") is True and result.get("status") == "completed" and isinstance(changed_files, list):
+        target_slug = re.sub(r"[^a-z0-9-]+", "-", str(target_id).lower()).strip("-")
+        target_slug = (target_slug or "specialist")[:38].strip("-")
+        candidate_name = target_slug + "-" + hashlib.sha256(cycle_id.encode("utf-8")).hexdigest()[:8]
+        capability_candidate = {
+            "manifest": {
+                "name": candidate_name,
+                "version": "1.0.0",
+                "description": goal[:500],
+                "required_scopes": ["jarvis:internal"],
+            },
+            "workspace": str(workspace_for(cycle_mission)),
+            "changed_files": changed_files,
+        }
     return {
         "ok": bool(result.get("ok")),
         "status": result.get("status", "failed"),
         "revision": result.get("revision"),
-        "changed_files": result.get("changed_files", []),
+        "changed_files": changed_files,
+        "capability_candidate": capability_candidate,
         "attempts": result.get("attempts", []),
         "summary": title,
         "specialist_target_id": str(target_id),
@@ -465,9 +510,20 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         goal=decision["objective"],
         evaluation_decision=decision,
     )
-    result = _execute_evaluated_specialist_cycle(
-        {"base_revision": maintenance_base}, mission, root_record,
-        decision, cycle_id, maintenance_base,
+    # Persist the evaluator's capability gap before dispatching the existing
+    # isolated specialist/self-improvement executor. Production attestation is
+    # intentionally fail-closed until a trusted sandbox verifier is wired.
+    capability_growth = _GROWTH.CapabilityGrowthEngine(
+        MISSION_LEDGER_ROOT / "capability-growth",
+        attestation_verifier=lambda _attestation: False,
+    )
+    result = _ORCHESTRATOR.execute_evaluated_cycle(
+        decision,
+        capability_growth,
+        lambda: _execute_evaluated_specialist_cycle(
+            {"base_revision": maintenance_base}, mission, root_record,
+            decision, cycle_id, maintenance_base,
+        ),
     )
     if result.get("ok") and result.get("status") in ("completed", "no_change"):
         completed_revision = result.get("revision") or maintenance_base
@@ -651,11 +707,50 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def _hunk_counts_match(header: str, body: list[str]) -> bool:
+    """Check whether a unified hunk body satisfies its declared old/new line counts."""
+    match = re.match(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", header)
+    if not match:
+        return False
+    expected_old = int(match.group(1) or 1)
+    expected_new = int(match.group(2) or 1)
+    actual_old = sum(1 for line in body if line.startswith((" ", "-")))
+    actual_new = sum(1 for line in body if line.startswith((" ", "+")))
+    return actual_old == expected_old and actual_new == expected_new
+
+
 def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
-    """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
-    # Unified diffs encode blank file lines with a prefix ("+", "-", or space).
-    # Bare empty separator lines between model-generated file blocks are invalid.
-    lines = [line for line in patch.splitlines() if line != ""]
+    """Normalize safe multi-file separators and add Git's required new-file mode header."""
+    raw_lines = patch.splitlines()
+    lines = []
+    current_hunk_header = None
+    hunk_body_start = None
+    for line in raw_lines:
+        candidate = line.lstrip(" \\t")
+        if candidate != line and candidate.startswith("diff --git a/") and current_hunk_header:
+            body = lines[hunk_body_start:] if hunk_body_start is not None else []
+            trimmed_body = list(body)
+            # Remove whitespace-only separators only when the declared hunk is
+            # already complete without them. A genuine blank context line stays.
+            while trimmed_body and not _hunk_counts_match(current_hunk_header, trimmed_body) and not trimmed_body[-1].strip():
+                trimmed_body.pop()
+            if _hunk_counts_match(current_hunk_header, trimmed_body):
+                if hunk_body_start is not None:
+                    del lines[hunk_body_start:]
+                    lines.extend(trimmed_body)
+                line = candidate
+        if line.startswith("diff --git "):
+            current_hunk_header = None
+            hunk_body_start = None
+        elif line.startswith("@@"):
+            current_hunk_header = line
+            hunk_body_start = len(lines) + 1
+        lines.append(line)
+
+    # Unified diffs encode blank source lines with a prefix ("+", "-", or space).
+    # Bare empty lines between model-generated file blocks are not valid patch
+    # content; remove them so Git sees adjacent diff headers without stray lines.
+    lines = [line for line in lines if line != ""]
     output = []
     index = 0
     while index < len(lines):
@@ -699,8 +794,7 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
                     block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
-
+    return chr(10).join(output) + (chr(10) if output else "")
 
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""

@@ -20,11 +20,13 @@ internal class JarvisSpecialistToolset(
     private val browserResearch: (gatewayUrl: String, targetUrl: String, goal: String) -> String,
     private val executor: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, "jarvis-specialist-tools").apply { isDaemon = true }
-    }
+    },
+    stateStore: JarvisToolRegistryStateStore = InMemoryJarvisToolRegistryStateStore()
 ) : Closeable {
     private val registry = JarvisToolRegistry(
         approvals = JarvisActionApprovalLedger { _, _, _, _ -> false },
-        executor = executor
+        executor = executor,
+        stateStore = stateStore
     )
 
     init {
