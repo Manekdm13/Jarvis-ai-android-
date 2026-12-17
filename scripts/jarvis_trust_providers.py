@@ -110,20 +110,31 @@ def build_trust_verifiers(*, now_provider=None):
     owner_subject = os.environ.get("JARVIS_OWNER_SUBJECT", "")
     if not owner_subject or len(owner_subject) > 128:
         raise TrustProviderError("Authenticated owner subject is not configured.")
+    # Validate all independent authorities at startup. A partially configured
+    # trust plane is treated as unavailable rather than failing later mid-cycle.
+    for secret_name in (
+        "JARVIS_SANDBOX_ATTESTATION_HMAC_KEY",
+        "JARVIS_OWNER_APPROVAL_HMAC_KEY",
+        "JARVIS_PERMISSION_GRANT_HMAC_KEY",
+    ):
+        _secret(secret_name)
 
     def verify_attestation(attestation: dict) -> bool:
-        token = attestation.get("signed_token") if isinstance(attestation, dict) else None
-        claims = _verify(
-            token, secret_name="JARVIS_SANDBOX_ATTESTATION_HMAC_KEY",
-            issuer="jarvis-firecracker-host", audience="jarvis-capability-validation",
-            now=now_provider(),
-        )
-        return (
-            claims.get("result") == "passed"
-            and claims.get("artifact_sha256") == attestation.get("artifact_sha256")
-            and claims.get("checks") == attestation.get("checks")
-            and attestation.get("result") == "passed"
-        )
+        try:
+            token = attestation.get("signed_token") if isinstance(attestation, dict) else None
+            claims = _verify(
+                token, secret_name="JARVIS_SANDBOX_ATTESTATION_HMAC_KEY",
+                issuer="jarvis-firecracker-host", audience="jarvis-capability-validation",
+                now=now_provider(),
+            )
+            return (
+                claims.get("result") == "passed"
+                and claims.get("artifact_sha256") == attestation.get("artifact_sha256")
+                and claims.get("checks") == attestation.get("checks")
+                and attestation.get("result") == "passed"
+            )
+        except TrustProviderError:
+            return False
 
     def verify_approval(reference: str, record: dict) -> bool:
         claims = _verify(
