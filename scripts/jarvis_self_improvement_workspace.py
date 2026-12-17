@@ -1073,6 +1073,61 @@ def review_before_tests(target: Path, mission: dict) -> dict:
     }
 
 
+_SECURE_VALIDATION_EXECUTOR = None
+
+
+def configure_secure_validation_executor(executor) -> None:
+    """Install the provisioned Firecracker validation adapter at service startup.
+
+    The adapter must call AttemptSupervisor.run(AttemptRequest) and return only
+    output released after the supervisor has verified the signed receipt and
+    independent teardown attestation. This module deliberately does not build
+    host credentials or provide a local fallback.
+    """
+    global _SECURE_VALIDATION_EXECUTOR
+    if executor is not None and not callable(executor):
+        raise WorkspaceError("Secure validation executor must be a callable adapter.")
+    _SECURE_VALIDATION_EXECUTOR = executor
+
+
+def _validate_secure_executor_result(result, mission, checks, expected_revision):
+    """Reject unbound, incomplete, or unverified guest results before acceptance."""
+    if not isinstance(result, dict):
+        raise WorkspaceError("Secure executor returned no structured result.")
+    if result.get("state") != "verified":
+        raise WorkspaceError("Firecracker supervisor did not return a verified attempt.")
+    receipt = result.get("receipt")
+    if not isinstance(receipt, dict) or not receipt:
+        raise WorkspaceError("Verified Firecracker result is missing its signed execution receipt.")
+    if result.get("mission_id") != mission["id"]:
+        raise WorkspaceError("Secure validation result is bound to a different mission.")
+    if result.get("base_revision") != expected_revision:
+        raise WorkspaceError("Secure validation result is bound to a different base revision.")
+    if result.get("checks") != checks:
+        raise WorkspaceError("Secure validation result does not cover the exact requested checks.")
+    attempt_id = result.get("attempt_id")
+    if not isinstance(attempt_id, str) or not MISSION_ID.fullmatch(attempt_id):
+        raise WorkspaceError("Secure validation result has no valid attempt identity.")
+    results = result.get("results")
+    if not isinstance(results, list) or not results:
+        raise WorkspaceError("Secure validation result contains no test evidence.")
+    expected_commands = [" ".join(command) for check in checks for command in CHECKS[check]]
+    actual_commands = [item.get("command") for item in results if isinstance(item, dict)]
+    if actual_commands != expected_commands:
+        raise WorkspaceError("Guest evidence does not match the fixed validation command allowlist.")
+    if any(item.get("exit_code") != 0 for item in results if isinstance(item, dict)):
+        return {"ok": False, "operation": "validate", "mission_id": mission["id"],
+                "attempt_id": attempt_id, "results": results, "receipt": receipt,
+                "evidence": "The independently verified guest completed, but one or more validation checks failed."}
+    revision = result.get("revision")
+    if revision != expected_revision or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise WorkspaceError("Guest validation evidence is not bound to the approved source revision.")
+    return {"ok": True, "operation": "validate", "mission_id": mission["id"],
+            "attempt_id": attempt_id, "revision": revision, "results": results,
+            "receipt": receipt,
+            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; the signed receipt and teardown proof were verified by AttemptSupervisor."}
+
+
 def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: bool = False) -> dict:
     """Validate in the qualified guest only; local execution is test-fixture-only.
 
@@ -1088,15 +1143,31 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
     if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
         raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
     if _allow_local_execution_for_test is not True:
-        return {
-            "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
-            "results": [],
-            "error": (
-                "Secure Firecracker execution is not provisioned. Refusing to run repository "
-                "tests, build scripts, package tools, or model-generated code as local subprocesses."
-            ),
-            "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
-        }
+        executor = _SECURE_VALIDATION_EXECUTOR
+        if executor is None:
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": (
+                    "Secure Firecracker execution is not provisioned. Refusing to run repository "
+                    "tests, build scripts, package tools, or model-generated code as local subprocesses."
+                ),
+                "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
+            }
+        base_revision = git(target, "rev-parse", "HEAD")
+        try:
+            guest_result = executor(target=target, mission=dict(mission), checks=list(checks),
+                                    base_revision=base_revision)
+        except Exception as exc:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": "Secure Firecracker attempt failed: " + str(exc)[:500],
+                    "evidence": "No local fallback was attempted after secure executor failure."}
+        try:
+            return _validate_secure_executor_result(guest_result, mission, checks, base_revision)
+        except WorkspaceError as exc:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": str(exc),
+                    "evidence": "Guest output was rejected; no local fallback or success state was recorded."}
     if any(check in ANDROID_VALIDATION_CHECKS for check in checks) and not android_sdk_configured():
         return {
             "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
