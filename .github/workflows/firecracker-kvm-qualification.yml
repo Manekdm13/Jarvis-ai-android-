@@ -103,7 +103,7 @@ jobs:
           ARCHIVE="firecracker-${VERSION}-x86_64.tgz"
           curl --fail --location --silent --show-error "${BASE}/${ARCHIVE}" -o "${RUNNER_TEMP}/${ARCHIVE}"
           EXPECTED_SHA256="1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd"
-          printf '%s  %s\\n' "${EXPECTED_SHA256}" "${RUNNER_TEMP}/${ARCHIVE}" | sha256sum --check --status
+          printf '%s  %s\n' "${EXPECTED_SHA256}" "${RUNNER_TEMP}/${ARCHIVE}" | sha256sum --check --status
           mkdir -p "${RUNNER_TEMP}/firecracker-release"
           tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}/firecracker-release"
           FIRECRACKER_BIN="$(find "${RUNNER_TEMP}/firecracker-release" -type f -name "firecracker-${VERSION}-x86_64" -print -quit)"
