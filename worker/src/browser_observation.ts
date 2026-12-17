@@ -29,7 +29,7 @@ export type BrowserObservation = {
 };
 
 function boundedText(value: unknown, max: number): string {
-  return typeof value === "string" ? value.replace(/\\s+/g, " ").trim().slice(0, max) : "";
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
 }
 
 /**
@@ -49,7 +49,7 @@ export function sanitizeBrowserObservation(value: unknown): BrowserObservation {
     const method = form.method === "post" ? "post" : "get";
     let action = "";
     try {
-      const parsed = new URL(typeof form.action === "string" ? form.action : "https://invalid.invalid");
+      const parsed = new URL(typeof form.action === "string" && form.action ? form.action : "");
       if (parsed.protocol === "https:" || parsed.protocol === "http:") {
         action = parsed.origin + parsed.pathname;
       }
