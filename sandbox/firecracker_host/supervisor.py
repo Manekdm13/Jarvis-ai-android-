@@ -158,7 +158,17 @@ class AttemptSupervisor:
                 if self._backend.verify_execution_receipt(request, receipt) is not True:
                     raise SupervisorError("signed execution receipt failed pinned-key verification")
                 self._move(AttemptState.VERIFIED)
-                return {"state": self.state.value, "receipt": receipt, "history": list(self.history)}
+                # Release the quarantined result only after independent teardown
+                # proof and pinned-key receipt verification. Callers need this
+                # manifest to bind test outcomes to the signed attempt; exposing
+                # it earlier would let unverified guest output escape the supervisor.
+                return {
+                    "state": self.state.value,
+                    "attempt_id": request.attempt_id,
+                    "output": output,
+                    "receipt": receipt,
+                    "history": list(self.history),
+                }
             except Exception as teardown_error:
                 reason = f"{type(teardown_error).__name__}: {teardown_error}"
                 try:
