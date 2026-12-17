@@ -86,6 +86,7 @@ class FirecrackerHostBackend:
         claim_attempt_once: Callable[[AttemptRequest], None],
         guest_runner: Callable[[AttemptRequest, JailedVM], dict[str, Any]],
         guest_credential_disk_builder: GuestCredentialDiskBuilder,
+        credential_releaser: Callable[[AttemptRequest], None],
         guest_disk_builder: GuestDiskBuilder | None = None,
         output_quarantiner: Callable[[AttemptRequest, dict[str, Any]], dict[str, Any]],
         teardown_observer: Callable[[AttemptRequest, dict[str, str]], tuple[TeardownEvidence, dict[str, Any]]],
@@ -107,9 +108,11 @@ class FirecrackerHostBackend:
             raise HostBackendError("An explicitly configured mutually authenticated guest transport is mandatory.")
         if not callable(getattr(guest_credential_disk_builder, "build", None)):
             raise HostBackendError("A trusted per-attempt guest TLS credential disk builder is mandatory.")
+        if not callable(credential_releaser):
+            raise HostBackendError("A per-attempt guest credential revoker is mandatory.")
         dependencies = (
             resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
-            guest_runner, output_quarantiner, teardown_observer,
+            guest_runner, credential_releaser, output_quarantiner, teardown_observer,
             verify_observer_attestation, receipt_signer, receipt_verifier, quarantine,
         )
         if any(dep is None or not callable(dep) and dep is not resource_manager for dep in dependencies):
@@ -124,6 +127,7 @@ class FirecrackerHostBackend:
         self.claim_attempt_once = claim_attempt_once
         self.guest_runner = guest_runner
         self.guest_credential_disk_builder = guest_credential_disk_builder
+        self.credential_releaser = credential_releaser
         self.guest_disk_builder = guest_disk_builder or GuestDiskBuilder(expected_owner_uid=os.geteuid())
         self.output_quarantiner = output_quarantiner
         self.teardown_observer = teardown_observer
@@ -292,6 +296,10 @@ class FirecrackerHostBackend:
             if staged.parent != self.staging_root or staged.is_symlink():
                 raise HostBackendError("Refusing to remove an unexpected staging path.")
             shutil.rmtree(staged)
+        try:
+            self.credential_releaser(request)
+        except Exception as exc:
+            raise HostBackendError("Per-attempt guest certificate revocation failed.") from exc
 
     def independently_observe_teardown(self, request: AttemptRequest) -> TeardownEvidence:
         runtime = self._get(request)
