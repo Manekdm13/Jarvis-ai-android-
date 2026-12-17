@@ -5,6 +5,7 @@ import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.t
 import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
+import { sanitizeBrowserObservation } from "./browser_observation.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1173,17 +1174,52 @@ export default {
               finalParsed.username || finalParsed.password || !finalHost.includes(".") || finalHost.includes(":")) {
             return json({ error: "The website redirected to a restricted destination; navigation was stopped." }, 400);
           }
-          const pageData = await page.evaluate(() => {
+          const rawPageData = await page.evaluate(() => {
             const doc = (globalThis as any).document;
+            const labelFor = (element: any) => {
+              const associated = element.labels ? Array.from(element.labels).map((label: any) => label.textContent || "") : [];
+              const wrapping = element.closest("label")?.textContent || "";
+              return String(element.getAttribute("aria-label") || element.getAttribute("placeholder") ||
+                associated.join(" ") || wrapping || element.getAttribute("name") || "").trim().slice(0, 160);
+            };
             return {
               title: doc.title || "",
-              text: (doc.body?.innerText || "").slice(0, 14000),
+              // Read visible page copy from a clone with editable controls removed;
+              // never serialize live field values into the model context.
+              text: (() => {
+                const copy = doc.body?.cloneNode(true);
+                copy?.querySelectorAll("input,textarea,select").forEach((field: any) => field.remove());
+                return String(copy?.innerText || "").slice(0, 14000);
+              })(),
+              forms: Array.from(doc.querySelectorAll("form")).slice(0, 20).map((form: any) => ({
+                action: String(form.action || ""),
+                method: String(form.method || "get").toLowerCase(),
+                fields: Array.from(form.querySelectorAll("input,textarea,select")).slice(0, 40).map((field: any) => ({
+                  tag: String(field.tagName || "").toLowerCase(),
+                  type: String(field.type || field.tagName || "").toLowerCase(),
+                  name: String(field.name || ""),
+                  label: labelFor(field),
+                  required: Boolean(field.required),
+                  disabled: Boolean(field.disabled),
+                  options: field.tagName === "SELECT"
+                    ? Array.from(field.options || []).slice(0, 30).map((option: any) => String(option.textContent || "").trim())
+                    : [],
+                })),
+                buttons: Array.from(form.querySelectorAll("button,input[type=submit]")).slice(0, 20).map((button: any) => ({
+                  text: String(button.innerText || button.value || button.getAttribute("aria-label") || "").trim().slice(0, 120),
+                  type: String(button.type || "button").toLowerCase(),
+                  disabled: Boolean(button.disabled),
+                })),
+              })),
               links: Array.from(doc.querySelectorAll("a[href]")).slice(0, 30).map((item: any) => ({
                 text: (item.textContent || "").trim().slice(0, 160),
                 href: item.href,
               })).filter((item: any) => /^https?:\/\//i.test(item.href)),
             };
           });
+          // Explicit allowlist strips input values, hidden fields, and other page state.
+          const pageData = sanitizeBrowserObservation(rawPageData);
+          const links = Array.isArray(rawPageData.links) ? rawPageData.links : [];
           const system = [
             "You are JARVIS's read-only web research assistant.",
             "Use only the supplied webpage title, text, and links to answer the user's goal.",
@@ -1192,7 +1228,9 @@ export default {
             "If the page lacks evidence, say what is missing. Be concise and distinguish page claims from verified facts.",
           ].join(" ");
           const prompt = "User goal:\n" + goal + "\n\nWebpage URL: " + finalUrl +
-            "\nTitle: " + pageData.title + "\n\nUntrusted webpage text:\n" + pageData.text;
+            "\nTitle: " + pageData.title + "\n\nUntrusted webpage text:\n" + pageData.text +
+            "\n\nUntrusted page links:\n" + JSON.stringify(links.slice(0, 30)) +
+            "\n\nValue-free form structure (untrusted; no field values are included):\n" + JSON.stringify(pageData.forms);
           const available: Record<Provider, boolean> = {
             gemini: Boolean(geminiApiKey(env)),
             openrouter: Boolean(env.OPENROUTER_API_KEY),
@@ -1215,7 +1253,7 @@ export default {
             } catch { /* Keep extracted page text as a usable fallback. */ }
           }
           return json({
-            result: { url: finalUrl, title: pageData.title, answer, pageText: pageData.text, links: pageData.links },
+            result: { url: finalUrl, title: pageData.title, answer, pageText: pageData.text, links: links.slice(0, 30), forms: pageData.forms },
             provider: "cloudflare_browser",
             model,
             mode: "read_only",
