@@ -265,9 +265,13 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             for name in ("python_tests", "worker_tests")
         }
         cycle_id = "executor-acceptance-c1"
+        real_validate = workspace.validate
         with (
             patch.object(workspace, "ask_model", return_value=model_reply) as ask,
             patch.object(workspace, "CHECKS", real_checks),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
+                req, mission, _allow_local_execution_for_test=True
+            )),
         ):
             result = workspace._execute_evaluated_specialist_cycle(
                 {"base_revision": self.base}, self.mission, root_record,
@@ -425,9 +429,13 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             name: [[sys.executable, "-c", check_code]]
             for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
+        real_validate = workspace.validate
         with (
             patch.object(workspace, "ask_model", side_effect=replies),
             patch.object(workspace, "CHECKS", real_checks),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
+                req, mission, _allow_local_execution_for_test=True
+            )),
         ):
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
@@ -969,9 +977,13 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             for name in ("python_tests", "worker_tests", "android_unit", "android_build")
         }
 
+        real_validate = workspace.validate
         with (
             patch.object(workspace, "ask_model", side_effect=replies) as ask,
             patch.object(workspace, "CHECKS", real_checks),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
+                req, mission, _allow_local_execution_for_test=True
+            )),
         ):
             result = workspace._run_continuous_improvement_cycle(
                 {"base_revision": self.base}, self.mission
