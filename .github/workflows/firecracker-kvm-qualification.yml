@@ -48,7 +48,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_credentials.py' -v
       - name: Verify numeric non-root guest service identity
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_service_identity.py' -v
-      - name: Test real KVM smoke client's bounded guest-init framing
+      - name: Test mTLS guest-agent smoke transport and bounded response handling
         run: python3 -m unittest discover -s tests -p 'test_firecracker_kvm_vsock_smoke.py' -v
       - name: Verify self-improvement cannot fall back to local source-code execution
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
@@ -126,7 +126,7 @@ jobs:
           test -n "${FIRECRACKER_BIN}"
           test -x "${FIRECRACKER_BIN}"
           echo "FIRECRACKER_BIN=${FIRECRACKER_BIN}" >> "${GITHUB_ENV}"
-      - name: Boot the real guest and execute one bounded test over Firecracker vsock
+      - name: Boot the real guest and execute one test over authenticated mTLS Firecracker vsock
         run: |
           sudo python3 scripts/firecracker_kvm_vsock_smoke.py \
             --firecracker-bin "${FIRECRACKER_BIN}" \
