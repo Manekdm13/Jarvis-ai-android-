@@ -40,6 +40,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_api.py' -v
       - name: Run separately credentialed observer service tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_*.py' -v
+      - name: Test supervisor-to-workspace receipt and owner approval binding
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_workspace_adapter.py' -v
+      - name: Test immutable guest output quarantine and evidence decoding
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_output_quarantine.py' -v
       - name: Test reproducible immutable guest image builder
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_image.py' -v
       - name: Test durable guest CID reservation and release
