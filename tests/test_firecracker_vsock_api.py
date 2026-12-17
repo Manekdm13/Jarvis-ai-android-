@@ -84,6 +84,20 @@ class FirecrackerVsockAPIConfigTests(unittest.TestCase):
                     )
                 self.assertEqual(api.calls, [])
 
+    def test_rejects_aliased_or_traversing_credentials_drive_path(self):
+        for path in ("/workspace-drive", "/tmp/../credentials-drive"):
+            api = RecordingAPI()
+            with self.subTest(path=path):
+                with self.assertRaises(FirecrackerAPIError):
+                    api.configure_and_start(
+                        vcpu_count=1,
+                        memory_mib=256,
+                        boot_args="console=ttyS0",
+                        tap_name="tap-test",
+                        credentials_drive_path=path,
+                    )
+                self.assertEqual([], api.calls)
+
     def test_binds_attempt_and_workspace_into_trusted_kernel_arguments(self):
         api = RecordingAPI()
         digest = "a" * 64
