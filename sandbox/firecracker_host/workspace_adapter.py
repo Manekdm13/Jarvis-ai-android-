@@ -104,6 +104,7 @@ class SupervisorWorkspaceAdapter:
             or not approval["allowed_paths"]
             or request.allowed_paths != approval["allowed_paths"]
             or not isinstance(approval["resource_limits"], dict)
+            or request.limits != approval["resource_limits"]
             or not isinstance(approval["signature"], str) or not approval["signature"]
             or not isinstance(approval["signing_key_id"], str) or not approval["signing_key_id"]
         ):
