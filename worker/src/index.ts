@@ -1214,7 +1214,7 @@ export default {
               links: Array.from(doc.querySelectorAll("a[href]")).slice(0, 30).map((item: any) => ({
                 text: (item.textContent || "").trim().slice(0, 160),
                 href: item.href,
-              })).filter((item: any) => /^https?:\\/\\//i.test(item.href)),
+              })).filter((item: any) => /^https?:\/\//i.test(item.href)),
             };
           });
           // Explicit allowlist strips input values, hidden fields, and other page state.
@@ -1228,7 +1228,9 @@ export default {
             "If the page lacks evidence, say what is missing. Be concise and distinguish page claims from verified facts.",
           ].join(" ");
           const prompt = "User goal:\n" + goal + "\n\nWebpage URL: " + finalUrl +
-            "\nTitle: " + pageData.title + "\n\nUntrusted webpage text:\n" + pageData.text;
+            "\nTitle: " + pageData.title + "\n\nUntrusted webpage text:\n" + pageData.text +
+            "\n\nUntrusted page links:\n" + JSON.stringify(links.slice(0, 30)) +
+            "\n\nValue-free form structure (untrusted; no field values are included):\n" + JSON.stringify(pageData.forms);
           const available: Record<Provider, boolean> = {
             gemini: Boolean(geminiApiKey(env)),
             openrouter: Boolean(env.OPENROUTER_API_KEY),
