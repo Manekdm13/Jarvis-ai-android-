@@ -44,8 +44,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_jarvis_capability_growth.py' -v
       - name: Test integrated three-engine execution hand-offs
         run: python3 -m unittest discover -s tests -p 'test_three_engine_orchestrator.py' -v
+      - name: Test signed capability trust providers
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_trust_providers.py' -v
       - name: Compile autonomous self-improvement and capability-growth scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_trust_providers.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
