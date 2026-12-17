@@ -15,6 +15,10 @@ class GuestServiceIdentityTests(unittest.TestCase):
         self.assertIn("Group=10001", unit)
         self.assertNotIn("User=jarvis", unit)
         self.assertNotIn("Group=jarvis", unit)
+        self.assertIn("guest_agent", unit)
+        self.assertIn("ConditionPathIsMountPoint=/run/jarvis/credentials", unit)
+        self.assertIn("/dev/vdd /run/jarvis/credentials ext4 ro,nosuid,nodev,noexec 0 2", builder)
+        self.assertNotIn("guest_daemon", unit)
 
 
 if __name__ == "__main__":
