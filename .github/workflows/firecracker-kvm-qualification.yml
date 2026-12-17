@@ -32,8 +32,14 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
       - name: Run confined guest runtime and image tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_*.py' -v
-      - name: Run vsock API and transport tests
-        run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_*.py' -v
+      - name: Run mutually authenticated vsock transport tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_transport.py' -v
+      - name: Run Firecracker vsock API tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_api.py' -v
+      - name: Run separately credentialed observer service tests
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_*.py' -v
+      - name: Test reproducible immutable guest image builder
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_image.py' -v
       - name: Test durable guest CID reservation and release
         run: python3 -m unittest discover -s tests -p 'test_firecracker_cid_registry.py' -v
       - name: Verify numeric non-root guest service identity
