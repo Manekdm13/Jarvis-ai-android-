@@ -118,6 +118,8 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
     recent = history[-10:]
     recent_no_change = [item for item in recent
                         if isinstance(item, dict) and item.get("outcome") == "no_change"]
+    recent_improvements = [item for item in recent
+                           if isinstance(item, dict) and item.get("outcome") == "improved"]
     recent_failures = [item for item in recent
                        if isinstance(item, dict) and item.get("outcome") == "failed"]
 
@@ -144,13 +146,22 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
             "source": "cycle_history",
         })
 
-    # Repeated no-op targets are deprioritized so the engine explores another
-    # evidence-backed weakness instead of repeatedly asking for the same change.
+    # Recent successful improvements are also rotated behind untouched gaps.
+    # This prevents the standing loop from repeatedly selecting the same still-open
+    # roadmap item when its child repair cycle has improved code but has not yet
+    # completed the specialist's full acceptance contract.
+    improved_targets = {
+        item.get("target_id") for item in recent_improvements
+        if isinstance(item.get("target_id"), str)
+    }
     no_change_targets = {
         item.get("target_id") for item in recent_no_change
         if isinstance(item.get("target_id"), str)
     }
     for candidate in candidates:
+        if candidate["target_id"] in improved_targets:
+            candidate["score"] = max(1, candidate["score"] - 20)
+            candidate["reasons"].append("recent verified improvement; rotate to another gap")
         if candidate["target_id"] in no_change_targets:
             candidate["score"] = max(1, candidate["score"] - 25)
             candidate["reasons"].append("recent no-change attempt; deprioritized")
@@ -193,6 +204,7 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
         "dependency_wait_count": len(dependency_wait),
         "dependency_waiting_task_ids": sorted({item["target_id"] for item in dependency_wait}),
         "recent_no_change_count": len(recent_no_change),
+        "recent_improvement_count": len(recent_improvements),
         "recent_failed_cycle_count": len(recent_failures),
         "candidate_count": len(candidates),
         "selected": selected,
