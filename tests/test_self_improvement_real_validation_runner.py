@@ -196,7 +196,8 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertEqual(base, result["revision"])
         self.assertEqual(1, len(calls))
         self.assertEqual(self.target, calls[0]["target"])
-        self.assertIn("receipt", result)
+        self.assertEqual(["python-tests"], calls[0]["profiles"])
+        self.assertRegex(result["receipt_sha256"], r"^[0-9a-f]{64}$")
 
     def test_configured_supervisor_adapter_rejects_unverified_or_wrong_revision_evidence(self):
         base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.target,
