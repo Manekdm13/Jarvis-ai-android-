@@ -255,6 +255,22 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         self.assertIs(workspace._SECURE_VALIDATION_EXECUTOR, adapter)
         workspace.configure_secure_validation_executor(None)
 
+    def test_request_cannot_widen_owner_approved_path_scope(self):
+        supervisor = _VerifiedSupervisor(_verified_result())
+        request = replace(_request(), allowed_paths=["scripts", "tests", "worker"])
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: request,
+            output_decoder=lambda **kwargs: self.decoded,
+        )
+        with self.assertRaises(WorkspaceAdapterError):
+            adapter(
+                target="/workspace", mission=_mission(),
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+        self.assertEqual([], supervisor.requests)
+
     def test_missing_owner_approval_is_rejected_before_supervisor(self):
         supervisor = _VerifiedSupervisor()
         adapter = SupervisorWorkspaceAdapter(
