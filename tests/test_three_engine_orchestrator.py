@@ -38,7 +38,10 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
             gaps = self.engine.list_gaps()
             observed.append(len(gaps))
             return {"ok": True, "status": "completed", "revision": "b" * 40,
-                    "changed_files": ["app/src/main/Foo.kt"], "evidence": "Tests passed."}
+                    "changed_files": ["app/src/main/Foo.kt"],
+                    "validation_attempt_id": "attempt-orchestrator-001",
+                    "validation_receipt_sha256": "f" * 64,
+                    "evidence": "Tests passed."}
         result = orchestrator.execute_evaluated_cycle(self.decision, self.engine, execute)
         self.assertEqual([1], observed)
         self.assertEqual("voice", result["engine_handoffs"]["evaluation"]["target_id"])
@@ -62,6 +65,31 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertEqual("e" * 64, handoff["validation_receipt_sha256"])
         self.assertTrue(handoff["validated_execution"])
 
+    def test_no_change_or_missing_receipt_never_counts_as_verified_execution(self):
+        result = orchestrator.execute_evaluated_cycle(
+            self.decision, self.engine,
+            lambda: {
+                "ok": True, "status": "no_change", "revision": "b" * 40,
+                "changed_files": [],
+                "capability_candidate": {
+                    "manifest": {
+                        "name": "unverified-candidate", "version": "1.0.0",
+                        "description": "Must not be packaged without verified execution.",
+                        "required_scopes": [],
+                    },
+                    "workspace": str(self.temp.name),
+                    "changed_files": ["source.py", "test_source.py"],
+                },
+            },
+        )
+        handoff = result["engine_handoffs"]
+        self.assertFalse(handoff["self_improvement"]["validated_execution"])
+        self.assertEqual(
+            "candidate_blocked_unverified_execution",
+            handoff["capability_growth"]["candidate_state"],
+        )
+        self.assertEqual([], self.engine.list_records())
+
     def test_failed_execution_keeps_gap_open_and_never_claims_growth(self):
         result = orchestrator.execute_evaluated_cycle(
             self.decision, self.engine,
@@ -83,6 +111,8 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
             return {
                 "ok": True, "status": "completed", "revision": "c" * 40,
                 "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "validation_attempt_id": "attempt-candidate-001",
+                "validation_receipt_sha256": "a" * 64,
                 "capability_candidate": {
                     "manifest": {
                         "name": "voice-capability-v1", "version": "1.0.0",
