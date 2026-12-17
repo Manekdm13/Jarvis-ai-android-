@@ -96,7 +96,11 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
     def _build(self, approval=None):
         return self.builder(
             target=str(self.root),
-            mission={"id": "mission-001", "execution_approval": approval or self.approval},
+            mission={
+                "id": "mission-001",
+                "tasks": [{"id": "specialist-voice"}],
+                "execution_approval": approval or self.approval,
+            },
             checks=["python_tests"],
             profiles=["python-tests"],
             base_revision="c" * 40,
@@ -130,7 +134,11 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
         with self.assertRaises(WorkspaceRequestBuilderError):
             builder(
                 target=str(self.root),
-                mission={"id": "mission-001", "execution_approval": self.approval},
+                mission={
+                    "id": "mission-001",
+                    "tasks": [{"id": "specialist-voice"}],
+                    "execution_approval": self.approval,
+                },
                 checks=["python_tests"], profiles=["python-tests"],
                 base_revision="c" * 40,
             )
