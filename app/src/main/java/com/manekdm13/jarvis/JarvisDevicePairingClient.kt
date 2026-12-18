@@ -47,6 +47,67 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Android is securely paired with Termux device $deviceId."
     }
 
+    /** Pair a separate dedicated-host identity without replacing legacy Termux pairing. */
+    fun pairDedicatedHost(baseUrl: String, hostId: String, pairingCode: String): String {
+        require(hostId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid dedicated host ID." }
+        require(pairingCode.length in 40..100) { "Host pairing code is malformed." }
+        val keyPair = getOrCreateKeyPair(hostId)
+        val publicKey = keyPair.public as ECPublicKey
+        val jwk = JSONObject().put("kty", "EC").put("crv", "P-256")
+            .put("x", base64Url(unsigned32(publicKey.w.affineX)))
+            .put("y", base64Url(unsigned32(publicKey.w.affineY)))
+        val response = post(baseUrl, "/v1/device/pairing/complete", JSONObject()
+            .put("device_id", hostId).put("pairing_code", pairingCode).put("public_key", jwk))
+        check(response.optBoolean("paired")) { response.optString("error", "Host pairing was not confirmed.") }
+        check(preferences.putStrings(mapOf(KEY_HOST_DEVICE_ID to hostId))) { "Could not save the dedicated host identity securely." }
+        return "Android signing identity paired with dedicated host $hostId. This does not qualify or enable the host."
+    }
+
+    /** Queue only a persisted qualified mission carrying a host-verifiable owner approval. */
+    fun dispatchDedicatedHost(baseUrl: String, missionId: String, payload: JSONObject,
+        missionStore: JarvisSelfImprovementMissionStore, nowMillis: Long = System.currentTimeMillis()): String {
+        val hostId = preferences.getString(KEY_HOST_DEVICE_ID, null)
+            ?: throw IllegalStateException("No dedicated host is paired.")
+        val mission = missionStore.findDedicatedHostQualifiedMissions(nowMillis).firstOrNull { it.id == missionId }
+            ?: throw IllegalStateException("Mission is not persisted, approved, unexpired, and dedicated-host qualified.")
+        val envelope = payload.optJSONObject("mission") ?: throw IllegalArgumentException("A signed mission envelope is required.")
+        require(envelope.optString("id") == mission.id && envelope.optBoolean("approved_by_user")) {
+            "Host payload does not match the persisted approved mission."
+        }
+        val approval = envelope.optJSONObject("execution_approval")
+            ?: throw IllegalArgumentException("A cryptographic owner execution approval is required.")
+        require(approval.optString("mission_id") == mission.id && approval.optString("task_id").isNotBlank() &&
+            approval.optString("signature").isNotBlank()) { "Owner approval must bind the mission, exact task, and signature." }
+        require(payload.optString("base_revision").matches(Regex("[0-9a-f]{40}"))) {
+            "Host dispatch requires an immutable full source revision."
+        }
+        val dispatchId = "host-" + sha256Hex("$hostId:$missionId").take(48)
+        val stableTaskId = "dispatch-" + sha256Hex("$hostId:$dispatchId").take(40)
+        check(preferences.putStrings(mapOf("host_dispatch_payload_$dispatchId" to payload.toString(),
+            "host_dispatch_task_$dispatchId" to stableTaskId, "host_dispatch_state_$dispatchId" to "dispatching"))) {
+            "Could not persist the approved host dispatch before network I/O."
+        }
+        val keyPair = getOrCreateKeyPair(hostId)
+        val timestamp = System.currentTimeMillis()
+        val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
+        val signedObject = JSONObject().put("device_id", hostId).put("action", "firecracker_execution")
+            .put("dispatch_id", dispatchId).put("payload", payload)
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(keyPair.private)
+        signer.update("$timestamp.$nonce.$signedObject".toByteArray(Charsets.UTF_8))
+        val response = post(baseUrl, "/v1/device/tasks/signed", JSONObject()
+            .put("device_id", hostId).put("action", "firecracker_execution").put("dispatch_id", dispatchId)
+            .put("payload", payload).put("timestamp", timestamp).put("nonce", nonce)
+            .put("signature", base64Url(signer.sign())))
+        check(response.optString("status") == "queued" && response.optString("task_id") == stableTaskId) {
+            response.optString("error", "Worker did not confirm the stable dedicated-host task.")
+        }
+        check(preferences.putStrings(mapOf("host_dispatch_state_$dispatchId" to "queued"))) {
+            "Host task was queued but its recovery state could not be persisted."
+        }
+        return "Owner-approved Firecracker task queued for paired host $hostId. Execution remains unverified."
+    }
+
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
     fun dispatch(baseUrl: String, payload: JSONObject): String {
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
