@@ -104,6 +104,35 @@ class IndependentTeardownObserver:
                 raise ObservationError("Cannot inspect a process namespace reference.") from exc
             if namespace_target == expected:
                 return True
+            # A bind-mounted namespace handle also pins the namespace even
+            # after the originating process exits and closes every FD.
+            try:
+                mount_lines = (entry / "mountinfo").read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError as exc:
+                if entry.exists():
+                    raise ObservationError("Cannot inspect a live namespace mount table.") from exc
+                continue
+            except OSError as exc:
+                raise ObservationError("Cannot inspect namespace bind mounts.") from exc
+            for mount_line in mount_lines:
+                fields = mount_line.split()
+                if len(fields) < 10 or "-" not in fields:
+                    raise ObservationError("Malformed mountinfo while inspecting namespace handles.")
+                separator = fields.index("-")
+                if separator + 1 >= len(fields) or fields[separator + 1] != "nsfs":
+                    continue
+                mountpoint = self._unescape_mount_field(fields[4])
+                candidate = entry / "root" / mountpoint.lstrip("/")
+                try:
+                    mount_info = candidate.stat()
+                except FileNotFoundError as exc:
+                    if entry.exists():
+                        raise ObservationError("Cannot inspect a live nsfs bind mount.") from exc
+                    break
+                except OSError as exc:
+                    raise ObservationError("Cannot inspect an nsfs bind mount.") from exc
+                if mount_info.st_ino == expected_inode:
+                    return True
             fd_dir = entry / "fd"
             try:
                 descriptors = list(fd_dir.iterdir())
