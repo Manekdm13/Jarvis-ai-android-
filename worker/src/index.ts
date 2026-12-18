@@ -286,11 +286,33 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
     return "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap.";
   }
   const allowedPaths = signed.allowed_paths;
-  if (!Array.isArray(allowedPaths) || allowedPaths.length < 1 || allowedPaths.length > 64 ||
-      !allowedPaths.every(path => typeof path === "string" && path.length > 0 && path.length <= 180 &&
-        !path.startsWith("/") && !path.includes("\\") &&
-        path.split("/").every(part => part !== "" && part !== "." && part !== ".."))) {
-    return "Owner approval contains an invalid or unbounded path allowlist.";
+  const forbiddenSegments = new Set([
+    ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+    ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential",
+  ]);
+  const forbiddenNames = new Set([
+    ".env", ".env.local", ".npmrc", ".pypirc", ".netrc",
+    "id_rsa", "id_ed25519", "authorized_keys",
+    "google-services.json", "local.properties",
+  ]);
+  const seenPaths = new Set<string>();
+  const pathsAreSafe = Array.isArray(allowedPaths) && allowedPaths.length >= 1 &&
+    allowedPaths.length <= 64 && allowedPaths.every(path => {
+      if (typeof path !== "string" || path.length < 1 || path.length > 180 ||
+          path.startsWith("/") || path.includes("\\\\") || path.includes("\\0")) return false;
+      const parts = path.split("/");
+      const lowered = parts.map(part => part.toLowerCase());
+      const name = lowered[lowered.length - 1];
+      const key = path.toLowerCase();
+      if (parts.some(part => part === "" || part === "." || part === "..") ||
+          lowered.some(part => forbiddenSegments.has(part)) ||
+          forbiddenNames.has(name) || name.startsWith(".env.") ||
+          /\\.(pem|key|p12|pfx|keystore|jks)$/.test(name) || seenPaths.has(key)) return false;
+      seenPaths.add(key);
+      return true;
+    });
+  if (!pathsAreSafe) {
+    return "Owner approval contains an invalid, duplicate, protected, or unbounded path allowlist.";
   }
   const limits = signed.resource_limits;
   const limitCaps: Record<string, number> = {
