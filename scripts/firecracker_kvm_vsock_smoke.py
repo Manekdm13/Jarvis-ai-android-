@@ -189,14 +189,34 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
         tests = workspace / "tests"
         tests.mkdir(parents=True, mode=0o700)
         (tests / "test_guest_smoke.py").write_text(
+            "import subprocess\n"
             "import unittest\n"
+            "from pathlib import Path\n"
             "class GuestBootSmoke(unittest.TestCase):\n"
-            "    def test_workspace_is_visible_inside_microvm(self):\n"
-            "        from pathlib import Path\n"
+            "    def test_workspace_and_output_mounts_are_available(self):\n"
             "        self.assertTrue(Path('/workspace/tests/test_guest_smoke.py').is_file())\n"
-            "        self.assertTrue(Path('/output').is_dir())\n",
+            "        self.assertTrue(Path('/output').is_dir())\n"
+            "        self.assertTrue(Path('/run/jarvis/credentials').is_dir())\n"
+            "    def test_worker_specialist_acceptance_runs_inside_the_guest(self):\n"
+            "        result = subprocess.run([\"/usr/bin/node\", \"--jitless\", \"--test\", "
+            "\"worker/test/specialist_execution.integration.test.mjs\"], "
+            "cwd=\"/workspace\", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, "
+            "stderr=subprocess.STDOUT, timeout=45, check=False, "
+            "env={\"PATH\": \"/usr/bin:/bin\", \"LANG\": \"C.UTF-8\", "
+            "\"LC_ALL\": \"C.UTF-8\", \"HOME\": \"/nonexistent\"})\n"
+            "        self.assertEqual(0, result.returncode, result.stdout.decode('utf-8', 'replace'))\n",
             encoding="utf-8",
         )
+        # Include only the real three-engine orchestration modules and their
+        # focused acceptance suite; no other repository source or secrets enter
+        # the disposable guest workspace.
+        (workspace / "scripts").mkdir(mode=0o700)
+        shutil.copy2(ROOT / "scripts/jarvis_capability_growth.py",
+                     workspace / "scripts/jarvis_capability_growth.py")
+        shutil.copy2(ROOT / "scripts/jarvis_three_engine_orchestrator.py",
+                     workspace / "scripts/jarvis_three_engine_orchestrator.py")
+        shutil.copy2(ROOT / "tests/test_three_engine_orchestrator.py",
+                     tests / "test_three_engine_orchestrator.py")
         # Stage the real dependency-free Worker specialist suite; omit packages and secrets.
         shutil.copytree(ROOT / "worker", workspace / "worker",
                         ignore=shutil.ignore_patterns("node_modules", "dist", ".wrangler"))
@@ -267,7 +287,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     "schema_version": 1,
                     "attempt_id": attempt_id,
                     "workspace_digest": digest,
-                    "command_profile": "worker-specialists",
+                    "command_profile": "python-tests",
                     "timeout_seconds": 30,
                 }
                 deadline = time.monotonic() + 120
@@ -286,7 +306,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                         time.sleep(2)
                         continue
                     print(output.decode("utf-8", errors="replace"))
-                    print("FIRECRACKER_KVM_VSOCK_SMOKE_OK")
+                    print("FIRECRACKER_KVM_VSOCK_SMOKE_OK three_engine=python-tests worker_specialists=node24-jitless")
                     return
                 raise RuntimeError(f"Guest did not complete all vsock profiles before timeout: {last_error}")
             except Exception:

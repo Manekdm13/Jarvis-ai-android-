@@ -163,7 +163,7 @@ jobs:
           test -n "${FIRECRACKER_BIN}"
           test -x "${FIRECRACKER_BIN}"
           echo "FIRECRACKER_BIN=${FIRECRACKER_BIN}" >> "${GITHUB_ENV}"
-      - name: Boot the real guest and execute one test over authenticated mTLS Firecracker vsock
+      - name: Boot the real guest and execute three-engine plus specialist acceptance over authenticated mTLS Firecracker vsock
         run: |
           sudo python3 scripts/firecracker_kvm_vsock_smoke.py \
             --firecracker-bin "${FIRECRACKER_BIN}" \
