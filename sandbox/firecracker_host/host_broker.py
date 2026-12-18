@@ -196,6 +196,71 @@ class HostBroker:
                 or _PROFILE_CHECKS.get(profiles[0]) != checks[0]
                 or not isinstance(revision, str) or not _COMMIT.fullmatch(revision)):
             raise HostBrokerError("mission_profile_or_revision_rejected")
+
+        # The broker is a schema/transport gate, not the owner-key authority.
+        # The root-owned host service still performs cryptographic verification
+        # with its pinned owner key before workspace bytes are read or claimed.
+        mission_id = mission.get("id")
+        tasks = mission.get("tasks")
+        approval = mission.get("execution_approval")
+        if (mission.get("approved_by_user") is not True
+                or not isinstance(mission_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", mission_id)
+                or not isinstance(tasks, list) or not 1 <= len(tasks) <= 32
+                or not isinstance(approval, dict)):
+            raise HostBrokerError("mission_or_owner_approval_schema_rejected")
+        task_ids = [item.get("id") for item in tasks if isinstance(item, dict)]
+        if (len(task_ids) != len(tasks)
+                or any(not isinstance(value, str) or not re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value
+                ) for value in task_ids)
+                or len(set(task_ids)) != len(task_ids)):
+            raise HostBrokerError("mission_task_identity_rejected")
+        approval_fields = {
+            "schema_version", "owner_id", "mission_id", "attempt_id", "task_id",
+            "workspace_digest", "fencing_token", "command_profile", "allowed_paths",
+            "resource_limits", "network_policy", "issued_at_ms", "expires_at_ms",
+            "signing_key_id", "signature",
+        }
+        if (set(approval) != approval_fields
+                or isinstance(approval.get("schema_version"), bool)
+                or approval.get("schema_version") != 1
+                or approval.get("mission_id") != mission_id
+                or approval.get("task_id") not in task_ids
+                or approval.get("command_profile") != profiles[0]
+                or not isinstance(approval.get("owner_id"), str) or not approval["owner_id"]
+                or not isinstance(approval.get("attempt_id"), str) or not approval["attempt_id"]
+                or not isinstance(approval.get("signing_key_id"), str) or not approval["signing_key_id"]
+                or not isinstance(approval.get("signature"), str)
+                or not 1 <= len(approval["signature"]) <= 1024
+                or not isinstance(approval.get("workspace_digest"), str)
+                or not _SHA.fullmatch(approval["workspace_digest"])
+                or not isinstance(approval.get("fencing_token"), str)
+                or not re.fullmatch(r"[0-9a-f]{64,128}", approval["fencing_token"])
+                or approval.get("network_policy") != "deny_all"):
+            raise HostBrokerError("owner_approval_scope_schema_rejected")
+        issued, expires = approval.get("issued_at_ms"), approval.get("expires_at_ms")
+        now_ms = int(time.time() * 1000)
+        if (isinstance(issued, bool) or not isinstance(issued, int)
+                or isinstance(expires, bool) or not isinstance(expires, int)
+                or issued < 0 or expires <= issued or now_ms < issued or now_ms >= expires
+                or expires - issued > 10 * 60 * 1000):
+            raise HostBrokerError("owner_approval_expiry_rejected")
+        allowed_paths = approval.get("allowed_paths")
+        limits = approval.get("resource_limits")
+        required_limits = {
+            "cpu_millis", "memory_bytes", "disk_bytes", "pids",
+            "wall_clock_ms", "output_bytes",
+        }
+        if (not isinstance(allowed_paths, list) or not 1 <= len(allowed_paths) <= 64
+                or not all(isinstance(path, str) and path and len(path) <= 180
+                           and not path.startswith("/") and "\\" not in path
+                           and all(part not in {"", ".", ".."} for part in path.split("/"))
+                           for path in allowed_paths)
+                or not isinstance(limits, dict) or set(limits) != required_limits
+                or not all(isinstance(value, int) and not isinstance(value, bool) and value > 0
+                           for value in limits.values())):
+            raise HostBrokerError("owner_approval_limits_or_paths_rejected")
         return {
             "schema_version": 1,
             "operation": "execute",
