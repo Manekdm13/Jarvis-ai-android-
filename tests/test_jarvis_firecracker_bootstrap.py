@@ -44,6 +44,18 @@ class FirecrackerBootstrapTests(unittest.TestCase):
         self.assertIs(self.ledger, adapter.request_builder.ledger)
         self.assertIs(self.supervisor, adapter.supervisor)
 
+    def test_production_bootstrap_rejects_fake_host_backend(self):
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "concrete FirecrackerHostBackend"):
+            configure_firecracker_validation(
+                supervisor=self.supervisor,
+                attempt_ledger=self.ledger,
+                output_quarantiner=self.output,
+                expected_owner_id="owner-1",
+                expected_signing_key_id="owner-key-1",
+                signature_verifier=lambda *_args: True,
+                configure_executor=lambda _adapter: None,
+            )
+
     def test_rejects_a_different_approval_ledger(self):
         with self.assertRaises(FirecrackerBootstrapError):
             configure_firecracker_validation(
@@ -53,6 +65,7 @@ class FirecrackerBootstrapTests(unittest.TestCase):
                 expected_owner_id="owner-1",
                 expected_signing_key_id="owner-key-1",
                 signature_verifier=lambda *_args: True,
+                _allow_test_backend_for_test=True,
                 configure_executor=lambda _adapter: None,
             )
 
@@ -65,6 +78,7 @@ class FirecrackerBootstrapTests(unittest.TestCase):
                 expected_owner_id="owner-1",
                 expected_signing_key_id="owner-key-1",
                 signature_verifier=lambda *_args: True,
+                _allow_test_backend_for_test=True,
                 configure_executor=lambda _adapter: None,
             )
 
