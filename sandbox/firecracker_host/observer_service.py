@@ -150,7 +150,7 @@ class ObserverUnixService:
             raise ObserverServiceError("Observer IPC peer UID is not authorized.")
         request = _read_frame(conn)
         required = {
-            "schema_version", "attempt_id", "netns_name", "tap_name",
+            "schema_version", "attempt_id", "netns_name", "netns_inode", "tap_name",
             "cgroup_path", "jail_root", "vm_pid", "vm_start_time_ticks", "nonce",
         }
         if (set(request) != required or isinstance(request.get("schema_version"), bool)
@@ -159,7 +159,9 @@ class ObserverUnixService:
                 or request["vm_pid"] <= 0
                 or isinstance(request.get("vm_start_time_ticks"), bool)
                 or not isinstance(request.get("vm_start_time_ticks"), int)
-                or request["vm_start_time_ticks"] <= 0):
+                or request["vm_start_time_ticks"] <= 0
+                or isinstance(request.get("netns_inode"), bool)
+                or not isinstance(request.get("netns_inode"), int) or request["netns_inode"] <= 0):
             raise ObserverServiceError("Observer request schema is invalid.")
         nonce = request["nonce"]
         if not isinstance(nonce, str) or len(nonce) != 64 or any(c not in "0123456789abcdef" for c in nonce):
@@ -167,6 +169,7 @@ class ObserverUnixService:
         evidence = self.observer.observe(
             attempt_id=request["attempt_id"],
             netns_name=request["netns_name"],
+            netns_inode=request["netns_inode"],
             tap_name=request["tap_name"],
             cgroup_path=request["cgroup_path"],
             jail_root=request["jail_root"],
@@ -180,6 +183,7 @@ class ObserverUnixService:
             "attempt_id": request["attempt_id"],
             "vm_pid": request["vm_pid"],
             "vm_start_time_ticks": request["vm_start_time_ticks"],
+            "netns_inode": request["netns_inode"],
             "evidence": {
                 "vm_process_absent": evidence.vm_process_absent,
                 "cgroup_empty": evidence.cgroup_empty,
