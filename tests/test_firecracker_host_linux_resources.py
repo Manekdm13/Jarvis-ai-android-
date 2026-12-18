@@ -85,6 +85,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
 
         self.assertEqual(self.host.files[boundary.cgroup_path + "/cpu.max"], "150000 100000")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/memory.max"], str(1024**3))
+        self.assertEqual(self.host.files[boundary.cgroup_path + "/memory.swap.max"], "0")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/pids.max"], "96")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/io.max"],
                          "8:1 rbps=8388608 wbps=4194304")
