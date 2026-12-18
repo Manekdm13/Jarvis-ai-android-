@@ -46,9 +46,9 @@ internal class VoiceTurnGuard(
     ): Boolean {
         if (!playbackActive) return false
         val heard = normalize(transcript)
-        if (heard.length < MIN_BARGE_IN_CHARS) return false
-        val stopCommands = setOf("stop", "stop talking", "wait", "cancel", "pause", "بس", "رکیں", "خاموش")
+        val stopCommands = setOf("stop", "بس", "رکیں", "خاموش", "stop talking", "wait", "cancel", "pause")
         if (heard in stopCommands) return true
+        if (heard.length < MIN_BARGE_IN_CHARS) return false
         if (isLikelyAssistantEcho(transcript, assistantText, playbackActive = true)) return false
         val spoken = normalize(assistantText)
         if (spoken.isNotBlank() && (spoken.startsWith(heard) || spoken.contains(heard))) return false
