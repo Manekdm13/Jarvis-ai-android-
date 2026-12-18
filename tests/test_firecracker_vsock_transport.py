@@ -150,9 +150,11 @@ class VsockFrameTests(unittest.TestCase):
                 self.assertEqual("/usr/bin/python3", argv[0])
             elif profile == "worker-specialists":
                 self.assertEqual(
-                    ("/usr/bin/node", "--experimental-strip-types", "--jitless", "--test",
+                    ("/usr/bin/node", "--jitless", "--test",
                      "worker/test/specialist_execution.integration.test.mjs"),
                     argv,
+                )
+                self.assertNotIn("--experimental-strip-types", argv, profile,
                 )
 
     def test_peer_certificate_fingerprint_is_sha256(self):
