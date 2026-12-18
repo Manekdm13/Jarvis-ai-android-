@@ -25,6 +25,25 @@ class JailerError(RuntimeError):
     """Firecracker could not be launched or stopped safely."""
 
 
+def require_root_owned_path_chain(directory: Path) -> None:
+    """Reject replaceable parent directories for every jailer input path."""
+    current = directory
+    while True:
+        try:
+            info = current.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise JailerError("Jailer input parent directory is unavailable.") from exc
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or info.st_uid != 0
+                or stat.S_IMODE(info.st_mode) & (stat.S_IWGRP | stat.S_IWOTH)):
+            raise JailerError(
+                "Every jailer input parent must be a real root-owned directory not writable by group or other."
+            )
+        if current == current.parent:
+            break
+        current = current.parent
+
+
 def require_observer_traversable_chroot(path: str) -> None:
     """Allow the separate observer to stat the exact jail path without listing it."""
     root = Path(path)
@@ -77,6 +96,7 @@ class JailerConfig:
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
+            require_root_owned_path_chain(p.parent)
             info = p.stat(follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise JailerError("Host binaries and guest images must be root-owned and not group/world writable.")
