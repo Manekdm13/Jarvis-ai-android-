@@ -1,18 +1,29 @@
 import unittest
 
-from sandbox.firecracker_host.ledger import LedgerBoundBackend
+from sandbox.firecracker_host.host_backend import FirecrackerHostBackend
+from sandbox.firecracker_host.ledger import AttemptLedger, LedgerBoundBackend
+from sandbox.firecracker_host.output_quarantine import OutputQuarantiner
 from sandbox.firecracker_host.supervisor import AttemptSupervisor
 from scripts.jarvis_firecracker_bootstrap import (
     FirecrackerBootstrapError, configure_firecracker_validation,
 )
 
 
-class _OutputQuarantine:
+class _TestLedger(AttemptLedger):
+    def list_unresolved_attempts(self):
+        return []
+
+
+class _TestOutputQuarantine(OutputQuarantiner):
     def decode_for_workspace(self, **kwargs):
         return {}
 
 
-class _HostBackend:
+class _TestHostBackend(FirecrackerHostBackend):
+    pass
+
+
+class _FakeHostBackend:
     def __init__(self, output):
         self.output_quarantiner = output
         self.credential_releaser = lambda request: None
@@ -23,65 +34,60 @@ class _HostBackend:
 
 class FirecrackerBootstrapTests(unittest.TestCase):
     def setUp(self):
-        self.ledger = object()
-        self.output = _OutputQuarantine()
-        self.backend = _HostBackend(self.output)
+        self.ledger = object.__new__(_TestLedger)
+        self.output = object.__new__(_TestOutputQuarantine)
+        self.backend = object.__new__(_TestHostBackend)
+        self.backend.output_quarantiner = self.output
+        self.backend.credential_releaser = lambda request: None
+        self.backend.teardown_observer = lambda request, vm: {"verified": True}
+        self.backend.receipt_signer = lambda request, output, evidence: {}
+        self.backend.receipt_verifier = lambda receipt: True
         self.supervisor = AttemptSupervisor(LedgerBoundBackend(self.backend, self.ledger))
 
-    def test_installs_adapter_only_with_shared_ledger_and_output_quarantine(self):
-        configured = []
-        adapter = configure_firecracker_validation(
+    def configure(self, **overrides):
+        values = dict(
             supervisor=self.supervisor,
             attempt_ledger=self.ledger,
             output_quarantiner=self.output,
             expected_owner_id="owner-1",
             expected_signing_key_id="owner-key-1",
             signature_verifier=lambda *_args: True,
-            _allow_test_backend_for_test=True,
-            configure_executor=configured.append,
+            configure_executor=lambda _adapter: None,
             now_ms=lambda: 1500,
         )
+        values.update(overrides)
+        return configure_firecracker_validation(**values)
+
+    def test_installs_adapter_only_with_concrete_backend_and_shared_dependencies(self):
+        configured = []
+        adapter = self.configure(configure_executor=configured.append)
         self.assertIs(adapter, configured[0])
         self.assertIs(self.ledger, adapter.request_builder.ledger)
         self.assertIs(self.supervisor, adapter.supervisor)
 
-    def test_production_bootstrap_rejects_fake_host_backend(self):
+    def test_rejects_fake_host_backend_without_any_test_bypass(self):
+        fake = _FakeHostBackend(self.output)
+        supervisor = AttemptSupervisor(LedgerBoundBackend(fake, self.ledger))
         with self.assertRaisesRegex(FirecrackerBootstrapError, "concrete FirecrackerHostBackend"):
-            configure_firecracker_validation(
-                supervisor=self.supervisor,
-                attempt_ledger=self.ledger,
-                output_quarantiner=self.output,
-                expected_owner_id="owner-1",
-                expected_signing_key_id="owner-key-1",
-                signature_verifier=lambda *_args: True,
-                configure_executor=lambda _adapter: None,
-            )
+            self.configure(supervisor=supervisor)
 
     def test_rejects_a_different_approval_ledger(self):
-        with self.assertRaises(FirecrackerBootstrapError):
-            configure_firecracker_validation(
-                supervisor=self.supervisor,
-                attempt_ledger=object(),
-                output_quarantiner=self.output,
-                expected_owner_id="owner-1",
-                expected_signing_key_id="owner-key-1",
-                signature_verifier=lambda *_args: True,
-                _allow_test_backend_for_test=True,
-                configure_executor=lambda _adapter: None,
-            )
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "same exact attempt ledger"):
+            self.configure(attempt_ledger=object())
 
     def test_rejects_a_different_output_quarantine(self):
-        with self.assertRaises(FirecrackerBootstrapError):
-            configure_firecracker_validation(
-                supervisor=self.supervisor,
-                attempt_ledger=self.ledger,
-                output_quarantiner=_OutputQuarantine(),
-                expected_owner_id="owner-1",
-                expected_signing_key_id="owner-key-1",
-                signature_verifier=lambda *_args: True,
-                _allow_test_backend_for_test=True,
-                configure_executor=lambda _adapter: None,
-            )
+        other = object.__new__(_TestOutputQuarantine)
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "share one output quarantine"):
+            self.configure(output_quarantiner=other)
+
+    def test_blocks_startup_when_prior_attempt_is_unresolved(self):
+        class _UnresolvedLedger(_TestLedger):
+            def list_unresolved_attempts(self):
+                return [{"attempt_id": "attempt-123", "state": "quarantined"}]
+        ledger = object.__new__(_UnresolvedLedger)
+        supervisor = AttemptSupervisor(LedgerBoundBackend(self.backend, ledger))
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "unresolved prior attempts"):
+            self.configure(supervisor=supervisor, attempt_ledger=ledger)
 
 
 if __name__ == "__main__":
