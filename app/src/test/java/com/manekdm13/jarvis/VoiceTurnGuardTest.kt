@@ -71,6 +71,14 @@ class VoiceTurnGuardTest {
     }
 
     @Test
+    fun ignoresShortBackgroundSpeechButAllowsExplicitStopWords() {
+        val guard = VoiceTurnGuard()
+        assertFalse(guard.isLikelyUserBargeIn("hello", "I am explaining the result now", true))
+        assertTrue(guard.isLikelyUserBargeIn("wait", "I am explaining the result now", true))
+        assertTrue(guard.isLikelyUserBargeIn("نہیں", "میں جواب دے رہا ہوں", true))
+    }
+
+    @Test
     fun suppressesOnlyImmediateDuplicateFinalResults() {
         val guard = VoiceTurnGuard()
         assertFalse(guard.isDuplicateUserTurn("Hello JARVIS", nowMs = 1_000))
