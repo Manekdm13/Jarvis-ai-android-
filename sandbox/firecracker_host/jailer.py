@@ -25,6 +25,21 @@ class JailerError(RuntimeError):
     """Firecracker could not be launched or stopped safely."""
 
 
+def require_observer_traversable_chroot(path: str) -> None:
+    """Allow the separate observer to stat the exact jail path without listing it."""
+    root = Path(path)
+    try:
+        info = root.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise JailerError("Chroot base cannot be inspected by the separate observer.") from exc
+    if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+            or info.st_uid != 0 or not info.st_mode & stat.S_IXOTH
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        raise JailerError(
+            "Chroot base must be root-owned, non-writable, and world-searchable so the observer can stat jail roots."
+        )
+
+
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 
 
@@ -81,6 +96,7 @@ class JailerConfig:
             info = p.stat(follow_symlinks=False)
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise JailerError("Host runtime directories must be root-owned and not group/world writable.")
+        require_observer_traversable_chroot(self.chroot_base)
         root = Path(self.cgroup_root)
         parent = Path(self.cgroup_parent)
         if root != Path("/sys/fs/cgroup") or not parent.is_relative_to(root):
