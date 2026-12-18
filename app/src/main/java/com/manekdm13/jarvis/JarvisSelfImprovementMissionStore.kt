@@ -37,8 +37,21 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         }
     }
 
-    fun findRunnable(nowMillis: Long): List<JarvisSelfImprovementMission> =
-        loadAll().filter { it.approvedByUser && it.expiresAtMillis > nowMillis }
+    /** Only missions whose persisted state was advanced after dedicated-host qualification may execute. */
+    fun findDedicatedHostQualifiedMissions(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        }
+
+    /** Only explicitly recorded pre-gate Termux missions may use its pause queue. */
+    fun findLegacyTermuxMissionsToPause(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
+        }
 
     fun save(mission: JarvisSelfImprovementMission) = synchronized(LOCK) {
         val existing = loadForMutation()
@@ -85,7 +98,16 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 allowedDomains = parsedDomains,
                 allowedPaths = item.optJSONArray("allowedPaths")?.let { paths ->
                     (0 until paths.length()).map { paths.getString(it) }.toSet()
-                } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS
+                } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS,
+                // Previous versions persisted the approval before attempting
+                // Termux dispatch, so a missing state is not proof that a task
+                // reached Termux. Migrate unknown records to the safe waiting state.
+                executionState = JarvisSelfImprovementExecutionState.valueOf(
+                    item.optString(
+                        "executionState",
+                        JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST.name
+                    )
+                )
             )
         }
         require(missions.map { it.id }.distinct().size == missions.size) { "Mission ledger contains duplicate IDs." }
@@ -110,6 +132,7 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 put("allowedPaths", JSONArray().apply {
                     mission.allowedPaths.sorted().forEach { put(it) }
                 })
+                put("executionState", mission.executionState.name)
             })
         }
         val encrypted = encrypt(array.toString())

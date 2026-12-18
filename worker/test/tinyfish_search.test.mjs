@@ -24,7 +24,7 @@ test("TinyFish search sends the API key server-side and normalizes safe results"
   });
 
   assert.equal(requestedUrl.searchParams.get("query"), "secure agent sandbox");
-  assert.equal(requestedUrl.searchParams.get("location"), "PK");
+  assert.equal(requestedUrl.searchParams.has("location"), false);
   assert.equal(requestedHeaders.get("X-API-Key"), "test-secret");
   assert.equal(result.results.length, 1);
   assert.equal(result.results[0].title, "Docs");

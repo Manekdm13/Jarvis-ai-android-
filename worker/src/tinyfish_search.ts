@@ -26,7 +26,6 @@ export async function searchTinyFish(
   const url = new URL("https://api.search.tinyfish.ai/");
   url.searchParams.set("query", normalizedQuery);
   url.searchParams.set("purpose", "JARVIS capability research and evidence gathering");
-  url.searchParams.set("location", "PK");
   url.searchParams.set("language", "en");
   url.searchParams.set("page", "0");
 

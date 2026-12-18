@@ -399,7 +399,14 @@ class MainActivity : ComponentActivity() {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
                 JarvisVoiceSessionService.ACTION_TRANSCRIPT -> { voicePartialTranscript?.invoke(""); dispatchPendingVoiceEvents() }
-                JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
+                JarvisVoiceSessionService.ACTION_PARTIAL -> {
+                    if (value.isNotBlank() && voiceTurnGuard.isLikelyUserBargeIn(
+                            value, currentSpokenText.orEmpty(), cloudPlaybackActive || localTtsPlaybackActive
+                        )) {
+                        stopCurrentSpeech()
+                    }
+                    voicePartialTranscript?.invoke(value)
+                }
                 JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> {
                     // A fatal service startup/recognition error must also end the visible call state.
@@ -676,13 +683,13 @@ private fun JarvisApp(
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
                             val store = JarvisSelfImprovementMissionStore(context)
-                            val activeCandidate = store.findRunnable(System.currentTimeMillis())
+                            val activeCandidate = store.findLegacyTermuxMissionsToPause(System.currentTimeMillis())
                                 .maxByOrNull { it.createdAtMillis }
                             check(store.loadError == null) {
                                 store.loadError ?: "The encrypted mission ledger is unavailable."
                             }
                             val mission = requireNotNull(activeCandidate) {
-                                "No unexpired approved self-improvement mission is saved on this device."
+                                "No unexpired mission previously dispatched to the legacy Termux worker is available to pause."
                             }
                             JarvisDevicePairingClient(context).dispatch(
                                 gatewayUrl,
@@ -703,40 +710,13 @@ private fun JarvisApp(
                 try {
                     val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
                     JarvisSelfImprovementMissionStore(context).save(mission)
-                    val pairingClient = JarvisDevicePairingClient(context)
-                    val missionPayload = org.json.JSONObject()
-                        .put("operation", "start_or_resume_mission")
-                        .put("max_tasks", 2)
-                        .put("mission", org.json.JSONObject()
-                            .put("id", mission.id)
-                            .put("goal", mission.goal)
-                            .put("approved_by_user", true)
-                            .put("created_at_ms", mission.createdAtMillis)
-                            .put("expires_at_ms", mission.expiresAtMillis)
-                            .put("max_changed_files", mission.maxChangedFiles)
-                            .put("max_build_minutes", mission.maxBuildMinutes)
-                            .put("max_network_megabytes", mission.maxNetworkMegabytes)
-                            .put("allowed_paths", org.json.JSONArray(mission.allowedPaths.sorted())))
-                    val approvalLedger = EncryptedJarvisActionApprovalLedger(context)
-                    val taskId = "self-improvement-${mission.id}"
-                    val fingerprint = "sha256:${mission.id}:self_improvement_workspace"
-                    approvalLedger.grantAfterExplicitConfirmation(mission.id, taskId, fingerprint)
-                    check(approvalLedger.consumeIfValid(mission.id, taskId, fingerprint, System.currentTimeMillis())) {
-                        "The one-time self-improvement approval could not be consumed safely."
+                    check(mission.executionState == JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST) {
+                        "A new self-improvement mission must remain waiting until the dedicated host is independently qualified."
                     }
-                    scope.launch {
-                        val dispatch = runCatching {
-                            withContext(Dispatchers.IO) {
-                                pairingClient.dispatch(gatewayUrl, missionPayload)
-                            }
-                        }
-                        record(
-                            question,
-                            dispatch.getOrElse { error ->
-                                "Your self-improvement approval is saved securely, but execution was not queued: ${error.message ?: "unknown error"}. Pair the Termux device with 'pair device <device ID> <code>' if it is not paired, then give JARVIS the improvement instruction again."
-                            }
-                        )
-                    }
+                    record(
+                        question,
+                        "Your approved self-improvement mission is securely saved on this device. Status: waiting for dedicated host. Mission ID: ${mission.id}. It was not queued to the paired Termux device or another execution host. Source-code validation and execution remain blocked until a dedicated Firecracker host is independently qualified and a fresh owner-signed approval is verified for each attempt."
+                    )
                 } catch (error: Exception) {
                     record(question, "I could not safely prepare the self-improvement mission: ${error.message ?: "unknown storage error"}. No task was dispatched.")
                 }

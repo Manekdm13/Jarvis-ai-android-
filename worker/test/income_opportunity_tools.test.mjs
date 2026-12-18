@@ -1,0 +1,78 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ToolRegistry } from "../src/tool_registry.ts";
+import { BrainToolRouter } from "../src/tool_router.ts";
+import { registerIncomeOpportunityTools } from "../src/income_opportunity_tools.ts";
+
+function createRouter(search) {
+  const registry = new ToolRegistry();
+  registerIncomeOpportunityTools(registry, search);
+  return new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+}
+
+const input = {
+  country: "Pakistan",
+  skills: ["Microsoft Excel", "food safety"],
+  workSummary: "Entry-level research, documentation and data work",
+  channels: ["freelance", "remote_employment", "microtasks", "google_programs"],
+};
+
+test("Income Operator searches multiple earning channels and marks every lead unverified", async () => {
+  let query = "";
+  const router = createRouter(async (q) => {
+    query = q;
+    return { query: q, results: [
+      { title: "Freelance project", url: "https://www.upwork.com/jobs/example", snippet: "Project details" },
+      { title: "Remote role", url: "https://www.linkedin.com/jobs/view/example", snippet: "Entry role" },
+      { title: "Google program", url: "https://www.google.com/adsense/start/", snippet: "Eligibility details" },
+      { title: "Insecure", url: "http://example.com/job", snippet: "Must be filtered" },
+      { title: "Credential URL", url: "https://user:pass@example.com/job", snippet: "Must be filtered" },
+    ] };
+  });
+  const result = await router.route({ tool: "income.opportunities.discover", input }, { grantedScopes: [], requestId: "income-1" });
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.match(query, /Pakistan/);
+  assert.match(query, /worldwide and internationally/i);
+  assert.match(query, /cross-border freelance work/i);
+  assert.match(query, /countries served|residency restrictions/i);
+  assert.match(query, /Google Opinion Rewards/);
+  assert.match(query, /withdrawal|payment methods/i);
+  assert.equal(result.result.data.verification, "candidate_unverified");
+  assert.deepEqual(result.result.data.results.map((lead) => lead.channel), [
+    "freelance", "remote_employment", "google_programs",
+  ]);
+  assert.equal(result.result.data.limitations.length, 4);
+  assert.equal(result.result.provenance.requestId, "income-1");
+});
+
+test("Income Operator rejects malformed inputs before searching", async () => {
+  let calls = 0;
+  const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
+  const invalid = [
+    { ...input, country: " " },
+    { ...input, skills: [] },
+    { ...input, channels: ["unknown"] },
+    { ...input, channels: ["freelance", "freelance"] },
+    { ...input, extra: true },
+  ];
+  for (const value of invalid) {
+    const result = await router.route({ tool: "income.opportunities.discover", input: value }, { grantedScopes: [] });
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
+  assert.equal(calls, 0);
+});
+
+test("Income Operator bounds results, deduplicates links and rejects unsafe URLs", async () => {
+  const router = createRouter(async (query) => ({ query, results: [
+    { title: "One", url: "https://example.com/a", snippet: "safe" },
+    { title: "Duplicate", url: "https://example.com/a", snippet: "duplicate" },
+    { title: "Unsafe", url: "javascript:alert(1)", snippet: "unsafe" },
+    ...Array.from({ length: 12 }, (_, i) => ({ title: "Result " + i, url: "https://example.com/" + i, snippet: "result" })),
+  ] }));
+  const result = await router.route({ tool: "income.opportunities.discover", input }, { grantedScopes: [] });
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.results.length, 8);
+  assert.equal(new Set(result.result.data.results.map((lead) => lead.url)).size, 8);
+});

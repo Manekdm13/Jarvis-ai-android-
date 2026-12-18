@@ -36,12 +36,70 @@ class JarvisSelfImprovementMissionStoreTest {
     )
 
     @Test
-    fun approvedMissionSurvivesFreshStoreInstanceAndExpiryIsEnforced() {
+    fun approvedMissionSurvivesFreshStoreInstanceAndWaitsForDedicatedHost() {
         JarvisSelfImprovementMissionStore(context).save(mission())
         val recovered = JarvisSelfImprovementMissionStore(context)
         assertEquals(mission(), recovered.loadAll().single())
-        assertEquals(1, recovered.findRunnable(9_999L).size)
-        assertTrue(recovered.findRunnable(10_000L).isEmpty())
+        assertEquals(
+            JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
+            recovered.loadAll().single().executionState
+        )
+        assertTrue(recovered.findLegacyTermuxMissionsToPause(9_999L).isEmpty())
+        assertTrue(recovered.findLegacyTermuxMissionsToPause(10_000L).isEmpty())
+    }
+
+    @Test
+    fun oldEncryptedMissionWithoutRoutingStateMigratesToWaiting() {
+        val legacyPayload = org.json.JSONArray().put(org.json.JSONObject().apply {
+            put("id", "legacy-without-state")
+            put("goal", "Improve JARVIS safely")
+            put("approvedByUser", true)
+            put("createdAtMillis", 100L)
+            put("expiresAtMillis", 10_000L)
+            put("maxChangedFiles", 40)
+            put("maxBuildMinutes", 30)
+            put("maxNetworkMegabytes", 512)
+            put("allowedDomains", org.json.JSONArray().put("INTELLIGENCE"))
+            put("allowedPaths", org.json.JSONArray().put("app/src/main"))
+            // Deliberately omit executionState to simulate the pre-gate ledger.
+        })
+        val seedStore = JarvisSelfImprovementMissionStore(context)
+        val encrypt = seedStore.javaClass.getDeclaredMethod("encrypt", String::class.java).apply {
+            isAccessible = true
+        }
+        val ciphertext = encrypt.invoke(seedStore, legacyPayload.toString()) as String
+        preferences.edit().putString("missions_ciphertext_v1", ciphertext).commit()
+
+        val recovered = JarvisSelfImprovementMissionStore(context)
+        val mission = recovered.loadAll().single()
+        assertEquals(
+            JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
+            mission.executionState
+        )
+        assertTrue(recovered.findLegacyTermuxMissionsToPause(1_000L).isEmpty())
+    }
+
+    @Test
+    fun onlyExplicitlyLegacyDispatchedMissionsCanBePausedThroughTermux() {
+        val store = JarvisSelfImprovementMissionStore(context)
+        store.save(mission(id = "waiting"))
+        store.save(mission(id = "legacy").copy(
+            executionState = JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
+        ))
+        store.save(mission(id = "qualified").copy(
+            executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        ))
+        val recovered = JarvisSelfImprovementMissionStore(context)
+        val pauseCandidates = recovered.findLegacyTermuxMissionsToPause(9_999L)
+        assertEquals(listOf("legacy"), pauseCandidates.map { it.id })
+        assertEquals(
+            listOf("qualified"),
+            recovered.findDedicatedHostQualifiedMissions(9_999L).map { it.id }
+        )
+        assertEquals(
+            JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
+            store.loadAll().first { it.id == "waiting" }.executionState
+        )
     }
 
     @Test
@@ -51,7 +109,7 @@ class JarvisSelfImprovementMissionStoreTest {
         assertTrue(store.revoke("mission-1"))
         val recovered = JarvisSelfImprovementMissionStore(context)
         assertFalse(recovered.loadAll().single().approvedByUser)
-        assertTrue(recovered.findRunnable(1_000L).isEmpty())
+        assertTrue(recovered.findLegacyTermuxMissionsToPause(1_000L).isEmpty())
         assertFalse(recovered.revoke("mission-1"))
     }
 
@@ -59,7 +117,7 @@ class JarvisSelfImprovementMissionStoreTest {
     fun unapprovedMissionIsPersistedButNeverRunnable() {
         val store = JarvisSelfImprovementMissionStore(context)
         store.save(mission(approved = false))
-        assertTrue(JarvisSelfImprovementMissionStore(context).findRunnable(1_000L).isEmpty())
+        assertTrue(JarvisSelfImprovementMissionStore(context).findLegacyTermuxMissionsToPause(1_000L).isEmpty())
     }
 
     @Test
