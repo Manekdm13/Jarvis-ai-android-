@@ -1,12 +1,17 @@
 """Local-only control gate for a separately qualified Firecracker host."""
 from __future__ import annotations
 
+import argparse
+import hashlib
+import importlib.util
 import json
 import os
 import re
+import signal
 import socket
 import stat
 import struct
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -229,6 +234,8 @@ class HostControlService:
         self.revision_provider = revision_provider
         self.expected_owner_uid = expected_owner_uid
         self.request_timeout_seconds = request_timeout_seconds
+        self._server: socket.socket | None = None
+        self._stopping = False
 
     @staticmethod
     def _validate_request(value: dict[str, Any]):
@@ -309,6 +316,12 @@ class HostControlService:
             raise HostServiceError("Unix socket peer UID is not authorized.")
         _write_frame(conn, self.handle_payload(_read_frame(conn)))
 
+    def stop(self) -> None:
+        """Stop accepting new local requests; an in-flight attempt is not detached."""
+        self._stopping = True
+        if self._server is not None:
+            self._server.close()
+
     def serve_forever(self) -> None:
         if os.geteuid() != 0:
             raise HostServiceError("Dedicated Firecracker service must run as its provisioned root service.")
@@ -317,22 +330,172 @@ class HostControlService:
             raise HostServiceError("Refusing to replace an existing host control socket.")
         self.qualification_gate.require_qualified()
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._server = server
         try:
             server.bind(self.socket_path)
             os.chmod(self.socket_path, 0o660)
             os.chown(self.socket_path, self.expected_owner_uid, self.socket_gid)
             server.listen(4)
-            while True:
-                conn, _ = server.accept()
+            server.settimeout(1.0)
+            while not self._stopping:
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    self.qualification_gate.require_qualified()
+                    continue
+                except OSError:
+                    if self._stopping:
+                        break
+                    raise
                 with conn:
                     try:
                         self._handle_connection(conn)
                     except (HostServiceError, OSError, ValueError, KeyError, TypeError):
-                        # Return no unsigned or partial execution status.
                         continue
         finally:
+            self._server = None
             server.close()
             try:
                 os.unlink(self.socket_path)
             except OSError:
                 pass
+
+
+def _read_root_config(path_text: str) -> dict[str, Any]:
+    path = Path(path_text)
+    if not path.is_absolute() or path.is_symlink():
+        raise HostServiceError("Host service config path must be absolute and non-symlinked.")
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                or stat.S_IMODE(info.st_mode) != 0o400 or info.st_size > 32 * 1024):
+            raise HostServiceError("Host service config must be root-owned, mode 0400, and bounded.")
+        chunks, total = [], 0
+        while True:
+            chunk = os.read(fd, min(8192, 32 * 1024 + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > 32 * 1024:
+                raise HostServiceError("Host service config exceeds its byte budget.")
+        after = os.fstat(fd)
+        if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != (
+            after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
+        ):
+            raise HostServiceError("Host service config changed while being read.")
+        value = json.loads(b"".join(chunks).decode("utf-8"))
+    except HostServiceError:
+        raise
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise HostServiceError("Host service config is unreadable or malformed.") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+    expected = {
+        "schema_version", "host_id", "socket_path", "socket_gid",
+        "allowed_peer_uids", "runtime_factory_path", "runtime_factory_sha256",
+    }
+    if (not isinstance(value, dict) or set(value) != expected
+            or value.get("schema_version") != 1 or isinstance(value.get("schema_version"), bool)):
+        raise HostServiceError("Host service config has unknown or missing fields.")
+    if (not isinstance(value.get("host_id"), str) or not value["host_id"]
+            or len(value["host_id"]) > 128
+            or not isinstance(value.get("allowed_peer_uids"), list)
+            or not value["allowed_peer_uids"] or len(value["allowed_peer_uids"]) > 16
+            or not isinstance(value.get("runtime_factory_sha256"), str)
+            or not _SHA.fullmatch(value["runtime_factory_sha256"])):
+        raise HostServiceError("Host service config values are invalid.")
+    if any(isinstance(uid, bool) or not isinstance(uid, int) or uid < 0 for uid in value["allowed_peer_uids"]):
+        raise HostServiceError("Host service peer UID list is invalid.")
+    return value
+
+
+def _load_runtime_factory(path_text: str, expected_sha256: str):
+    path = Path(path_text)
+    trusted_root = Path("/opt/jarvis-host")
+    if (not path.is_absolute() or path.is_symlink()
+            or not path.is_relative_to(trusted_root) or not path.is_file()):
+        raise HostServiceError("Runtime factory must be a regular file beneath /opt/jarvis-host.")
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                or info.st_mode & 0o022 or info.st_size > 256 * 1024):
+            raise HostServiceError("Runtime factory must be a bounded root-owned non-writable file.")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 8192)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            if sum(map(len, chunks)) > 256 * 1024:
+                raise HostServiceError("Runtime factory exceeds its byte budget.")
+        content = b"".join(chunks)
+    except HostServiceError:
+        raise
+    except OSError as exc:
+        raise HostServiceError("Root-owned runtime factory could not be opened safely.") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if hashlib.sha256(content).hexdigest() != expected_sha256:
+        raise HostServiceError("Runtime factory digest differs from the root-owned service config.")
+    spec = importlib.util.spec_from_file_location("jarvis_pinned_host_runtime_factory", path)
+    if spec is None or spec.loader is None:
+        raise HostServiceError("Pinned runtime factory cannot be loaded.")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        raise HostServiceError("Pinned runtime factory failed to load.") from exc
+    factory = getattr(module, "create_runtime", None)
+    if not callable(factory):
+        raise HostServiceError("Runtime factory must export create_runtime(config).")
+    return factory
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True)
+    args = parser.parse_args(argv)
+    try:
+        if os.geteuid() != 0:
+            raise HostServiceError("Dedicated Firecracker host service must start as its provisioned root identity.")
+        config = _read_root_config(args.config)
+        factory = _load_runtime_factory(config["runtime_factory_path"], config["runtime_factory_sha256"])
+        runtime = factory(config)
+        if not isinstance(runtime, dict) or set(runtime) != {
+            "workspace_root", "adapter_factory", "qualification_gate", "revision_provider"
+        }:
+            raise HostServiceError("Runtime factory returned an invalid dependency set.")
+        gate = runtime["qualification_gate"]
+        if not isinstance(gate, HostQualificationGate) or gate.host_id != config["host_id"]:
+            raise HostServiceError("Runtime factory qualification identity does not match the pinned host ID.")
+        service = HostControlService(
+            socket_path=config["socket_path"],
+            socket_gid=config["socket_gid"],
+            allowed_peer_uids=set(config["allowed_peer_uids"]),
+            workspace_root=runtime["workspace_root"],
+            adapter_factory=runtime["adapter_factory"],
+            qualification_gate=gate,
+            revision_provider=runtime["revision_provider"],
+            expected_owner_uid=0,
+        )
+        signal.signal(signal.SIGTERM, lambda *_: service.stop())
+        signal.signal(signal.SIGINT, lambda *_: service.stop())
+        service.serve_forever()
+        return 0
+    except HostServiceError as exc:
+        print("JARVIS host service refused startup or stopped safely: " + str(exc), file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print("JARVIS host service refused startup: " + type(exc).__name__, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
