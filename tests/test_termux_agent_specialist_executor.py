@@ -134,7 +134,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             result["changed_files"],
         )
 
-    def test_android_improve_command_dispatches_the_durable_specialist_mission(self):
+    def test_android_improve_command_waits_for_dedicated_host_without_termux_dispatch(self):
         root = Path(__file__).resolve().parents[1]
         activity = (root / "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt").read_text(
             encoding="utf-8"
@@ -142,8 +142,18 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         command = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementCommand.kt").read_text(
             encoding="utf-8"
         )
-        self.assertIn('.put("operation", "start_or_resume_mission")', activity)
-        self.assertIn('.put("max_tasks", 2)', activity)
+        mission = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementMission.kt").read_text(
+            encoding="utf-8"
+        )
+        store = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementMissionStore.kt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("JarvisSelfImprovementMissionStore(context).save(mission)", activity)
+        self.assertIn("WAITING_FOR_DEDICATED_HOST", activity)
+        self.assertNotIn('.put("operation", "start_or_resume_mission")', activity)
+        self.assertNotIn("pairingClient.dispatch(gatewayUrl, missionPayload)", activity)
+        self.assertIn("WAITING_FOR_DEDICATED_HOST", mission)
+        self.assertIn("findLegacyTermuxMissionsToPause", store)
         self.assertNotIn('.put("operation", "autonomous")', activity)
         self.assertNotIn("createCapabilityAcquisitionMission", command)
 
