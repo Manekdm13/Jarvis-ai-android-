@@ -49,6 +49,37 @@ class JarvisSelfImprovementMissionStoreTest {
     }
 
     @Test
+    fun oldEncryptedMissionWithoutRoutingStateMigratesToWaiting() {
+        val legacyPayload = org.json.JSONArray().put(org.json.JSONObject().apply {
+            put("id", "legacy-without-state")
+            put("goal", "Improve JARVIS safely")
+            put("approvedByUser", true)
+            put("createdAtMillis", 100L)
+            put("expiresAtMillis", 10_000L)
+            put("maxChangedFiles", 40)
+            put("maxBuildMinutes", 30)
+            put("maxNetworkMegabytes", 512)
+            put("allowedDomains", org.json.JSONArray().put("INTELLIGENCE"))
+            put("allowedPaths", org.json.JSONArray().put("app/src/main"))
+            // Deliberately omit executionState to simulate the pre-gate ledger.
+        })
+        val seedStore = JarvisSelfImprovementMissionStore(context)
+        val encrypt = seedStore.javaClass.getDeclaredMethod("encrypt", String::class.java).apply {
+            isAccessible = true
+        }
+        val ciphertext = encrypt.invoke(seedStore, legacyPayload.toString()) as String
+        preferences.edit().putString("missions_ciphertext_v1", ciphertext).commit()
+
+        val recovered = JarvisSelfImprovementMissionStore(context)
+        val mission = recovered.loadAll().single()
+        assertEquals(
+            JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
+            mission.executionState
+        )
+        assertTrue(recovered.findLegacyTermuxMissionsToPause(1_000L).isEmpty())
+    }
+
+    @Test
     fun onlyExplicitlyLegacyDispatchedMissionsCanBePausedThroughTermux() {
         val store = JarvisSelfImprovementMissionStore(context)
         store.save(mission(id = "waiting"))
