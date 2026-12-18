@@ -549,12 +549,12 @@ test("dedicated Firecracker execution can be queued only through bootstrap autho
     base_revision: "a".repeat(40),
   };
   const denied = await worker.fetch(req("/v1/device/tasks", {
-    device_id: "redmi-termux", action: "firecracker_execution", payload,
+    device_id: "jarvis-host-prod-01", action: "firecracker_execution", payload,
   }, deviceToken), env({ DEVICE_DB: db }));
   assert.equal(denied.status, 401);
 
   const accepted = await worker.fetch(req("/v1/device/tasks", {
-    device_id: "redmi-termux", action: "firecracker_execution", payload,
+    device_id: "jarvis-host-prod-01", action: "firecracker_execution", payload,
   }, masterToken), env({ DEVICE_DB: db }));
   const body = await accepted.json();
   assert.equal(accepted.status, 201);
