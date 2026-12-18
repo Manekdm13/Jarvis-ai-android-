@@ -91,6 +91,8 @@ class VsockFrameTests(unittest.TestCase):
             "observer_id": "jarvis-host-observer-test0001",
             "nonce": "a" * 64,
             "attempt_id": "attempt-1",
+            "vm_pid": 1234,
+            "vm_start_time_ticks": 987654,
             "evidence": {
                 "vm_process_absent": True, "cgroup_empty": True,
                 "process_tree_empty": True, "network_namespace_removed": True,
