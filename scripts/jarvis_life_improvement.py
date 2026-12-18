@@ -36,7 +36,10 @@ def _text(value: Any, field: str, limit: int = MAX_TEXT) -> str:
 def _number(value: Any, field: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise LifeImprovementError(field + " must be a finite number.")
-    result = float(value)
+    try:
+        result = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise LifeImprovementError(field + " must be a finite number.") from exc
     if not math.isfinite(result):
         raise LifeImprovementError(field + " must be a finite number.")
     return result
@@ -56,7 +59,7 @@ def build_life_mission(
     """Build a bounded user-led plan from an explicitly supplied goal and actions."""
     normalized_goal = _text(goal, "goal")
     normalized_metric = _text(success_metric, "success_metric", 200)
-    if domain not in DOMAINS:
+    if not isinstance(domain, str) or domain not in DOMAINS:
         raise LifeImprovementError("domain must be one of the supported life-improvement domains.")
     if direction not in ("increase", "decrease"):
         raise LifeImprovementError("direction must be increase or decrease.")
