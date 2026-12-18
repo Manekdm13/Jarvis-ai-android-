@@ -22,6 +22,7 @@ class IndependentObserverMountTests(unittest.TestCase):
         netns = root / "netns"
         netns.mkdir()
         observer = IndependentTeardownObserver(
+            observer_id="jarvis-host-observer-test0001",
             cgroup_parent=str(cgroups),
             netns_root=str(netns),
             proc_root=str(proc),
@@ -57,6 +58,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             )
             evidence = self.observe(observer)
             self.assertTrue(evidence.writable_mounts_absent)
+            self.assertEqual(observer.observer_id, evidence.observer_id)
 
     def test_unreadable_mount_table_fails_closed(self):
         with TemporaryDirectory() as temp:
