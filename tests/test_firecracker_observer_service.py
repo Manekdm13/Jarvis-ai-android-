@@ -102,9 +102,9 @@ class ObserverServiceTests(unittest.TestCase):
             ObserverServiceError, require_proc_inspection_capability,
         )
         with self.assertRaisesRegex(ObserverServiceError, "CAP_SYS_PTRACE"):
-            require_proc_inspection_capability("Name: observer\\nCapEff: 0000000000000000\\n")
+            require_proc_inspection_capability("Name: observer\nCapEff: 0000000000000000\n")
         require_proc_inspection_capability(
-            "Name: observer\\nCapEff: 0000000000080000\\n"
+            "Name: observer\nCapEff: 0000000000080000\n"
         )
 
     def test_service_rejects_boolean_vm_pid(self):
