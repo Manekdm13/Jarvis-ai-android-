@@ -17,7 +17,7 @@ class IndependentObserverMountTests(unittest.TestCase):
         (process / "cgroup").write_text("0::/user.slice\n")
         (process / "ns").mkdir()
         (process / "ns" / "net").symlink_to("net:[999]")
-            (process / "ns" / "mnt").symlink_to("mnt:[999]")
+        (process / "ns" / "mnt").symlink_to("mnt:[999]")
         (process / "fd").mkdir()
         (process / "net").mkdir()
         (process / "net" / "dev").write_text(
@@ -44,7 +44,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             attempt_id="attempt-1",
             netns_name="jarvis-attempt-1",
             netns_inode=888,
-                mount_namespace_inode=777,
+            mount_namespace_inode=777,
             tap_name="tapjarvis1",
             cgroup_path=str(observer.cgroup_parent / "attempt-1"),
             jail_root="/var/lib/jarvis/jail/attempt-1/root",
@@ -82,6 +82,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             (process / "cmdline").write_bytes(b"unrelated\x00process\x00")
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "ns" / "mnt").symlink_to("mnt:[999]")
             (process / "fd").mkdir()
             (process / "net").mkdir()
             (process / "net" / "dev").write_text(
@@ -110,6 +111,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             (process / "cmdline").write_bytes(b"unrelated\x00process\x00")
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "ns" / "mnt").symlink_to("mnt:[999]")
             (process / "fd").mkdir()
             (process / "net").mkdir()
             (process / "net" / "dev").write_text(
@@ -142,6 +144,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             )
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "ns" / "mnt").symlink_to("mnt:[999]")
             (process / "fd").mkdir()
             (process / "fd" / "9").symlink_to("net:[888]")
             (process / "fd" / "10").symlink_to("mnt:[777]")
@@ -190,6 +193,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             )
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "ns" / "mnt").symlink_to("mnt:[999]")
             (process / "fd").mkdir()
             (process / "net").mkdir()
             (process / "net" / "dev").write_text(
