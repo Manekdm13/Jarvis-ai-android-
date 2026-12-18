@@ -32,6 +32,29 @@ internal class VoiceTurnGuard(
         return overlap >= ECHO_WORD_OVERLAP
     }
 
+
+    /**
+     * Detects a genuine user interruption from partial recognition while JARVIS
+     * is speaking. Assistant-echo prefixes are ignored; short explicit stop
+     * commands remain interruptible in both English and Urdu.
+     */
+    @Synchronized
+    fun isLikelyUserBargeIn(
+        transcript: String,
+        assistantText: String,
+        playbackActive: Boolean
+    ): Boolean {
+        if (!playbackActive) return false
+        val heard = normalize(transcript)
+        if (heard.length < MIN_BARGE_IN_CHARS) return false
+        val stopCommands = setOf("stop", "stop talking", "wait", "cancel", "pause", "بس", "رکیں", "خاموش")
+        if (heard in stopCommands) return true
+        if (isLikelyAssistantEcho(transcript, assistantText, playbackActive = true)) return false
+        val spoken = normalize(assistantText)
+        if (spoken.isNotBlank() && (spoken.startsWith(heard) || spoken.contains(heard))) return false
+        return heard.length >= MIN_BARGE_IN_CHARS
+    }
+
     /**
      * Suppresses immediate duplicate final-result callbacks without blocking a
      * legitimate repeated phrase after the short debounce window.
@@ -55,6 +78,7 @@ internal class VoiceTurnGuard(
     }
 
     internal companion object {
+        private const val MIN_BARGE_IN_CHARS = 5
         private const val MIN_ECHO_CHARS = 8
         private const val MIN_ECHO_WORDS = 3
         private const val ECHO_WORD_OVERLAP = 0.75
