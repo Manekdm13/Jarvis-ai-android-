@@ -30,15 +30,15 @@ class IndependentObserverMountTests(unittest.TestCase):
         )
         return observer
 
-    def observe(self, observer):
+    def observe(self, observer, *, vm_pid=456, vm_start_time_ticks=777):
         return observer.observe(
             attempt_id="attempt-1",
             netns_name="jarvis-attempt-1",
             tap_name="tapjarvis1",
             cgroup_path=str(observer.cgroup_parent / "attempt-1"),
             jail_root="/var/lib/jarvis/jail/attempt-1/root",
-            vm_pid=456,
-            vm_start_time_ticks=777,
+            vm_pid=vm_pid,
+            vm_start_time_ticks=vm_start_time_ticks,
         )
 
     def test_remaining_mount_under_jail_root_blocks_teardown(self):
@@ -61,6 +61,34 @@ class IndependentObserverMountTests(unittest.TestCase):
             evidence = self.observe(observer)
             self.assertTrue(evidence.writable_mounts_absent)
             self.assertEqual(observer.observer_id, evidence.observer_id)
+
+    def test_live_pinned_vm_pid_blocks_teardown(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            process = root / "proc" / "456"
+            process.mkdir()
+            fields = ["0"] * 19 + ["777"]
+            (process / "stat").write_text(
+                "456 (firecracker (jailer)) S " + " ".join(fields),
+                encoding="ascii",
+            )
+            evidence = self.observe(observer, vm_pid=456, vm_start_time_ticks=777)
+            self.assertFalse(evidence.vm_process_absent)
+
+    def test_reused_pid_with_different_start_time_is_not_the_original_vm(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            process = root / "proc" / "456"
+            process.mkdir()
+            fields = ["0"] * 19 + ["999"]
+            (process / "stat").write_text(
+                "456 (unrelated process) S " + " ".join(fields),
+                encoding="ascii",
+            )
+            evidence = self.observe(observer, vm_pid=456, vm_start_time_ticks=777)
+            self.assertTrue(evidence.vm_process_absent)
 
     def test_unreadable_mount_table_fails_closed(self):
         with TemporaryDirectory() as temp:
