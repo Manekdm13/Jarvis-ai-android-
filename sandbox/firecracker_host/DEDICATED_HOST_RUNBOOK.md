@@ -14,7 +14,7 @@
 - A concrete HostBackend adapter that wires manifest staging, Linux resource creation,
   jailer launch, Firecracker API startup, guest-result validation, cleanup, and
   signature-verification hooks into AttemptSupervisor. The immutable guest now
-  includes a fixed Node.js specialist profile with JIT and WebAssembly disabled. The backend now requires an explicitly injected mTLS guest runner and a durable SQLite CID registry; there is no plaintext transport or in-memory CID fallback. CID release is permitted only after pinned-key observer verification and complete teardown evidence.
+  includes a fixed Node.js specialist profile with JITless mode enabled. The pinned Node build does not support a `--no-expose-wasm` flag, so WebAssembly API exposure is not claimed to be disabled. The backend now requires an explicitly injected mTLS guest runner and a durable SQLite CID registry; there is no plaintext transport or in-memory CID fallback. CID release is permitted only after pinned-key observer verification and complete teardown evidence.
 
 These are host-runtime components, not proof that a dedicated host is deployed.
 The adapter is present, but its authority-bearing dependencies (durable claim/fencing,
