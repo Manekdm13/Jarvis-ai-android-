@@ -182,8 +182,12 @@ class FixedProfileExecutor:
                         raise GuestInitError("Guest command exceeded its output budget.")
                 if process.poll() is not None and not selector.get_map():
                     break
-            # subprocess uses negative return codes for signal termination;
-            # normalize to the conventional 128 + signal range so the guest\n            # protocol can report the failure instead of crashing the agent.\n            returncode = int(process.returncode)\n            if returncode < 0:\n                returncode = min(255, 128 + (-returncode))\n            return returncode, bytes(output)
+            # subprocess uses negative return codes for signal termination.
+            # Normalize them so the guest protocol can report failure safely.
+            returncode = int(process.returncode)
+            if returncode < 0:
+                returncode = min(255, 128 + (-returncode))
+            return returncode, bytes(output)
         finally:
             selector.close()
             if process.poll() is None:
