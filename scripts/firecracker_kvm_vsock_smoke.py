@@ -200,6 +200,19 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
         # Stage the real dependency-free Worker specialist suite; omit packages and secrets.
         shutil.copytree(ROOT / "worker", workspace / "worker",
                         ignore=shutil.ignore_patterns("node_modules", "dist", ".wrangler"))
+        # Node's built-in TypeScript stripper requires WebAssembly. The guest
+        # intentionally denies executable-memory transitions, so transpile and
+        # bundle on the disposable host before the workspace is sealed read-only.
+        # Only the resulting self-contained JavaScript test enters the guest.
+        guest_test = workspace / "worker/test/specialist_execution.integration.test.mjs"
+        _run([
+            "npx", "--yes", "esbuild@0.25.11",
+            str(ROOT / "worker/test/specialist_execution.integration.test.mjs"),
+            "--bundle", "--platform=node", "--format=esm", "--target=node24",
+            "--external:node:*", "--outfile=" + str(guest_test),
+        ])
+        _run(["node", "--check", str(guest_test)])
+        _run(["node", "--test", str(guest_test)])
         disk_dir = root / "disks"
         disk_dir.mkdir(mode=0o700)
         disks = GuestDiskBuilder(expected_owner_uid=0).build(
