@@ -1,8 +1,8 @@
 """Separately credentialed Unix-socket teardown attestation service.
 
 Run under a dedicated systemd identity, never inside the Firecracker launcher.
-The default observer identity is intentionally unqualified: a valid signature
-proves which service answered, not that the host has passed security review.
+A deployment-specific observer identity is mandatory. A valid signature proves
+which service answered, not that the host has passed security review.
 """
 from __future__ import annotations
 
@@ -97,16 +97,19 @@ class ObserverUnixService:
         signer: Callable[[bytes], str],
         allowed_peer_uid: int,
         socket_gid: int,
-        observer_id: str = "host-observer-unqualified",
+        observer_id: str,
         signing_key_id: str = "observer-ed25519-v1",
     ):
         if not os.path.isabs(socket_path) or len(socket_path) > 100:
             raise ObserverServiceError("Observer socket path must be absolute and bounded.")
         if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (allowed_peer_uid, socket_gid)):
             raise ObserverServiceError("Observer peer credentials are invalid.")
-        if (not observer_id or len(observer_id) > 128 or not signing_key_id
-                or len(signing_key_id) > 128 or not callable(signer)):
-            raise ObserverServiceError("Observer identity, signing key ID, or signer is invalid.")
+        if (not isinstance(observer_id, str)
+                or not __import__("re").fullmatch(r"jarvis-host-observer-[a-z0-9-]{8,32}", observer_id)
+                or not signing_key_id or len(signing_key_id) > 128 or not callable(signer)):
+            raise ObserverServiceError("A provisioned observer identity, signing key ID, and signer are required.")
+        if getattr(observer, "observer_id", None) != observer_id:
+            raise ObserverServiceError("Observer implementation identity does not match the service identity.")
         self.socket_path = socket_path
         self.observer = observer
         self.signer = signer
@@ -189,11 +192,13 @@ def main() -> int:
     parser.add_argument("--key", required=True)
     parser.add_argument("--peer-uid", type=int, required=True)
     parser.add_argument("--key-id", default="observer-ed25519-v1")
+    parser.add_argument("--observer-id", required=True)
     parser.add_argument("--cgroup-parent", default="/sys/fs/cgroup/jarvis.slice")
     parser.add_argument("--netns-root", default="/run/netns")
     args = parser.parse_args()
     signer = OpenSSLDetachedSigner(args.key)
     observer = IndependentTeardownObserver(
+        observer_id=args.observer_id,
         cgroup_parent=args.cgroup_parent,
         netns_root=args.netns_root,
         run=subprocess.run,
@@ -204,6 +209,7 @@ def main() -> int:
         signer=signer.sign,
         allowed_peer_uid=args.peer_uid,
         socket_gid=grp.getgrnam("jarvis-host").gr_gid,
+        observer_id=args.observer_id,
         signing_key_id=args.key_id,
     )
     service.serve_forever()
