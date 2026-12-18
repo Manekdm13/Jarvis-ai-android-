@@ -41,7 +41,7 @@ class ObserverUnixClient:
         self,
         *,
         socket_path: str = "/run/jarvis-observer/observer.sock",
-        expected_observer_id: str = "host-observer-unqualified",
+        expected_observer_id: str,
         expected_signing_key_id: str,
         signature_verifier: Callable[[bytes, str, str], bool],
         timeout_seconds: float = 5.0,
@@ -49,8 +49,10 @@ class ObserverUnixClient:
         path = Path(socket_path)
         if not path.is_absolute() or len(str(path)) > 100 or path.is_symlink():
             raise ObserverServiceError("Observer IPC path is invalid.")
-        if not expected_observer_id or not expected_signing_key_id or not callable(signature_verifier):
-            raise ObserverServiceError("Pinned observer identity and signature verifier are required.")
+        if (not isinstance(expected_observer_id, str)
+                or not __import__("re").fullmatch(r"jarvis-host-observer-[a-z0-9-]{8,32}", expected_observer_id)
+                or not expected_signing_key_id or not callable(signature_verifier)):
+            raise ObserverServiceError("A deployment-specific pinned observer identity and signature verifier are required.")
         if not 0.1 <= timeout_seconds <= 30:
             raise ObserverServiceError("Observer IPC timeout is outside hard bounds.")
         self.socket_path = str(path)
