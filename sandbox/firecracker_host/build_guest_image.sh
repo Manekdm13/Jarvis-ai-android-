@@ -8,7 +8,7 @@ if [[ ${EUID} -ne 0 ]]; then
   echo "must run as root in an isolated image-builder" >&2
   exit 2
 fi
-for tool in debootstrap chroot dracut mke2fs tune2fs truncate sha256sum install mountpoint umount systemctl; do
+for tool in debootstrap chroot dracut mke2fs tune2fs truncate sha256sum install mountpoint umount systemctl curl tar xz; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 2; }
 done
 
@@ -51,15 +51,33 @@ trap cleanup EXIT
 
 debootstrap --arch="$ARCH" --variant=minbase \
   --components=main \
-  --include=systemd,systemd-sysv,python3,nodejs,linux-image-cloud-amd64,dracut,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
+  --include=systemd,systemd-sysv,python3,libstdc++6,libgcc-s1,libatomic1,linux-image-cloud-amd64,dracut,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
   "$SUITE" "$ROOTFS" "$SNAPSHOT"
 
-# The pinned 2026-12-15 Debian snapshot resolves nodejs to 24.22.2.
+# Use the official upstream Node binary: Debian's package is built without
+# Node TypeScript support, so --experimental-strip-types fails at runtime.
+NODE_VERSION="24.22.2"
+NODE_ARCHIVE="node-v${NODE_VERSION}-linux-x64.tar.xz"
+NODE_SHA256="48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75"
+curl --fail --location --silent --show-error \
+  "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_ARCHIVE}" -o "$OUT_DIR/$NODE_ARCHIVE"
+printf '%s  %s\n' "$NODE_SHA256" "$OUT_DIR/$NODE_ARCHIVE" | sha256sum --check --status
+install -d "$ROOTFS/usr/local/lib"
+tar -xJf "$OUT_DIR/$NODE_ARCHIVE" -C "$ROOTFS/usr/local/lib"
+ln -s "/usr/local/lib/node-v${NODE_VERSION}-linux-x64/bin/node" "$ROOTFS/usr/bin/node"
 NODE_VERSION="$(chroot "$ROOTFS" /usr/bin/node --version)"
 if [[ "$NODE_VERSION" != "v24.22.2" ]]; then
-  echo "Pinned Debian forky Node.js runtime mismatch: expected v24.22.2, got $NODE_VERSION" >&2
+  echo "Pinned upstream Node.js runtime mismatch: expected v24.22.2, got $NODE_VERSION" >&2
   exit 1
 fi
+
+printf 'const jarvisTypeStripCheck: string = "node-typescript-ok"; console.log(jarvisTypeStripCheck);\n' > "$ROOTFS/tmp/jarvis-node-typescript-smoke.ts"
+NODE_TS_CHECK="$(chroot "$ROOTFS" /usr/bin/node --experimental-strip-types /tmp/jarvis-node-typescript-smoke.ts)"
+if [[ "$NODE_TS_CHECK" != "node-typescript-ok" ]]; then
+  echo "Pinned Node.js runtime failed the TypeScript stripping smoke test" >&2
+  exit 1
+fi
+rm -f "$ROOTFS/tmp/jarvis-node-typescript-smoke.ts"
 
 install -d "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host"
 install -m 0644 "$REPO_ROOT/sandbox/__init__.py" "$ROOTFS/usr/lib/python3/dist-packages/sandbox/__init__.py"
