@@ -77,10 +77,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         require(envelope.optString("id") == mission.id && envelope.optBoolean("approved_by_user")) {
             "Host payload does not match the persisted approved mission."
         }
-        val approval = envelope.optJSONObject("execution_approval")
-            ?: throw IllegalArgumentException("A cryptographic owner execution approval is required.")
-        require(approval.optString("mission_id") == mission.id && approval.optString("task_id").isNotBlank() &&
-            approval.optString("signature").isNotBlank()) { "Owner approval must bind the mission, exact task, and signature." }
+        validateDedicatedHostApproval(envelope, payload, mission.id, nowMillis)
         require(payload.optString("base_revision").matches(Regex("[0-9a-f]{40}"))) {
             "Host dispatch requires an immutable full source revision."
         }
@@ -239,6 +236,104 @@ internal class JarvisDevicePairingClient(context: Context) {
                     .put("task", task)
                     .put("events", response.optJSONArray("events") ?: JSONArray())
             }.getOrNull()
+        }
+    }
+
+
+    /** Validate the exact host approval envelope locally; cryptographic verification remains host-side. */
+    private fun validateDedicatedHostApproval(
+        envelope: JSONObject,
+        payload: JSONObject,
+        missionId: String,
+        nowMillis: Long
+    ) {
+        val approval = envelope.optJSONObject("execution_approval")
+            ?: throw IllegalArgumentException("A cryptographic owner execution approval is required.")
+        val requiredFields = setOf(
+            "schema_version", "owner_id", "mission_id", "attempt_id", "task_id",
+            "workspace_digest", "fencing_token", "command_profile", "allowed_paths",
+            "resource_limits", "network_policy", "issued_at_ms", "expires_at_ms",
+            "signing_key_id", "signature"
+        )
+        require(approval.keys().asSequence().toSet() == requiredFields) {
+            "Owner approval has missing, unknown, or unsupported fields."
+        }
+        require(approval.optInt("schema_version", -1) == 1 &&
+            approval.optString("mission_id") == missionId &&
+            approval.optString("owner_id").isNotBlank() &&
+            approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
+            approval.optString("signing_key_id").isNotBlank() &&
+            approval.optString("signature").length in 1..1024 &&
+            approval.optString("workspace_digest").matches(Regex("[0-9a-f]{64}")) &&
+            approval.optString("fencing_token").matches(Regex("[0-9a-f]{64,128}")) &&
+            approval.optString("network_policy") == "deny_all") {
+            "Owner approval identity, signature, workspace, or network scope is invalid."
+        }
+
+        val tasks = envelope.optJSONArray("tasks")
+            ?: throw IllegalArgumentException("Mission task list is required.")
+        require(tasks.length() in 1..32)
+        val taskIds = (0 until tasks.length()).map { index ->
+            tasks.optJSONObject(index)?.optString("id").orEmpty()
+        }
+        require(taskIds.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) } &&
+            taskIds.distinct().size == taskIds.size &&
+            approval.optString("task_id") in taskIds) {
+            "Owner approval must bind one unique task in this mission."
+        }
+
+        val profiles = payload.optJSONArray("profiles")
+        val checks = payload.optJSONArray("checks")
+        val profileToCheck = mapOf(
+            "python-tests" to "python_tests",
+            "python-compile" to "python_compile",
+            "worker-specialists" to "worker_specialist_tests"
+        )
+        require(profiles?.length() == 1 && checks?.length() == 1 &&
+            approval.optString("command_profile") == profiles.optString(0) &&
+            profileToCheck[profiles.optString(0)] == checks.optString(0)) {
+            "Owner approval must bind one supported fixed profile and check."
+        }
+
+        val issued = approval.opt("issued_at_ms") as? Number
+        val expires = approval.opt("expires_at_ms") as? Number
+        require(issued != null && expires != null &&
+            issued.toDouble() == issued.toLong().toDouble() &&
+            expires.toDouble() == expires.toLong().toDouble() &&
+            issued.toLong() >= 0L && expires.toLong() > issued.toLong() &&
+            nowMillis >= issued.toLong() && nowMillis < expires.toLong() &&
+            expires.toLong() - issued.toLong() <= 10 * 60 * 1000L) {
+            "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap."
+        }
+
+        val allowedPaths = approval.optJSONArray("allowed_paths")
+        require(allowedPaths != null && allowedPaths.length() in 1..64 &&
+            (0 until allowedPaths.length()).all { index ->
+                val path = allowedPaths.optString(index)
+                path.isNotBlank() && path.length <= 180 && !path.startsWith("/") &&
+                    !path.contains("\\\\") &&
+                    path.split("/").all { it.isNotBlank() && it != "." && it != ".." }
+            }) {
+            "Owner approval contains an invalid or unbounded path allowlist."
+        }
+
+        val limits = approval.optJSONObject("resource_limits")
+            ?: throw IllegalArgumentException("Owner approval resource limits are required.")
+        val caps = mapOf(
+            "cpu_millis" to 16_000L,
+            "memory_bytes" to 16L * 1024 * 1024 * 1024,
+            "disk_bytes" to 10L * 1024 * 1024 * 1024,
+            "pids" to 512L,
+            "wall_clock_ms" to 60L * 60 * 1000,
+            "output_bytes" to 64L * 1024 * 1024
+        )
+        require(limits.keys().asSequence().toSet() == caps.keys &&
+            caps.all { (name, cap) ->
+                val value = limits.opt(name) as? Number
+                value != null && value.toDouble() == value.toLong().toDouble() &&
+                    value.toLong() in 1..cap
+            }) {
+            "Owner approval resource limits exceed or omit the host hard caps."
         }
     }
 
