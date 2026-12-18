@@ -47,6 +47,67 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Android is securely paired with Termux device $deviceId."
     }
 
+    /** Pair a separate dedicated-host identity without replacing legacy Termux pairing. */
+    fun pairDedicatedHost(baseUrl: String, hostId: String, pairingCode: String): String {
+        require(hostId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid dedicated host ID." }
+        require(hostId != preferences.getString(KEY_DEVICE_ID, null)) {
+            "Dedicated host must use a different device identity from the paired Termux agent."
+        }
+        require(pairingCode.length in 40..100) { "Host pairing code is malformed." }
+        val keyPair = getOrCreateKeyPair(hostId)
+        val publicKey = keyPair.public as ECPublicKey
+        val jwk = JSONObject().put("kty", "EC").put("crv", "P-256")
+            .put("x", base64Url(unsigned32(publicKey.w.affineX)))
+            .put("y", base64Url(unsigned32(publicKey.w.affineY)))
+        val response = post(baseUrl, "/v1/device/pairing/complete", JSONObject()
+            .put("device_id", hostId).put("pairing_code", pairingCode).put("public_key", jwk))
+        check(response.optBoolean("paired")) { response.optString("error", "Host pairing was not confirmed.") }
+        check(preferences.putStrings(mapOf(KEY_HOST_DEVICE_ID to hostId))) { "Could not save the dedicated host identity securely." }
+        return "Android signing identity paired with dedicated host $hostId. This does not qualify or enable the host."
+    }
+
+    /** Queue only a persisted qualified mission carrying a host-verifiable owner approval. */
+    fun dispatchDedicatedHost(baseUrl: String, missionId: String, payload: JSONObject,
+        missionStore: JarvisSelfImprovementMissionStore, nowMillis: Long = System.currentTimeMillis()): String {
+        val hostId = preferences.getString(KEY_HOST_DEVICE_ID, null)
+            ?: throw IllegalStateException("No dedicated host is paired.")
+        val mission = missionStore.findDedicatedHostQualifiedMissions(nowMillis).firstOrNull { it.id == missionId }
+            ?: throw IllegalStateException("Mission is not persisted, approved, unexpired, and dedicated-host qualified.")
+        val envelope = payload.optJSONObject("mission") ?: throw IllegalArgumentException("A signed mission envelope is required.")
+        require(envelope.optString("id") == mission.id && envelope.opt("approved_by_user") == true) {
+            "Host payload does not match the persisted approved mission."
+        }
+        validateDedicatedHostApproval(envelope, payload, mission.id, nowMillis)
+        require(payload.optString("base_revision").matches(Regex("[0-9a-f]{40}"))) {
+            "Host dispatch requires an immutable full source revision."
+        }
+        val dispatchId = "host-" + sha256Hex("$hostId:$missionId").take(48)
+        val stableTaskId = "dispatch-" + sha256Hex("$hostId:$dispatchId").take(40)
+        check(preferences.putStrings(mapOf("host_dispatch_payload_$dispatchId" to payload.toString(),
+            "host_dispatch_task_$dispatchId" to stableTaskId, "host_dispatch_state_$dispatchId" to "dispatching"))) {
+            "Could not persist the approved host dispatch before network I/O."
+        }
+        val keyPair = getOrCreateKeyPair(hostId)
+        val timestamp = System.currentTimeMillis()
+        val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
+        val signedObject = JSONObject().put("device_id", hostId).put("action", "firecracker_execution")
+            .put("dispatch_id", dispatchId).put("payload", payload)
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(keyPair.private)
+        signer.update("$timestamp.$nonce.$signedObject".toByteArray(Charsets.UTF_8))
+        val response = post(baseUrl, "/v1/device/tasks/signed", JSONObject()
+            .put("device_id", hostId).put("action", "firecracker_execution").put("dispatch_id", dispatchId)
+            .put("payload", payload).put("timestamp", timestamp).put("nonce", nonce)
+            .put("signature", base64Url(signer.sign())))
+        check(response.optString("status") == "queued" && response.optString("task_id") == stableTaskId) {
+            response.optString("error", "Worker did not confirm the stable dedicated-host task.")
+        }
+        check(preferences.putStrings(mapOf("host_dispatch_state_$dispatchId" to "queued"))) {
+            "Host task was queued but its recovery state could not be persisted."
+        }
+        return "Owner-approved Firecracker task queued for paired host $hostId. Execution remains unverified."
+    }
+
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
     fun dispatch(baseUrl: String, payload: JSONObject): String {
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
@@ -178,6 +239,126 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
     }
 
+
+    /** Validate the exact host approval envelope locally; cryptographic verification remains host-side. */
+    private fun validateDedicatedHostApproval(
+        envelope: JSONObject,
+        payload: JSONObject,
+        missionId: String,
+        nowMillis: Long
+    ) {
+        val approval = envelope.optJSONObject("execution_approval")
+            ?: throw IllegalArgumentException("A cryptographic owner execution approval is required.")
+        val requiredFields = setOf(
+            "schema_version", "owner_id", "mission_id", "attempt_id", "task_id",
+            "workspace_digest", "fencing_token", "command_profile", "allowed_paths",
+            "resource_limits", "network_policy", "issued_at_ms", "expires_at_ms",
+            "signing_key_id", "signature"
+        )
+        require(approval.keys().asSequence().toSet() == requiredFields) {
+            "Owner approval has missing, unknown, or unsupported fields."
+        }
+        val schemaVersion = approval.opt("schema_version") as? Number
+        require(schemaVersion != null && schemaVersion.toDouble() == 1.0 &&
+            approval.optString("mission_id") == missionId &&
+            approval.optString("owner_id").isNotBlank() &&
+            approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
+            approval.optString("signing_key_id").isNotBlank() &&
+            approval.optString("signature").length in 1..1024 &&
+            approval.optString("workspace_digest").matches(Regex("[0-9a-f]{64}")) &&
+            approval.optString("fencing_token").matches(Regex("[0-9a-f]{64,128}")) &&
+            approval.optString("network_policy") == "deny_all") {
+            "Owner approval identity, signature, workspace, or network scope is invalid."
+        }
+
+        val tasks = envelope.optJSONArray("tasks")
+            ?: throw IllegalArgumentException("Mission task list is required.")
+        require(tasks.length() in 1..32)
+        val taskIds = (0 until tasks.length()).map { index ->
+            tasks.optJSONObject(index)?.optString("id").orEmpty()
+        }
+        require(taskIds.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) } &&
+            taskIds.distinct().size == taskIds.size &&
+            approval.optString("task_id") in taskIds) {
+            "Owner approval must bind one unique task in this mission."
+        }
+
+        val profiles = payload.optJSONArray("profiles")
+            ?: throw IllegalArgumentException("A fixed host profile is required.")
+        val checks = payload.optJSONArray("checks")
+            ?: throw IllegalArgumentException("A fixed host check is required.")
+        val profileToCheck = mapOf(
+            "python-tests" to "python_tests",
+            "python-compile" to "python_compile",
+            "worker-specialists" to "worker_specialist_tests"
+        )
+        require(profiles.length() == 1 && checks.length() == 1 &&
+            approval.optString("command_profile") == profiles.optString(0) &&
+            profileToCheck[profiles.optString(0)] == checks.optString(0)) {
+            "Owner approval must bind one supported fixed profile and check."
+        }
+
+        val issued = approval.opt("issued_at_ms") as? Number
+        val expires = approval.opt("expires_at_ms") as? Number
+        require(issued != null && expires != null &&
+            issued.toDouble() == issued.toLong().toDouble() &&
+            expires.toDouble() == expires.toLong().toDouble() &&
+            issued.toLong() >= 0L && expires.toLong() > issued.toLong() &&
+            nowMillis >= issued.toLong() && nowMillis < expires.toLong() &&
+            expires.toLong() - issued.toLong() <= 10 * 60 * 1000L) {
+            "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap."
+        }
+
+        val allowedPaths = approval.optJSONArray("allowed_paths")
+            ?: throw IllegalArgumentException("Owner-approved paths are required.")
+        val forbiddenSegments = setOf(
+            ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+            ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential"
+        )
+        val forbiddenNames = setOf(
+            ".env", ".env.local", ".npmrc", ".pypirc", ".netrc",
+            "id_rsa", "id_ed25519", "authorized_keys",
+            "google-services.json", "local.properties"
+        )
+        val seenPaths = mutableSetOf<String>()
+        require(allowedPaths.length() in 1..64 &&
+            (0 until allowedPaths.length()).all { index ->
+                val path = allowedPaths.optString(index)
+                val parts = path.split("/")
+                val lowered = parts.map { it.lowercase(Locale.ROOT) }
+                val name = lowered.lastOrNull().orEmpty()
+                val key = path.lowercase(Locale.ROOT)
+                path.isNotBlank() && path.length <= 180 && !path.startsWith("/") &&
+                    !path.contains("\\") && !path.contains('\u0000') &&
+                    parts.all { it.isNotBlank() && it != "." && it != ".." } &&
+                    lowered.none { it in forbiddenSegments } &&
+                    name !in forbiddenNames && !name.startsWith(".env.") &&
+                    listOf(".pem", ".key", ".p12", ".pfx", ".keystore", ".jks").none { name.endsWith(it) } &&
+                    seenPaths.add(key)
+            }) {
+            "Owner approval contains an invalid, duplicate, protected, or unbounded path allowlist."
+        }
+
+        val limits = approval.optJSONObject("resource_limits")
+            ?: throw IllegalArgumentException("Owner approval resource limits are required.")
+        val caps = mapOf(
+            "cpu_millis" to 16_000L,
+            "memory_bytes" to 16L * 1024 * 1024 * 1024,
+            "disk_bytes" to 10L * 1024 * 1024 * 1024,
+            "pids" to 512L,
+            "wall_clock_ms" to 60L * 60 * 1000,
+            "output_bytes" to 64L * 1024 * 1024
+        )
+        require(limits.keys().asSequence().toSet() == caps.keys &&
+            caps.all { (name, cap) ->
+                val value = limits.opt(name) as? Number
+                value != null && value.toDouble() == value.toLong().toDouble() &&
+                    value.toLong() in 1..cap
+            }) {
+            "Owner approval resource limits exceed or omit the host hard caps."
+        }
+    }
+
     private fun getOrCreateKeyPair(deviceId: String): java.security.KeyPair {
         val alias = aliasFor(deviceId)
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -254,5 +435,6 @@ internal class JarvisDevicePairingClient(context: Context) {
         const val PREFERENCES = "jarvis_device_pairing"
         const val STORAGE_KEY_ALIAS = "jarvis_device_pairing_storage_v1"
         const val KEY_DEVICE_ID = "paired_termux_device_id"
+        const val KEY_HOST_DEVICE_ID = "paired_dedicated_host_device_id"
     }
 }
