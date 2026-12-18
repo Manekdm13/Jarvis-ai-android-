@@ -74,7 +74,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val mission = missionStore.findDedicatedHostQualifiedMissions(nowMillis).firstOrNull { it.id == missionId }
             ?: throw IllegalStateException("Mission is not persisted, approved, unexpired, and dedicated-host qualified.")
         val envelope = payload.optJSONObject("mission") ?: throw IllegalArgumentException("A signed mission envelope is required.")
-        require(envelope.optString("id") == mission.id && envelope.optBoolean("approved_by_user")) {
+        require(envelope.optString("id") == mission.id && envelope.opt("approved_by_user") == true) {
             "Host payload does not match the persisted approved mission."
         }
         validateDedicatedHostApproval(envelope, payload, mission.id, nowMillis)
@@ -258,7 +258,8 @@ internal class JarvisDevicePairingClient(context: Context) {
         require(approval.keys().asSequence().toSet() == requiredFields) {
             "Owner approval has missing, unknown, or unsupported fields."
         }
-        require(approval.optInt("schema_version", -1) == 1 &&
+        val schemaVersion = approval.opt("schema_version") as? Number
+        require(schemaVersion != null && schemaVersion.toDouble() == 1.0 &&
             approval.optString("mission_id") == missionId &&
             approval.optString("owner_id").isNotBlank() &&
             approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
@@ -283,13 +284,15 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
 
         val profiles = payload.optJSONArray("profiles")
+            ?: throw IllegalArgumentException("A fixed host profile is required.")
         val checks = payload.optJSONArray("checks")
+            ?: throw IllegalArgumentException("A fixed host check is required.")
         val profileToCheck = mapOf(
             "python-tests" to "python_tests",
             "python-compile" to "python_compile",
             "worker-specialists" to "worker_specialist_tests"
         )
-        require(profiles?.length() == 1 && checks?.length() == 1 &&
+        require(profiles.length() == 1 && checks.length() == 1 &&
             approval.optString("command_profile") == profiles.optString(0) &&
             profileToCheck[profiles.optString(0)] == checks.optString(0)) {
             "Owner approval must bind one supported fixed profile and check."
@@ -307,11 +310,12 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
 
         val allowedPaths = approval.optJSONArray("allowed_paths")
-        require(allowedPaths != null && allowedPaths.length() in 1..64 &&
+            ?: throw IllegalArgumentException("Owner-approved paths are required.")
+        require(allowedPaths.length() in 1..64 &&
             (0 until allowedPaths.length()).all { index ->
                 val path = allowedPaths.optString(index)
                 path.isNotBlank() && path.length <= 180 && !path.startsWith("/") &&
-                    !path.contains("\\\\") &&
+                    !path.contains("\\") &&
                     path.split("/").all { it.isNotBlank() && it != "." && it != ".." }
             }) {
             "Owner approval contains an invalid or unbounded path allowlist."
