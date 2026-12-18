@@ -28,16 +28,26 @@ class FakeHost:
             "chain forward { type filter hook forward priority 0; policy drop; }"
         )
         self.fail_readback = False
+        self.kill_effective = True
 
     def read(self, path):
+        if path.endswith("/cgroup.procs"):
+            return self.files.get(path, "")
+        if path.endswith("/cgroup.events"):
+            procs = self.files.get(path[:-len("cgroup.events")] + "cgroup.procs", "")
+            return "populated " + ("1" if procs.strip() else "0") + "\\nfrozen 0"
         if path not in self.files:
             raise OSError("missing fake control")
         return self.files[path]
 
     def write(self, path, value):
         self.files[path] = value
+        if path.endswith("/cgroup.kill") and value == "1" and self.kill_effective:
+            self.files[path[:-len("cgroup.kill")] + "cgroup.procs"] = ""
 
     def exists(self, path):
+        if path.endswith("/cgroup.kill"):
+            return True
         if path == self.netns_root:
             return True
         if path.startswith(self.netns_root + "/"):
@@ -77,6 +87,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
             read_text=self.host.read,
             write_text=self.host.write,
             stat_path=lambda _path: SimpleNamespace(st_ino=12345),
+            kill_timeout_seconds=0.05,
         )
 
     def limits(self):
@@ -230,11 +241,21 @@ class LinuxResourceManagerTests(unittest.TestCase):
                             if command == ["/usr/sbin/ip", "netns", "del", "jv-attempt-123"])
         self.assertLess(nft_delete, netns_delete)
 
-    def test_terminate_refuses_nonempty_cgroup(self):
+    def test_terminate_kills_all_remaining_processes_before_teardown(self):
         boundary = self.manager.create("attempt-123", self.limits())
         self.host.files[boundary.cgroup_path + "/cgroup.procs"] = "4321"
-        with self.assertRaisesRegex(LinuxIsolationError, "processes remain"):
+        self.manager.terminate(boundary)
+        self.assertEqual(self.host.files[boundary.cgroup_path + "/cgroup.kill"], "1")
+        self.assertEqual(self.host.files[boundary.cgroup_path + "/cgroup.procs"], "")
+        self.assertNotIn("attempt-123", self.manager._active)
+
+    def test_terminate_fails_closed_when_cgroup_tree_does_not_empty(self):
+        boundary = self.manager.create("attempt-123", self.limits())
+        self.host.kill_effective = False
+        self.host.files[boundary.cgroup_path + "/cgroup.procs"] = "4321"
+        with self.assertRaisesRegex(LinuxIsolationError, "remained populated"):
             self.manager.terminate(boundary)
+        self.assertIn("attempt-123", self.manager._active)
 
     def test_local_observation_never_claims_independence(self):
         boundary = self.manager.create("attempt-123", self.limits())
