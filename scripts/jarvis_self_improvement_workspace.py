@@ -90,7 +90,7 @@ CHECKS = {
     "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
     "python_compile": [[sys.executable, "-m", "compileall", "-q", "-f", "."]],
     # Dependency-free specialist acceptance runs inside the pinned Node 24 guest.
-    "worker_specialist_tests": [["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+    "worker_specialist_tests": [["/usr/bin/node", "--jitless", "--test",
                                  "worker/test/specialist_execution.integration.test.mjs"]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
