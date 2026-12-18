@@ -42,6 +42,8 @@ class ObserverServiceTests(unittest.TestCase):
                 "tap_name": "tapjarvis1",
                 "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-1",
                 "jail_root": "/var/lib/jarvis/jail/attempt-1/root",
+                "vm_pid": 1234,
+                "vm_start_time_ticks": 987654,
                 "nonce": "a" * 64,
             }
             client_sock.sendall(_frame(request))
@@ -115,6 +117,8 @@ class ObserverServiceTests(unittest.TestCase):
                 "tap_name": "tapjarvis1",
                 "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-1",
                 "jail_root": "/var/lib/jarvis/jail/attempt-1/root",
+                "vm_pid": 1234,
+                "vm_start_time_ticks": 987654,
                 "nonce": "a" * 64,
             }))
             service = ObserverUnixService(
