@@ -444,6 +444,9 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
   for (const [index, paths] of [
     [4, [".ssh/id_ed25519"]],
     [5, ["worker/src", "Worker/SRC"]],
+    [6, [".env.production"]],
+    [7, ["worker/keys/owner.pem"]],
+    [8, ["secrets/token.txt"]],
   ]) {
     const unsafePayload = {
       ...payload,
