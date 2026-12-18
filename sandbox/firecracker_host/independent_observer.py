@@ -24,9 +24,14 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 
 
 class IndependentTeardownObserver:
-    def __init__(self, *, cgroup_parent: str = "/sys/fs/cgroup/jarvis.slice",
+    def __init__(self, *, observer_id: str,
+                 cgroup_parent: str = "/sys/fs/cgroup/jarvis.slice",
                  netns_root: str = "/run/netns", proc_root: str = "/proc",
                  run: Callable | None = None):
+        if (not isinstance(observer_id, str)
+                or not re.fullmatch(r"jarvis-host-observer-[a-z0-9-]{8,32}", observer_id)):
+            raise ObservationError("A provisioned, deployment-specific observer identity is required.")
+        self.observer_id = observer_id
         self.cgroup_parent = Path(cgroup_parent)
         self.netns_root = Path(netns_root)
         self.proc_root = Path(proc_root)
@@ -126,6 +131,6 @@ class IndependentTeardownObserver:
             tap_absent = getattr(result, "returncode", 1) != 0
         if processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or mounted_paths or not tap_absent:
             return TeardownEvidence(False, False, False, False, False, False,
-                                    "host-observer-unqualified", attempt_id)
+                                    self.observer_id, attempt_id)
         return TeardownEvidence(True, True, True, True, True, True,
-                                "host-observer-unqualified", attempt_id)
+                                self.observer_id, attempt_id)
