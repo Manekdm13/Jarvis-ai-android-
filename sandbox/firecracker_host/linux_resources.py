@@ -170,6 +170,9 @@ class LinuxResourceManager:
             created_cgroup = True
             self.write_text(str(cgroup / "cpu.max"), f"{cpu * 100} 100000")
             self.write_text(str(cgroup / "memory.max"), str(memory))
+            # Prevent cgroup memory pressure from silently spilling guest
+            # allocations into host swap outside the approved memory budget.
+            self.write_text(str(cgroup / "memory.swap.max"), "0")
             self.write_text(str(cgroup / "pids.max"), str(pids))
             io_device = f"{self.io_device[0]}:{self.io_device[1]}"
             io_max = f"{io_device} rbps={io_read} wbps={io_write}"
@@ -177,6 +180,7 @@ class LinuxResourceManager:
             if (
                 self.read_text(str(cgroup / "cpu.max")) != f"{cpu * 100} 100000"
                 or self.read_text(str(cgroup / "memory.max")) != str(memory)
+                or self.read_text(str(cgroup / "memory.swap.max")) != "0"
                 or self.read_text(str(cgroup / "pids.max")) != str(pids)
                 or self.read_text(str(cgroup / "io.max")) != io_max
             ):
