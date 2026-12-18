@@ -284,13 +284,17 @@ class HostBroker:
         if lease_lost.is_set():
             # A stale worker must not publish a result after losing its lease.
             return True
-        self._gateway("POST", "/v1/device/tasks/result", {
+        acknowledgement = self._gateway("POST", "/v1/device/tasks/result", {
             "device_id": self.device_id,
             "task_id": task_id,
             "claim_token": claim_token,
             "status": status,
             "result": result,
         })
+        if (acknowledgement.get("ok") is not True
+                or acknowledgement.get("task_id") != task_id
+                or acknowledgement.get("status") != status):
+            raise HostBrokerError("task_result_not_acknowledged")
         return True
 
     def run_forever(self, stop: threading.Event) -> None:

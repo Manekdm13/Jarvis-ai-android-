@@ -58,7 +58,7 @@ class HostBrokerTests(unittest.TestCase):
             self.calls.append((method, url, token, payload))
             if method == "GET":
                 return {"ok": True, "task": None if empty else (task if task is not None else self.task)}
-            return {"ok": True, "task_id": self.task["id"], "status": "completed"}
+            return {"ok": True, "task_id": payload["task_id"], "status": payload["status"]}
         def host(_path, payload):
             self.calls.append(("HOST", _path, payload))
             if host_error:

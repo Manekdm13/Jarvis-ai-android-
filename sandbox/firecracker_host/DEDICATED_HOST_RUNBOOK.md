@@ -64,7 +64,7 @@ receipt-bound summary is reported.
    `jarvis-host`, mode `0440`. It must contain exactly:
    `schema_version`, `gateway_url` (HTTPS origin), `device_id`,
    `device_token`, `socket_path`, and `poll_interval_seconds`.
-   Never commit real credentials or paste them into ChatGPT.
+   Never commit real credentials or paste them into ChatGPT. The broker `device_id` must exactly equal the host service qualification `host_id`; the broker rejects any receipt from a different host identity.
 3. Create the `jarvis-broker` service account and add it only to the
    `jarvis-host` socket group. Add its numeric UID to the root-owned
    `allowed_peer_uids` list in the host service config. Keep the host service
