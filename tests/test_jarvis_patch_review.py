@@ -67,7 +67,7 @@ class PreTestPatchReviewTests(unittest.TestCase):
         )
         # The live gateway can serialize newlines as literal backslash-n text.
         # Review and apply must run the same constrained normalizer on this form.
-        patch_text = patch_text.replace("\\n", r"\\n")
+        patch_text = patch_text.replace("\n", r"\n")
         with patch.object(workspace, "WORKSPACES", workspaces):
             review = workspace.review_patch_before_apply(patch_text, mission)
             self.assertTrue(review["ok"], review)
