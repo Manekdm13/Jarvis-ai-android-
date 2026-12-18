@@ -65,15 +65,18 @@ class ObserverUnixClient:
     def observe(self, request: AttemptRequest, paths: dict[str, str]) -> tuple[TeardownEvidence, dict[str, Any]]:
         vm_pid = paths.get("vm_pid") if isinstance(paths, dict) else None
         vm_start_ticks = paths.get("vm_start_time_ticks") if isinstance(paths, dict) else None
+        netns_inode = paths.get("netns_inode") if isinstance(paths, dict) else None
         if (isinstance(vm_pid, bool) or not isinstance(vm_pid, int) or vm_pid <= 0
                 or isinstance(vm_start_ticks, bool) or not isinstance(vm_start_ticks, int)
-                or vm_start_ticks <= 0):
-            raise ObserverServiceError("Pinned VM PID and kernel start-time identity are mandatory.")
+                or vm_start_ticks <= 0
+                or isinstance(netns_inode, bool) or not isinstance(netns_inode, int) or netns_inode <= 0):
+            raise ObserverServiceError("Pinned VM PID/start-time and network namespace inode are mandatory.")
         nonce = secrets.token_hex(32)
         payload = {
             "schema_version": 1,
             "attempt_id": request.attempt_id,
             "netns_name": paths["netns_name"],
+            "netns_inode": netns_inode,
             "tap_name": paths["tap_name"],
             "cgroup_path": paths["cgroup_path"],
             "jail_root": paths["jail_root"],
@@ -107,6 +110,7 @@ class ObserverUnixClient:
                 or response["nonce"] != nonce or response["attempt_id"] != request.attempt_id
                 or response["vm_pid"] != paths["vm_pid"]
                 or response["vm_start_time_ticks"] != paths["vm_start_time_ticks"]
+                or response["netns_inode"] != netns_inode
                 or evidence_value["observed_attempt_id"] != request.attempt_id
                 or not isinstance(response["signature"], str)):
             raise ObserverServiceError("Observer response identity, nonce, or key mismatch.")
