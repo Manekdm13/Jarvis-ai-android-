@@ -23,6 +23,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
         cgroup.mkdir()
         netns.mkdir()
         observer = IndependentTeardownObserver(
+            observer_id="jarvis-host-observer-test0001",
             cgroup_parent=str(cgroup),
             netns_root=str(netns),
             proc_root=str(proc),
@@ -58,6 +59,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 jail_root=str(jail),
             )
             self.assertTrue(evidence.writable_mounts_absent)
+            self.assertEqual(observer.observer_id, evidence.observer_id)
 
 
 if __name__ == "__main__":
