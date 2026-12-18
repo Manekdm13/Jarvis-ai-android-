@@ -7,6 +7,7 @@ on:
       - feat/three-engine-integrated-acceptance-20261217
       # Fixed-profile guest changes are qualified on their feature branch.
       - feat/firecracker-fixed-python-compile-profile-20261218
+      - feat/firecracker-node-specialist-profile-20261218
   pull_request:
     branches:
       - main
@@ -96,6 +97,7 @@ jobs:
           test -s initrd.img
           test -s rootfs.ext4
           test -s kernel.config
+          grep -Fxq "node=v24.24.0" BUILD-METADATA
           test "$(grep '^kernel_config_sha256=' BUILD-METADATA | cut -d= -f2)" = "$(sha256sum kernel.config | cut -d' ' -f1)"
       - name: Upload unqualified guest image build artifact
         uses: actions/upload-artifact@v4
