@@ -76,7 +76,7 @@ class ObserverUnixClient:
             raise ObserverServiceError("Pinned VM PID/start-time and network/mount namespace identities are mandatory.")
         nonce = secrets.token_hex(32)
         payload = {
-            "schema_version": 1,
+            "schema_version": 2,
             "attempt_id": request.attempt_id,
             "netns_name": paths["netns_name"],
             "netns_inode": netns_inode,
@@ -109,7 +109,7 @@ class ObserverUnixClient:
             if not isinstance(evidence_value[field], bool):
                 raise ObserverServiceError("Observer evidence contains a non-boolean state.")
         if (isinstance(response["schema_version"], bool) or not isinstance(response["schema_version"], int)
-                or response["schema_version"] != 1 or response["observer_id"] != self.expected_observer_id
+                or response["schema_version"] != 2 or response["observer_id"] != self.expected_observer_id
                 or response["signing_key_id"] != self.expected_signing_key_id
                 or response["nonce"] != nonce or response["attempt_id"] != request.attempt_id
                 or response["vm_pid"] != paths["vm_pid"]
@@ -134,7 +134,7 @@ class ObserverUnixClient:
         unsigned = {key: value for key, value in attestation.items() if key not in {"signature", "signing_key_id"}}
         try:
             if (isinstance(attestation.get("schema_version"), bool)
-                    or attestation.get("schema_version") != 1
+                    or attestation.get("schema_version") != 2
                     or attestation.get("observer_id") != self.expected_observer_id
                     or attestation.get("signing_key_id") != self.expected_signing_key_id
                     or attestation.get("attempt_id") != evidence.observed_attempt_id
