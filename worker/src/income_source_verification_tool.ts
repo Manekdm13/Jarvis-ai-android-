@@ -137,7 +137,15 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
           assessment.title === candidate.title.trim().slice(0, 240) &&
           ["official_source_candidates_found", "no_official_source_found", "search_unavailable"].includes(assessment.status) &&
           assessment.sources.length <= 3 &&
-          assessment.sources.every((source) => sameProviderDomain(candidate.url, source.url));
+          (assessment.status === "official_source_candidates_found" ? assessment.sources.length > 0 : assessment.sources.length === 0) &&
+          assessment.sources.every((source) => {
+            try {
+              const url = new URL(source.url);
+              return url.protocol === "https:" && !url.username && !url.password &&
+                source.title.trim().length > 0 && source.title.length <= 240 &&
+                source.snippet.length <= 600 && sameProviderDomain(candidate.url, source.url);
+            } catch { return false; }
+          });
       }) &&
       output.limitations.length === 4,
   });
