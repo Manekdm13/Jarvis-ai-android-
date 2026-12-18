@@ -75,6 +75,12 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_kvm_vsock_smoke.py' -v
       - name: Verify self-improvement cannot fall back to local source-code execution
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
+      - name: Test evaluator to capability-growth to self-improvement three-engine hand-off
+        run: python3 -m unittest discover -s tests -p 'test_three_engine_orchestrator.py' -v
+      - name: Test durable capability growth, attestation, approval and rollback lifecycle
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_capability_growth.py' -v
+      - name: Test self-improvement evaluator decision and evidence selection
+        run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
       - name: Validate guest image builder and compile sandbox modules
         run: |
           bash -n sandbox/firecracker_host/build_guest_image.sh
