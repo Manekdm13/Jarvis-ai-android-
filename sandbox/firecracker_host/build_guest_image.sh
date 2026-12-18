@@ -8,7 +8,7 @@ if [[ ${EUID} -ne 0 ]]; then
   echo "must run as root in an isolated image-builder" >&2
   exit 2
 fi
-for tool in debootstrap chroot update-initramfs mke2fs tune2fs truncate sha256sum install mountpoint umount systemctl; do
+for tool in debootstrap chroot dracut mke2fs tune2fs truncate sha256sum install mountpoint umount systemctl; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 2; }
 done
 
@@ -52,7 +52,7 @@ trap cleanup EXIT
 debootstrap --arch="$ARCH" --variant=minbase \
   --components=main \
   --exclude=dracut,dracut-core,dracut-install \
-  --include=systemd,systemd-sysv,python3,nodejs,linux-image-cloud-amd64,initramfs-tools,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
+  --include=systemd,systemd-sysv,python3,nodejs,linux-image-cloud-amd64,dracut,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
   "$SUITE" "$ROOTFS" "$SNAPSHOT"
 
 NODE_VERSION="$(chroot "$ROOTFS" /usr/bin/node --version)"
@@ -72,15 +72,11 @@ d /run/jarvis/credentials 0755 root root -
 TMPFILES
 printf '%s\n' 'vsock' 'vmw_vsock_virtio_transport' > "$ROOTFS/etc/modules-load.d/jarvis-vsock.conf"
 
-cat > "$ROOTFS/etc/initramfs-tools/modules" <<'MODULES'
-virtio
-virtio_pci
-virtio_mmio
-virtio_blk
-ext4
-vsock
-vmw_vsock_virtio_transport
-MODULES
+install -d "$ROOTFS/etc/dracut.conf.d"
+cat > "$ROOTFS/etc/dracut.conf.d/90-jarvis-firecracker.conf" <<'DRACUT'
+hostonly="no"
+add_drivers+=" virtio virtio_pci virtio_mmio virtio_blk ext4 vsock vmw_vsock_virtio_transport "
+DRACUT
 
 cat > "$ROOTFS/etc/fstab" <<'FSTAB'
 /dev/vdb /workspace ext4 ro,nosuid,nodev,noexec 0 2
@@ -115,11 +111,7 @@ for option in CONFIG_VIRTIO_MMIO CONFIG_VIRTIO_BLK CONFIG_EXT4_FS CONFIG_VSOCKET
 done
 install -m 0444 "$KERNEL_CONFIG" "$OUT_DIR/kernel.config"
 
-if [[ -s "$ROOTFS/boot/initrd.img-$KERNEL_VERSION" ]]; then
-  chroot "$ROOTFS" /usr/sbin/update-initramfs -u -k "$KERNEL_VERSION"
-else
-  chroot "$ROOTFS" /usr/sbin/update-initramfs -c -k "$KERNEL_VERSION"
-fi
+chroot "$ROOTFS" /usr/bin/dracut --force --no-hostonly "/boot/initrd.img-$KERNEL_VERSION" "$KERNEL_VERSION"
 install -m 0444 "$ROOTFS/boot/$KERNEL_CANDIDATE" "$OUT_DIR/vmlinux"
 INITRD_CANDIDATE="initrd.img-$KERNEL_VERSION"
 if [[ ! -s "$ROOTFS/boot/$INITRD_CANDIDATE" ]]; then
