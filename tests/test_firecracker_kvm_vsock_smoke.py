@@ -30,7 +30,7 @@ class FirecrackerKvmSmokeTransportTests(unittest.TestCase):
             "schema_version": 1,
             "attempt_id": "ci-fc-smoke",
             "workspace_digest": "a" * 64,
-            "command_profile": "python-tests",
+            "command_profile": "worker-specialists",
             "timeout_seconds": 30,
         }
         result = _exchange_guest_request(
