@@ -71,11 +71,13 @@ class LifeImprovementTests(unittest.TestCase):
     def test_rejects_invalid_domains_directions_and_metric_ranges(self):
         cases = [
             {"domain": "unknown"},
+            {"domain": []},
             {"direction": "flat"},
             {"baseline": 2, "target": 1, "direction": "increase"},
             {"baseline": 1, "target": 2, "direction": "decrease"},
             {"baseline": True},
             {"target": float("inf")},
+            {"baseline": 10 ** 10000},
             {"review_interval_days": 0},
             {"actions": []},
             {"actions": ["repeat", " Repeat "]},
