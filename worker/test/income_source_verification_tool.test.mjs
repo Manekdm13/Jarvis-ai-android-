@@ -33,7 +33,7 @@ test("income source verification finds same-provider eligibility sources but nev
     ] };
   });
   const result = await router.route(
-    { tool: "income.opportunities.verify_sources", input },
+    { tool: "income.opportunities.verify.sources", input },
     { grantedScopes: [], requestId: "income-verify-1" },
   );
   assert.equal(result.routed, true);
@@ -63,7 +63,7 @@ test("income source verification rejects unsafe or malformed candidate input bef
   ];
   for (const value of invalid) {
     const result = await router.route(
-      { tool: "income.opportunities.verify_sources", input: value },
+      { tool: "income.opportunities.verify.sources", input: value },
       { grantedScopes: [] },
     );
     assert.equal(result.routed, true);
@@ -78,7 +78,7 @@ test("income source verification isolates provider failures and preserves honest
     return { query, results: [] };
   });
   const result = await router.route(
-    { tool: "income.opportunities.verify_sources", input },
+    { tool: "income.opportunities.verify.sources", input },
     { grantedScopes: [] },
   );
   assert.equal(result.result.ok, true);
