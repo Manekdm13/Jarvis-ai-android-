@@ -13,6 +13,7 @@ class IndependentObserverMountTests(unittest.TestCase):
         proc = root / "proc"
         process = proc / "123"
         process.mkdir(parents=True)
+        (process / "task").mkdir()
         (process / "cmdline").write_bytes(b"sleep\x00")
         (process / "cgroup").write_text("0::/user.slice\n")
         (process / "ns").mkdir()
@@ -79,6 +80,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
+            (process / "task").mkdir()
             (process / "cmdline").write_bytes(b"unrelated\x00process\x00")
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
@@ -108,6 +110,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
+            (process / "task").mkdir()
             (process / "cmdline").write_bytes(b"unrelated\x00process\x00")
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
@@ -137,6 +140,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
+            (process / "task").mkdir()
             (process / "cmdline").write_bytes(b"unrelated")
             (process / "cgroup").write_text("0::/user.slice")
             (process / "mountinfo").write_text(
@@ -162,6 +166,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
             process = root / "proc" / "456"
             process.mkdir()
+            (process / "task").mkdir()
             (process / "cmdline").write_bytes(b"unrelated")
             (process / "cgroup").write_text("0::/user.slice")
             (process / "mountinfo").write_text(
@@ -186,6 +191,7 @@ class IndependentObserverMountTests(unittest.TestCase):
             observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
+            (process / "task").mkdir()
             (process / "cmdline").write_bytes(b"unrelated")
             (process / "cgroup").write_text("0::/user.slice")
             (process / "mountinfo").write_text(
