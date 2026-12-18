@@ -50,6 +50,9 @@ internal class JarvisDevicePairingClient(context: Context) {
     /** Pair a separate dedicated-host identity without replacing legacy Termux pairing. */
     fun pairDedicatedHost(baseUrl: String, hostId: String, pairingCode: String): String {
         require(hostId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid dedicated host ID." }
+        require(hostId != preferences.getString(KEY_DEVICE_ID, null)) {
+            "Dedicated host must use a different device identity from the paired Termux agent."
+        }
         require(pairingCode.length in 40..100) { "Host pairing code is malformed." }
         val keyPair = getOrCreateKeyPair(hostId)
         val publicKey = keyPair.public as ECPublicKey
