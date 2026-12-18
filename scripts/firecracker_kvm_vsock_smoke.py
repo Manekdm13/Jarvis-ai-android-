@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot the built JARVIS guest in Firecracker and run one bounded test over vsock.
+"""Boot the built JARVIS guest in Firecracker and test all fixed profiles over vsock.
 
 This is an ephemeral GitHub-hosted KVM smoke test. It exercises the guest mTLS
 agent with disposable test certificates, but does not qualify production
@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 from sandbox.firecracker_host.firecracker_api import FirecrackerAPI
 from sandbox.firecracker_host.guest_disks import GuestDiskBuilder
 from sandbox.firecracker_host.guest_credentials import GuestCredentialDiskBuilder
-from sandbox.firecracker_host.vsock_transport import VsockGuestTransport
+from sandbox.firecracker_host.vsock_transport import VsockGuestTransport, VsockTransportError
 
 
 def _run(argv: list[str], *, cwd: Path | None = None) -> None:
@@ -296,7 +296,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     vsock_path=vsock_path, attempt_id=attempt_id, workspace_digest=digest,
                 )
                 deadline = time.monotonic() + 120
-                last_error: Exception | None = None
+                last_error: VsockTransportError | None = None
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Firecracker exited while the guest was booting.")
@@ -308,7 +308,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                             tls_context=tls_context,
                             guest_cert_sha256=guest_cert_sha256,
                         )
-                    except Exception as exc:
+                    except VsockTransportError as exc:
                         last_error = exc
                         time.sleep(2)
                         continue
