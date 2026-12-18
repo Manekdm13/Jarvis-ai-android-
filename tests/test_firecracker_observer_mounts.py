@@ -13,6 +13,14 @@ class MountNamespaceObservationTests(unittest.TestCase):
         pid.mkdir(parents=True)
         (pid / "cmdline").write_bytes(b"")
         (pid / "cgroup").write_text("0::/\n", encoding="ascii")
+        (pid / "ns").mkdir()
+        (pid / "ns" / "net").symlink_to("net:[999]")
+        (pid / "fd").mkdir()
+        (pid / "net").mkdir()
+        (pid / "net" / "dev").write_text(
+            "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+            encoding="ascii",
+        )
         (pid / "mountinfo").write_text(
             "1 0 0:1 / / rw,relatime - ext4 /dev/root rw\n"
             + (f"2 1 0:2 / {mountpoint} rw,relatime - ext4 /dev/loop0 rw\n" if mountpoint else ""),
