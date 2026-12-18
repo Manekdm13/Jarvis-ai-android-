@@ -10,10 +10,12 @@ from sandbox.firecracker_host.supervisor import TeardownEvidence
 
 
 class _Observer:
+    observer_id = "jarvis-host-observer-test0001"
+
     def observe(self, **kwargs):
         attempt_id = kwargs["attempt_id"]
         return TeardownEvidence(True, True, True, True, True, True,
-                                "host-observer-unqualified", attempt_id)
+                                self.observer_id, attempt_id)
 
 
 def _frame(value):
@@ -50,10 +52,11 @@ class ObserverServiceTests(unittest.TestCase):
                 signer=lambda payload: signed_payloads.append(payload) or "detached-test-signature",
                 allowed_peer_uid=os.getuid(),
                 socket_gid=os.getgid(),
+                observer_id=_Observer.observer_id,
             )
             service._handle(server_sock)
             response = _read_frame(client_sock)
-            self.assertEqual("host-observer-unqualified", response["observer_id"])
+            self.assertEqual(_Observer.observer_id, response["observer_id"])
             self.assertEqual(request["nonce"], response["nonce"])
             self.assertEqual("detached-test-signature", response["signature"])
             self.assertEqual(1, len(signed_payloads))
@@ -84,6 +87,7 @@ class ObserverServiceTests(unittest.TestCase):
                 signer=lambda payload: "signature",
                 allowed_peer_uid=os.getuid(),
                 socket_gid=os.getgid(),
+                observer_id=_Observer.observer_id,
             )
             with self.assertRaises(Exception):
                 service._handle(server_sock)
