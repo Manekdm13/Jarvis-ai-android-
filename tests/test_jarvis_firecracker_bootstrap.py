@@ -90,6 +90,34 @@ class FirecrackerBootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(FirecrackerBootstrapError, "concrete FirecrackerHostBackend"):
                 self.configure(supervisor=supervisor)
 
+    def test_rejects_subclass_attempt_ledger(self):
+        class _DerivedLedger(_TestLedger):
+            pass
+        ledger = _DerivedLedger()
+        supervisor = AttemptSupervisor(LedgerBoundBackend(self.backend, ledger))
+        with self.patched_production_types():
+            with self.assertRaisesRegex(FirecrackerBootstrapError, "durable SQLite AttemptLedger"):
+                self.configure(supervisor=supervisor, attempt_ledger=ledger)
+
+    def test_rejects_subclass_output_quarantine(self):
+        class _DerivedOutput(_TestOutputQuarantine):
+            pass
+        output = _DerivedOutput()
+        with self.patched_production_types():
+            with self.assertRaisesRegex(FirecrackerBootstrapError, "immutable host OutputQuarantiner"):
+                self.configure(output_quarantiner=output)
+
+    def test_rejects_subclass_supervisor_and_ledger_wrapper(self):
+        class _DerivedSupervisor(AttemptSupervisor):
+            pass
+        class _DerivedLedgerBackend(LedgerBoundBackend):
+            pass
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "concrete AttemptSupervisor"):
+            self.configure(supervisor=_DerivedSupervisor(self.backend))
+        derived_backend = _DerivedLedgerBackend(self.backend, self.ledger)
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "durable one-time LedgerBoundBackend"):
+            self.configure(supervisor=AttemptSupervisor(derived_backend))
+
     def test_rejects_subclass_backend_override(self):
         class _DerivedHostBackend(_TestHostBackend):
             pass
