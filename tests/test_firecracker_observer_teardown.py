@@ -15,6 +15,14 @@ class IndependentObserverMountTests(unittest.TestCase):
         process.mkdir(parents=True)
         (process / "cmdline").write_bytes(b"sleep\x00")
         (process / "cgroup").write_text("0::/user.slice\n")
+        (process / "ns").mkdir()
+        (process / "ns" / "net").symlink_to("net:[999]")
+        (process / "fd").mkdir()
+        (process / "net").mkdir()
+        (process / "net" / "dev").write_text(
+            "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+            encoding="ascii",
+        )
         if mountinfo is not None:
             (process / "mountinfo").write_text(mountinfo)
         cgroups = root / "cgroups"
