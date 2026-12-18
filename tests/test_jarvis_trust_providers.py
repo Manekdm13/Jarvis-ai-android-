@@ -158,12 +158,24 @@ class TrustProviderTests(unittest.TestCase):
 
     def test_ancestor_symlink_is_rejected_for_pinned_public_key(self):
         nested = self.trust_dir / "nested"
-        nested.mkdir(mode=0o755)
+        if self._sudo:
+            subprocess.run(["sudo", "mkdir", "-m", "0755", str(nested)], check=True, timeout=5)
+        else:
+            nested.mkdir(mode=0o755)
+        source = self.data_dir / "nested-owner-public.pem"
+        source.write_bytes(self.public["owner"].read_bytes())
         actual = nested / "owner-public.pem"
-        actual.write_bytes(self.public["owner"].read_bytes())
-        actual.chmod(0o444)
+        if self._sudo:
+            subprocess.run(["sudo", "install", "-o", "root", "-g", "root", "-m", "0444",
+                            str(source), str(actual)], check=True, timeout=5)
+        else:
+            actual.write_bytes(source.read_bytes())
+            actual.chmod(0o444)
         alias = self.root / "alias"
-        alias.symlink_to(self.trust_dir, target_is_directory=True)
+        if self._sudo:
+            subprocess.run(["sudo", "ln", "-s", str(self.trust_dir), str(alias)], check=True, timeout=5)
+        else:
+            alias.symlink_to(self.trust_dir, target_is_directory=True)
         with patch.dict(os.environ, {
             "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_FILE": str(alias / "nested" / "owner-public.pem"),
         }):
