@@ -383,7 +383,8 @@ class FirecrackerHostBackend:
             raise HostBackendError("Independent observer returned malformed evidence.")
         if (attestation.get("attempt_id") != request.attempt_id
                 or attestation.get("vm_pid") != runtime.vm.process.pid
-                or attestation.get("vm_start_time_ticks") != runtime.vm.process_start_time_ticks):
+                or attestation.get("vm_start_time_ticks") != runtime.vm.process_start_time_ticks
+                or attestation.get("netns_inode") != boundary.netns_inode):
             raise HostBackendError("Independent observer signature is not bound to the launched VM process identity.")
         if self.verify_observer_attestation(evidence, attestation) is not True:
             raise HostBackendError("Independent observer signature failed pinned-key verification.")
