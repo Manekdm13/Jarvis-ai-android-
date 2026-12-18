@@ -24,7 +24,6 @@ def configure_firecracker_validation(
     signature_verifier: Callable[[bytes, str, str], bool],
     configure_executor: Callable[[Callable[..., dict]], None] | None = None,
     now_ms: Callable[[], int] | None = None,
-    _allow_test_backend_for_test: bool = False,
 ) -> SupervisorWorkspaceAdapter:
     """Install one supervisor adapter only when every trust dependency is shared.
 
@@ -40,24 +39,23 @@ def configure_firecracker_validation(
     if getattr(ledger_bound, "_ledger", None) is not attempt_ledger:
         raise FirecrackerBootstrapError("Request builder and supervisor must share the exact attempt ledger.")
     host_backend = getattr(ledger_bound, "_backend", None)
-    if _allow_test_backend_for_test is not True:
-        from sandbox.firecracker_host.host_backend import FirecrackerHostBackend
-        from sandbox.firecracker_host.ledger import AttemptLedger
-        if not isinstance(host_backend, FirecrackerHostBackend):
-            raise FirecrackerBootstrapError("Production bootstrap requires the concrete FirecrackerHostBackend; fake or injected test backends are forbidden.")
-        if not isinstance(attempt_ledger, AttemptLedger):
-            raise FirecrackerBootstrapError("Production bootstrap requires the durable SQLite AttemptLedger.")
-        if not isinstance(output_quarantiner, OutputQuarantiner):
-            raise FirecrackerBootstrapError("Production bootstrap requires the immutable host OutputQuarantiner.")
-        unresolved = attempt_ledger.list_unresolved_attempts()
-        if unresolved:
-            identities = ", ".join(
-                f"{item['attempt_id']}:{item['state']}" for item in unresolved[:8]
-            )
-            raise FirecrackerBootstrapError(
-                "Production host startup is blocked by unresolved prior attempts; "
-                "administrator recovery and independent teardown proof are required: " + identities
-            )
+    from sandbox.firecracker_host.host_backend import FirecrackerHostBackend
+    from sandbox.firecracker_host.ledger import AttemptLedger
+    if not isinstance(host_backend, FirecrackerHostBackend):
+        raise FirecrackerBootstrapError("Production bootstrap requires the concrete FirecrackerHostBackend; fake or injected test backends are forbidden.")
+    if not isinstance(attempt_ledger, AttemptLedger):
+        raise FirecrackerBootstrapError("Production bootstrap requires the durable SQLite AttemptLedger.")
+    if not isinstance(output_quarantiner, OutputQuarantiner):
+        raise FirecrackerBootstrapError("Production bootstrap requires the immutable host OutputQuarantiner.")
+    unresolved = attempt_ledger.list_unresolved_attempts()
+    if unresolved:
+        identities = ", ".join(
+            f"{item['attempt_id']}:{item['state']}" for item in unresolved[:8]
+        )
+        raise FirecrackerBootstrapError(
+            "Production host startup is blocked by unresolved prior attempts; "
+            "administrator recovery and independent teardown proof are required: " + identities
+        )
     if getattr(host_backend, "output_quarantiner", None) is not output_quarantiner:
         raise FirecrackerBootstrapError("Supervisor and workspace decoder must share one output quarantine.")
     if not callable(getattr(output_quarantiner, "decode_for_workspace", None)):
