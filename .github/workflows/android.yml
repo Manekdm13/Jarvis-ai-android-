@@ -18,12 +18,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Serialize CI for the same PR/ref across commits to avoid duplicate emulator
-  # boots and concurrent dependency downloads competing for runner/repository limits.
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}
-  # Preserve the full validation result for each candidate commit. The PR is
-  # advanced frequently during integration; cancelling emulator/Worker jobs
-  # midway prevents a trustworthy combined acceptance signal.
+  # GitHub retains only one pending run per concurrency group; a PR/ref group
+  # silently replaces older pending commits even when cancel-in-progress is false.
+  # Give every candidate its own group so every validation run is retained.
+  group: jarvis-android-ci-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
