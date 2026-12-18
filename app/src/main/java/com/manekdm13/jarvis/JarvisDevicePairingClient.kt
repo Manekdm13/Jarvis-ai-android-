@@ -77,7 +77,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         require(envelope.optString("id") == mission.id && envelope.opt("approved_by_user") == true) {
             "Host payload does not match the persisted approved mission."
         }
-        validateDedicatedHostApproval(envelope, payload, mission.id, nowMillis)
+        validateDedicatedHostApproval(envelope, payload, mission.id, mission.allowedPaths, nowMillis)
         require(payload.optString("base_revision").matches(Regex("[0-9a-f]{40}"))) {
             "Host dispatch requires an immutable full source revision."
         }
@@ -245,6 +245,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         envelope: JSONObject,
         payload: JSONObject,
         missionId: String,
+        missionAllowedPaths: Set<String>,
         nowMillis: Long
     ) {
         val approval = envelope.optJSONObject("execution_approval")
@@ -337,6 +338,16 @@ internal class JarvisDevicePairingClient(context: Context) {
                     seenPaths.add(key)
             }) {
             "Owner approval contains an invalid, duplicate, protected, or unbounded path allowlist."
+        }
+
+        require(missionAllowedPaths.isNotEmpty() &&
+            (0 until allowedPaths.length()).all { index ->
+                val approvedPath = allowedPaths.optString(index)
+                missionAllowedPaths.any { missionPath ->
+                    approvedPath == missionPath || approvedPath.startsWith("$missionPath/")
+                }
+            }) {
+            "Owner approval attempts to widen the persisted mission's repository path scope."
         }
 
         val limits = approval.optJSONObject("resource_limits")
