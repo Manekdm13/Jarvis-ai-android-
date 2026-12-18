@@ -29,6 +29,7 @@ class FakeHost:
         )
         self.fail_readback = False
         self.kill_effective = True
+        self.kill_control_available = True
 
     def read(self, path):
         if path.endswith("/cgroup.procs"):
@@ -47,7 +48,7 @@ class FakeHost:
 
     def exists(self, path):
         if path.endswith("/cgroup.kill"):
-            return True
+            return self.kill_control_available
         if path == self.netns_root:
             return True
         if path.startswith(self.netns_root + "/"):
@@ -222,6 +223,13 @@ class LinuxResourceManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(LinuxIsolationError, "mode 0755"):
             manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.commands, [])
+
+    def test_rejects_kernel_without_cgroup_kill_before_network_setup(self):
+        self.host.kill_control_available = False
+        with self.assertRaisesRegex(LinuxIsolationError, "cgroup.kill support"):
+            self.manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.commands, [])
+        self.assertFalse(any(Path(self.parent).glob("attempt-123")))
 
     def test_rejects_missing_controller_without_side_effect(self):
         self.host.files[self.parent + "/cgroup.controllers"] = "cpu memory"
