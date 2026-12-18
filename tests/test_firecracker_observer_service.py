@@ -69,6 +69,25 @@ class ObserverServiceTests(unittest.TestCase):
             client_sock.close()
             server_sock.close()
 
+    def test_service_rejects_mismatched_observer_identity(self):
+        with self.assertRaisesRegex(Exception, "does not match"):
+            ObserverUnixService(
+                socket_path="/tmp/not-used.sock",
+                observer=_Observer(),
+                signer=lambda payload: "signature",
+                allowed_peer_uid=os.getuid(),
+                socket_gid=os.getgid(),
+                observer_id="jarvis-host-observer-other0001",
+            )
+
+    def test_client_rejects_unqualified_observer_identity(self):
+        with self.assertRaisesRegex(Exception, "deployment-specific"):
+            ObserverUnixClient(
+                expected_observer_id="host-observer-unqualified",
+                expected_signing_key_id="observer-ed25519-v1",
+                signature_verifier=lambda *_args: True,
+            )
+
     def test_boolean_schema_version_is_rejected(self):
         client_sock, server_sock = socket.socketpair()
         try:
