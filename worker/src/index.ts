@@ -1468,6 +1468,21 @@ export default {
                   lines.push(item.url);
                 });
                 lines.push(String(discovery.limitation || "Verify every criterion on the awarding body's official page."));
+              } else if (step.tool === "income.opportunities.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const income = data as { country?: unknown; checkedAt?: unknown; verification?: unknown; results?: unknown; limitations?: unknown };
+                const candidates = Array.isArray(income.results) ? income.results : [];
+                lines.push("Income Operator public opportunity research — " + String(income.verification || "unverified"));
+                lines.push("Country: " + String(income.country || "unspecified") + " | Checked: " + String(income.checkedAt || "unknown"));
+                if (!candidates.length) lines.push("No matching public leads were returned by the configured search provider.");
+                candidates.slice(0, 8).forEach((item: any, index: number) => {
+                  if (!item || typeof item.title !== "string" || typeof item.url !== "string") return;
+                  lines.push((index + 1) + ". " + item.title + " — UNVERIFIED " + String(item.channel || "LEAD").toUpperCase());
+                  if (typeof item.snippet === "string" && item.snippet) lines.push(item.snippet.slice(0, 420));
+                  lines.push(item.url);
+                });
+                if (Array.isArray(income.limitations)) income.limitations.forEach((item: unknown) => {
+                  if (typeof item === "string") lines.push("- " + item);
+                });
               } else if (step.tool === "freelance.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const discovery = data as { query?: unknown; checkedAt?: unknown; results?: unknown; limitation?: unknown };
                 const candidates = Array.isArray(discovery.results) ? discovery.results : [];
