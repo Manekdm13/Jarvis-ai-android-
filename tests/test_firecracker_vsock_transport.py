@@ -87,7 +87,7 @@ class VsockFrameTests(unittest.TestCase):
         evidence = TeardownEvidence(True, True, True, True, True, True,
                                     "jarvis-host-observer-test0001", "attempt-1")
         unsigned = {
-            "schema_version": 1,
+            "schema_version": 2,
             "observer_id": "jarvis-host-observer-test0001",
             "nonce": "a" * 64,
             "attempt_id": "attempt-1",
