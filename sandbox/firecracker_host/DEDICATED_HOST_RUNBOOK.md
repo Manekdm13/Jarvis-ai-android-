@@ -34,7 +34,12 @@ A dedicated Linux host must be provisioned by an administrator with:
    nftables policy independently read back before guest start.
 6. A private jail/chroot base and separate unprivileged guest UID/GID.
 7. A distinct observer service identity, read-only access to required kernel state,
-   and protected authenticated IPC. Provision `/etc/jarvis-observer/observer.env`
+   and protected authenticated IPC. The observer systemd unit receives only
+   `CAP_SYS_PTRACE` (no root UID, `CAP_SYS_ADMIN`, or write capability) because
+   Linux procfs ptrace access checks otherwise prevent its separate UID from
+   inspecting other processes' `cmdline` and `mountinfo`; startup explicitly
+   fails if this capability is absent. Review this capability as a sensitive
+   process-inspection permission during host qualification. Provision `/etc/jarvis-observer/observer.env`
    as root-owned mode 0600 with a unique `JARVIS_OBSERVER_ID=jarvis-host-observer-<deployment-id>`;
    provision the Ed25519 private key as mode 0400 owned by `jarvis-observer`.
    The observer must not trust launcher-provided booleans or a launcher-generated receipt.
@@ -53,7 +58,7 @@ A dedicated Linux host must be provisioned by an administrator with:
   hashes, file types, and mount flags.
 - The CI qualification now runs `build_guest_image.sh`, verifies the pinned kernel/rootfs manifest and kernel config, then boots that exact image under Firecracker/KVM and exercises the authenticated AF_VSOCK mTLS path. This is real guest-boot evidence on an ephemeral GitHub runner, not proof of a persistent dedicated host. A dedicated-host qualification must still repeat the checks with production-issued per-attempt credentials, administrator-provisioned cgroups/network namespace/TAP/jailer, independently credentialed observer and pinned receipt keys, including timeout/output enforcement and full teardown attestation.
 - Qualify the guest systemd restrictions and both fixed profiles inside a real Firecracker VM. Confirm seccomp mode, no-new-privileges, zero effective capabilities, UID, mount flags, AF_VSOCK connectivity, timeout termination, and output cap at runtime. CI validates policy checks and fixed argv only; it does not establish the guest image or kernel enforcement.
-- Complete dedicated-host observer qualification: exact VM PID/start-time identity, cgroup membership, namespace inode, TAP ifindex, mountinfo, and jail root checks; protected key custody; service isolation; replay resistance; and failure/restart testing. The observer service now requires `JARVIS_OBSERVER_ID` from the root-provisioned `/etc/jarvis-observer/observer.env`; the service and client reject the old `host-observer-unqualified` sentinel. The observer still requires independent host qualification, key custody and evidence tests before its configured identity may be trusted.
+- Complete dedicated-host observer qualification: exact VM PID/start-time identity, cgroup membership, namespace inode, TAP ifindex, mountinfo, and jail root checks; protected key custody; service isolation; replay resistance; and failure/restart testing. The service now fails startup without `CAP_SYS_PTRACE`, and its systemd unit grants only that capability to its separate non-root UID so cross-UID procfs inspection is possible without running the observer as root. The observer service now requires `JARVIS_OBSERVER_ID` from the root-provisioned `/etc/jarvis-observer/observer.env`; the service and client reject the old `host-observer-unqualified` sentinel. The observer still requires independent host qualification, key custody and evidence tests before its configured identity may be trusted.
 - Add host integration tests on a dedicated KVM runner that launch a real guest,
   verify deny-all egress, test resource exhaustion and timeout, kill the host
   supervisor mid-run, reboot/recover, and independently prove teardown.
