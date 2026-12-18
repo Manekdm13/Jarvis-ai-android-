@@ -85,10 +85,10 @@ class VsockFrameTests(unittest.TestCase):
 
     def test_observer_client_verifies_pinned_signed_attestation(self):
         evidence = TeardownEvidence(True, True, True, True, True, True,
-                                    "host-observer-unqualified", "attempt-1")
+                                    "jarvis-host-observer-test0001", "attempt-1")
         unsigned = {
             "schema_version": 1,
-            "observer_id": "host-observer-unqualified",
+            "observer_id": "jarvis-host-observer-test0001",
             "nonce": "a" * 64,
             "attempt_id": "attempt-1",
             "evidence": {
@@ -102,7 +102,7 @@ class VsockFrameTests(unittest.TestCase):
         signed_bytes = json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
         client = ObserverUnixClient(
             socket_path="/run/jarvis-observer/observer.sock",
-            expected_observer_id="host-observer-unqualified",
+            expected_observer_id="jarvis-host-observer-test0001",
             expected_signing_key_id="observer-key-1",
             signature_verifier=lambda payload, signature, key_id:
                 payload == signed_bytes and signature == "signature" and key_id == "observer-key-1",
