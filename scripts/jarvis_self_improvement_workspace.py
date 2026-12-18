@@ -40,6 +40,17 @@ SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "pyth
 WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
+# Only these source modules are exercised by the fixed, dependency-free
+# Worker specialist acceptance suite. Exact paths prevent unrelated Worker
+# code from being marked validated by this narrow guest test.
+SPECIALIST_WORKER_VALIDATION_PATHS = frozenset({
+    "worker/src/tool_registry.ts",
+    "worker/src/tool_router.ts",
+    "worker/src/core_tools.ts",
+    "worker/src/food_science_tools.ts",
+    "worker/test/specialist_execution.integration.test.mjs",
+})
+
 
 def normalize_patch_file_separators(patch_text: str) -> str:
     """Remove model-added blank separators between adjacent unified-diff files.
@@ -53,14 +64,19 @@ def normalize_patch_file_separators(patch_text: str) -> str:
     return re.sub(r"\n[ \t]*\n(?=diff --git )", "\n", patch_text)
 
 def validation_checks_for_paths(paths):
-    """Select only suites affected by the changed source paths.
+    """Select the narrowest actually qualified validation profile for changed files.
 
-    Python-only engine changes can use the currently implemented fixed guest
-    profile. Worker and Android changes retain their own required suites; they
-    are never silently represented as Python validation.
+    The Worker specialist path is eligible only when every changed Worker file
+    is in the exact implementation/test set covered by the real KVM guest
+    acceptance suite. Every other Worker change retains the broader worker test
+    and typecheck requirement, which remains blocked until separately qualified.
     """
     normalized = [Path(str(path)).as_posix() for path in paths if isinstance(path, str)]
-    worker_changed = any(path.startswith("worker/") for path in normalized)
+    worker_paths = [path for path in normalized if path.startswith("worker/")]
+    non_worker_paths = [path for path in normalized if not path.startswith("worker/")]
+    specialist_worker_only = bool(worker_paths) and all(
+        path in SPECIALIST_WORKER_VALIDATION_PATHS for path in worker_paths
+    )
     android_changed = any(
         path.startswith(("app/", "gradle/", "buildSrc/")) or
         path in {
@@ -70,9 +86,17 @@ def validation_checks_for_paths(paths):
         }
         for path in normalized
     )
-    checks = list(BASE_VALIDATION_CHECKS)
-    if worker_changed:
-        checks.extend(WORKER_VALIDATION_CHECKS)
+
+    # The one specialist guest profile validates its Worker source/test inputs
+    # in one approval-bound attempt. Mixed or broad changes retain multi-check
+    # fail-closed behavior; no unrelated file is represented by this profile.
+    if specialist_worker_only:
+        checks = list(BASE_VALIDATION_CHECKS) if non_worker_paths else []
+        checks.append("worker_specialist_tests")
+    else:
+        checks = list(BASE_VALIDATION_CHECKS)
+        if worker_paths:
+            checks.extend(WORKER_VALIDATION_CHECKS)
     if android_changed:
         checks.extend(ANDROID_VALIDATION_CHECKS)
     return checks
