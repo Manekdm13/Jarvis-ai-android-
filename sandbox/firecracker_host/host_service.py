@@ -410,7 +410,7 @@ def _read_root_config(path_text: str) -> dict[str, Any]:
         raise HostServiceError("Host service config values are invalid.")
     if any(isinstance(uid, bool) or not isinstance(uid, int) or uid < 0 for uid in value["allowed_peer_uids"]):
         raise HostServiceError("Host service peer UID list is invalid.")
-    return value
+    return value, hashlib.sha256(b"".join(chunks)).hexdigest()
 
 
 def _load_runtime_factory(
@@ -499,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if os.geteuid() != 0:
             raise HostServiceError("Dedicated Firecracker host service must start as its provisioned root identity.")
-        config = _read_root_config(args.config)
+        config, config_sha256 = _read_root_config(args.config)
         factory = _load_runtime_factory(config["runtime_factory_path"], config["runtime_factory_sha256"])
         runtime = factory(config)
         if not isinstance(runtime, dict) or set(runtime) != {
@@ -507,8 +507,12 @@ def main(argv: list[str] | None = None) -> int:
         }:
             raise HostServiceError("Runtime factory returned an invalid dependency set.")
         gate = runtime["qualification_gate"]
-        if not isinstance(gate, HostQualificationGate) or gate.host_id != config["host_id"]:
-            raise HostServiceError("Runtime factory qualification identity does not match the pinned host ID.")
+        if (not isinstance(gate, HostQualificationGate)
+                or gate.host_id != config["host_id"]
+                or gate.host_config_sha256 != config_sha256):
+            raise HostServiceError(
+                "Runtime factory qualification identity must match the exact loaded service-config digest and pinned host ID."
+            )
         service = HostControlService(
             socket_path=config["socket_path"],
             socket_gid=config["socket_gid"],
