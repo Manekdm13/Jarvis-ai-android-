@@ -68,9 +68,11 @@ def _decode_token(token: str) -> tuple[dict, bytes, bytes]:
 
 
 def _verify_signature(payload: bytes, signature: bytes, public_key: Path) -> None:
-    openssl = Path(os.environ.get("JARVIS_OPENSSL_BIN", "/usr/bin/openssl"))
-    if not openssl.is_absolute() or openssl.is_symlink() or not openssl.is_file():
-        raise TrustProviderError("Pinned OpenSSL verifier is unavailable.")
+    openssl = Path("/usr/bin/openssl")
+    if (not openssl.is_file() or openssl.is_symlink()
+            or openssl.stat(follow_symlinks=False).st_uid != 0
+            or openssl.stat(follow_symlinks=False).st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        raise TrustProviderError("Root-owned pinned OpenSSL verifier is unavailable or writable by untrusted users.")
     try:
         with tempfile.TemporaryDirectory(prefix="jarvis-trust-verify-") as temp:
             root = Path(temp)
