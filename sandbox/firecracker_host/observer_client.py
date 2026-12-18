@@ -62,7 +62,7 @@ class ObserverUnixClient:
         self.signature_verifier = signature_verifier
         self.timeout_seconds = timeout_seconds
 
-    def observe(self, request: AttemptRequest, paths: dict[str, str]) -> tuple[TeardownEvidence, dict[str, Any]]:
+    def observe(self, request: AttemptRequest, paths: dict[str, Any]) -> tuple[TeardownEvidence, dict[str, Any]]:
         vm_pid = paths.get("vm_pid") if isinstance(paths, dict) else None
         vm_start_ticks = paths.get("vm_start_time_ticks") if isinstance(paths, dict) else None
         netns_inode = paths.get("netns_inode") if isinstance(paths, dict) else None
