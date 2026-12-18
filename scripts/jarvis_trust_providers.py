@@ -127,14 +127,19 @@ def _permission_tokens() -> list[str]:
     path = Path(configured).expanduser()
     if not path.is_absolute() or path.is_symlink() or not path.is_file():
         raise TrustProviderError("Permission-grant bundle must be an absolute regular non-symlink file.")
-    info = path.stat(follow_symlinks=False)
-    if (info.st_uid not in (0, os.geteuid()) or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
-            or info.st_size > 64 * 1024):
-        raise TrustProviderError("Permission-grant bundle ownership, mode, or size is unsafe.")
     try:
+        parent_info = path.parent.stat(follow_symlinks=False)
+        info = path.stat(follow_symlinks=False)
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise TrustProviderError("Permission-grant bundle is unreadable.") from exc
+        raise TrustProviderError("Permission-grant bundle or its parent is unreadable.") from exc
+    if (path.parent.is_symlink() or not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid not in (0, os.geteuid())
+            or parent_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            or info.st_uid not in (0, os.geteuid()) or not stat.S_ISREG(info.st_mode)
+            or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+            or info.st_size > 64 * 1024):
+        raise TrustProviderError("Permission-grant bundle ownership, mode, or size is unsafe.")
     if not isinstance(payload, list) or len(payload) > 64 or any(not isinstance(item, str) for item in payload):
         raise TrustProviderError("Permission-grant bundle must be a bounded list of signed tokens.")
     return payload
