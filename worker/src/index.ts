@@ -412,7 +412,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   // Signed Android dispatch: no bootstrap or Termux credential is present in
   // the APK. Canonical bytes are timestamp.nonce.JSON({device_id,action,payload}).
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/signed") {
-    const body = await readSmallJson(request, 10000);
+    const body = await readSmallJson(request, 128000);
     if (!body || !validDeviceId(body.device_id) ||
         !["self_improvement_workspace", "firecracker_execution"].includes(String(body.action)) ||
         typeof body.dispatch_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.dispatch_id) ||
