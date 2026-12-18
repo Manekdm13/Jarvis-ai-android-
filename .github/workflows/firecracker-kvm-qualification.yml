@@ -9,7 +9,6 @@ on:
       - feat/firecracker-fixed-python-compile-profile-20261218
       - feat/firecracker-node-specialist-profile-20261218
       - feat/firecracker-outbound-host-broker-20261218
-      - feat/android-firecracker-signed-dispatch-20261219
   pull_request:
     branches:
       - main
@@ -29,9 +28,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
-  # Keep qualification runs alive: cancelling a guest-image build mid-build wastes
-  # the expensive immutable-image job and leaves the PR without a complete result.
+  # GitHub keeps only one pending run per group, so a PR/ref group replaces older
+  # pending commits even with cancel-in-progress false. Use a unique run group.
+  group: jarvis-firecracker-qualification-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
