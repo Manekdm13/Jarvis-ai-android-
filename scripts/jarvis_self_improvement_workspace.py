@@ -622,6 +622,10 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         state.pop("current_cycle_evaluation", None)
         state.pop("current_cycle_evaluation_id", None)
         state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
+        # Preserve the three-engine hand-off as durable mission evidence instead
+        # of dropping it when the executor result is converted into API output.
+        state["last_engine_handoffs"] = result.get("engine_handoffs")
+        state["last_capability_trust_provider_status"] = capability_trust_status
         _save_continuous_state(mission["id"], state)
         return {
             "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
@@ -633,6 +637,8 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                           "title": "Evaluate and improve the next weakest JARVIS capability."},
             "continuous_cycle": state["cycle_count"],
             "verified_improvement_count": state["improvement_count"],
+            "engine_handoffs": result.get("engine_handoffs"),
+            "capability_trust_provider_status": capability_trust_status,
             "evaluation": {
                 "id": decision["evaluation_id"],
                 "decision_type": decision["decision_type"],
@@ -680,12 +686,16 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         })
     state["cycle_history"] = history[-50:]
     state["last_cycle_failure_at_ms"] = int(time.time() * 1000)
+    state["last_engine_handoffs"] = result.get("engine_handoffs")
+    state["last_capability_trust_provider_status"] = capability_trust_status
     _save_continuous_state(mission["id"], state)
     return {
         "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
         "status": result.get("status", "failed"),
         "error": result.get("error", "Continuous-improvement cycle did not pass validation."),
         "next_task": {"id": "continuous_improvement_cycle", "title": "Diagnose the failed maintenance cycle before continuing."},
+        "engine_handoffs": result.get("engine_handoffs"),
+        "capability_trust_provider_status": capability_trust_status,
         "evidence": result.get("evidence", ""),
     }
 
