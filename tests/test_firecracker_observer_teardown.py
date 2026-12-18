@@ -37,6 +37,8 @@ class IndependentObserverMountTests(unittest.TestCase):
             tap_name="tapjarvis1",
             cgroup_path=str(observer.cgroup_parent / "attempt-1"),
             jail_root="/var/lib/jarvis/jail/attempt-1/root",
+            vm_pid=456,
+            vm_start_time_ticks=777,
         )
 
     def test_remaining_mount_under_jail_root_blocks_teardown(self):
