@@ -152,7 +152,7 @@ class GuestRuntimeTests(unittest.TestCase):
         worker_argv = PROFILES["worker-specialists"]
         self.assertEqual(worker_argv, ("/usr/bin/node", "--jitless", "--test", "worker/test/specialist_execution.integration.test.mjs"))
         self.assertNotIn("--experimental-strip-types", worker_argv)
-        self.assertIn("--no-expose-wasm", worker_argv)
+        self.assertNotIn("--no-expose-wasm", worker_argv)
         self.assertEqual(MAX_OUTPUT_BYTES, 64 * 1024)
 
 
