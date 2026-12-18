@@ -413,7 +413,8 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   // the APK. Canonical bytes are timestamp.nonce.JSON({device_id,action,payload}).
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/signed") {
     const body = await readSmallJson(request, 10000);
-    if (!body || !validDeviceId(body.device_id) || body.action !== "self_improvement_workspace" ||
+    if (!body || !validDeviceId(body.device_id) ||
+        !["self_improvement_workspace", "firecracker_execution"].includes(String(body.action)) ||
         typeof body.dispatch_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.dispatch_id) ||
         typeof body.timestamp !== "number" || !Number.isSafeInteger(body.timestamp) ||
         Math.abs(Date.now() - body.timestamp) > 60_000 ||
@@ -432,7 +433,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
       ? body.payload as Record<string, unknown> : null;
     if (!payload) return json({ error: "A mission payload is required." }, 400);
-    const validationError = validateSelfImprovementPayload(payload);
+    const validationError = body.action === "firecracker_execution"
+      ? validateFirecrackerExecutionPayload(payload)
+      : validateSelfImprovementPayload(payload);
     if (validationError) return json({ error: validationError }, 400);
     const signedObject = { device_id: body.device_id, action: body.action, dispatch_id: body.dispatch_id, payload };
     const canonical = String(body.timestamp) + "." + body.nonce + "." + JSON.stringify(signedObject);
