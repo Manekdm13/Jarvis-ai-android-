@@ -62,19 +62,20 @@ class IndependentTeardownObserver:
         # A reused PID with a different kernel start time is not the VM process.
         return actual_start_ticks == expected_start_ticks
 
-    def _namespace_referenced(self, expected_inode: int) -> bool:
-        if isinstance(expected_inode, bool) or not isinstance(expected_inode, int) or expected_inode <= 0:
-            raise ObservationError("Pinned network namespace inode is invalid.")
+    def _namespace_referenced(self, expected_inode: int, namespace: str) -> bool:
+        if (namespace not in {"mnt", "net"} or isinstance(expected_inode, bool)
+                or not isinstance(expected_inode, int) or expected_inode <= 0):
+            raise ObservationError("Pinned namespace inode or type is invalid.")
         try:
             entries = list(self.proc_root.iterdir())
         except OSError as exc:
             raise ObservationError("Cannot enumerate process namespace references.") from exc
-        expected = f"net:[{expected_inode}]"
+        expected = f"{namespace}:[{expected_inode}]"
         for entry in entries:
             if not entry.name.isdecimal():
                 continue
             try:
-                namespace_target = os.readlink(entry / "ns" / "net")
+                namespace_target = os.readlink(entry / "ns" / namespace)
             except FileNotFoundError as exc:
                 if entry.exists():
                     raise ObservationError("Cannot inspect a live process network namespace reference.") from exc
@@ -220,8 +221,8 @@ class IndependentTeardownObserver:
         return found
 
     def observe(self, *, attempt_id: str, netns_name: str, netns_inode: int,
-                tap_name: str, cgroup_path: str, jail_root: str,
-                vm_pid: int, vm_start_time_ticks: int) -> TeardownEvidence:
+                mount_namespace_inode: int, tap_name: str, cgroup_path: str,
+                jail_root: str, vm_pid: int, vm_start_time_ticks: int) -> TeardownEvidence:
         if not _ID.fullmatch(attempt_id):
             raise ObservationError("Invalid attempt identity.")
         expected_cgroup = self.cgroup_parent / attempt_id
@@ -238,7 +239,8 @@ class IndependentTeardownObserver:
                 cgroup_procs = (expected_cgroup / "cgroup.procs").read_text(encoding="ascii").strip()
             except OSError as exc:
                 raise ObservationError("Cannot read attempt cgroup process membership.") from exc
-        namespace_referenced = self._namespace_referenced(netns_inode)
+        namespace_referenced = self._namespace_referenced(netns_inode, "net")
+        mount_namespace_referenced = self._namespace_referenced(mount_namespace_inode, "mnt")
         netns_exists = (self.netns_root / netns_name).exists() or namespace_referenced
         jail_exists = Path(jail_root).exists()
         mounted_paths = self._mounts_beneath(jail_root)
@@ -251,7 +253,7 @@ class IndependentTeardownObserver:
                               check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
             tap_absent = getattr(result, "returncode", 1) != 0
         tap_absent = tap_absent and not self._tap_present_anywhere(tap_name)
-        if vm_identity_alive or processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or mounted_paths or not tap_absent:
+        if vm_identity_alive or processes or cgroup_procs or cgroup_exists or netns_exists or mount_namespace_referenced or jail_exists or mounted_paths or not tap_absent:
             return TeardownEvidence(False, False, False, False, False, False,
                                     self.observer_id, attempt_id)
         return TeardownEvidence(True, True, True, True, True, True,
