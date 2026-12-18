@@ -58,6 +58,14 @@ class VoiceTurnGuardTest {
     }
 
     @Test
+    fun shortStopWordsAreNotMistakenForAssistantEchoOrInterruptions() {
+        val guard = VoiceTurnGuard()
+        assertFalse(guard.isLikelyUserBargeIn("stop", "I said stop before continuing", true))
+        assertFalse(guard.isLikelyUserBargeIn("بس", "بس ایک لمحہ، میں وضاحت کرتا ہوں", true))
+        assertTrue(guard.isLikelyUserBargeIn("stop", "I will now explain the result", true))
+    }
+
+    @Test
     fun partialAssistantEchoDoesNotInterruptPlayback() {
         val guard = VoiceTurnGuard()
         assertFalse(guard.isLikelyUserBargeIn("I found three useful", "I found three useful opportunities for you", true))
