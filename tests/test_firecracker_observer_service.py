@@ -50,10 +50,11 @@ class ObserverServiceTests(unittest.TestCase):
                 signer=lambda payload: signed_payloads.append(payload) or "detached-test-signature",
                 allowed_peer_uid=os.getuid(),
                 socket_gid=os.getgid(),
+                observer_id="observer-test-01",
             )
             service._handle(server_sock)
             response = _read_frame(client_sock)
-            self.assertEqual("host-observer-unqualified", response["observer_id"])
+            self.assertEqual("observer-test-01", response["observer_id"])
             self.assertEqual(request["nonce"], response["nonce"])
             self.assertEqual("detached-test-signature", response["signature"])
             self.assertEqual(1, len(signed_payloads))
@@ -65,6 +66,12 @@ class ObserverServiceTests(unittest.TestCase):
         finally:
             client_sock.close()
             server_sock.close()
+
+    def test_production_observer_identity_rejects_placeholder_and_accepts_provisioned_id(self):
+        self.assertEqual("observer-prod-01", _qualified_observer_id("observer-prod-01"))
+        for value in ("", "host-observer-unqualified", "x" * 129):
+            with self.subTest(value=value), self.assertRaises(ObserverServiceError):
+                _qualified_observer_id(value)
 
     def test_boolean_schema_version_is_rejected(self):
         client_sock, server_sock = socket.socketpair()

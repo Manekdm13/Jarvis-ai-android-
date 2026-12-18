@@ -183,15 +183,24 @@ class ObserverUnixService:
                 pass
 
 
+def _qualified_observer_id(value: str) -> str:
+    if (not isinstance(value, str) or not value.strip() or len(value) > 128
+            or value == "host-observer-unqualified"):
+        raise ObserverServiceError("A provisioned, qualified observer identity is required.")
+    return value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--socket", default="/run/jarvis-observer/observer.sock")
     parser.add_argument("--key", required=True)
     parser.add_argument("--peer-uid", type=int, required=True)
     parser.add_argument("--key-id", default="observer-ed25519-v1")
+    parser.add_argument("--observer-id", required=True)
     parser.add_argument("--cgroup-parent", default="/sys/fs/cgroup/jarvis.slice")
     parser.add_argument("--netns-root", default="/run/netns")
     args = parser.parse_args()
+    observer_id = _qualified_observer_id(args.observer_id)
     signer = OpenSSLDetachedSigner(args.key)
     observer = IndependentTeardownObserver(
         cgroup_parent=args.cgroup_parent,
@@ -204,6 +213,7 @@ def main() -> int:
         signer=signer.sign,
         allowed_peer_uid=args.peer_uid,
         socket_gid=grp.getgrnam("jarvis-host").gr_gid,
+        observer_id=observer_id,
         signing_key_id=args.key_id,
     )
     service.serve_forever()
