@@ -65,6 +65,7 @@ def rootfs_tree_digest(root: Path) -> str:
     found_init = False
     found_agent = False
     found_python = False
+    found_node = False
     found_guest_modules: set[str] = set()
     total_bytes = 0
     for path in entries:
@@ -113,6 +114,8 @@ def rootfs_tree_digest(root: Path) -> str:
             found_agent = True
         if relative == "usr/bin/python3" and kind in (b"F", b"L") and path.is_file() and path.stat().st_mode & 0o111:
             found_python = True
+        if relative == "usr/bin/node" and kind in (b"F", b"L") and path.is_file() and path.stat().st_mode & 0o111:
+            found_node = True
         if relative in {
             "usr/lib/jarvis/sandbox/firecracker_host/guest_agent.py",
             "usr/lib/jarvis/sandbox/firecracker_host/vsock_transport.py",
@@ -128,8 +131,8 @@ def rootfs_tree_digest(root: Path) -> str:
         "usr/lib/jarvis/sandbox/firecracker_host/vsock_transport.py",
         "usr/lib/jarvis/sandbox/firecracker_host/guest_init.py",
     }
-    if not found_init or not found_agent or not found_python or found_guest_modules != required_modules:
-        raise GuestImageBuildError("Rootfs must contain executable init, Python 3, the guest agent entrypoint, and its protocol modules.")
+    if not found_init or not found_agent or not found_python or not found_node or found_guest_modules != required_modules:
+        raise GuestImageBuildError("Rootfs must contain executable init, Python 3, Node.js, the guest agent entrypoint, and its protocol modules.")
     return digest.hexdigest()
 
 
