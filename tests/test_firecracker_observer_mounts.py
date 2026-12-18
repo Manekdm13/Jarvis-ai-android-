@@ -46,6 +46,21 @@ class MountNamespaceObservationTests(unittest.TestCase):
             )
             self.assertFalse(evidence.writable_mounts_absent)
 
+    def test_unescapes_mountinfo_paths_before_jail_prefix_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jail = root / "srv" / "jailer" / "attempt space" / "root"
+            escaped_mount = str(jail / "workspace").replace(" ", r"\\040")
+            observer = self.make_observer(root, escaped_mount)
+            evidence = observer.observe(
+                attempt_id="attempt-123",
+                netns_name="jv-attempt-123",
+                tap_name="jvtattempt",
+                cgroup_path=str(root / "cgroup" / "attempt-123"),
+                jail_root=str(jail),
+            )
+            self.assertFalse(evidence.writable_mounts_absent)
+
     def test_accepts_absence_of_jail_mounts_in_visible_namespaces(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
