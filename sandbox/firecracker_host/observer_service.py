@@ -178,6 +178,8 @@ class ObserverUnixService:
             "observer_id": self.observer_id,
             "nonce": nonce,
             "attempt_id": request["attempt_id"],
+            "vm_pid": request["vm_pid"],
+            "vm_start_time_ticks": request["vm_start_time_ticks"],
             "evidence": {
                 "vm_process_absent": evidence.vm_process_absent,
                 "cgroup_empty": evidence.cgroup_empty,
