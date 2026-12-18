@@ -153,7 +153,7 @@ class VsockFrameTests(unittest.TestCase):
                 self.assertEqual("/usr/bin/python3", argv[0])
             elif profile == "worker-specialists":
                 self.assertEqual(
-                    ("/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+                    ("/usr/bin/node", "--jitless", "--test",
                      "worker/test/specialist_execution.integration.test.mjs"),
                     argv,
                 )
