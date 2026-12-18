@@ -34,9 +34,14 @@ A dedicated Linux host must be provisioned by an administrator with:
    nftables policy independently read back before guest start.
 6. A private jail/chroot base and separate unprivileged guest UID/GID.
 7. A distinct observer service identity, read-only access to required kernel state,
-   and protected authenticated IPC. The observer must not trust launcher-provided
-   booleans or a launcher-generated receipt.
-8. A pinned asymmetric signing key held outside the guest and unavailable to tasks.
+   and protected authenticated IPC. Provision `/etc/jarvis-observer/observer.env`
+   as root-owned mode 0600 with a unique `JARVIS_OBSERVER_ID=jarvis-host-observer-<deployment-id>`;
+   provision the Ed25519 private key as mode 0400 owned by `jarvis-observer`.
+   The observer must not trust launcher-provided booleans or a launcher-generated receipt.
+8. Three distinct Ed25519 private signing keys held by the sandbox attestor, owner
+   approval authority, and permission authority. JARVIS receives only their
+   root-owned, non-writable public-key files and verifies signatures with the
+   pinned `/usr/bin/openssl`; it must never receive the private keys.
 
 ## Still required before execution can be enabled
 
@@ -70,4 +75,5 @@ process.
 - `guest_agent.py` provides the reciprocal TLS server and fixed command allowlist. `build_guest_image.sh` installs `jarvis-guest.service` and an fstab entry for the read-only `/dev/vdd` credential drive; `FirecrackerHostBackend` creates and attaches that per-attempt image, while `PerAttemptGuestTLSAuthority` binds issuance, host pinning, execution and revocation. The KVM/vsock smoke job boots the immutable guest image and exercises mTLS with disposable CI certificates. Production certificate issuance, key custody, revocation service and dedicated-host qualification remain unprovisioned.
 - `observer_service.py` and `observer_client.py` provide separate-UID Unix IPC and signed nonce-bound evidence. The default identity is intentionally unqualified; the supervisor must reject it until an administrator completes independent qualification and pins the qualified identity/key.
 - The three-engine orchestrator still accepts its approved isolated executor as an injected callback. The Firecracker backend is not yet wired as that production executor; the application remains fail-closed and source-code execution remains disabled.
+- The former symmetric HMAC verifier has been replaced with Ed25519 public-key-only verification. Provision `JARVIS_SANDBOX_ATTESTATION_PUBLIC_KEY_FILE`, `JARVIS_OWNER_APPROVAL_PUBLIC_KEY_FILE`, and `JARVIS_OWNER_PERMISSION_GRANT_PUBLIC_KEY_FILE` as absolute root-owned or service-owned, non-group/world-writable PEM public-key files. Keep each corresponding private key in its independent signing authority. Permission bundles remain in `JARVIS_OWNER_PERMISSION_GRANTS_FILE`.
 - Capability trust verification now uses pinned Ed25519 public-key files (`JARVIS_SANDBOX_ATTESTATION_PUBLIC_KEY_FILE`, `JARVIS_OWNER_APPROVAL_PUBLIC_KEY_FILE`, `JARVIS_OWNER_PERMISSION_GRANT_PUBLIC_KEY_FILE`). No symmetric signing secret is loaded into the JARVIS verifier. The owner permission bundle remains at `JARVIS_OWNER_PERMISSION_GRANTS_FILE`.
