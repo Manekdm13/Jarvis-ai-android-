@@ -83,7 +83,7 @@ function officialSourceCandidates(candidateUrl: string, value: unknown): Verific
 
 export function registerIncomeSourceVerificationTool(registry: ToolRegistry, search: SearchHandler): void {
   registry.register<VerificationInput, VerificationOutput>({
-    name: "income.opportunities.verify_sources",
+    name: "income.opportunities.verify.sources",
     version: "1.0.0",
     description: "Find same-provider public source candidates about country eligibility, payout methods, fees and terms for unverified income leads. This is source discovery only; it never certifies a job, platform, client, payment method or earning claim.",
     requiredScopes: [],
