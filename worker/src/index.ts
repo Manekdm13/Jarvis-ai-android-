@@ -7,6 +7,7 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { searchTinyFish } from "./tinyfish_search.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
+import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1291,12 +1292,13 @@ export default {
     // Build a request-scoped registry: browser access exists only when the trusted
     // Cloudflare Browser binding is present for this Worker request.
     const coreToolRegistry = new ToolRegistry();
-    registerCoreTools(
-      coreToolRegistry,
-      (env.BROWSER || env.TINYFISH_API_KEY) ? (query, signal) => searchPublicWeb(env, query, signal) : undefined,
-    );
-    if (env.BROWSER || env.TINYFISH_API_KEY) {
-      registerIncomeOpportunityTools(coreToolRegistry, (query, signal) => searchPublicWeb(env, query, signal));
+    const publicSearch = (env.BROWSER || env.TINYFISH_API_KEY)
+      ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
+      : undefined;
+    registerCoreTools(coreToolRegistry, publicSearch);
+    if (publicSearch) {
+      registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
+      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch);
     }
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
@@ -1385,7 +1387,7 @@ export default {
         "When the owner asks what JARVIS can sell as services, use business.services.discover with ownerName Faizan and the requested target market. Advertise only offers backed by registered specialist tools; distinguish a narrow implemented tool from proven end-to-end delivery. Keep every listing as a draft for owner review. Never publish, message clients, accept contracts or move money.",
         "For freelance job discovery, use freelance.discover with the user's supplied skills and concise experience summary. Treat results only as unverified public leads from Upwork or Freelancer; never claim a client is legitimate or a job is active from a search snippet. Do not sign in, contact clients, accept contracts, or submit proposals.",
                 "When evaluating a specific freelance listing, use freelance.evaluate with the exact supplied job title and description plus only the user-provided skills and experience. Explain its score as text overlap only, surface extracted requirements and warnings, and never treat it as proof of ability or client legitimacy.",
-                "For broad income research, online work, earning apps, microtasks, creator monetization or Google earning programs, use income.opportunities.discover with the user's country, supplied skills, concise experience summary and relevant channels. Include Google Opinion Rewards, AdSense and YouTube Partner Program only as candidate topics; verify official country eligibility, terms, fees and payout methods. Every result is candidate_unverified. Do not create profiles, download or install apps, sign in, submit applications, contact customers, publish ads, accept contracts or move money. State exactly what remains unverified.",
+                "For broad income research, online work, earning apps, microtasks, creator monetization or Google earning programs, use income.opportunities.discover with the user's country, supplied skills, concise experience summary and relevant channels. Include Google Opinion Rewards, AdSense and YouTube Partner Program only as candidate topics; verify official country eligibility, terms, fees and payout methods. Every result is candidate_unverified. After discovery, use income.opportunities.verify_sources on up to five candidates to find same-provider public source candidates for country eligibility, payout methods, fees and terms. This second tool still returns official_sources_unverified: do not claim the opportunity, provider, listing or payment method is verified until the user opens and confirms the official source. Do not create profiles, download or install apps, sign in, submit applications, contact customers, publish ads, accept contracts or move money. State exactly what remains unverified.",
                 "When the user asks to prepare an application for a specific listing, use freelance.proposal.draft with the exact job description and only profile facts supplied by the user. Do not invent credentials, client history, portfolio work, prices or deadlines. Return the draft for review; never submit it.",
         "For goals involving missing apps, accounts, client work, submissions or money, call capabilities.assess first and treat not_implemented gaps as unavailable until acquired, tested and authorized.",
         "For no suitable tool after assessment, return {\"steps\":[]} and state the exact missing capability; never claim unsupported work was executed.",
