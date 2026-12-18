@@ -35,7 +35,7 @@ class FakeHost:
             return self.files.get(path, "")
         if path.endswith("/cgroup.events"):
             procs = self.files.get(path[:-len("cgroup.events")] + "cgroup.procs", "")
-            return "populated " + ("1" if procs.strip() else "0") + "\\nfrozen 0"
+            return "populated " + ("1" if procs.strip() else "0") + "\nfrozen 0"
         if path not in self.files:
             raise OSError("missing fake control")
         return self.files[path]
