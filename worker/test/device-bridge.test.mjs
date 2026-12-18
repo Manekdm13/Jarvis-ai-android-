@@ -529,3 +529,38 @@ test("task result endpoint rejects a result carrying a replaced claim token", as
   assert.ok(update.sql.includes("claim_token = ? AND claimed_at > ? RETURNING"));
   assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
 });
+
+
+test("dedicated Firecracker execution can be queued only through bootstrap authorization", async () => {
+  const db = mockDb();
+  const payload = {
+    mission: {
+      id: "mission-host-001",
+      tasks: [{ id: "task-host-001" }],
+      execution_approval: {
+        mission_id: "mission-host-001",
+        task_id: "task-host-001",
+        command_profile: "worker-specialists",
+        signature: "owner-signed-approval",
+      },
+    },
+    checks: ["worker_specialist_tests"],
+    profiles: ["worker-specialists"],
+    base_revision: "a".repeat(40),
+  };
+  const denied = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "firecracker_execution", payload,
+  }, deviceToken), env({ DEVICE_DB: db }));
+  assert.equal(denied.status, 401);
+
+  const accepted = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "redmi-termux", action: "firecracker_execution", payload,
+  }, masterToken), env({ DEVICE_DB: db }));
+  const body = await accepted.json();
+  assert.equal(accepted.status, 201);
+  assert.equal(body.status, "queued");
+  const insert = db.calls.find(call => call.sql.includes("INSERT INTO device_tasks"));
+  assert.ok(insert);
+  assert.equal(insert.values[2], "firecracker_execution");
+  assert.deepEqual(JSON.parse(insert.values[3]), payload);
+});
