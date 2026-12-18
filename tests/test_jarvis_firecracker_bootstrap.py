@@ -72,7 +72,7 @@ class FirecrackerBootstrapTests(unittest.TestCase):
             self.configure(supervisor=supervisor)
 
     def test_rejects_a_different_approval_ledger(self):
-        with self.assertRaisesRegex(FirecrackerBootstrapError, "same exact attempt ledger"):
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "share the exact attempt ledger"):
             self.configure(attempt_ledger=object())
 
     def test_rejects_a_different_output_quarantine(self):
