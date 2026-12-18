@@ -15,6 +15,13 @@ SPEC.loader.exec_module(workspace)
 
 
 class SelfImprovementWorkspaceTests(unittest.TestCase):
+    def test_worker_specialist_test_uses_the_pinned_node_24_guest_argv(self):
+        command = workspace.CHECKS["worker_specialist_tests"][0]
+        self.assertEqual(
+            ["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+             "worker/test/specialist_execution.integration.test.mjs"],
+            command,
+        )
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "repo"
@@ -563,6 +570,44 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("No safe improvement identified", summary)
         self.assertEqual("", patch_text)
 
+    def test_preimplementation_review_blocks_test_assertion_removal_before_apply(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.ensure_worktree(mission, self.base)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\n"
+            "--- a/tests/test_existing.py\n+++ b/tests/test_existing.py\n"
+            "@@ -1,2 +1,1 @@\n def test_existing():\n-    assert True\n"
+        )
+        with self.assertRaisesRegex(workspace.WorkspaceError, "test_assertion_regression"):
+            workspace.review_patch_before_apply(patch_text, mission)
+        target = workspace.workspace_for(mission)
+        self.assertEqual("export const answer = 1;\n",
+                         (target / "worker/src/sample.ts").read_text())
+        self.assertEqual("def test_existing():\n    assert True\n",
+                         (target / "tests/test_existing.py").read_text())
+
+    def test_preimplementation_review_accepts_scoped_source_and_test_patch_without_applying(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.ensure_worktree(mission, self.base)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\n"
+            "--- a/tests/test_existing.py\n+++ b/tests/test_existing.py\n"
+            "@@ -1,2 +1,2 @@\n def test_existing():\n-    assert True\n+    assert 1 == 1\n"
+        )
+        result = workspace.review_patch_before_apply(patch_text, mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"],
+                         result["changed_files"])
+        target = workspace.workspace_for(mission)
+        self.assertEqual("export const answer = 1;\n",
+                         (target / "worker/src/sample.ts").read_text())
+
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
@@ -918,10 +963,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(decision, dispatch.call_args.args[3])
         self.assertEqual(self.base, dispatch.call_args.args[5])
         self.assertEqual("brain", result["evaluation"]["selected_target"])
+        self.assertEqual("identified", result["engine_handoffs"]["capability_growth"]["status"])
+        self.assertEqual("no_change", result["engine_handoffs"]["self_improvement"]["status"])
+        self.assertFalse(result["engine_handoffs"]["self_improvement"]["validated_execution"])
         state = workspace._load_continuous_state(self.mission["id"])
         self.assertEqual("evaluator-test-001", state["last_evaluation"]["evaluation_id"])
         self.assertEqual("no_change", state["cycle_history"][-1]["outcome"])
         self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
+        self.assertEqual(result["engine_handoffs"], state["last_engine_handoffs"])
+        self.assertIn("capability_trust_provider_status", result)
 
 
     def test_failed_cycle_records_attempt_and_reuses_immutable_decision_on_retry(self):
@@ -963,6 +1013,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
 
         self.assertFalse(first["ok"])
+        self.assertIn("engine_handoffs", first)
+        self.assertEqual("failed", first["engine_handoffs"]["self_improvement"]["status"])
         self.assertTrue(second["ok"])
         self.assertEqual(1, evaluate.call_count)
         self.assertEqual(cycle_id, dispatch.call_args_list[0].args[4])

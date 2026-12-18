@@ -102,7 +102,7 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
                 "tasks": [{"id": "specialist-voice"}],
                 "execution_approval": approval or self.approval,
             },
-            checks=[ "python_compile" if (approval or self.approval)["command_profile"] == "python-compile" else "python_tests" ],
+            checks=[{"python-tests": "python_tests", "python-compile": "python_compile", "worker-specialists": "worker_specialist_tests"}[(approval or self.approval)["command_profile"]]],
             profiles=[(approval or self.approval)["command_profile"]],
             base_revision="c" * 40,
         )
@@ -122,6 +122,12 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
         approval = self._make_approval(command_profile="python-compile")
         request = self._build(approval)
         self.assertEqual("python-compile", request.command_profile)
+        self.assertEqual(1, len(self.ledger.registrations))
+
+    def test_owner_approved_worker_specialist_profile_is_accepted(self):
+        approval = self._make_approval(command_profile="worker-specialists")
+        request = self._build(approval)
+        self.assertEqual("worker-specialists", request.command_profile)
         self.assertEqual(1, len(self.ledger.registrations))
 
     def test_changed_workspace_cannot_reuse_owner_approval(self):

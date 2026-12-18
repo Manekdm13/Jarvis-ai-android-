@@ -36,7 +36,7 @@ PROTECTED = re.compile(
     re.IGNORECASE,
 )
 BASE_VALIDATION_CHECKS = ["python_tests"]
-SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "python-compile"}
+SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "python-compile", "worker_specialist_tests": "worker-specialists"}
 WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
@@ -89,6 +89,9 @@ CHECKS = {
     # Guest profiles are fixed inside the immutable image; no request-supplied argv.
     "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
     "python_compile": [[sys.executable, "-m", "compileall", "-q", "-f", "."]],
+    # Dependency-free specialist acceptance runs inside the pinned Node 24 guest.
+    "worker_specialist_tests": [["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+                                 "worker/test/specialist_execution.integration.test.mjs"]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
     "worker_tests": [["npm", "--prefix", "worker", "test"],
@@ -619,6 +622,10 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         state.pop("current_cycle_evaluation", None)
         state.pop("current_cycle_evaluation_id", None)
         state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
+        # Preserve the three-engine hand-off as durable mission evidence instead
+        # of dropping it when the executor result is converted into API output.
+        state["last_engine_handoffs"] = result.get("engine_handoffs")
+        state["last_capability_trust_provider_status"] = capability_trust_status
         _save_continuous_state(mission["id"], state)
         return {
             "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
@@ -630,6 +637,8 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                           "title": "Evaluate and improve the next weakest JARVIS capability."},
             "continuous_cycle": state["cycle_count"],
             "verified_improvement_count": state["improvement_count"],
+            "engine_handoffs": result.get("engine_handoffs"),
+            "capability_trust_provider_status": capability_trust_status,
             "evaluation": {
                 "id": decision["evaluation_id"],
                 "decision_type": decision["decision_type"],
@@ -677,12 +686,16 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         })
     state["cycle_history"] = history[-50:]
     state["last_cycle_failure_at_ms"] = int(time.time() * 1000)
+    state["last_engine_handoffs"] = result.get("engine_handoffs")
+    state["last_capability_trust_provider_status"] = capability_trust_status
     _save_continuous_state(mission["id"], state)
     return {
         "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
         "status": result.get("status", "failed"),
         "error": result.get("error", "Continuous-improvement cycle did not pass validation."),
         "next_task": {"id": "continuous_improvement_cycle", "title": "Diagnose the failed maintenance cycle before continuing."},
+        "engine_handoffs": result.get("engine_handoffs"),
+        "capability_trust_provider_status": capability_trust_status,
         "evidence": result.get("evidence", ""),
     }
 
@@ -975,6 +988,51 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
             delta += len(new_lines) - len(old_lines)
             cursor = position + len(new_lines)
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
+
+
+def review_patch_before_apply(patch: str, mission: dict) -> dict:
+    """Review a proposed patch before it can modify even the isolated worktree.
+
+    This is a deterministic first gate. The post-apply diff review remains in
+    place as a second independent check before any validation command runs.
+    """
+    if not isinstance(patch, str) or not patch.strip():
+        raise WorkspaceError("Pre-implementation review requires a non-empty patch.")
+    target = workspace_for(mission)
+    if not target.is_dir():
+        raise WorkspaceError("Pre-implementation review requires the isolated mission worktree.")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
+        handle.write(patch)
+        patch_path = Path(handle.name)
+    try:
+        parsed = run(["git", "apply", "--numstat", "--recount", str(patch_path)], target, 30)
+        if parsed.returncode:
+            raise WorkspaceError("Pre-implementation review could not parse the proposed patch: " + parsed.stdout[-1200:])
+        paths = []
+        for line in parsed.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3:
+                paths.append(parts[2])
+    finally:
+        patch_path.unlink(missing_ok=True)
+    if not paths or len(set(paths)) != len(paths):
+        raise WorkspaceError("Pre-implementation review rejected an empty or ambiguous file list.")
+    if len(paths) > mission["max_changed_files"]:
+        raise WorkspaceError("Pre-implementation review rejected a patch over the changed-file budget.")
+    if any(not allowed_path(path, mission["allowed_paths"]) or PROTECTED.search(path) for path in paths):
+        raise WorkspaceError("Pre-implementation review rejected a path outside the approved mission scope.")
+    if not _specialist_patch_has_source_and_test(paths):
+        raise WorkspaceError("Pre-implementation review requires both production source and automated regression-test changes.")
+    findings = _PATCH_REVIEW.review_diff(patch)
+    if findings:
+        raise WorkspaceError("Pre-implementation review found blocking issues: " +
+                             json.dumps(findings, ensure_ascii=False)[:2500])
+    return {
+        "ok": True,
+        "changed_files": sorted(paths),
+        "findings": [],
+        "evidence": "Proposed diff passed deterministic safety, test-regression, file-scope and source-plus-test checks before application.",
+    }
 
 
 def apply_patch(request: dict, mission: dict) -> dict:
@@ -1626,6 +1684,28 @@ def autonomous_improve(request, mission):
                     "base_revision": base, "revision": base, "summary": summary,
                     "changed_files": [], "attempts": attempts,
                     "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
+        try:
+            pre_implementation_review = review_patch_before_apply(patch, mission)
+        except WorkspaceError as exc:
+            failure = "Pre-implementation review rejected patch: " + str(exc)
+            attempts.append({"attempt": number, "summary": summary,
+                             "changed_files": [], "validation_ok": False,
+                             "pre_implementation_review": {"ok": False, "error": str(exc)},
+                             "validation": []})
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "pre_implementation_review_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "pre_implementation_review_error": str(exc)},
+            )
+            continue
+        ledger_checkpoint(
+            mission["id"],
+            {"phase": "pre_implementation_review_passed", "attempt": number,
+             "changed_files": pre_implementation_review["changed_files"],
+             "review": pre_implementation_review,
+             "workspace_revision": git(target, "rev-parse", "HEAD")},
+        )
         try:
             applied = apply_patch({"patch": patch}, mission)
         except WorkspaceError as exc:

@@ -7,14 +7,18 @@ on:
       - feat/three-engine-integrated-acceptance-20261217
       # Fixed-profile guest changes are qualified on their feature branch.
       - feat/firecracker-fixed-python-compile-profile-20261218
+      - feat/firecracker-node-specialist-profile-20261218
   pull_request:
     branches:
       - main
       - feat/three-engine-integrated-acceptance-20261217
+      - feat/firecracker-fixed-python-compile-profile-20261218
     paths:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
       - "tests/test_firecracker_*.py"
+      - "worker/src/**"
+      - "worker/test/specialist_execution.integration.test.mjs"
       - ".github/workflows/firecracker-kvm-qualification.yml"
 
 permissions:
@@ -35,6 +39,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Run host protocol, supervisor, resource and observer tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
+      - name: Test digest-pinned host runtime factory loader
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_runtime_factory_loader.py' -v
       - name: Run confined guest runtime and image tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_*.py' -v
       - name: Run mutually authenticated vsock transport tests
@@ -71,6 +77,12 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_kvm_vsock_smoke.py' -v
       - name: Verify self-improvement cannot fall back to local source-code execution
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
+      - name: Test evaluator to capability-growth to self-improvement three-engine hand-off
+        run: python3 -m unittest discover -s tests -p 'test_three_engine_orchestrator.py' -v
+      - name: Test durable capability growth, attestation, approval and rollback lifecycle
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_capability_growth.py' -v
+      - name: Test self-improvement evaluator decision and evidence selection
+        run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
       - name: Validate guest image builder and compile sandbox modules
         run: |
           bash -n sandbox/firecracker_host/build_guest_image.sh
@@ -85,7 +97,7 @@ jobs:
       - name: Install pinned guest image build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes debootstrap e2fsprogs systemd
+          sudo apt-get install --yes debootstrap dracut e2fsprogs systemd curl xz-utils
       - name: Build pinned Firecracker guest kernel, initramfs and rootfs
         run: sudo bash sandbox/firecracker_host/build_guest_image.sh /tmp/jarvis-firecracker-guest
       - name: Verify emitted guest image manifest
@@ -96,6 +108,7 @@ jobs:
           test -s initrd.img
           test -s rootfs.ext4
           test -s kernel.config
+          grep -Fxq "node=v24.22.2" BUILD-METADATA
           test "$(grep '^kernel_config_sha256=' BUILD-METADATA | cut -d= -f2)" = "$(sha256sum kernel.config | cut -d' ' -f1)"
       - name: Upload unqualified guest image build artifact
         uses: actions/upload-artifact@v4

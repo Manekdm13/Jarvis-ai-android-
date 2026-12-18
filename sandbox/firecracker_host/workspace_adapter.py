@@ -64,7 +64,7 @@ class SupervisorWorkspaceAdapter:
             raise WorkspaceAdapterError("A stable workspace mission identity is required.")
         if not isinstance(base_revision, str) or len(base_revision) != 40:
             raise WorkspaceAdapterError("A full source revision is required.")
-        profile_to_check = {"python-tests": "python_tests", "python-compile": "python_compile"}
+        profile_to_check = {"python-tests": "python_tests", "python-compile": "python_compile", "worker-specialists": "worker_specialist_tests"}
         if (len(checks) != 1 or len(profiles) != 1
                 or profile_to_check.get(profiles[0]) != checks[0]):
             raise WorkspaceAdapterError("Requested check does not map to one qualified fixed guest profile.")
