@@ -107,6 +107,34 @@ class ObserverServiceTests(unittest.TestCase):
             "Name: observer\\nCapEff: 0000000000080000\\n"
         )
 
+    def test_service_rejects_boolean_vm_pid(self):
+        client_sock, server_sock = socket.socketpair()
+        try:
+            client_sock.sendall(_frame({
+                "schema_version": 1,
+                "attempt_id": "attempt-1",
+                "netns_name": "jarvis-attempt-1",
+                "tap_name": "tapjarvis1",
+                "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-1",
+                "jail_root": "/var/lib/jarvis/jail/attempt-1/root",
+                "vm_pid": True,
+                "vm_start_time_ticks": 987654,
+                "nonce": "a" * 64,
+            }))
+            service = ObserverUnixService(
+                socket_path="/tmp/not-used.sock",
+                observer=_Observer(),
+                signer=lambda payload: "signature",
+                allowed_peer_uid=os.getuid(),
+                socket_gid=os.getgid(),
+                observer_id=_Observer.observer_id,
+            )
+            with self.assertRaisesRegex(Exception, "request schema"):
+                service._handle(server_sock)
+        finally:
+            client_sock.close()
+            server_sock.close()
+
     def test_boolean_schema_version_is_rejected(self):
         client_sock, server_sock = socket.socketpair()
         try:
