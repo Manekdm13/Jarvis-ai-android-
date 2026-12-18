@@ -21,6 +21,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "worker/src/tool_router.ts",
             "worker/src/core_tools.ts",
             "worker/src/food_science_tools.ts",
+            "worker/src/food-science.ts",
             "worker/test/specialist_execution.integration.test.mjs",
         ])
         self.assertEqual(["worker_specialist_tests"], checks)

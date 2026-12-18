@@ -80,6 +80,17 @@ class RealValidationRunnerTests(unittest.TestCase):
             ]),
         )
         self.assertEqual(
+            ["worker_specialist_tests"],
+            workspace.validation_checks_for_paths([
+                "worker/src/tool_registry.ts",
+                "worker/src/tool_router.ts",
+                "worker/src/core_tools.ts",
+                "worker/src/food_science_tools.ts",
+                "worker/src/food-science.ts",
+                "worker/test/specialist_execution.integration.test.mjs",
+            ]),
+        )
+        self.assertEqual(
             ["python_tests", "android_unit", "android_build"],
             workspace.validation_checks_for_paths(["app/src/main/java/Jarvis.kt"]),
         )
@@ -204,6 +215,63 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertEqual(["python-tests"], calls[0]["profiles"])
         self.assertEqual("specialist-voice", calls[0]["mission"]["execution_approval"]["task_id"])
         self.assertEqual("specialist-voice", calls[0]["mission"]["tasks"][0]["id"])
+        self.assertRegex(result["receipt_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_approved_worker_specialist_profile_reaches_secure_guest_executor(self):
+        base = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.target,
+            check=True, text=True, capture_output=True,
+        ).stdout.strip()
+        calls = []
+
+        def executor(**kwargs):
+            calls.append(kwargs)
+            return {
+                "state": "verified",
+                "mission_id": self.mission["id"],
+                "attempt_id": "attempt-worker-specialist-001",
+                "base_revision": base,
+                "revision": base,
+                "workspace_digest": "a" * 64,
+                "checks": ["worker_specialist_tests"],
+                "results": [{
+                    "check": "worker_specialist_tests",
+                    "profile": "worker-specialists",
+                    "exit_code": 0,
+                    "output": "Worker specialist integration checks passed.",
+                }],
+                "receipt": {
+                    "signature": "supervisor-verified-receipt",
+                    "workspace_digest": "a" * 64,
+                },
+            }
+
+        workspace.configure_secure_validation_executor(executor)
+        try:
+            with patch.object(
+                workspace._LEDGER,
+                "load_mission",
+                return_value={
+                    "execution_approval": {
+                        "mission_id": self.mission["id"],
+                        "attempt_id": "attempt-worker-specialist-001",
+                        "task_id": "specialist-voice",
+                        "command_profile": "worker-specialists",
+                    },
+                    "tasks": [{"id": "specialist-voice", "status": "running"}],
+                },
+            ):
+                result = workspace.validate(
+                    {"checks": ["worker_specialist_tests"]}, self.mission
+                )
+        finally:
+            workspace.configure_secure_validation_executor(None)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("attempt-worker-specialist-001", result["attempt_id"])
+        self.assertEqual(["worker_specialist_tests"], calls[0]["checks"])
+        self.assertEqual(["worker-specialists"], calls[0]["profiles"])
+        self.assertEqual(self.target, calls[0]["target"])
         self.assertRegex(result["receipt_sha256"], r"^[0-9a-f]{64}$")
 
     def test_configured_supervisor_adapter_rejects_unverified_or_wrong_revision_evidence(self):
