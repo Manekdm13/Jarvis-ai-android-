@@ -918,10 +918,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(decision, dispatch.call_args.args[3])
         self.assertEqual(self.base, dispatch.call_args.args[5])
         self.assertEqual("brain", result["evaluation"]["selected_target"])
+        self.assertEqual("identified", result["engine_handoffs"]["capability_growth"]["status"])
+        self.assertEqual("no_change", result["engine_handoffs"]["self_improvement"]["status"])
+        self.assertFalse(result["engine_handoffs"]["self_improvement"]["validated_execution"])
         state = workspace._load_continuous_state(self.mission["id"])
         self.assertEqual("evaluator-test-001", state["last_evaluation"]["evaluation_id"])
         self.assertEqual("no_change", state["cycle_history"][-1]["outcome"])
         self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
+        self.assertEqual(result["engine_handoffs"], state["last_engine_handoffs"])
+        self.assertIn("capability_trust_provider_status", result)
 
 
     def test_failed_cycle_records_attempt_and_reuses_immutable_decision_on_retry(self):
@@ -963,6 +968,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
 
         self.assertFalse(first["ok"])
+        self.assertIn("engine_handoffs", first)
+        self.assertEqual("failed", first["engine_handoffs"]["self_improvement"]["status"])
         self.assertTrue(second["ok"])
         self.assertEqual(1, evaluate.call_count)
         self.assertEqual(cycle_id, dispatch.call_args_list[0].args[4])
