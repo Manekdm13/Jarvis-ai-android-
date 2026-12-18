@@ -29,6 +29,28 @@ class ObserverServiceError(RuntimeError):
     pass
 
 
+def require_proc_inspection_capability(status_text: str | None = None) -> None:
+    """Require only CAP_SYS_PTRACE for cross-UID procfs inspection.
+
+    The observer runs as its own non-root service UID. Without this capability,
+    Linux ptrace access checks make other processes' cmdline/mountinfo unreadable;
+    treating that as absence would be unsafe. Fail startup rather than silently
+    producing an observer that can never establish teardown.
+    """
+    try:
+        status = status_text if status_text is not None else Path("/proc/self/status").read_text(encoding="ascii")
+        fields = {}
+        for line in status.splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                fields[key] = value.strip()
+        effective = int(fields.get("CapEff", ""), 16)
+    except (OSError, ValueError) as exc:
+        raise ObserverServiceError("Cannot inspect observer Linux capability state.") from exc
+    if effective & (1 << 19) == 0:
+        raise ObserverServiceError("Observer requires CAP_SYS_PTRACE to inspect cross-UID process and mount state.")
+
+
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
@@ -197,6 +219,7 @@ def main() -> int:
     parser.add_argument("--cgroup-parent", default="/sys/fs/cgroup/jarvis.slice")
     parser.add_argument("--netns-root", default="/run/netns")
     args = parser.parse_args()
+    require_proc_inspection_capability()
     signer = OpenSSLDetachedSigner(args.key)
     observer = IndependentTeardownObserver(
         observer_id=args.observer_id,
