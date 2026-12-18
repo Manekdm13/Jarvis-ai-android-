@@ -179,7 +179,7 @@ class ObserverUnixService:
             "cgroup_path", "jail_root", "vm_pid", "vm_start_time_ticks", "nonce",
         }
         if (set(request) != required or isinstance(request.get("schema_version"), bool)
-                or request.get("schema_version") != 1
+                or request.get("schema_version") != 2
                 or isinstance(request.get("vm_pid"), bool) or not isinstance(request.get("vm_pid"), int)
                 or request["vm_pid"] <= 0
                 or isinstance(request.get("vm_start_time_ticks"), bool)
@@ -205,7 +205,7 @@ class ObserverUnixService:
             vm_start_time_ticks=request["vm_start_time_ticks"],
         )
         unsigned = {
-            "schema_version": 1,
+            "schema_version": 2,
             "observer_id": self.observer_id,
             "nonce": nonce,
             "attempt_id": request["attempt_id"],
