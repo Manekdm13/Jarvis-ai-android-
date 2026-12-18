@@ -30,10 +30,11 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "import compileall; raise SystemExit("
         "not compileall.compile_dir('/workspace', quiet=1, force=True))",
     ),
-    # Node 24 is pinned in the immutable guest image. This runs the
-    # dependency-free specialist integration test, not the full Worker suite.
+    # The host precompiles the TypeScript-backed integration suite into a
+    # standalone ESM bundle. The guest runs JavaScript only: no guest-side
+    # TypeScript/WASM compiler is needed under MemoryDenyWriteExecute.
     "worker-specialists": (
-        "/usr/bin/node", "--experimental-strip-types", "--jitless", "--test",
+        "/usr/bin/node", "--jitless", "--test",
         "worker/test/specialist_execution.integration.test.mjs",
     ),
 }
