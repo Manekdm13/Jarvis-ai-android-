@@ -130,6 +130,37 @@ class AttemptLedgerTests(unittest.TestCase):
         with self.assertRaises(LedgerError):
             self.ledger.quarantine("attempt-1")
 
+    def test_unresolved_attempts_are_reported_after_claim_and_quarantine(self):
+        received = self.register(attempt_id="attempt-received", fencing_token="1" * 64)
+        self.assertEqual([], self.ledger.list_unresolved_attempts())
+        claimed = self.register(attempt_id="attempt-claimed", fencing_token="2" * 64)
+        self.claim(claimed)
+        quarantined = self.register(attempt_id="attempt-quarantined", fencing_token="3" * 64)
+        self.claim(quarantined)
+        self.ledger.quarantine("attempt-quarantined")
+        unresolved = self.ledger.list_unresolved_attempts()
+        self.assertEqual(
+            [
+                {"attempt_id": "attempt-claimed", "state": "claimed", "updated_at_ms": self.clock()},
+                {"attempt_id": "attempt-quarantined", "state": "quarantined", "updated_at_ms": self.clock()},
+            ],
+            unresolved,
+        )
+
+    def test_verified_attempt_is_not_reported_as_unresolved(self):
+        values = self.register()
+        self.claim(values)
+        for current, target in (
+            (AttemptState.CLAIMED, AttemptState.STAGED),
+            (AttemptState.STAGED, AttemptState.CONFINED),
+            (AttemptState.CONFINED, AttemptState.RUNNING),
+            (AttemptState.RUNNING, AttemptState.OUTPUT_QUARANTINED),
+            (AttemptState.OUTPUT_QUARANTINED, AttemptState.TEARDOWN_PENDING),
+            (AttemptState.TEARDOWN_PENDING, AttemptState.VERIFIED),
+        ):
+            self.ledger.transition("attempt-1", current, target)
+        self.assertEqual([], self.ledger.list_unresolved_attempts())
+
     def test_database_permissions_are_private(self):
         self.register()
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)

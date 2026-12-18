@@ -1,6 +1,10 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from sandbox.firecracker_host.jailer import JailerConfig, JailerError, JailerProcess
+from sandbox.firecracker_host.jailer import (
+    JailerConfig, JailerError, JailerProcess, require_root_owned_path_chain,
+)
 
 
 def config(**overrides):
@@ -30,6 +34,21 @@ def config(**overrides):
 
 
 class FirecrackerJailerArgTests(unittest.TestCase):
+    def test_jailer_input_parent_chain_rejects_symlinked_ancestor(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            actual = root / "actual"
+            actual.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(actual, target_is_directory=True)
+            with self.assertRaisesRegex(JailerError, "root-owned directory"):
+                require_root_owned_path_chain(alias)
+
+    def test_jailer_input_parent_chain_rejects_untrusted_owner(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(JailerError, "root-owned directory"):
+                require_root_owned_path_chain(Path(temp))
+
     def test_chroot_path_matches_firecracker_jailer_layout(self):
         process = JailerProcess(config())
         paths = process.paths_for_attempt("attempt-123")
@@ -58,6 +77,51 @@ class FirecrackerJailerArgTests(unittest.TestCase):
         process = JailerProcess(config(cgroup_parent="/var/lib/jarvis/cgroups"))
         with self.assertRaisesRegex(JailerError, "outside the unified cgroup mount"):
             process.paths_for_attempt("attempt-123")
+
+    def test_captures_kernel_process_start_time_even_when_comm_contains_parentheses(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc_root = Path(temp)
+            process_dir = proc_root / "4242"
+            process_dir.mkdir()
+            fields = ["0"] * 18 + ["777"]
+            (process_dir / "stat").write_text(
+                "4242 (firecracker (jailer)) S " + " ".join(fields),
+                encoding="ascii",
+            )
+            process = JailerProcess(config(), proc_root=str(proc_root))
+            self.assertEqual(777, process._process_start_time_ticks(4242))
+
+    def test_captures_unique_mount_namespace_inode_from_proc_handle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc_root = Path(temp)
+            process_dir = proc_root / "4242"
+            namespace_dir = process_dir / "ns"
+            namespace_dir.mkdir(parents=True)
+            (namespace_dir / "mnt").symlink_to("mnt:[4026532999]")
+            process = JailerProcess(config(), proc_root=str(proc_root))
+            self.assertEqual(4026532999, process._process_namespace_inode(4242, "mnt"))
+
+    def test_rejects_malformed_mount_namespace_handle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc_root = Path(temp)
+            namespace_dir = proc_root / "4242" / "ns"
+            namespace_dir.mkdir(parents=True)
+            (namespace_dir / "mnt").symlink_to("net:[4026532999]")
+            process = JailerProcess(config(), proc_root=str(proc_root))
+            with self.assertRaisesRegex(JailerError, "namespace handle is malformed"):
+                process._process_namespace_inode(4242, "mnt")
+
+    def test_rejects_malformed_or_missing_kernel_process_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc_root = Path(temp)
+            process_dir = proc_root / "4242"
+            process_dir.mkdir()
+            (process_dir / "stat").write_text("malformed", encoding="ascii")
+            process = JailerProcess(config(), proc_root=str(proc_root))
+            with self.assertRaisesRegex(JailerError, "malformed"):
+                process._process_start_time_ticks(4242)
+            with self.assertRaisesRegex(JailerError, "start-time identity"):
+                process._process_start_time_ticks(9999)
 
     def test_invalid_attempt_identity_is_rejected_before_path_construction(self):
         process = JailerProcess(config())

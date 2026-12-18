@@ -1,8 +1,10 @@
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from sandbox.firecracker_host.linux_resources import (
     LinuxIsolationError,
@@ -26,16 +28,27 @@ class FakeHost:
             "chain forward { type filter hook forward priority 0; policy drop; }"
         )
         self.fail_readback = False
+        self.kill_effective = True
+        self.kill_control_available = True
 
     def read(self, path):
+        if path.endswith("/cgroup.procs"):
+            return self.files.get(path, "")
+        if path.endswith("/cgroup.events"):
+            procs = self.files.get(path[:-len("cgroup.events")] + "cgroup.procs", "")
+            return "populated " + ("1" if procs.strip() else "0") + "\nfrozen 0"
         if path not in self.files:
             raise OSError("missing fake control")
         return self.files[path]
 
     def write(self, path, value):
         self.files[path] = value
+        if path.endswith("/cgroup.kill") and value == "1" and self.kill_effective:
+            self.files[path[:-len("cgroup.kill")] + "cgroup.procs"] = ""
 
     def exists(self, path):
+        if path.endswith("/cgroup.kill"):
+            return self.kill_control_available
         if path == self.netns_root:
             return True
         if path.startswith(self.netns_root + "/"):
@@ -59,7 +72,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         parent = Path(self.temp.name) / "delegated"
-        parent.mkdir(mode=0o700)
+        parent.mkdir(mode=0o755)
         self.parent = str(parent)
         self.netns_root = str(Path(self.temp.name) / "netns")
         Path(self.netns_root).mkdir()
@@ -74,6 +87,8 @@ class LinuxResourceManagerTests(unittest.TestCase):
             exists=self.host.exists,
             read_text=self.host.read,
             write_text=self.host.write,
+            stat_path=lambda _path: SimpleNamespace(st_ino=12345),
+            kill_timeout_seconds=0.05,
         )
 
     def limits(self):
@@ -83,8 +98,10 @@ class LinuxResourceManagerTests(unittest.TestCase):
     def test_creates_exact_cgroup_limits_and_default_drop_inside_netns(self):
         boundary = self.manager.create("attempt-123", self.limits())
 
+        self.assertEqual(stat.S_IMODE(os.stat(boundary.cgroup_path).st_mode), 0o755)
         self.assertEqual(self.host.files[boundary.cgroup_path + "/cpu.max"], "150000 100000")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/memory.max"], str(1024**3))
+        self.assertEqual(self.host.files[boundary.cgroup_path + "/memory.swap.max"], "0")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/pids.max"], "96")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/io.max"],
                          "8:1 rbps=8388608 wbps=4194304")
@@ -188,6 +205,32 @@ class LinuxResourceManagerTests(unittest.TestCase):
             manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.commands, [])
 
+    def test_rejects_private_cgroup_parent_unreadable_by_observer(self):
+        private_parent = Path(self.temp.name) / "private-cgroup"
+        private_parent.mkdir(mode=0o700)
+        manager = LinuxResourceManager(
+            cgroup_parent=str(private_parent),
+            netns_root=self.netns_root,
+            runner=self.host.run,
+            euid=lambda: 0,
+            expected_owner_uid=os.stat(private_parent).st_uid,
+            io_device=(8, 1),
+            exists=self.host.exists,
+            read_text=self.host.read,
+            write_text=self.host.write,
+            stat_path=lambda _path: SimpleNamespace(st_ino=12345),
+        )
+        with self.assertRaisesRegex(LinuxIsolationError, "mode 0755"):
+            manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.commands, [])
+
+    def test_rejects_kernel_without_cgroup_kill_before_network_setup(self):
+        self.host.kill_control_available = False
+        with self.assertRaisesRegex(LinuxIsolationError, "cgroup.kill support"):
+            self.manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.commands, [])
+        self.assertFalse(any(Path(self.parent).glob("attempt-123")))
+
     def test_rejects_missing_controller_without_side_effect(self):
         self.host.files[self.parent + "/cgroup.controllers"] = "cpu memory"
         with self.assertRaisesRegex(LinuxIsolationError, "controllers"):
@@ -206,11 +249,21 @@ class LinuxResourceManagerTests(unittest.TestCase):
                             if command == ["/usr/sbin/ip", "netns", "del", "jv-attempt-123"])
         self.assertLess(nft_delete, netns_delete)
 
-    def test_terminate_refuses_nonempty_cgroup(self):
+    def test_terminate_kills_all_remaining_processes_before_teardown(self):
         boundary = self.manager.create("attempt-123", self.limits())
         self.host.files[boundary.cgroup_path + "/cgroup.procs"] = "4321"
-        with self.assertRaisesRegex(LinuxIsolationError, "processes remain"):
+        self.manager.terminate(boundary)
+        self.assertEqual(self.host.files[boundary.cgroup_path + "/cgroup.kill"], "1")
+        self.assertEqual(self.host.files[boundary.cgroup_path + "/cgroup.procs"], "")
+        self.assertNotIn("attempt-123", self.manager._active)
+
+    def test_terminate_fails_closed_when_cgroup_tree_does_not_empty(self):
+        boundary = self.manager.create("attempt-123", self.limits())
+        self.host.kill_effective = False
+        self.host.files[boundary.cgroup_path + "/cgroup.procs"] = "4321"
+        with self.assertRaisesRegex(LinuxIsolationError, "remained populated"):
             self.manager.terminate(boundary)
+        self.assertIn("attempt-123", self.manager._active)
 
     def test_local_observation_never_claims_independence(self):
         boundary = self.manager.create("attempt-123", self.limits())

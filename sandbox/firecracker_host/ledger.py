@@ -226,6 +226,30 @@ class AttemptLedger:
             raise LedgerError("Could not persist quarantine state.") from exc
 
     @_serialized
+    def list_unresolved_attempts(self) -> list[dict[str, Any]]:
+        """List attempts requiring crash recovery before the host accepts new work.
+
+        RECEIVED approvals have not consumed a fencing claim and created no
+        resources. VERIFIED attempts have a signed receipt after teardown.
+        Every other state, including QUARANTINED, requires administrator-led
+        recovery because the process may have died before cleanup was proven.
+        """
+        try:
+            rows = self._db.execute(
+                """SELECT attempt_id, state, updated_at_ms
+                   FROM approved_attempts
+                   WHERE state NOT IN (?, ?)
+                   ORDER BY updated_at_ms, attempt_id""",
+                (AttemptState.RECEIVED.value, AttemptState.VERIFIED.value),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise LedgerError("Could not inspect unresolved host attempts.") from exc
+        return [
+            {"attempt_id": row[0], "state": row[1], "updated_at_ms": row[2]}
+            for row in rows
+        ]
+
+    @_serialized
     def get_state(self, attempt_id: str) -> str | None:
         row = self._db.execute(
             "SELECT state FROM approved_attempts WHERE attempt_id=?", (attempt_id,)

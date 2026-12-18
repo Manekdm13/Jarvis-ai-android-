@@ -90,6 +90,10 @@ def inspect_host(probes: dict[str, Callable[..., Any]] | None = None) -> dict[st
     system = p.get("system", platform.system)()
     effective_uid = p.get("euid", getattr(os, "geteuid", lambda: -1))()
     cgroups = p.get("cgroups", _cgroup_controllers)()
+    cgroup_kill = p.get(
+        "cgroup_kill",
+        lambda: Path("/sys/fs/cgroup/jarvis.slice/cgroup.kill").exists(),
+    )()
     kvm = p.get("kvm", _is_char_device)("/dev/kvm")
     memory = p.get("memory", _memory_bytes)()
     disk = p.get("disk", _disk_free_bytes)()
@@ -107,6 +111,8 @@ def inspect_host(probes: dict[str, Callable[..., Any]] | None = None) -> dict[st
     missing_controllers = sorted(REQUIRED_CGROUP_CONTROLLERS - set(cgroups))
     add("cgroup_v2_controllers", not missing_controllers,
         "available=" + ",".join(sorted(cgroups)) + "; missing=" + ",".join(missing_controllers))
+    add("cgroup_recursive_kill", cgroup_kill,
+        "/sys/fs/cgroup/jarvis.slice/cgroup.kill must exist (Linux 5.14+) for bounded process-tree teardown")
     add("kvm_device", kvm, "/dev/kvm must be a character device")
     add("memory_floor", memory >= MIN_MEMORY_BYTES, str(memory))
     add("dedicated_disk_floor", disk >= MIN_FREE_DISK_BYTES, str(disk))

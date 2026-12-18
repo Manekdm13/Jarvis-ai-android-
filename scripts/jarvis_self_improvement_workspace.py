@@ -40,6 +40,18 @@ SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "pyth
 WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
+# Only these source modules are exercised by the fixed, dependency-free
+# Worker specialist acceptance suite. Exact paths prevent unrelated Worker
+# code from being marked validated by this narrow guest test.
+SPECIALIST_WORKER_VALIDATION_PATHS = frozenset({
+    "worker/src/tool_registry.ts",
+    "worker/src/tool_router.ts",
+    "worker/src/core_tools.ts",
+    "worker/src/food_science_tools.ts",
+    "worker/src/food-science.ts",
+    "worker/test/specialist_execution.integration.test.mjs",
+})
+
 
 def normalize_patch_file_separators(patch_text: str) -> str:
     """Remove model-added blank separators between adjacent unified-diff files.
@@ -53,14 +65,19 @@ def normalize_patch_file_separators(patch_text: str) -> str:
     return re.sub(r"\n[ \t]*\n(?=diff --git )", "\n", patch_text)
 
 def validation_checks_for_paths(paths):
-    """Select only suites affected by the changed source paths.
+    """Select the narrowest actually qualified validation profile for changed files.
 
-    Python-only engine changes can use the currently implemented fixed guest
-    profile. Worker and Android changes retain their own required suites; they
-    are never silently represented as Python validation.
+    The Worker specialist path is eligible only when every changed Worker file
+    is in the exact implementation/test set covered by the real KVM guest
+    acceptance suite. Every other Worker change retains the broader worker test
+    and typecheck requirement, which remains blocked until separately qualified.
     """
     normalized = [Path(str(path)).as_posix() for path in paths if isinstance(path, str)]
-    worker_changed = any(path.startswith("worker/") for path in normalized)
+    worker_paths = [path for path in normalized if path.startswith("worker/")]
+    non_worker_paths = [path for path in normalized if not path.startswith("worker/")]
+    specialist_worker_only = bool(worker_paths) and all(
+        path in SPECIALIST_WORKER_VALIDATION_PATHS for path in worker_paths
+    )
     android_changed = any(
         path.startswith(("app/", "gradle/", "buildSrc/")) or
         path in {
@@ -70,9 +87,17 @@ def validation_checks_for_paths(paths):
         }
         for path in normalized
     )
-    checks = list(BASE_VALIDATION_CHECKS)
-    if worker_changed:
-        checks.extend(WORKER_VALIDATION_CHECKS)
+
+    # The one specialist guest profile validates its Worker source/test inputs
+    # in one approval-bound attempt. Mixed or broad changes retain multi-check
+    # fail-closed behavior; no unrelated file is represented by this profile.
+    if specialist_worker_only:
+        checks = list(BASE_VALIDATION_CHECKS) if non_worker_paths else []
+        checks.append("worker_specialist_tests")
+    else:
+        checks = list(BASE_VALIDATION_CHECKS)
+        if worker_paths:
+            checks.extend(WORKER_VALIDATION_CHECKS)
     if android_changed:
         checks.extend(ANDROID_VALIDATION_CHECKS)
     return checks
@@ -90,7 +115,7 @@ CHECKS = {
     "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
     "python_compile": [[sys.executable, "-m", "compileall", "-q", "-f", "."]],
     # Dependency-free specialist acceptance runs inside the pinned Node 24 guest.
-    "worker_specialist_tests": [["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+    "worker_specialist_tests": [["/usr/bin/node", "--jitless", "--test",
                                  "worker/test/specialist_execution.integration.test.mjs"]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
@@ -990,6 +1015,46 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
+def normalize_model_patch_text(target: Path, patch: str, mission: dict) -> str:
+    """Apply the same evidence-based patch normalization before review and apply.
+
+    Model output may contain escaped line separators, incomplete hunk counts,
+    or blank separators between file blocks. Normalize those forms once through
+    the existing constrained normalizers; never invent old hunk content or
+    widen the approved path scope.
+    """
+    if not isinstance(patch, str):
+        raise WorkspaceError("Patch content must be text.")
+    newline = chr(10)
+    escaped_newline = chr(92) + "n"
+    if escaped_newline in patch:
+        normalized = []
+        cursor = 0
+        while True:
+            position = patch.find(escaped_newline, cursor)
+            if position < 0:
+                normalized.append(patch[cursor:])
+                break
+            slash_start = position
+            while slash_start > cursor and patch[slash_start - 1] == chr(92):
+                slash_start -= 1
+            next_position = position + len(escaped_newline)
+            following = patch[next_position:]
+            if next_position == len(patch) or following.startswith(
+                ("diff --git ", "index ", "new file mode ", "deleted file mode ",
+                 "--- ", "+++ ", "@@ ", "@@", " ", "+", "-")
+            ):
+                normalized.extend((patch[cursor:slash_start], newline))
+            else:
+                normalized.append(patch[cursor:next_position])
+            cursor = next_position
+        patch = "".join(normalized)
+    patch = normalize_new_file_modes(target, patch, mission)
+    patch = normalize_model_patch_headers(target, patch, mission)
+    patch = normalize_patch_file_separators(patch)
+    return patch
+
+
 def review_patch_before_apply(patch: str, mission: dict) -> dict:
     """Review a proposed patch before it can modify even the isolated worktree.
 
@@ -1001,6 +1066,7 @@ def review_patch_before_apply(patch: str, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
         raise WorkspaceError("Pre-implementation review requires the isolated mission worktree.")
+    patch = normalize_model_patch_text(target, patch, mission)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
         patch_path = Path(handle.name)
@@ -1042,34 +1108,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
     patch = request.get("patch")
     if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
         raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
-    # Normalize escaped patch-line separators, including multiply escaped newlines,
-    # but preserve backslash-n sequences inside source-code content.
-    newline = chr(10)
-    escaped_newline = chr(92) + "n"
-    if escaped_newline in patch:
-        normalized = []
-        cursor = 0
-        while True:
-            position = patch.find(escaped_newline, cursor)
-            if position < 0:
-                normalized.append(patch[cursor:])
-                break
-            slash_start = position
-            while slash_start > cursor and patch[slash_start - 1] == chr(92):
-                slash_start -= 1
-            next_position = position + len(escaped_newline)
-            following = patch[next_position:]
-            if next_position == len(patch) or following.startswith(
-                ("diff --git ", "index ", "new file mode ", "deleted file mode ",
-                 "--- ", "+++ ", "@@ ", "@@", " ", "+", "-")
-            ):
-                normalized.extend((patch[cursor:slash_start], newline))
-            else:
-                normalized.append(patch[cursor:next_position])
-            cursor = next_position
-        patch = "".join(normalized)
-    patch = normalize_new_file_modes(target, patch, mission)
-    patch = normalize_model_patch_headers(target, patch, mission)
+    patch = normalize_model_patch_text(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)

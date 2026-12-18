@@ -25,6 +25,40 @@ class JailerError(RuntimeError):
     """Firecracker could not be launched or stopped safely."""
 
 
+def require_root_owned_path_chain(directory: Path) -> None:
+    """Reject replaceable parent directories for every jailer input path."""
+    current = directory
+    while True:
+        try:
+            info = current.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise JailerError("Jailer input parent directory is unavailable.") from exc
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or info.st_uid != 0
+                or stat.S_IMODE(info.st_mode) & (stat.S_IWGRP | stat.S_IWOTH)):
+            raise JailerError(
+                "Every jailer input parent must be a real root-owned directory not writable by group or other."
+            )
+        if current == current.parent:
+            break
+        current = current.parent
+
+
+def require_observer_traversable_chroot(path: str) -> None:
+    """Allow the separate observer to stat the exact jail path without listing it."""
+    root = Path(path)
+    try:
+        info = root.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise JailerError("Chroot base cannot be inspected by the separate observer.") from exc
+    if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+            or info.st_uid != 0 or not info.st_mode & stat.S_IXOTH
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        raise JailerError(
+            "Chroot base must be root-owned, non-writable, and world-searchable so the observer can stat jail roots."
+        )
+
+
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 
 
@@ -62,6 +96,7 @@ class JailerConfig:
             p = Path(path)
             if not p.is_absolute() or not p.is_file() or p.is_symlink():
                 raise JailerError("Required host executable or immutable guest image is unavailable.")
+            require_root_owned_path_chain(p.parent)
             info = p.stat(follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise JailerError("Host binaries and guest images must be root-owned and not group/world writable.")
@@ -81,6 +116,7 @@ class JailerConfig:
             info = p.stat(follow_symlinks=False)
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
                 raise JailerError("Host runtime directories must be root-owned and not group/world writable.")
+        require_observer_traversable_chroot(self.chroot_base)
         root = Path(self.cgroup_root)
         parent = Path(self.cgroup_parent)
         if root != Path("/sys/fs/cgroup") or not parent.is_relative_to(root):
@@ -108,6 +144,8 @@ class JailedVM:
     jail_root: str
     cgroup_path: str
     started_monotonic: float
+    process_start_time_ticks: int
+    mount_namespace_inode: int
 
 
 class JailerProcess:
@@ -115,11 +153,53 @@ class JailerProcess:
 
     def __init__(self, config: JailerConfig, *, popen: Callable = subprocess.Popen,
                  monotonic: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+        proc_root: str = "/proc"):
         self.config = config
         self._popen = popen
         self._monotonic = monotonic
         self._sleep = sleep
+        self._proc_root = Path(proc_root)
+
+    def _process_start_time_ticks(self, pid: int) -> int:
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            raise JailerError("Firecracker process PID is invalid.")
+        try:
+            raw = (self._proc_root / str(pid) / "stat").read_text(encoding="ascii")
+        except OSError as exc:
+            raise JailerError("Cannot capture Firecracker process start-time identity.") from exc
+        # comm is parenthesized and may contain spaces or ')' characters. The
+        # final ')' separates it from fields beginning at field 3 (state).
+        close = raw.rfind(")")
+        if close < 0:
+            raise JailerError("Kernel process stat record is malformed.")
+        fields = raw[close + 1:].split()
+        # starttime is field 22; fields[0] is field 3 (state).
+        if len(fields) <= 19:
+            raise JailerError("Kernel process stat record lacks start-time ticks.")
+        try:
+            ticks = int(fields[19], 10)
+        except ValueError as exc:
+            raise JailerError("Kernel process start-time ticks are malformed.") from exc
+        if ticks <= 0:
+            raise JailerError("Kernel process start-time ticks are invalid.")
+        return ticks
+
+    def _process_namespace_inode(self, pid: int, namespace: str) -> int:
+        if (isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0
+                or namespace not in {"mnt", "net"}):
+            raise JailerError("Process namespace identity request is invalid.")
+        try:
+            target = os.readlink(self._proc_root / str(pid) / "ns" / namespace)
+        except OSError as exc:
+            raise JailerError("Cannot capture Firecracker process namespace identity.") from exc
+        match = re.fullmatch(rf"{namespace}:\[(\d+)\]", target)
+        if match is None:
+            raise JailerError("Kernel process namespace handle is malformed.")
+        inode = int(match.group(1), 10)
+        if inode <= 0:
+            raise JailerError("Kernel process namespace inode is invalid.")
+        return inode
 
     @staticmethod
     def _stage_image(source: str, destination: Path, uid: int, gid: int, *, read_only: bool = True) -> str:
@@ -249,7 +329,16 @@ class JailerProcess:
                 if not stat.S_ISSOCK(st.st_mode):
                     self.stop(proc)
                     raise JailerError("Firecracker API endpoint is not a Unix socket.")
-                return JailedVM(attempt_id, proc, api_socket, str(jail_root), str(cgroup), self._monotonic())
+                try:
+                    start_ticks = self._process_start_time_ticks(proc.pid)
+                    mount_namespace_inode = self._process_namespace_inode(proc.pid, "mnt")
+                except Exception:
+                    self.stop(proc)
+                    raise
+                return JailedVM(
+                    attempt_id, proc, api_socket, str(jail_root), str(cgroup),
+                    self._monotonic(), start_ticks, mount_namespace_inode,
+                )
             self._sleep(0.05)
         self.stop(proc)
         raise JailerError("Firecracker API socket did not become ready before the startup deadline.")

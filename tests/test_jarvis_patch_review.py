@@ -65,7 +65,13 @@ class PreTestPatchReviewTests(unittest.TestCase):
             "-        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n"
             "+        self.assertIn('answer = 42', Path('worker/src/answer.py').read_text())\n"
         )
+        # The live gateway can serialize newlines as literal backslash-n text.
+        # Review and apply must run the same constrained normalizer on this form.
+        patch_text = patch_text.replace("\n", r"\n")
         with patch.object(workspace, "WORKSPACES", workspaces):
+            review = workspace.review_patch_before_apply(patch_text, mission)
+            self.assertTrue(review["ok"], review)
+            self.assertEqual(["tests/test_answer.py", "worker/src/answer.py"], review["changed_files"])
             result = workspace.apply_patch({"patch": patch_text}, mission)
         self.assertEqual(
             ["tests/test_answer.py", "worker/src/answer.py"],

@@ -16,6 +16,11 @@ class OutputQuarantineError(RuntimeError):
 
 _ATTEMPT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _MAX_OUTPUT_BYTES = 64 * 1024
+_PROFILE_CHECKS = {
+    "python-tests": "python_tests",
+    "python-compile": "python_compile",
+    "worker-specialists": "worker_specialist_tests",
+}
 
 
 class OutputQuarantiner:
@@ -41,7 +46,7 @@ class OutputQuarantiner:
         if (not isinstance(attempt_id, str) or not _ATTEMPT_ID.fullmatch(attempt_id)
                 or not isinstance(task_id, str) or not task_id
                 or not isinstance(workspace_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
-                or command_profile != "python-tests"
+                or command_profile not in _PROFILE_CHECKS
                 or not isinstance(limits, dict)
                 or isinstance(limits.get("output_bytes"), bool)
                 or not isinstance(limits.get("output_bytes"), int)
@@ -131,8 +136,11 @@ class OutputQuarantiner:
         profiles: list[str],
         base_revision: str,
     ) -> dict[str, Any]:
-        if checks != ["python_tests"] or profiles != ["python-tests"]:
-            raise OutputQuarantineError("Only the fixed Python test evidence profile can be decoded.")
+        if (not isinstance(checks, list) or len(checks) != 1
+                or not isinstance(profiles, list) or len(profiles) != 1
+                or _PROFILE_CHECKS.get(profiles[0]) != checks[0]
+                or getattr(request, "command_profile", None) != profiles[0]):
+            raise OutputQuarantineError("Requested check does not match one supported fixed guest profile.")
         attempt_id = getattr(request, "attempt_id", None)
         expected_path = self.root / str(attempt_id) / "stdout.bin"
         supplied_path = output.get("output_path") if isinstance(output, dict) else None
@@ -196,8 +204,8 @@ class OutputQuarantiner:
             "workspace_digest": request.workspace_digest,
             "checks": list(checks),
             "results": [{
-                "check": "python_tests",
-                "profile": "python-tests",
+                "check": _PROFILE_CHECKS[request.command_profile],
+                "profile": request.command_profile,
                 "exit_code": output["exit_code"],
                 "output": text,
             }],

@@ -31,14 +31,31 @@ def configure_firecracker_validation(
     request builder, and its host backend must use the same immutable output
     quarantine instance used by the workspace evidence decoder.
     """
-    if not isinstance(supervisor, AttemptSupervisor):
+    if type(supervisor) is not AttemptSupervisor:
         raise FirecrackerBootstrapError("A concrete AttemptSupervisor is required.")
     ledger_bound = getattr(supervisor, "_backend", None)
-    if not isinstance(ledger_bound, LedgerBoundBackend):
+    if type(ledger_bound) is not LedgerBoundBackend:
         raise FirecrackerBootstrapError("Supervisor must use the durable one-time LedgerBoundBackend.")
     if getattr(ledger_bound, "_ledger", None) is not attempt_ledger:
         raise FirecrackerBootstrapError("Request builder and supervisor must share the exact attempt ledger.")
     host_backend = getattr(ledger_bound, "_backend", None)
+    from sandbox.firecracker_host.host_backend import FirecrackerHostBackend
+    from sandbox.firecracker_host.ledger import AttemptLedger
+    if type(host_backend) is not FirecrackerHostBackend:
+        raise FirecrackerBootstrapError("Production bootstrap requires the concrete FirecrackerHostBackend; fake or injected test backends are forbidden.")
+    if type(attempt_ledger) is not AttemptLedger:
+        raise FirecrackerBootstrapError("Production bootstrap requires the durable SQLite AttemptLedger.")
+    if type(output_quarantiner) is not OutputQuarantiner:
+        raise FirecrackerBootstrapError("Production bootstrap requires the immutable host OutputQuarantiner.")
+    unresolved = attempt_ledger.list_unresolved_attempts()
+    if unresolved:
+        identities = ", ".join(
+            f"{item['attempt_id']}:{item['state']}" for item in unresolved[:8]
+        )
+        raise FirecrackerBootstrapError(
+            "Production host startup is blocked by unresolved prior attempts; "
+            "administrator recovery and independent teardown proof are required: " + identities
+        )
     if getattr(host_backend, "output_quarantiner", None) is not output_quarantiner:
         raise FirecrackerBootstrapError("Supervisor and workspace decoder must share one output quarantine.")
     if not callable(getattr(output_quarantiner, "decode_for_workspace", None)):

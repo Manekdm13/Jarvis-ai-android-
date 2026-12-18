@@ -702,41 +702,15 @@ private fun JarvisApp(
             JarvisSelfImprovementCommand.isDirectApproval(question) -> {
                 try {
                     val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
-                    JarvisSelfImprovementMissionStore(context).save(mission)
-                    val pairingClient = JarvisDevicePairingClient(context)
-                    val missionPayload = org.json.JSONObject()
-                        .put("operation", "start_or_resume_mission")
-                        .put("max_tasks", 2)
-                        .put("mission", org.json.JSONObject()
-                            .put("id", mission.id)
-                            .put("goal", mission.goal)
-                            .put("approved_by_user", true)
-                            .put("created_at_ms", mission.createdAtMillis)
-                            .put("expires_at_ms", mission.expiresAtMillis)
-                            .put("max_changed_files", mission.maxChangedFiles)
-                            .put("max_build_minutes", mission.maxBuildMinutes)
-                            .put("max_network_megabytes", mission.maxNetworkMegabytes)
-                            .put("allowed_paths", org.json.JSONArray(mission.allowedPaths.sorted())))
-                    val approvalLedger = EncryptedJarvisActionApprovalLedger(context)
-                    val taskId = "self-improvement-${mission.id}"
-                    val fingerprint = "sha256:${mission.id}:self_improvement_workspace"
-                    approvalLedger.grantAfterExplicitConfirmation(mission.id, taskId, fingerprint)
-                    check(approvalLedger.consumeIfValid(mission.id, taskId, fingerprint, System.currentTimeMillis())) {
-                        "The one-time self-improvement approval could not be consumed safely."
+                    val missionStore = JarvisSelfImprovementMissionStore(context)
+                    missionStore.save(mission)
+                    check(missionStore.findRunnable(System.currentTimeMillis()).any { it == mission }) {
+                        "The approved self-improvement mission could not be verified in encrypted storage."
                     }
-                    scope.launch {
-                        val dispatch = runCatching {
-                            withContext(Dispatchers.IO) {
-                                pairingClient.dispatch(gatewayUrl, missionPayload)
-                            }
-                        }
-                        record(
-                            question,
-                            dispatch.getOrElse { error ->
-                                "Your self-improvement approval is saved securely, but execution was not queued: ${error.message ?: "unknown error"}. Pair the Termux device with 'pair device <device ID> <code>' if it is not paired, then give JARVIS the improvement instruction again."
-                            }
-                        )
-                    }
+                    record(
+                        question,
+                        "Your self-improvement mission is saved securely and approved. It is waiting for the dedicated Firecracker host to be provisioned and paired. The Android-to-host authenticated transport and per-attempt owner-signature service are not yet commissioned, so no source code or repository tests were executed. No Termux device was contacted, no local subprocess was launched, and no one-time execution approval was consumed."
+                    )
                 } catch (error: Exception) {
                     record(question, "I could not safely prepare the self-improvement mission: ${error.message ?: "unknown storage error"}. No task was dispatched.")
                 }

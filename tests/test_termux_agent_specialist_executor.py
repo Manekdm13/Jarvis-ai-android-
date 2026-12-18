@@ -134,7 +134,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             result["changed_files"],
         )
 
-    def test_android_improve_command_dispatches_the_durable_specialist_mission(self):
+    def test_android_improve_command_preserves_mission_until_firecracker_host_is_ready(self):
         root = Path(__file__).resolve().parents[1]
         activity = (root / "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt").read_text(
             encoding="utf-8"
@@ -142,9 +142,16 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         command = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementCommand.kt").read_text(
             encoding="utf-8"
         )
-        self.assertIn('.put("operation", "start_or_resume_mission")', activity)
-        self.assertIn('.put("max_tasks", 2)', activity)
-        self.assertNotIn('.put("operation", "autonomous")', activity)
+        start = activity.index("JarvisSelfImprovementCommand.isDirectApproval(question) -> {")
+        end = activity.index('normalizedCommand in setOf("scan gallery"', start)
+        handler = activity[start:end]
+        self.assertIn("JarvisSelfImprovementMissionStore(context)", handler)
+        self.assertIn("findRunnable(System.currentTimeMillis())", handler)
+        self.assertIn("dedicated Firecracker host", handler)
+        self.assertIn("per-attempt owner-signature", handler)
+        self.assertNotIn("JarvisDevicePairingClient", handler)
+        self.assertNotIn(".dispatch(", handler)
+        self.assertNotIn("EncryptedJarvisActionApprovalLedger", handler)
         self.assertNotIn("createCapabilityAcquisitionMission", command)
 
     def test_validation_checks_follow_changed_project_paths(self):

@@ -10,10 +10,12 @@ from sandbox.firecracker_host.supervisor import TeardownEvidence
 
 
 class _Observer:
+    observer_id = "jarvis-host-observer-test0001"
+
     def observe(self, **kwargs):
         attempt_id = kwargs["attempt_id"]
         return TeardownEvidence(True, True, True, True, True, True,
-                                "host-observer-unqualified", attempt_id)
+                                self.observer_id, attempt_id)
 
 
 def _frame(value):
@@ -34,12 +36,16 @@ class ObserverServiceTests(unittest.TestCase):
         client_sock, server_sock = socket.socketpair()
         try:
             request = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "attempt_id": "attempt-1",
                 "netns_name": "jarvis-attempt-1",
+                "netns_inode": 888,
+                "mount_namespace_inode": 777,
                 "tap_name": "tapjarvis1",
                 "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-1",
                 "jail_root": "/var/lib/jarvis/jail/attempt-1/root",
+                "vm_pid": 1234,
+                "vm_start_time_ticks": 987654,
                 "nonce": "a" * 64,
             }
             client_sock.sendall(_frame(request))
@@ -50,10 +56,11 @@ class ObserverServiceTests(unittest.TestCase):
                 signer=lambda payload: signed_payloads.append(payload) or "detached-test-signature",
                 allowed_peer_uid=os.getuid(),
                 socket_gid=os.getgid(),
+                observer_id=_Observer.observer_id,
             )
             service._handle(server_sock)
             response = _read_frame(client_sock)
-            self.assertEqual("host-observer-unqualified", response["observer_id"])
+            self.assertEqual(_Observer.observer_id, response["observer_id"])
             self.assertEqual(request["nonce"], response["nonce"])
             self.assertEqual("detached-test-signature", response["signature"])
             self.assertEqual(1, len(signed_payloads))
@@ -66,16 +73,56 @@ class ObserverServiceTests(unittest.TestCase):
             client_sock.close()
             server_sock.close()
 
-    def test_boolean_schema_version_is_rejected(self):
+    def test_service_rejects_mismatched_observer_identity(self):
+        with self.assertRaisesRegex(Exception, "does not match"):
+            ObserverUnixService(
+                socket_path="/tmp/not-used.sock",
+                observer=_Observer(),
+                signer=lambda payload: "signature",
+                allowed_peer_uid=os.getuid(),
+                socket_gid=os.getgid(),
+                observer_id="jarvis-host-observer-other0001",
+            )
+
+    def test_systemd_unit_requires_explicit_provisioned_observer_identity(self):
+        unit = __import__("pathlib").Path(
+            "sandbox/firecracker_host/systemd/jarvis-firecracker-observer.service"
+        ).read_text(encoding="utf-8")
+        self.assertIn("EnvironmentFile=/etc/jarvis-observer/observer.env", unit)
+        self.assertIn("--observer-id ${JARVIS_OBSERVER_ID}", unit)
+
+    def test_client_rejects_unqualified_observer_identity(self):
+        with self.assertRaisesRegex(Exception, "deployment-specific"):
+            ObserverUnixClient(
+                expected_observer_id="host-observer-unqualified",
+                expected_signing_key_id="observer-ed25519-v1",
+                signature_verifier=lambda *_args: True,
+            )
+
+    def test_proc_inspection_requires_cap_sys_ptrace(self):
+        from sandbox.firecracker_host.observer_service import (
+            ObserverServiceError, require_proc_inspection_capability,
+        )
+        with self.assertRaisesRegex(ObserverServiceError, "CAP_SYS_PTRACE"):
+            require_proc_inspection_capability("Name: observer\nCapEff: 0000000000000000\n")
+        require_proc_inspection_capability(
+            "Name: observer\nCapEff: 0000000000080000\n"
+        )
+
+    def test_service_rejects_boolean_vm_pid(self):
         client_sock, server_sock = socket.socketpair()
         try:
             client_sock.sendall(_frame({
-                "schema_version": True,
+                "schema_version": 2,
                 "attempt_id": "attempt-1",
                 "netns_name": "jarvis-attempt-1",
+                "netns_inode": 888,
+                "mount_namespace_inode": 777,
                 "tap_name": "tapjarvis1",
                 "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-1",
                 "jail_root": "/var/lib/jarvis/jail/attempt-1/root",
+                "vm_pid": True,
+                "vm_start_time_ticks": 987654,
                 "nonce": "a" * 64,
             }))
             service = ObserverUnixService(
@@ -84,6 +131,37 @@ class ObserverServiceTests(unittest.TestCase):
                 signer=lambda payload: "signature",
                 allowed_peer_uid=os.getuid(),
                 socket_gid=os.getgid(),
+                observer_id=_Observer.observer_id,
+            )
+            with self.assertRaisesRegex(Exception, "request schema"):
+                service._handle(server_sock)
+        finally:
+            client_sock.close()
+            server_sock.close()
+
+    def test_boolean_schema_version_is_rejected(self):
+        client_sock, server_sock = socket.socketpair()
+        try:
+            client_sock.sendall(_frame({
+                "schema_version": True,
+                "attempt_id": "attempt-1",
+                "netns_name": "jarvis-attempt-1",
+                "netns_inode": 888,
+                "mount_namespace_inode": 777,
+                "tap_name": "tapjarvis1",
+                "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-1",
+                "jail_root": "/var/lib/jarvis/jail/attempt-1/root",
+                "vm_pid": 1234,
+                "vm_start_time_ticks": 987654,
+                "nonce": "a" * 64,
+            }))
+            service = ObserverUnixService(
+                socket_path="/tmp/not-used.sock",
+                observer=_Observer(),
+                signer=lambda payload: "signature",
+                allowed_peer_uid=os.getuid(),
+                socket_gid=os.getgid(),
+                observer_id=_Observer.observer_id,
             )
             with self.assertRaises(Exception):
                 service._handle(server_sock)

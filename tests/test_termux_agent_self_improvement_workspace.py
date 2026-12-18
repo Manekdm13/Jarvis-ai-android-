@@ -15,13 +15,52 @@ SPEC.loader.exec_module(workspace)
 
 
 class SelfImprovementWorkspaceTests(unittest.TestCase):
+    def test_exact_worker_specialist_scope_uses_one_qualified_guest_profile(self):
+        checks = workspace.validation_checks_for_paths([
+            "worker/src/tool_registry.ts",
+            "worker/src/tool_router.ts",
+            "worker/src/core_tools.ts",
+            "worker/src/food_science_tools.ts",
+            "worker/src/food-science.ts",
+            "worker/test/specialist_execution.integration.test.mjs",
+        ])
+        self.assertEqual(["worker_specialist_tests"], checks)
+        self.assertEqual("worker-specialists",
+                         workspace.SECURE_GUEST_PROFILES[checks[0]])
+
+    def test_unqualified_worker_files_still_require_full_worker_suite(self):
+        self.assertEqual(
+            ["python_tests", "worker_tests"],
+            workspace.validation_checks_for_paths([
+                "worker/src/tinyfish_search.ts",
+                "worker/test/specialist_execution.integration.test.mjs",
+            ]),
+        )
+
+    def test_mixed_python_and_specialist_worker_changes_require_multiple_profiles(self):
+        self.assertEqual(
+            ["python_tests", "worker_specialist_tests"],
+            workspace.validation_checks_for_paths([
+                "scripts/jarvis_three_engine_orchestrator.py",
+                "worker/src/tool_router.ts",
+                "worker/test/specialist_execution.integration.test.mjs",
+            ]),
+        )
+
+    def test_android_changes_are_never_covered_by_worker_specialist_profile(self):
+        self.assertEqual(
+            ["python_tests", "android_unit", "android_build"],
+            workspace.validation_checks_for_paths(["app/src/main/AndroidManifest.xml"]),
+        )
+
     def test_worker_specialist_test_uses_the_pinned_node_24_guest_argv(self):
         command = workspace.CHECKS["worker_specialist_tests"][0]
         self.assertEqual(
-            ["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+            ["/usr/bin/node", "--jitless", "--test",
              "worker/test/specialist_execution.integration.test.mjs"],
             command,
         )
+        self.assertNotIn("--no-expose-wasm", command)
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "repo"
