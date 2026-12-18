@@ -86,7 +86,7 @@ class ObserverUnixClient:
             if not 1 <= size <= _MAX_FRAME:
                 raise ObserverServiceError("Observer response frame is outside the byte budget.")
             response = json.loads(_read_exact(conn, size).decode("utf-8"))
-        required = {"schema_version", "observer_id", "nonce", "attempt_id", "evidence", "signing_key_id", "signature"}
+        required = {"schema_version", "observer_id", "nonce", "attempt_id", "vm_pid", "vm_start_time_ticks", "evidence", "signing_key_id", "signature"}
         if not isinstance(response, dict) or set(response) != required:
             raise ObserverServiceError("Observer response schema is invalid.")
         evidence_value = response["evidence"]
@@ -99,6 +99,8 @@ class ObserverUnixClient:
                 or response["schema_version"] != 1 or response["observer_id"] != self.expected_observer_id
                 or response["signing_key_id"] != self.expected_signing_key_id
                 or response["nonce"] != nonce or response["attempt_id"] != request.attempt_id
+                or response["vm_pid"] != paths["vm_pid"]
+                or response["vm_start_time_ticks"] != paths["vm_start_time_ticks"]
                 or evidence_value["observed_attempt_id"] != request.attempt_id
                 or not isinstance(response["signature"], str)):
             raise ObserverServiceError("Observer response identity, nonce, or key mismatch.")
@@ -121,6 +123,11 @@ class ObserverUnixClient:
                     or attestation.get("observer_id") != self.expected_observer_id
                     or attestation.get("signing_key_id") != self.expected_signing_key_id
                     or attestation.get("attempt_id") != evidence.observed_attempt_id
+                    or isinstance(attestation.get("vm_pid"), bool)
+                    or not isinstance(attestation.get("vm_pid"), int) or attestation["vm_pid"] <= 0
+                    or isinstance(attestation.get("vm_start_time_ticks"), bool)
+                    or not isinstance(attestation.get("vm_start_time_ticks"), int)
+                    or attestation["vm_start_time_ticks"] <= 0
                     or unsigned.get("evidence") != {
                         "vm_process_absent": evidence.vm_process_absent,
                         "cgroup_empty": evidence.cgroup_empty,
