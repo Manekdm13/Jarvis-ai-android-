@@ -91,7 +91,7 @@ class FirecrackerHostBackend:
         credential_releaser: Callable[[AttemptRequest], None],
         guest_disk_builder: GuestDiskBuilder | None = None,
         output_quarantiner: Callable[[AttemptRequest, dict[str, Any]], dict[str, Any]],
-        teardown_observer: Callable[[AttemptRequest, dict[str, str]], tuple[TeardownEvidence, dict[str, Any]]],
+        teardown_observer: Callable[[AttemptRequest, dict[str, Any]], tuple[TeardownEvidence, dict[str, Any]]],
         verify_observer_attestation: Callable[[TeardownEvidence, dict[str, Any]], bool],
         receipt_signer: Callable[[AttemptRequest, dict[str, Any], TeardownEvidence, dict[str, Any]], dict[str, Any]],
         receipt_verifier: Callable[[AttemptRequest, dict[str, Any]], bool],
@@ -372,6 +372,7 @@ class FirecrackerHostBackend:
         paths = {
             "cgroup_path": boundary.cgroup_path,
             "netns_name": boundary.netns_name,
+            "netns_inode": boundary.netns_inode,
             "tap_name": boundary.tap_name,
             "jail_root": str(Path(config.chroot_base) / Path(config.firecracker_path).name / request.attempt_id / "root"),
             "vm_pid": runtime.vm.process.pid,
