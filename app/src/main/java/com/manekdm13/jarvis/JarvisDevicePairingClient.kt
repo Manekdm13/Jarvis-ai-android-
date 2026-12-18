@@ -329,7 +329,7 @@ internal class JarvisDevicePairingClient(context: Context) {
                 val name = lowered.lastOrNull().orEmpty()
                 val key = path.lowercase(Locale.ROOT)
                 path.isNotBlank() && path.length <= 180 && !path.startsWith("/") &&
-                    !path.contains("\\\\") && !path.contains('\u0000') &&
+                    !path.contains("\\") && !path.contains('\u0000') &&
                     parts.all { it.isNotBlank() && it != "." && it != ".." } &&
                     lowered.none { it in forbiddenSegments } &&
                     name !in forbiddenNames && !name.startsWith(".env.") &&
