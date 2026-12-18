@@ -54,6 +54,65 @@ class OutputQuarantinerTests(unittest.TestCase):
         self.assertEqual("python-tests", decoded["results"][0]["profile"])
         self.assertEqual(self.payload.decode(), decoded["results"][0]["output"])
 
+    def test_decodes_node_specialist_guest_profile(self):
+        request = SimpleNamespace(
+            attempt_id="attempt-worker",
+            task_id="specialist-execution",
+            workspace_digest="c" * 64,
+            command_profile="worker-specialists",
+            limits={"output_bytes": 65536},
+        )
+        payload = b"TAP version 13\\n# tests 8\\n# pass 8\\n# fail 0\\n"
+        result = {
+            "schema_version": 1,
+            "attempt_id": request.attempt_id,
+            "exit_code": 0,
+            "output_bytes": len(payload),
+            "output_sha256": hashlib.sha256(payload).hexdigest(),
+            "output_b64": base64.b64encode(payload).decode("ascii"),
+        }
+        manifest = self.quarantiner(request, result)
+        decoded = self.quarantiner.decode_for_workspace(
+            output=manifest,
+            request=request,
+            mission={"id": "mission-worker"},
+            checks=["worker_specialist_tests"],
+            profiles=["worker-specialists"],
+            base_revision="d" * 40,
+        )
+        self.assertEqual("worker_specialist_tests", decoded["results"][0]["check"])
+        self.assertEqual("worker-specialists", decoded["results"][0]["profile"])
+        self.assertEqual(payload.decode(), decoded["results"][0]["output"])
+
+    def test_decodes_python_compile_guest_profile(self):
+        request = SimpleNamespace(
+            attempt_id="attempt-compile",
+            task_id="specialist-compile",
+            workspace_digest="e" * 64,
+            command_profile="python-compile",
+            limits={"output_bytes": 65536},
+        )
+        payload = b"Compilation completed.\\n"
+        result = {
+            "schema_version": 1,
+            "attempt_id": request.attempt_id,
+            "exit_code": 0,
+            "output_bytes": len(payload),
+            "output_sha256": hashlib.sha256(payload).hexdigest(),
+            "output_b64": base64.b64encode(payload).decode("ascii"),
+        }
+        manifest = self.quarantiner(request, result)
+        decoded = self.quarantiner.decode_for_workspace(
+            output=manifest,
+            request=request,
+            mission={"id": "mission-compile"},
+            checks=["python_compile"],
+            profiles=["python-compile"],
+            base_revision="f" * 40,
+        )
+        self.assertEqual("python_compile", decoded["results"][0]["check"])
+        self.assertEqual("python-compile", decoded["results"][0]["profile"])
+
     def test_refuses_attempt_output_overwrite(self):
         self.quarantiner(self.request, self.result)
         with self.assertRaises(OutputQuarantineError):
