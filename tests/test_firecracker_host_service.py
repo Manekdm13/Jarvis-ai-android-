@@ -60,6 +60,8 @@ class HostServiceTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _write_manifest(self):
+        if self.manifest_path.exists():
+            self.manifest_path.chmod(0o600)
         self.manifest_path.write_text(json.dumps(self.manifest, sort_keys=True, separators=(",", ":")))
         self.manifest_path.chmod(0o400)
 
