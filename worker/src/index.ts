@@ -212,7 +212,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
 }
 
 
-/** Validate a fixed-profile request before it is placed in the dedicated host queue. */
+/** Validate the complete bounded approval envelope before queueing; host still verifies its signature. */
 function validateFirecrackerExecutionPayload(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "A host execution payload object is required.";
   const payload = value as Record<string, unknown>;
@@ -243,17 +243,73 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
       envelope.tasks.length < 1 || envelope.tasks.length > 32) {
     return "Host execution requires a bounded explicitly approved mission and task list.";
   }
+  const taskIds = envelope.tasks.map(task =>
+    task && typeof task === "object" && !Array.isArray(task)
+      ? (task as Record<string, unknown>).id : null
+  );
+  if (taskIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) ||
+      new Set(taskIds).size !== taskIds.length) {
+    return "Mission task identities must be unique, bounded identifiers.";
+  }
   const approval = envelope.execution_approval;
-  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return "A direct owner execution approval is required.";
+  if (!approval || typeof approval !== "object" || Array.isArray(approval)) {
+    return "A direct owner execution approval is required.";
+  }
   const signed = approval as Record<string, unknown>;
-  if (signed.mission_id !== envelope.id ||
-      typeof signed.task_id !== "string" ||
-      !envelope.tasks.some(task => !!task && typeof task === "object" &&
-        !Array.isArray(task) && (task as Record<string, unknown>).id === signed.task_id) ||
+  const requiredApprovalFields = [
+    "allowed_paths", "attempt_id", "command_profile", "expires_at_ms", "fencing_token",
+    "issued_at_ms", "mission_id", "network_policy", "owner_id", "resource_limits",
+    "schema_version", "signature", "signing_key_id", "task_id", "workspace_digest",
+  ].sort();
+  if (Object.keys(signed).sort().join(",") !== requiredApprovalFields.join(",") ||
+      signed.schema_version !== 1 || typeof signed.schema_version !== "number" ||
+      signed.mission_id !== envelope.id ||
+      typeof signed.task_id !== "string" || !taskIds.includes(signed.task_id) ||
       signed.command_profile !== profiles[0] ||
-      typeof signed.signature !== "string" || signed.signature.length < 32 ||
-      signed.signature.length > 4096) {
-    return "Owner approval must bind this mission, one task, and the exact fixed command profile.";
+      typeof signed.owner_id !== "string" || !signed.owner_id ||
+      typeof signed.attempt_id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(signed.attempt_id) ||
+      typeof signed.signing_key_id !== "string" || !signed.signing_key_id ||
+      typeof signed.signature !== "string" || signed.signature.length < 1 || signed.signature.length > 1024 ||
+      typeof signed.workspace_digest !== "string" || !/^[0-9a-f]{64}$/.test(signed.workspace_digest) ||
+      typeof signed.fencing_token !== "string" || !/^[0-9a-f]{64,128}$/.test(signed.fencing_token) ||
+      signed.network_policy !== "deny_all") {
+    return "Owner approval must match the exact pinned-host approval schema and mission/task/profile scope.";
+  }
+  const issued = signed.issued_at_ms;
+  const expires = signed.expires_at_ms;
+  const now = Date.now();
+  if (!Number.isSafeInteger(issued) || !Number.isSafeInteger(expires) ||
+      (issued as number) < 0 || (expires as number) <= (issued as number) ||
+      now < (issued as number) || now >= (expires as number) ||
+      (expires as number) - (issued as number) > 10 * 60 * 1000) {
+    return "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap.";
+  }
+  const allowedPaths = signed.allowed_paths;
+  if (!Array.isArray(allowedPaths) || allowedPaths.length < 1 || allowedPaths.length > 64 ||
+      !allowedPaths.every(path => typeof path === "string" && path.length > 0 && path.length <= 180 &&
+        !path.startsWith("/") && !path.includes("\\") &&
+        path.split("/").every(part => part !== "" && part !== "." && part !== ".."))) {
+    return "Owner approval contains an invalid or unbounded path allowlist.";
+  }
+  const limits = signed.resource_limits;
+  const limitCaps: Record<string, number> = {
+    cpu_millis: 16_000,
+    memory_bytes: 16 * 1024 ** 3,
+    disk_bytes: 10 * 1024 ** 3,
+    pids: 512,
+    wall_clock_ms: 60 * 60 * 1000,
+    output_bytes: 64 * 1024 ** 2,
+  };
+  if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
+      Object.keys(limits).sort().join(",") !== Object.keys(limitCaps).sort().join(",")) {
+    return "Owner approval must specify the exact host resource-limit set.";
+  }
+  const resourceLimits = limits as Record<string, unknown>;
+  if (Object.entries(limitCaps).some(([name, cap]) =>
+    !Number.isSafeInteger(resourceLimits[name]) ||
+    (resourceLimits[name] as number) <= 0 || (resourceLimits[name] as number) > cap
+  )) {
+    return "Owner approval resource limits exceed the host hard caps.";
   }
   return null;
 }
