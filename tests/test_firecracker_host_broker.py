@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -42,7 +43,7 @@ class HostBrokerTests(unittest.TestCase):
             },
         }
 
-    def broker(self, *, response=None, task=None, host_error=None):
+    def broker(self, *, response=None, task=None, host_error=None, empty=False):
         response = response or {
             "ok": True, "status": "verified",
             "request_id": self.request["request_id"], "host_id": "host-prod-01",
@@ -56,7 +57,7 @@ class HostBrokerTests(unittest.TestCase):
         def http(method, url, token, payload=None):
             self.calls.append((method, url, token, payload))
             if method == "GET":
-                return {"ok": True, "task": task if task is not None else self.task}
+                return {"ok": True, "task": None if empty else (task if task is not None else self.task)}
             return {"ok": True, "task_id": self.task["id"], "status": "completed"}
         def host(_path, payload):
             self.calls.append(("HOST", _path, payload))
@@ -84,7 +85,7 @@ class HostBrokerTests(unittest.TestCase):
         self.assertNotIn("must not be persisted", json.dumps(result_call[3]))
 
     def test_empty_queue_does_not_contact_host(self):
-        broker = self.broker(task=None)
+        broker = self.broker(empty=True)
         self.assertFalse(broker.run_once())
         self.assertFalse(any(call[0] == "HOST" for call in self.calls))
 
@@ -109,6 +110,25 @@ class HostBrokerTests(unittest.TestCase):
             broker.run_once()
             self.assertFalse(any(call[0] == "HOST" for call in self.calls))
             self.calls.clear()
+
+
+    def test_active_task_lease_is_renewed_and_renewal_loss_is_detected(self):
+        broker = self.broker()
+        class StopAfterOneRenewal:
+            def __init__(self):
+                self.calls = 0
+            def wait(self, _seconds):
+                self.calls += 1
+                return self.calls > 1
+        lost = threading.Event()
+        broker._renew_lease(
+            "dispatch-12345678", "claim-" + "x" * 40,
+            StopAfterOneRenewal(), lost,
+        )
+        self.assertFalse(lost.is_set())
+        renewals = [call for call in self.calls if call[0] == "POST" and call[1].endswith("/renew")]
+        self.assertEqual(1, len(renewals))
+        self.assertEqual("host-prod-01", renewals[0][3]["device_id"])
 
     def test_host_receipt_must_bind_host_request_mission_and_revision(self):
         bad = {

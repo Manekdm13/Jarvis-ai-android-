@@ -312,7 +312,9 @@ def _read_broker_config(path_text: str, *, expected_owner_uid: int = 0) -> dict[
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != expected_owner_uid
-                or stat.S_IMODE(info.st_mode) & 0o022 or info.st_size > 8192):
+                or stat.S_IMODE(info.st_mode) not in (0o400, 0o440)
+                or (stat.S_IMODE(info.st_mode) == 0o440 and info.st_gid not in (set(os.getgroups()) | {os.getegid()}))
+                or info.st_size > 8192):
             raise HostBrokerError("broker_config_must_be_root_owned_private_and_bounded")
         raw = os.read(fd, 8193)
         after = os.fstat(fd)
