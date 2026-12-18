@@ -54,9 +54,10 @@ debootstrap --arch="$ARCH" --variant=minbase \
   --include=systemd,systemd-sysv,python3,nodejs,linux-image-cloud-amd64,dracut,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
   "$SUITE" "$ROOTFS" "$SNAPSHOT"
 
+# The pinned 2026-12-15 Debian snapshot resolves nodejs to 24.22.2.
 NODE_VERSION="$(chroot "$ROOTFS" /usr/bin/node --version)"
-if [[ "$NODE_VERSION" != "v24.24.0" ]]; then
-  echo "Pinned Debian forky Node.js runtime mismatch: expected v24.24.0, got $NODE_VERSION" >&2
+if [[ "$NODE_VERSION" != "v24.22.2" ]]; then
+  echo "Pinned Debian forky Node.js runtime mismatch: expected v24.22.2, got $NODE_VERSION" >&2
   exit 1
 fi
 
