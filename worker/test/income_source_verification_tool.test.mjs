@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ToolRegistry } from "../src/tool_registry.ts";
+import { BrainToolRouter } from "../src/tool_router.ts";
+import { registerIncomeSourceVerificationTool } from "../src/income_source_verification_tool.ts";
+
+function createRouter(search) {
+  const registry = new ToolRegistry();
+  registerIncomeSourceVerificationTool(registry, search);
+  return new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+}
+
+const input = {
+  country: "Pakistan",
+  candidates: [
+    { title: "Freelance project", url: "https://www.upwork.com/jobs/example" },
+    { title: "Remote role", url: "https://www.linkedin.com/jobs/view/example" },
+  ],
+};
+
+test("income source verification finds same-provider eligibility sources but never claims verification", async () => {
+  const queries = [];
+  const router = createRouter(async (query) => {
+    queries.push(query);
+    if (query.includes("upwork.com")) return { query, results: [
+      { title: "Upwork eligibility", url: "https://support.upwork.com/hc/en-us/articles/eligibility", snippet: "Country and account requirements" },
+      { title: "Upwork payment methods", url: "https://www.upwork.com/resources/payment-options", snippet: "Payout options" },
+      { title: "Lookalike domain", url: "https://upwork.com.fake.example/eligibility", snippet: "Must be excluded" },
+      { title: "Insecure page", url: "http://www.upwork.com/fees", snippet: "Must be excluded" },
+    ] };
+    return { query, results: [
+      { title: "Third-party job blog", url: "https://jobs-advice.example/linkedin-payouts", snippet: "Not an official source" },
+    ] };
+  });
+  const result = await router.route(
+    { tool: "income.opportunities.verify_sources", input },
+    { grantedScopes: [], requestId: "income-verify-1" },
+  );
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.verification, "official_sources_unverified");
+  assert.equal(result.result.data.candidates[0].status, "official_source_candidates_found");
+  assert.deepEqual(result.result.data.candidates[0].sources.map((source) => source.url), [
+    "https://support.upwork.com/hc/en-us/articles/eligibility",
+    "https://www.upwork.com/resources/payment-options",
+  ]);
+  assert.equal(result.result.data.candidates[1].status, "no_official_source_found");
+  assert.equal(result.result.data.candidates[1].sources.length, 0);
+  assert.equal(queries.length, 2);
+  assert.ok(queries.every((query) => /Pakistan/.test(query) && /eligibility payout payment methods fees/.test(query)));
+  assert.equal(result.result.data.limitations.length, 4);
+});
+
+test("income source verification rejects unsafe or malformed candidate input before searching", async () => {
+  let calls = 0;
+  const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
+  const invalid = [
+    { ...input, country: " " },
+    { ...input, candidates: [] },
+    { ...input, candidates: [{ title: "Unsafe", url: "http://upwork.com" }] },
+    { ...input, candidates: [{ title: "Credential URL", url: "https://user:pass@upwork.com" }] },
+    { ...input, extra: true },
+  ];
+  for (const value of invalid) {
+    const result = await router.route(
+      { tool: "income.opportunities.verify_sources", input: value },
+      { grantedScopes: [] },
+    );
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+  }
+  assert.equal(calls, 0);
+});
+
+test("income source verification isolates provider failures and preserves honest status", async () => {
+  const router = createRouter(async (query) => {
+    if (query.includes("upwork.com")) throw new Error("provider timeout");
+    return { query, results: [] };
+  });
+  const result = await router.route(
+    { tool: "income.opportunities.verify_sources", input },
+    { grantedScopes: [] },
+  );
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.candidates[0].status, "search_unavailable");
+  assert.equal(result.result.data.candidates[1].status, "no_official_source_found");
+  assert.equal(result.result.data.verification, "official_sources_unverified");
+});
