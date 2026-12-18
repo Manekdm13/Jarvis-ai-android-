@@ -306,10 +306,10 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
     return "Owner approval must specify the exact host resource-limit set.";
   }
   const resourceLimits = limits as Record<string, unknown>;
-  if (Object.entries(limitCaps).some(([name, cap]) =>
-    typeof resourceLimits[name] !== "number" || !Number.isSafeInteger(resourceLimits[name]) ||
-    (resourceLimits[name] as number) <= 0 || (resourceLimits[name] as number) > cap
-  )) {
+  if (Object.entries(limitCaps).some(([name, cap]) => {
+    const limit = resourceLimits[name];
+    return typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0 || limit > cap;
+  })) {
     return "Owner approval resource limits exceed the host hard caps.";
   }
   return null;
