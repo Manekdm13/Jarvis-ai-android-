@@ -33,7 +33,7 @@ PROFILES: dict[str, tuple[str, ...]] = {
     # Node 24 is pinned in the immutable guest image. This runs the
     # dependency-free specialist integration test, not the full Worker suite.
     "worker-specialists": (
-        "/usr/bin/node", "--experimental-strip-types", "--test",
+        "/usr/bin/node", "--jitless", "--no-expose-wasm", "--experimental-strip-types", "--test",
         "worker/test/specialist_execution.integration.test.mjs",
     ),
 }
@@ -182,7 +182,7 @@ class FixedProfileExecutor:
                         raise GuestInitError("Guest command exceeded its output budget.")
                 if process.poll() is not None and not selector.get_map():
                     break
-            return int(process.returncode), bytes(output)
+            # subprocess uses negative return codes for signal termination;\n            # normalize to the conventional 128 + signal range so the guest\n            # protocol can report the failure instead of crashing the agent.\n            returncode = int(process.returncode)\n            if returncode < 0:\n                returncode = min(255, 128 + (-returncode))\n            return returncode, bytes(output)
         finally:
             selector.close()
             if process.poll() is None:
