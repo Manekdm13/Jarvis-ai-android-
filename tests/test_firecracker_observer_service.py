@@ -36,7 +36,7 @@ class ObserverServiceTests(unittest.TestCase):
         client_sock, server_sock = socket.socketpair()
         try:
             request = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "attempt_id": "attempt-1",
                 "netns_name": "jarvis-attempt-1",
                 "netns_inode": 888,
@@ -113,7 +113,7 @@ class ObserverServiceTests(unittest.TestCase):
         client_sock, server_sock = socket.socketpair()
         try:
             client_sock.sendall(_frame({
-                "schema_version": 1,
+                "schema_version": 2,
                 "attempt_id": "attempt-1",
                 "netns_name": "jarvis-attempt-1",
                 "netns_inode": 888,
