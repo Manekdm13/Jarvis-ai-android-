@@ -145,6 +145,7 @@ class JailedVM:
     cgroup_path: str
     started_monotonic: float
     process_start_time_ticks: int
+    mount_namespace_inode: int
 
 
 class JailerProcess:
@@ -183,6 +184,22 @@ class JailerProcess:
         if ticks <= 0:
             raise JailerError("Kernel process start-time ticks are invalid.")
         return ticks
+
+    def _process_namespace_inode(self, pid: int, namespace: str) -> int:
+        if (isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0
+                or namespace not in {"mnt", "net"}):
+            raise JailerError("Process namespace identity request is invalid.")
+        try:
+            target = os.readlink(self._proc_root / str(pid) / "ns" / namespace)
+        except OSError as exc:
+            raise JailerError("Cannot capture Firecracker process namespace identity.") from exc
+        match = re.fullmatch(rf"{namespace}:\\[(\\d+)\\]", target)
+        if match is None:
+            raise JailerError("Kernel process namespace handle is malformed.")
+        inode = int(match.group(1), 10)
+        if inode <= 0:
+            raise JailerError("Kernel process namespace inode is invalid.")
+        return inode
 
     @staticmethod
     def _stage_image(source: str, destination: Path, uid: int, gid: int, *, read_only: bool = True) -> str:
@@ -314,12 +331,13 @@ class JailerProcess:
                     raise JailerError("Firecracker API endpoint is not a Unix socket.")
                 try:
                     start_ticks = self._process_start_time_ticks(proc.pid)
+                    mount_namespace_inode = self._process_namespace_inode(proc.pid, "mnt")
                 except Exception:
                     self.stop(proc)
                     raise
                 return JailedVM(
                     attempt_id, proc, api_socket, str(jail_root), str(cgroup),
-                    self._monotonic(), start_ticks,
+                    self._monotonic(), start_ticks, mount_namespace_inode,
                 )
             self._sleep(0.05)
         self.stop(proc)
