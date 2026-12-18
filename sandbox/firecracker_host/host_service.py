@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
+import types
 import json
 import os
 import re
@@ -413,50 +413,84 @@ def _read_root_config(path_text: str) -> dict[str, Any]:
     return value
 
 
-def _load_runtime_factory(path_text: str, expected_sha256: str):
+def _load_runtime_factory(
+    path_text: str,
+    expected_sha256: str,
+    *,
+    trusted_root: str = "/opt/jarvis-host",
+    expected_owner_uid: int = 0,
+):
     path = Path(path_text)
-    trusted_root = Path("/opt/jarvis-host")
-    if (not path.is_absolute() or path.is_symlink()
-            or not path.is_relative_to(trusted_root) or not path.is_file()):
-        raise HostServiceError("Runtime factory must be a regular file beneath /opt/jarvis-host.")
+    root = Path(trusted_root)
+    if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+        raise HostServiceError("Runtime factory trust root must be a provisioned real directory.")
+    root_info = root.stat(follow_symlinks=False)
+    if (not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid != expected_owner_uid
+            or stat.S_IMODE(root_info.st_mode) & 0o022):
+        raise HostServiceError("Runtime factory trust root must be owner-controlled and not group/world writable.")
+    try:
+        relative = path.relative_to(root)
+    except ValueError as exc:
+        raise HostServiceError("Runtime factory must be beneath its pinned trust root.") from exc
+    if (not path.is_absolute() or not relative.parts
+            or any(part in {"", ".", ".."} for part in relative.parts)):
+        raise HostServiceError("Runtime factory path is invalid.")
+    directory = root
+    for part in relative.parts[:-1]:
+        directory = directory / part
+        try:
+            info = directory.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise HostServiceError("Runtime factory parent directory is unavailable.") from exc
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or info.st_uid != expected_owner_uid or stat.S_IMODE(info.st_mode) & 0o022):
+            raise HostServiceError("Runtime factory parent directories must be owner-controlled real directories.")
     fd = None
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != expected_owner_uid
                 or info.st_mode & 0o022 or info.st_size > 256 * 1024):
-            raise HostServiceError("Runtime factory must be a bounded root-owned non-writable file.")
-        chunks = []
+            raise HostServiceError("Runtime factory must be a bounded owner-controlled non-writable file.")
+        chunks, total = [], 0
         while True:
-            chunk = os.read(fd, 8192)
+            chunk = os.read(fd, min(8192, 256 * 1024 + 1 - total))
             if not chunk:
                 break
             chunks.append(chunk)
-            if sum(map(len, chunks)) > 256 * 1024:
+            total += len(chunk)
+            if total > 256 * 1024:
                 raise HostServiceError("Runtime factory exceeds its byte budget.")
         content = b"".join(chunks)
+        after = os.fstat(fd)
+        if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != (
+            after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
+        ):
+            raise HostServiceError("Runtime factory changed while being read.")
     except HostServiceError:
         raise
     except OSError as exc:
-        raise HostServiceError("Root-owned runtime factory could not be opened safely.") from exc
+        raise HostServiceError("Runtime factory could not be opened safely.") from exc
     finally:
         if fd is not None:
             os.close(fd)
+    if not isinstance(expected_sha256, str) or not _SHA.fullmatch(expected_sha256):
+        raise HostServiceError("Pinned runtime factory digest is invalid.")
     if hashlib.sha256(content).hexdigest() != expected_sha256:
         raise HostServiceError("Runtime factory digest differs from the root-owned service config.")
-    spec = importlib.util.spec_from_file_location("jarvis_pinned_host_runtime_factory", path)
-    if spec is None or spec.loader is None:
-        raise HostServiceError("Pinned runtime factory cannot be loaded.")
-    module = importlib.util.module_from_spec(spec)
+    # Execute the exact verified bytes, rather than reopening the file through
+    # an import loader after the digest check.
+    module = types.ModuleType("jarvis_pinned_host_runtime_factory")
+    module.__file__ = str(path)
     try:
-        spec.loader.exec_module(module)
+        code = compile(content, str(path), "exec", dont_inherit=True)
+        exec(code, module.__dict__)
     except Exception as exc:
         raise HostServiceError("Pinned runtime factory failed to load.") from exc
     factory = getattr(module, "create_runtime", None)
     if not callable(factory):
         raise HostServiceError("Runtime factory must export create_runtime(config).")
     return factory
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
