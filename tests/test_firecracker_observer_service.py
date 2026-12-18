@@ -95,6 +95,16 @@ class ObserverServiceTests(unittest.TestCase):
                 signature_verifier=lambda *_args: True,
             )
 
+    def test_proc_inspection_requires_cap_sys_ptrace(self):
+        from sandbox.firecracker_host.observer_service import (
+            ObserverServiceError, require_proc_inspection_capability,
+        )
+        with self.assertRaisesRegex(ObserverServiceError, "CAP_SYS_PTRACE"):
+            require_proc_inspection_capability("Name: observer\\nCapEff: 0000000000000000\\n")
+        require_proc_inspection_capability(
+            "Name: observer\\nCapEff: 0000000000080000\\n"
+        )
+
     def test_boolean_schema_version_is_rejected(self):
         client_sock, server_sock = socket.socketpair()
         try:
