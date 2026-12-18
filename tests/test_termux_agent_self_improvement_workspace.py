@@ -23,7 +23,6 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             command,
         )
         self.assertNotIn("--no-expose-wasm", command)
-        )
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "repo"
