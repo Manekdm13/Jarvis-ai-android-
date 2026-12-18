@@ -95,7 +95,7 @@ class ObserverUnixClient:
             if not 1 <= size <= _MAX_FRAME:
                 raise ObserverServiceError("Observer response frame is outside the byte budget.")
             response = json.loads(_read_exact(conn, size).decode("utf-8"))
-        required = {"schema_version", "observer_id", "nonce", "attempt_id", "vm_pid", "vm_start_time_ticks", "evidence", "signing_key_id", "signature"}
+        required = {"schema_version", "observer_id", "nonce", "attempt_id", "vm_pid", "vm_start_time_ticks", "netns_inode", "evidence", "signing_key_id", "signature"}
         if not isinstance(response, dict) or set(response) != required:
             raise ObserverServiceError("Observer response schema is invalid.")
         evidence_value = response["evidence"]
@@ -138,6 +138,8 @@ class ObserverUnixClient:
                     or isinstance(attestation.get("vm_start_time_ticks"), bool)
                     or not isinstance(attestation.get("vm_start_time_ticks"), int)
                     or attestation["vm_start_time_ticks"] <= 0
+                    or isinstance(attestation.get("netns_inode"), bool)
+                    or not isinstance(attestation.get("netns_inode"), int) or attestation["netns_inode"] <= 0
                     or unsigned.get("evidence") != {
                         "vm_process_absent": evidence.vm_process_absent,
                         "cgroup_empty": evidence.cgroup_empty,
