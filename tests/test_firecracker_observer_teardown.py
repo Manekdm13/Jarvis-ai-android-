@@ -195,8 +195,8 @@ class IndependentObserverMountTests(unittest.TestCase):
             handle.touch()
             inode = handle.stat().st_ino
             (process / "mountinfo").write_text(
-                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n"
-                "37 25 0:33 / /run/jarvis/mnt-handle rw,relatime - nsfs nsfs rw\\n",
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n"
+                "37 25 0:33 / /run/jarvis/mnt-handle rw,relatime - nsfs nsfs rw\n",
                 encoding="utf-8",
             )
             self.assertTrue(observer._namespace_referenced(inode, "mnt"))
