@@ -54,6 +54,55 @@ class OutputQuarantinerTests(unittest.TestCase):
         self.assertEqual("python-tests", decoded["results"][0]["profile"])
         self.assertEqual(self.payload.decode(), decoded["results"][0]["output"])
 
+    def test_all_three_fixed_guest_profiles_can_be_quarantined_and_decoded(self):
+        cases = (
+            ("python-tests", "python_tests"),
+            ("python-compile", "python_compile"),
+            ("worker-specialists", "worker_specialist_tests"),
+        )
+        for index, (profile, check) in enumerate(cases, start=2):
+            with self.subTest(profile=profile):
+                request = SimpleNamespace(
+                    attempt_id=f"attempt-{index:03d}",
+                    task_id="specialist-profile",
+                    workspace_digest="a" * 64,
+                    command_profile=profile,
+                    limits={"output_bytes": 65536},
+                )
+                payload = f"{profile} profile passed".encode("utf-8")
+                result = {
+                    "schema_version": 1,
+                    "attempt_id": request.attempt_id,
+                    "exit_code": 0,
+                    "output_bytes": len(payload),
+                    "output_sha256": hashlib.sha256(payload).hexdigest(),
+                    "output_b64": base64.b64encode(payload).decode("ascii"),
+                }
+                manifest = self.quarantiner(request, result)
+                decoded = self.quarantiner.decode_for_workspace(
+                    output=manifest,
+                    request=request,
+                    mission={"id": "mission-001"},
+                    checks=[check],
+                    profiles=[profile],
+                    base_revision="b" * 40,
+                )
+                self.assertEqual(check, decoded["results"][0]["check"])
+                self.assertEqual(profile, decoded["results"][0]["profile"])
+                self.assertEqual(payload.decode("utf-8"), decoded["results"][0]["output"])
+
+    def test_decoder_rejects_profile_check_mismatch(self):
+        manifest = self.quarantiner(self.request, self.result)
+        with self.assertRaises(OutputQuarantineError):
+            self.quarantiner.decode_for_workspace(
+                output=manifest,
+                request=self.request,
+                mission={"id": "mission-001"},
+                checks=["python_compile"],
+                profiles=["python-tests"],
+                base_revision="b" * 40,
+            )
+
     def test_refuses_attempt_output_overwrite(self):
         self.quarantiner(self.request, self.result)
         with self.assertRaises(OutputQuarantineError):
