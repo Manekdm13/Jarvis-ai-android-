@@ -11,6 +11,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
         proc = root / "proc"
         pid = proc / "123"
         pid.mkdir(parents=True)
+        (pid / "task").mkdir()
         (pid / "cmdline").write_bytes(b"")
         (pid / "cgroup").write_text("0::/\n", encoding="ascii")
         (pid / "ns").mkdir()
