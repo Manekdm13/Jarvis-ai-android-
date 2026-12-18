@@ -91,13 +91,13 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 allowedPaths = item.optJSONArray("allowedPaths")?.let { paths ->
                     (0 until paths.length()).map { paths.getString(it) }.toSet()
                 } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS,
-                // Older app versions queued approved missions to Termux. Preserve
-                // the ability to pause those legacy tasks, but never infer a new
-                // host dispatch for records written by this version.
+                // Previous versions persisted the approval before attempting
+                // Termux dispatch, so a missing state is not proof that a task
+                // reached Termux. Migrate unknown records to the safe waiting state.
                 executionState = JarvisSelfImprovementExecutionState.valueOf(
                     item.optString(
                         "executionState",
-                        JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED.name
+                        JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST.name
                     )
                 )
             )
