@@ -37,6 +37,7 @@ class FirecrackerBootstrapTests(unittest.TestCase):
             expected_owner_id="owner-1",
             expected_signing_key_id="owner-key-1",
             signature_verifier=lambda *_args: True,
+            _allow_test_backend_for_test=True,
             configure_executor=configured.append,
             now_ms=lambda: 1500,
         )
