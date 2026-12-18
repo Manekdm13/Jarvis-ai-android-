@@ -33,6 +33,7 @@ class Boundary:
     attempt_id: str
     cgroup_path: str
     netns_name: str
+    netns_inode: int
     tap_name: str
     nft_table: str
     cpu_millis: int
@@ -62,6 +63,7 @@ class LinuxResourceManager:
         exists: Callable[[str], bool] = os.path.exists,
         read_text: Callable[[str], str] | None = None,
         write_text: Callable[[str, str], None] | None = None,
+        stat_path: Callable[[str], Any] | None = None,
         expected_owner_uid: int = 0,
         io_device: tuple[int, int] | None = None,
     ):
@@ -74,6 +76,7 @@ class LinuxResourceManager:
         self.exists = exists
         self.read_text = read_text or (lambda p: Path(p).read_text(encoding="ascii").strip())
         self.write_text = write_text or self._write_control
+        self.stat_path = stat_path or (lambda value: Path(value).stat(follow_symlinks=False))
         self._active: dict[str, Boundary] = {}
 
     @staticmethod
@@ -188,6 +191,13 @@ class LinuxResourceManager:
 
             self._command(["/usr/sbin/ip", "netns", "add", netns])
             created_netns = True
+            try:
+                netns_info = self.stat_path(str(self.netns_root / netns))
+                netns_inode = netns_info.st_ino
+            except (OSError, AttributeError) as exc:
+                raise LinuxIsolationError("Cannot capture the new network namespace inode.") from exc
+            if isinstance(netns_inode, bool) or not isinstance(netns_inode, int) or netns_inode <= 0:
+                raise LinuxIsolationError("New network namespace inode is invalid.")
             self._command(["/usr/sbin/ip", "-n", netns, "link", "set", "lo", "down"])
             self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/ip",
                            "tuntap", "add", "dev", tap, "mode", "tap"])
@@ -202,7 +212,7 @@ class LinuxResourceManager:
                            "{ type filter hook forward priority 0; policy drop; }"])
             ruleset = self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "list", "table", "inet", table])
             self._verify_default_drop_ruleset(ruleset)
-            boundary = Boundary(attempt_id, str(cgroup), netns, tap, table, cpu, memory, pids, io_device, io_read, io_write)
+            boundary = Boundary(attempt_id, str(cgroup), netns, netns_inode, tap, table, cpu, memory, pids, io_device, io_read, io_write)
             self._active[attempt_id] = boundary
             return boundary
         except Exception:
