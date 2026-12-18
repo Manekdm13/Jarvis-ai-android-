@@ -59,7 +59,7 @@ class IndependentTeardownObserver:
     @staticmethod
     def _unescape_mount_field(value: str) -> str:
         # procfs mountinfo escapes space, tab, newline and backslash as octal.
-        return re.sub(r"\\\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
+        return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
 
     def _mounts_beneath(self, jail_root: str) -> list[tuple[int, str]]:
         """Find mounts pinned beneath the attempt jail in every visible mount namespace.
