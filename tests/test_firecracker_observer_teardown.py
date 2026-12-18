@@ -185,6 +185,22 @@ class IndependentObserverMountTests(unittest.TestCase):
             evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
             self.assertFalse(evidence.writable_mounts_absent)
 
+    def test_bind_mounted_namespace_handle_blocks_teardown_after_process_exit(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            process = root / "proc" / "123"
+            handle = process / "root" / "run" / "jarvis" / "mnt-handle"
+            handle.parent.mkdir(parents=True)
+            handle.touch()
+            inode = handle.stat().st_ino
+            (process / "mountinfo").write_text(
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n"
+                "37 25 0:33 / /run/jarvis/mnt-handle rw,relatime - nsfs nsfs rw\\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(observer._namespace_referenced(inode, "mnt"))
+
     def test_thread_only_mount_namespace_fd_blocks_teardown(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
