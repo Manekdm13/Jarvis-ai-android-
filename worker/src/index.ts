@@ -6,6 +6,7 @@ import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { searchTinyFish } from "./tinyfish_search.ts";
+import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1294,6 +1295,9 @@ export default {
       coreToolRegistry,
       (env.BROWSER || env.TINYFISH_API_KEY) ? (query, signal) => searchPublicWeb(env, query, signal) : undefined,
     );
+    if (env.BROWSER || env.TINYFISH_API_KEY) {
+      registerIncomeOpportunityTools(coreToolRegistry, (query, signal) => searchPublicWeb(env, query, signal));
+    }
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
     const brainToolRouter = new BrainToolRouter(
