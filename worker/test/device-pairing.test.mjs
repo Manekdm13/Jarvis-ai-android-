@@ -474,6 +474,33 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
     assert.equal(db.tasks.length, 1);
   }
 
+  const malformedApprovalPayload = {
+    ...payload,
+    mission: {
+      ...payload.mission,
+      execution_approval: {
+        ...payload.mission.execution_approval,
+        signature: "not-a-valid-ed25519-signature",
+      },
+    },
+  };
+  const malformedApprovalObject = {
+    ...signedObject, dispatch_id: "host-mission-host-006", payload: malformedApprovalPayload,
+  };
+  const malformedTimestamp = Date.now();
+  const malformedNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const malformedCanonical = String(malformedTimestamp) + "." + malformedNonce + "." + JSON.stringify(malformedApprovalObject);
+  const malformedSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(malformedCanonical),
+  ));
+  const malformedApproval = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", {
+      ...malformedApprovalObject, timestamp: malformedTimestamp, nonce: malformedNonce, signature: malformedSignature,
+    }), env,
+  ));
+  assert.equal(malformedApproval.status, 400);
+  assert.equal(db.tasks.length, 1);
+
   const expiredPayload = {
     ...payload,
     mission: {
