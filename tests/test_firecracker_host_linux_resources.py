@@ -60,7 +60,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         parent = Path(self.temp.name) / "delegated"
-        parent.mkdir(mode=0o700)
+        parent.mkdir(mode=0o755)
         self.parent = str(parent)
         self.netns_root = str(Path(self.temp.name) / "netns")
         Path(self.netns_root).mkdir()
@@ -188,6 +188,25 @@ class LinuxResourceManagerTests(unittest.TestCase):
             write_text=self.host.write,
         )
         with self.assertRaisesRegex(LinuxIsolationError, "root service"):
+            manager.create("attempt-123", self.limits())
+        self.assertEqual(self.host.commands, [])
+
+    def test_rejects_private_cgroup_parent_unreadable_by_observer(self):
+        private_parent = Path(self.temp.name) / "private-cgroup"
+        private_parent.mkdir(mode=0o700)
+        manager = LinuxResourceManager(
+            cgroup_parent=str(private_parent),
+            netns_root=self.netns_root,
+            runner=self.host.run,
+            euid=lambda: 0,
+            expected_owner_uid=os.stat(private_parent).st_uid,
+            io_device=(8, 1),
+            exists=self.host.exists,
+            read_text=self.host.read,
+            write_text=self.host.write,
+            stat_path=lambda _path: SimpleNamespace(st_ino=12345),
+        )
+        with self.assertRaisesRegex(LinuxIsolationError, "mode 0755"):
             manager.create("attempt-123", self.limits())
         self.assertEqual(self.host.commands, [])
 
