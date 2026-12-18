@@ -315,5 +315,6 @@ internal class JarvisDevicePairingClient(context: Context) {
         const val PREFERENCES = "jarvis_device_pairing"
         const val STORAGE_KEY_ALIAS = "jarvis_device_pairing_storage_v1"
         const val KEY_DEVICE_ID = "paired_termux_device_id"
+        const val KEY_HOST_DEVICE_ID = "paired_dedicated_host_device_id"
     }
 }
