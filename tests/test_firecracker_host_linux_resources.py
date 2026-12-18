@@ -85,6 +85,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
     def test_creates_exact_cgroup_limits_and_default_drop_inside_netns(self):
         boundary = self.manager.create("attempt-123", self.limits())
 
+        self.assertEqual(stat.S_IMODE(os.stat(boundary.cgroup_path).st_mode), 0o755)
         self.assertEqual(self.host.files[boundary.cgroup_path + "/cpu.max"], "150000 100000")
         self.assertEqual(self.host.files[boundary.cgroup_path + "/memory.max"], str(1024**3))
         self.assertEqual(self.host.files[boundary.cgroup_path + "/memory.swap.max"], "0")
