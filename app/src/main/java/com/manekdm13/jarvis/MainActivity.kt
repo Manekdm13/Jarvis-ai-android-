@@ -401,7 +401,7 @@ class MainActivity : ComponentActivity() {
                 JarvisVoiceSessionService.ACTION_TRANSCRIPT -> { voicePartialTranscript?.invoke(""); dispatchPendingVoiceEvents() }
                 JarvisVoiceSessionService.ACTION_PARTIAL -> {
                     if (value.isNotBlank() && voiceTurnGuard.isLikelyUserBargeIn(
-                            value, currentSpokenText, cloudPlaybackActive || localTtsPlaybackActive
+                            value, currentSpokenText.orEmpty(), cloudPlaybackActive || localTtsPlaybackActive
                         )) {
                         stopCurrentSpeech()
                     }
