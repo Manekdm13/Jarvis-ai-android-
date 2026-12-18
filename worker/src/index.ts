@@ -269,7 +269,7 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
       typeof signed.owner_id !== "string" || !signed.owner_id ||
       typeof signed.attempt_id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(signed.attempt_id) ||
       typeof signed.signing_key_id !== "string" || !signed.signing_key_id ||
-      typeof signed.signature !== "string" || signed.signature.length < 1 || signed.signature.length > 1024 ||
+      typeof signed.signature !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(signed.signature) ||
       typeof signed.workspace_digest !== "string" || !/^[0-9a-f]{64}$/.test(signed.workspace_digest) ||
       typeof signed.fencing_token !== "string" || !/^[0-9a-f]{64,128}$/.test(signed.fencing_token) ||
       signed.network_policy !== "deny_all") {
