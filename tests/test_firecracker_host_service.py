@@ -163,10 +163,10 @@ class HostServiceTests(unittest.TestCase):
             raw = _canonical(self.payload())
             sender.sendall(_HEADER.pack(len(raw)) + raw)
             service._handle_connection(receiver)
-            size = _HEADER.unpack(receiver.recv(_HEADER.size))[0]
+            size = _HEADER.unpack(sender.recv(_HEADER.size))[0]
             response = bytearray()
             while len(response) < size:
-                response.extend(receiver.recv(size - len(response)))
+                response.extend(sender.recv(size - len(response)))
             self.assertEqual("verified", json.loads(response.decode())["status"])
         finally:
             sender.close()
