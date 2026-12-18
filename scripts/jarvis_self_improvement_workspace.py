@@ -1010,7 +1010,7 @@ def review_patch_before_apply(patch: str, mission: dict) -> dict:
             raise WorkspaceError("Pre-implementation review could not parse the proposed patch: " + parsed.stdout[-1200:])
         paths = []
         for line in parsed.stdout.splitlines():
-            parts = line.split("\\t")
+            parts = line.split("\t")
             if len(parts) == 3:
                 paths.append(parts[2])
     finally:
