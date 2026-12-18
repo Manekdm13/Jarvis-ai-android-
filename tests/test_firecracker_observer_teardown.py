@@ -20,7 +20,7 @@ class IndependentObserverMountTests(unittest.TestCase):
         (process / "fd").mkdir()
         (process / "net").mkdir()
         (process / "net" / "dev").write_text(
-            "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+            "Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n",
             encoding="ascii",
         )
         if mountinfo is not None:
@@ -74,21 +74,21 @@ class IndependentObserverMountTests(unittest.TestCase):
     def test_live_pinned_vm_pid_blocks_teardown(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
-            (process / "cmdline").write_bytes(b"unrelated\\x00process\\x00")
+            (process / "cmdline").write_bytes(b"unrelated\x00process\x00")
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
             (process / "fd").mkdir()
             (process / "net").mkdir()
             (process / "net" / "dev").write_text(
-                "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+                "Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n",
                 encoding="ascii",
             )
-            (process / "cgroup").write_text("0::/user.slice\\n", encoding="ascii")
+            (process / "cgroup").write_text("0::/user.slice\n", encoding="ascii")
             (process / "mountinfo").write_text(
-                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n",
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n",
                 encoding="utf-8",
             )
             fields = ["0"] * 18 + ["777"]
@@ -102,21 +102,21 @@ class IndependentObserverMountTests(unittest.TestCase):
     def test_reused_pid_with_different_start_time_is_not_the_original_vm(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
-            (process / "cmdline").write_bytes(b"unrelated\\x00process\\x00")
+            (process / "cmdline").write_bytes(b"unrelated\x00process\x00")
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
             (process / "fd").mkdir()
             (process / "net").mkdir()
             (process / "net" / "dev").write_text(
-                "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+                "Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n",
                 encoding="ascii",
             )
-            (process / "cgroup").write_text("0::/user.slice\\n", encoding="ascii")
+            (process / "cgroup").write_text("0::/user.slice\n", encoding="ascii")
             (process / "mountinfo").write_text(
-                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n",
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n",
                 encoding="utf-8",
             )
             fields = ["0"] * 18 + ["999"]
@@ -130,13 +130,13 @@ class IndependentObserverMountTests(unittest.TestCase):
     def test_open_namespace_fd_blocks_teardown_after_named_handle_is_removed(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
             (process / "cmdline").write_bytes(b"unrelated")
             (process / "cgroup").write_text("0::/user.slice")
             (process / "mountinfo").write_text(
-                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n"
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n"
             )
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
@@ -144,8 +144,8 @@ class IndependentObserverMountTests(unittest.TestCase):
             (process / "fd" / "9").symlink_to("net:[888]")
             (process / "net").mkdir()
             (process / "net" / "dev").write_text(
-                "Inter-| Receive | Transmit\\n"
-                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n"
+                "Inter-| Receive | Transmit\n"
+                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n"
             )
             evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
             self.assertFalse(evidence.network_namespace_removed)
@@ -153,22 +153,22 @@ class IndependentObserverMountTests(unittest.TestCase):
     def test_tap_moved_to_an_unrelated_namespace_blocks_teardown(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n")
             process = root / "proc" / "456"
             process.mkdir()
             (process / "cmdline").write_bytes(b"unrelated")
             (process / "cgroup").write_text("0::/user.slice")
             (process / "mountinfo").write_text(
-                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n"
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n"
             )
             (process / "ns").mkdir()
             (process / "ns" / "net").symlink_to("net:[999]")
             (process / "fd").mkdir()
             (process / "net").mkdir()
             (process / "net" / "dev").write_text(
-                "Inter-| Receive | Transmit\\n"
-                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n"
-                " tapjarvis1: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\\n"
+                "Inter-| Receive | Transmit\n"
+                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n"
+                " tapjarvis1: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
             )
             evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
             self.assertFalse(evidence.tap_device_removed)
