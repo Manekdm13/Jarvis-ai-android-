@@ -14,6 +14,7 @@ import binascii
 import json
 import os
 import signal
+import shutil
 import ssl
 import subprocess
 import sys
@@ -192,6 +193,9 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
             "        self.assertTrue(Path('/output').is_dir())\n",
             encoding="utf-8",
         )
+        # Stage the real dependency-free Worker specialist suite; omit packages and secrets.
+        shutil.copytree(ROOT / "worker", workspace / "worker",
+                        ignore=shutil.ignore_patterns("node_modules", "dist", ".wrangler"))
         disk_dir = root / "disks"
         disk_dir.mkdir(mode=0o700)
         disks = GuestDiskBuilder(expected_owner_uid=0).build(
@@ -246,7 +250,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     "schema_version": 1,
                     "attempt_id": attempt_id,
                     "workspace_digest": digest,
-                    "command_profile": "python-tests",
+                    "command_profile": "worker-specialists",
                     "timeout_seconds": 30,
                 }
                 deadline = time.monotonic() + 120
