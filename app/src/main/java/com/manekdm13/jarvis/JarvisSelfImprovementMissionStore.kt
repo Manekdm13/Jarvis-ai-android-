@@ -37,8 +37,13 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         }
     }
 
-    fun findRunnable(nowMillis: Long): List<JarvisSelfImprovementMission> =
-        loadAll().filter { it.approvedByUser && it.expiresAtMillis > nowMillis }
+    /** Only pre-gate missions that were actually dispatched to Termux may use its pause queue. */
+    fun findLegacyTermuxMissionsToPause(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
+        }
 
     fun save(mission: JarvisSelfImprovementMission) = synchronized(LOCK) {
         val existing = loadForMutation()
@@ -85,7 +90,16 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 allowedDomains = parsedDomains,
                 allowedPaths = item.optJSONArray("allowedPaths")?.let { paths ->
                     (0 until paths.length()).map { paths.getString(it) }.toSet()
-                } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS
+                } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS,
+                // Older app versions queued approved missions to Termux. Preserve
+                // the ability to pause those legacy tasks, but never infer a new
+                // host dispatch for records written by this version.
+                executionState = JarvisSelfImprovementExecutionState.valueOf(
+                    item.optString(
+                        "executionState",
+                        JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED.name
+                    )
+                )
             )
         }
         require(missions.map { it.id }.distinct().size == missions.size) { "Mission ledger contains duplicate IDs." }
@@ -110,6 +124,7 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 put("allowedPaths", JSONArray().apply {
                     mission.allowedPaths.sorted().forEach { put(it) }
                 })
+                put("executionState", mission.executionState.name)
             })
         }
         val encrypted = encrypt(array.toString())
