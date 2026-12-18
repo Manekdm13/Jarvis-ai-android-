@@ -127,6 +127,52 @@ class IndependentObserverMountTests(unittest.TestCase):
             evidence = self.observe(observer, vm_pid=456, vm_start_time_ticks=777)
             self.assertTrue(evidence.vm_process_absent)
 
+    def test_open_namespace_fd_blocks_teardown_after_named_handle_is_removed(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            process = root / "proc" / "456"
+            process.mkdir()
+            (process / "cmdline").write_bytes(b"unrelated")
+            (process / "cgroup").write_text("0::/user.slice")
+            (process / "mountinfo").write_text(
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n"
+            )
+            (process / "ns").mkdir()
+            (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "fd").mkdir()
+            (process / "fd" / "9").symlink_to("net:[888]")
+            (process / "net").mkdir()
+            (process / "net" / "dev").write_text(
+                "Inter-| Receive | Transmit\\n"
+                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n"
+            )
+            evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
+            self.assertFalse(evidence.network_namespace_removed)
+
+    def test_tap_moved_to_an_unrelated_namespace_blocks_teardown(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            process = root / "proc" / "456"
+            process.mkdir()
+            (process / "cmdline").write_bytes(b"unrelated")
+            (process / "cgroup").write_text("0::/user.slice")
+            (process / "mountinfo").write_text(
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n"
+            )
+            (process / "ns").mkdir()
+            (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "fd").mkdir()
+            (process / "net").mkdir()
+            (process / "net" / "dev").write_text(
+                "Inter-| Receive | Transmit\\n"
+                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n"
+                " tapjarvis1: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\\n"
+            )
+            evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
+            self.assertFalse(evidence.tap_device_removed)
+
     def test_unreadable_mount_table_fails_closed(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
