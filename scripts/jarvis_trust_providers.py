@@ -41,7 +41,8 @@ def _trusted_public_key(name: str) -> tuple[Path, str]:
         material = path.read_bytes()
     except OSError as exc:
         raise TrustProviderError(f"Pinned public key {name} is unreadable.") from exc
-    if (path.parent.is_symlink() or not stat.S_ISDIR(parent_info.st_mode)
+    if (path.parent.is_symlink() or path.parent.resolve(strict=True) != path.parent
+            or not stat.S_ISDIR(parent_info.st_mode)
             or parent_info.st_uid != 0 or parent_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
             or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
             or info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
