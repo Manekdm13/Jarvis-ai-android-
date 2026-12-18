@@ -108,6 +108,7 @@ class JailedVM:
     jail_root: str
     cgroup_path: str
     started_monotonic: float
+    process_start_time_ticks: int
 
 
 class JailerProcess:
@@ -115,11 +116,37 @@ class JailerProcess:
 
     def __init__(self, config: JailerConfig, *, popen: Callable = subprocess.Popen,
                  monotonic: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+        proc_root: str = "/proc"):
         self.config = config
         self._popen = popen
         self._monotonic = monotonic
         self._sleep = sleep
+        self._proc_root = Path(proc_root)
+
+    def _process_start_time_ticks(self, pid: int) -> int:
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            raise JailerError("Firecracker process PID is invalid.")
+        try:
+            raw = (self._proc_root / str(pid) / "stat").read_text(encoding="ascii")
+        except OSError as exc:
+            raise JailerError("Cannot capture Firecracker process start-time identity.") from exc
+        # comm is parenthesized and may contain spaces or ')' characters. The
+        # final ')' separates it from fields beginning at field 3 (state).
+        close = raw.rfind(")")
+        if close < 0:
+            raise JailerError("Kernel process stat record is malformed.")
+        fields = raw[close + 1:].split()
+        # starttime is field 22; fields[0] is field 3 (state).
+        if len(fields) <= 19:
+            raise JailerError("Kernel process stat record lacks start-time ticks.")
+        try:
+            ticks = int(fields[19], 10)
+        except ValueError as exc:
+            raise JailerError("Kernel process start-time ticks are malformed.") from exc
+        if ticks <= 0:
+            raise JailerError("Kernel process start-time ticks are invalid.")
+        return ticks
 
     @staticmethod
     def _stage_image(source: str, destination: Path, uid: int, gid: int, *, read_only: bool = True) -> str:
@@ -249,7 +276,15 @@ class JailerProcess:
                 if not stat.S_ISSOCK(st.st_mode):
                     self.stop(proc)
                     raise JailerError("Firecracker API endpoint is not a Unix socket.")
-                return JailedVM(attempt_id, proc, api_socket, str(jail_root), str(cgroup), self._monotonic())
+                try:
+                    start_ticks = self._process_start_time_ticks(proc.pid)
+                except Exception:
+                    self.stop(proc)
+                    raise
+                return JailedVM(
+                    attempt_id, proc, api_socket, str(jail_root), str(cgroup),
+                    self._monotonic(), start_ticks,
+                )
             self._sleep(0.05)
         self.stop(proc)
         raise JailerError("Firecracker API socket did not become ready before the startup deadline.")
