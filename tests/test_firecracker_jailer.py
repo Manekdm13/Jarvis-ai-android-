@@ -66,7 +66,7 @@ class FirecrackerJailerArgTests(unittest.TestCase):
             proc_root = Path(temp)
             process_dir = proc_root / "4242"
             process_dir.mkdir()
-            fields = ["0"] * 19 + ["777"]
+            fields = ["0"] * 18 + ["777"]
             (process_dir / "stat").write_text(
                 "4242 (firecracker (jailer)) S " + " ".join(fields),
                 encoding="ascii",
