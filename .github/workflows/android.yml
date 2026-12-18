@@ -51,7 +51,7 @@ jobs:
       - name: Test workspace capability trust wiring
         run: python3 -m unittest discover -s tests -p 'test_jarvis_workspace_trust_wiring.py' -v
       - name: Compile autonomous self-improvement and capability-growth scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_trust_providers.py
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_trust_providers.py scripts/jarvis_life_improvement.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
