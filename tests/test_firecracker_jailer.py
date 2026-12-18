@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sandbox.firecracker_host.jailer import JailerConfig, JailerError, JailerProcess
+from sandbox.firecracker_host.jailer import (
+    JailerConfig, JailerError, JailerProcess, require_root_owned_path_chain,
+)
 
 
 def config(**overrides):
@@ -32,6 +34,21 @@ def config(**overrides):
 
 
 class FirecrackerJailerArgTests(unittest.TestCase):
+    def test_jailer_input_parent_chain_rejects_symlinked_ancestor(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            actual = root / "actual"
+            actual.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(actual, target_is_directory=True)
+            with self.assertRaisesRegex(JailerError, "root-owned directory"):
+                require_root_owned_path_chain(alias)
+
+    def test_jailer_input_parent_chain_rejects_untrusted_owner(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(JailerError, "root-owned directory"):
+                require_root_owned_path_chain(Path(temp))
+
     def test_chroot_path_matches_firecracker_jailer_layout(self):
         process = JailerProcess(config())
         paths = process.paths_for_attempt("attempt-123")
