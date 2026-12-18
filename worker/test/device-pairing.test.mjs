@@ -362,3 +362,47 @@ test("pairing challenge locks after five failures and rejects expired codes", as
   }), env);
   assert.equal(expired.status, 410);
 });
+
+
+test("signed Android dispatch fails closed for Firecracker host execution until host enrollment and owner authorization exist", async () => {
+  const deviceId = "termux-test-device";
+  const deviceToken = "device-token-" + "d".repeat(48);
+  const db = new PairingDb(deviceId, await digest(deviceToken));
+  const env = {
+    DEVICE_DB: db,
+    JARVIS_DEVICE_TOKEN: "bootstrap-" + "b".repeat(48),
+    CHAT_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  const hostPayload = {
+    mission: {
+      id: "mission-host-001",
+      approved_by_user: true,
+      tasks: [{ id: "task-host-001" }],
+      execution_approval: {
+        mission_id: "mission-host-001",
+        task_id: "task-host-001",
+        command_profile: "worker-specialists",
+        signature: "placeholder-is-not-cryptographic-verification",
+      },
+    },
+    checks: ["worker_specialist_tests"],
+    profiles: ["worker-specialists"],
+    base_revision: "a".repeat(40),
+  };
+  const response = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", {
+      device_id: deviceId,
+      action: "firecracker_execution",
+      dispatch_id: "mission-host-001",
+      payload: hostPayload,
+      timestamp: Date.now(),
+      nonce: b64url(crypto.getRandomValues(new Uint8Array(24))),
+      signature: "syntactically-valid-but-not-verified",
+    }),
+    env,
+  ));
+  assert.equal(response.status, 400);
+  assert.match(response.body.error, /Invalid or stale signed dispatch envelope/);
+  assert.equal(db.tasks.length, 0);
+  assert.equal(db.nonces.size, 0);
+});
