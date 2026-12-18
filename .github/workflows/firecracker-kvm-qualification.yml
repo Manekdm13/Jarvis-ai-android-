@@ -100,7 +100,7 @@ jobs:
           test -s initrd.img
           test -s rootfs.ext4
           test -s kernel.config
-          grep -Fxq "node=v24.24.0" BUILD-METADATA
+          grep -Fxq "node=v24.22.2" BUILD-METADATA
           test "$(grep '^kernel_config_sha256=' BUILD-METADATA | cut -d= -f2)" = "$(sha256sum kernel.config | cut -d' ' -f1)"
       - name: Upload unqualified guest image build artifact
         uses: actions/upload-artifact@v4
