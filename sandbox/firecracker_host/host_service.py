@@ -361,7 +361,7 @@ class HostControlService:
                 pass
 
 
-def _read_root_config(path_text: str) -> dict[str, Any]:
+def _read_root_config(path_text: str, *, expected_owner_uid: int = 0) -> tuple[dict[str, Any], str]:
     path = Path(path_text)
     if not path.is_absolute() or path.is_symlink():
         raise HostServiceError("Host service config path must be absolute and non-symlinked.")
@@ -369,7 +369,7 @@ def _read_root_config(path_text: str) -> dict[str, Any]:
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != expected_owner_uid
                 or stat.S_IMODE(info.st_mode) != 0o400 or info.st_size > 32 * 1024):
             raise HostServiceError("Host service config must be root-owned, mode 0400, and bounded.")
         chunks, total = [], 0
@@ -501,7 +501,8 @@ def main(argv: list[str] | None = None) -> int:
             raise HostServiceError("Dedicated Firecracker host service must start as its provisioned root identity.")
         config, config_sha256 = _read_root_config(args.config)
         factory = _load_runtime_factory(config["runtime_factory_path"], config["runtime_factory_sha256"])
-        runtime = factory(config)
+        runtime_config = {**config, "service_config_sha256": config_sha256}
+        runtime = factory(runtime_config)
         if not isinstance(runtime, dict) or set(runtime) != {
             "workspace_root", "adapter_factory", "qualification_gate", "revision_provider"
         }:

@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 from sandbox.firecracker_host.host_service import (
-    HostControlService, HostQualificationGate, HostServiceError, _canonical, _HEADER,
+    HostControlService, HostQualificationGate, HostServiceError,
+    _canonical, _HEADER, _read_root_config,
 )
 
 
@@ -101,6 +102,40 @@ class HostServiceTests(unittest.TestCase):
             "checks": ["worker_specialist_tests"],
             "profiles": ["worker-specialists"], "base_revision": "c" * 40,
         }
+
+    def test_root_config_returns_digest_of_exact_mode_0400_bytes(self):
+        config_path = self.base / "service.json"
+        config = {
+            "schema_version": 1,
+            "host_id": "host-1",
+            "socket_path": str(self.run_dir / "host.sock"),
+            "socket_gid": os.getegid(),
+            "allowed_peer_uids": [os.geteuid()],
+            "runtime_factory_path": "/opt/jarvis-host/runtime_factory.py",
+            "runtime_factory_sha256": "f" * 64,
+        }
+        raw = json.dumps(config, sort_keys=True, separators=(",", ":")).encode()
+        config_path.write_bytes(raw)
+        config_path.chmod(0o400)
+        loaded, digest = _read_root_config(str(config_path), expected_owner_uid=os.geteuid())
+        self.assertEqual(config, loaded)
+        self.assertEqual(__import__("hashlib").sha256(raw).hexdigest(), digest)
+
+    def test_root_config_rejects_group_or_world_writable_file(self):
+        config_path = self.base / "service-writable.json"
+        config = {
+            "schema_version": 1,
+            "host_id": "host-1",
+            "socket_path": str(self.run_dir / "host.sock"),
+            "socket_gid": os.getegid(),
+            "allowed_peer_uids": [os.geteuid()],
+            "runtime_factory_path": "/opt/jarvis-host/runtime_factory.py",
+            "runtime_factory_sha256": "f" * 64,
+        }
+        config_path.write_text(json.dumps(config))
+        config_path.chmod(0o600)
+        with self.assertRaises(HostServiceError):
+            _read_root_config(str(config_path), expected_owner_uid=os.geteuid())
 
     def test_qualification_accepts_only_external_short_lived_complete_manifest(self):
         self.assertEqual("host-1", self.gate().require_qualified()["host_id"])
