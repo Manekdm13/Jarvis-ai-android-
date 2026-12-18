@@ -1,12 +1,14 @@
 import json
 import os
+import socket
+import struct
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
 from sandbox.firecracker_host.host_broker import (
-    HostBroker, HostBrokerError, _read_broker_config,
+    HostBroker, HostBrokerError, _HEADER, _read_exact, _read_broker_config, _unix_host_request,
 )
 
 
@@ -146,6 +148,33 @@ class HostBrokerTests(unittest.TestCase):
         result = [call for call in self.calls if call[0] == "POST" and call[1].endswith("/result")][0]
         self.assertEqual("failed", result[3]["status"])
         self.assertEqual("host_receipt_or_identity_binding_rejected", result[3]["result"]["error_code"])
+
+    def test_local_socket_peer_uid_is_verified_before_owner_payload_is_sent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "host.sock")
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(path)
+            os.chmod(path, 0o660)
+            server.listen(1)
+            received = {}
+            def serve():
+                conn, _ = server.accept()
+                with conn:
+                    size = _HEADER.unpack(_read_exact(conn, _HEADER.size))[0]
+                    received.update(json.loads(_read_exact(conn, size).decode("utf-8")))
+                    response = json.dumps({"ok": True}).encode("utf-8")
+                    conn.sendall(_HEADER.pack(len(response)) + response)
+            thread = threading.Thread(target=serve)
+            thread.start()
+            try:
+                response = _unix_host_request(
+                    path, self.request, expected_peer_uid=os.geteuid()
+                )
+                self.assertEqual({"ok": True}, response)
+                self.assertEqual(self.request, received)
+            finally:
+                thread.join(timeout=2)
+                server.close()
 
     def test_gateway_must_be_https_and_host_identity_and_token_are_valid(self):
         with self.assertRaises(HostBrokerError):

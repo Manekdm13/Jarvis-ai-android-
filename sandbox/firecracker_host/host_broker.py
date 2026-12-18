@@ -91,7 +91,20 @@ def _read_exact(conn: socket.socket, size: int) -> bytes:
     return bytes(data)
 
 
-def _unix_host_request(socket_path: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _unix_host_request(
+    socket_path: str, payload: dict[str, Any], *, expected_peer_uid: int = 0,
+) -> dict[str, Any]:
+    # Pin both the socket inode owner and the kernel-authenticated server UID.
+    # The host service runs as root; a same-path replacement by an untrusted
+    # local process must never receive owner-approved mission envelopes.
+    try:
+        socket_info = Path(socket_path).lstat()
+    except OSError:
+        raise HostBrokerError("host_control_socket_unavailable") from None
+    if (not stat.S_ISSOCK(socket_info.st_mode)
+            or socket_info.st_uid != expected_peer_uid
+            or stat.S_IMODE(socket_info.st_mode) != 0o660):
+        raise HostBrokerError("host_control_socket_identity_rejected")
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"),
                      ensure_ascii=False, allow_nan=False).encode("utf-8")
     if not 1 <= len(raw) <= _MAX_FRAME:
@@ -100,6 +113,14 @@ def _unix_host_request(socket_path: str, payload: dict[str, Any]) -> dict[str, A
     try:
         conn.settimeout(10)
         conn.connect(socket_path)
+        if not hasattr(socket, "SO_PEERCRED"):
+            raise HostBrokerError("kernel_unix_peer_credentials_unavailable")
+        credentials = conn.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        )
+        _pid, peer_uid, _gid = struct.unpack("3i", credentials)
+        if peer_uid != expected_peer_uid:
+            raise HostBrokerError("host_control_peer_uid_rejected")
         conn.sendall(_HEADER.pack(len(raw)) + raw)
         conn.settimeout(30 * 60)
         size = _HEADER.unpack(_read_exact(conn, _HEADER.size))[0]
