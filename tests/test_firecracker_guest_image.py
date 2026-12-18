@@ -56,6 +56,15 @@ class ImmutableGuestImageTests(unittest.TestCase):
             with self.assertRaises(GuestImageBuildError):
                 rootfs_tree_digest(root)
 
+    def test_tree_digest_requires_node_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "rootfs"
+            root.mkdir(mode=0o700)
+            self.make_rootfs(root)
+            (root / "usr" / "bin" / "node").unlink()
+            with self.assertRaises(GuestImageBuildError):
+                rootfs_tree_digest(root)
+
     def test_kernel_hash_helper_reads_regular_file(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "kernel"
