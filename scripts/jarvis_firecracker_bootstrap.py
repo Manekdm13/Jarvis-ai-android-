@@ -31,21 +31,21 @@ def configure_firecracker_validation(
     request builder, and its host backend must use the same immutable output
     quarantine instance used by the workspace evidence decoder.
     """
-    if not isinstance(supervisor, AttemptSupervisor):
+    if type(supervisor) is not AttemptSupervisor:
         raise FirecrackerBootstrapError("A concrete AttemptSupervisor is required.")
     ledger_bound = getattr(supervisor, "_backend", None)
-    if not isinstance(ledger_bound, LedgerBoundBackend):
+    if type(ledger_bound) is not LedgerBoundBackend:
         raise FirecrackerBootstrapError("Supervisor must use the durable one-time LedgerBoundBackend.")
     if getattr(ledger_bound, "_ledger", None) is not attempt_ledger:
         raise FirecrackerBootstrapError("Request builder and supervisor must share the exact attempt ledger.")
     host_backend = getattr(ledger_bound, "_backend", None)
     from sandbox.firecracker_host.host_backend import FirecrackerHostBackend
     from sandbox.firecracker_host.ledger import AttemptLedger
-    if not isinstance(host_backend, FirecrackerHostBackend):
+    if type(host_backend) is not FirecrackerHostBackend:
         raise FirecrackerBootstrapError("Production bootstrap requires the concrete FirecrackerHostBackend; fake or injected test backends are forbidden.")
-    if not isinstance(attempt_ledger, AttemptLedger):
+    if type(attempt_ledger) is not AttemptLedger:
         raise FirecrackerBootstrapError("Production bootstrap requires the durable SQLite AttemptLedger.")
-    if not isinstance(output_quarantiner, OutputQuarantiner):
+    if type(output_quarantiner) is not OutputQuarantiner:
         raise FirecrackerBootstrapError("Production bootstrap requires the immutable host OutputQuarantiner.")
     unresolved = attempt_ledger.list_unresolved_attempts()
     if unresolved:
