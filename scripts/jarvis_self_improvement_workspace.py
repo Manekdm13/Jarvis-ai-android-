@@ -36,7 +36,7 @@ PROTECTED = re.compile(
     re.IGNORECASE,
 )
 BASE_VALIDATION_CHECKS = ["python_tests"]
-SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "python-compile"}
+SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "python-compile", "worker_specialist_tests": "worker-specialists"}
 WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
@@ -89,6 +89,9 @@ CHECKS = {
     # Guest profiles are fixed inside the immutable image; no request-supplied argv.
     "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
     "python_compile": [[sys.executable, "-m", "compileall", "-q", "-f", "."]],
+    # Dependency-free specialist acceptance runs inside the pinned Node 24 guest.
+    "worker_specialist_tests": [["/usr/bin/node", "--experimental-strip-types", "--test",
+                                 "worker/test/specialist_execution.integration.test.mjs"]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
     "worker_tests": [["npm", "--prefix", "worker", "test"],
