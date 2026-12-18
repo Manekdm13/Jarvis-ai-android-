@@ -185,6 +185,28 @@ class IndependentObserverMountTests(unittest.TestCase):
             evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
             self.assertFalse(evidence.writable_mounts_absent)
 
+    def test_thread_only_mount_namespace_fd_blocks_teardown(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            thread = root / "proc" / "123" / "task" / "124"
+            thread.mkdir(parents=True)
+            (thread / "ns").mkdir()
+            (thread / "ns" / "net").symlink_to("net:[999]")
+            (thread / "ns" / "mnt").symlink_to("mnt:[999]")
+            (thread / "fd").mkdir()
+            (thread / "fd" / "10").symlink_to("mnt:[777]")
+            (thread / "mountinfo").write_text(
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n"
+            )
+            (thread / "net").mkdir()
+            (thread / "net" / "dev").write_text(
+                "Inter-| Receive | Transmit\\n"
+                " face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n"
+            )
+            evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
+            self.assertFalse(evidence.writable_mounts_absent)
+
     def test_tap_moved_to_an_unrelated_namespace_blocks_teardown(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
