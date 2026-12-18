@@ -63,6 +63,12 @@ class ObserverUnixClient:
         self.timeout_seconds = timeout_seconds
 
     def observe(self, request: AttemptRequest, paths: dict[str, str]) -> tuple[TeardownEvidence, dict[str, Any]]:
+        vm_pid = paths.get("vm_pid") if isinstance(paths, dict) else None
+        vm_start_ticks = paths.get("vm_start_time_ticks") if isinstance(paths, dict) else None
+        if (isinstance(vm_pid, bool) or not isinstance(vm_pid, int) or vm_pid <= 0
+                or isinstance(vm_start_ticks, bool) or not isinstance(vm_start_ticks, int)
+                or vm_start_ticks <= 0):
+            raise ObserverServiceError("Pinned VM PID and kernel start-time identity are mandatory.")
         nonce = secrets.token_hex(32)
         payload = {
             "schema_version": 1,
