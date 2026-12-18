@@ -64,8 +64,10 @@ class SupervisorWorkspaceAdapter:
             raise WorkspaceAdapterError("A stable workspace mission identity is required.")
         if not isinstance(base_revision, str) or len(base_revision) != 40:
             raise WorkspaceAdapterError("A full source revision is required.")
-        if checks != ["python_tests"] or profiles != ["python-tests"]:
-            raise WorkspaceAdapterError("Only the currently fixed Python test profile is supported.")
+        profile_to_check = {"python-tests": "python_tests", "python-compile": "python_compile"}
+        if (len(checks) != 1 or len(profiles) != 1
+                or profile_to_check.get(profiles[0]) != checks[0]):
+            raise WorkspaceAdapterError("Requested check does not map to one qualified fixed guest profile.")
         approval = mission.get("execution_approval")
         if not isinstance(approval, dict):
             raise WorkspaceAdapterError("A direct owner-signed execution approval is required.")
@@ -90,8 +92,8 @@ class SupervisorWorkspaceAdapter:
             raise WorkspaceAdapterError("Supervisor request has no valid attempt identity.")
         if not isinstance(request.task_id, str) or not request.task_id:
             raise WorkspaceAdapterError("Supervisor request has no stable task identity.")
-        if request.command_profile != "python-tests":
-            raise WorkspaceAdapterError("Supervisor request command profile does not match the fixed Python guest.")
+        if request.command_profile != profiles[0]:
+            raise WorkspaceAdapterError("Supervisor request command profile does not match the requested fixed guest profile.")
         if (not isinstance(request.workspace_digest, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", request.workspace_digest)
                 or not isinstance(request.manifest, dict)
@@ -196,7 +198,7 @@ class SupervisorWorkspaceAdapter:
         result_entry = decoded_results[0]
         if (not isinstance(result_entry, dict)
                 or result_entry.get("profile") != request.command_profile
-                or result_entry.get("check") != "python_tests"
+                or result_entry.get("check") != checks[0]
                 or result_entry.get("exit_code") != output["exit_code"]
                 or not isinstance(result_entry.get("output"), str)
                 or result_entry.get("output") != output["output_text"]):

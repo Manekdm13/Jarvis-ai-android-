@@ -250,6 +250,54 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
                 base_revision=self.revision,
             )
 
+    def test_owner_approved_python_compile_profile_is_supported(self):
+        mission = _mission()
+        approval = mission["execution_approval"]
+        approval["command_profile"] = "python-compile"
+        scope = approval_scope_digest(approval)
+        base_request = _request()
+        manifest = dict(base_request.manifest, approval_scope_digest=scope)
+        request = replace(base_request, command_profile="python-compile",
+                          approval_scope_digest=scope, manifest=manifest)
+        output_text = "Listing '/workspace'..."
+        output = {
+            "attempt_id": request.attempt_id, "task_id": request.task_id,
+            "workspace_digest": request.workspace_digest,
+            "output_sha256": hashlib.sha256(output_text.encode()).hexdigest(),
+            "exit_code": 0, "command_profile": "python-compile",
+            "output_text": output_text, "quarantined": True,
+        }
+        receipt = {
+            "attempt_id": request.attempt_id, "task_id": request.task_id,
+            "approval_scope_digest": request.approval_scope_digest,
+            "workspace_digest": request.workspace_digest,
+            "fencing_token": request.fencing_token,
+            "output_digest": output["output_sha256"], "exit_code": 0,
+            "checks": {"python-compile": "passed"},
+            "signing_key_id": "host-key-1", "signature": "signed-receipt",
+        }
+        decoded = {
+            "mission_id": "mission-001", "base_revision": self.revision,
+            "revision": self.revision, "workspace_digest": request.workspace_digest,
+            "checks": ["python_compile"],
+            "results": [{"check": "python_compile", "profile": "python-compile",
+                         "exit_code": 0, "output": output_text}],
+        }
+        supervisor = _VerifiedSupervisor({
+            "state": "verified", "attempt_id": request.attempt_id,
+            "output": output, "receipt": receipt,
+        })
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor, request_builder=lambda **kwargs: request,
+            output_decoder=lambda **kwargs: decoded,
+        )
+        result = adapter(
+            target="/workspace", mission=mission, checks=["python_compile"],
+            profiles=["python-compile"], base_revision=self.revision,
+        )
+        self.assertEqual("verified", result["state"])
+        self.assertEqual("python-compile", supervisor.requests[0].command_profile)
+
     def test_workspace_startup_helper_installs_the_supervisor_adapter(self):
         supervisor = _VerifiedSupervisor({
             "state": "verified", "attempt_id": "attempt-001",

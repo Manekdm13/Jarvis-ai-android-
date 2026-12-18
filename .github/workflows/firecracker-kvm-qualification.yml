@@ -5,9 +5,12 @@ on:
     branches:
       - main
       - feat/three-engine-integrated-acceptance-20261217
+      # Fixed-profile guest changes are qualified on their feature branch.
+      - feat/firecracker-fixed-python-compile-profile-20261218
   pull_request:
     branches:
       - main
+      - feat/three-engine-integrated-acceptance-20261217
     paths:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
