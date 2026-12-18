@@ -66,17 +66,21 @@ class ObserverUnixClient:
         vm_pid = paths.get("vm_pid") if isinstance(paths, dict) else None
         vm_start_ticks = paths.get("vm_start_time_ticks") if isinstance(paths, dict) else None
         netns_inode = paths.get("netns_inode") if isinstance(paths, dict) else None
+        mount_namespace_inode = paths.get("mount_namespace_inode") if isinstance(paths, dict) else None
         if (isinstance(vm_pid, bool) or not isinstance(vm_pid, int) or vm_pid <= 0
                 or isinstance(vm_start_ticks, bool) or not isinstance(vm_start_ticks, int)
                 or vm_start_ticks <= 0
-                or isinstance(netns_inode, bool) or not isinstance(netns_inode, int) or netns_inode <= 0):
-            raise ObserverServiceError("Pinned VM PID/start-time and network namespace inode are mandatory.")
+                or isinstance(netns_inode, bool) or not isinstance(netns_inode, int) or netns_inode <= 0
+                or isinstance(mount_namespace_inode, bool) or not isinstance(mount_namespace_inode, int)
+                or mount_namespace_inode <= 0):
+            raise ObserverServiceError("Pinned VM PID/start-time and network/mount namespace identities are mandatory.")
         nonce = secrets.token_hex(32)
         payload = {
             "schema_version": 1,
             "attempt_id": request.attempt_id,
             "netns_name": paths["netns_name"],
             "netns_inode": netns_inode,
+            "mount_namespace_inode": mount_namespace_inode,
             "tap_name": paths["tap_name"],
             "cgroup_path": paths["cgroup_path"],
             "jail_root": paths["jail_root"],
@@ -95,7 +99,7 @@ class ObserverUnixClient:
             if not 1 <= size <= _MAX_FRAME:
                 raise ObserverServiceError("Observer response frame is outside the byte budget.")
             response = json.loads(_read_exact(conn, size).decode("utf-8"))
-        required = {"schema_version", "observer_id", "nonce", "attempt_id", "vm_pid", "vm_start_time_ticks", "netns_inode", "evidence", "signing_key_id", "signature"}
+        required = {"schema_version", "observer_id", "nonce", "attempt_id", "vm_pid", "vm_start_time_ticks", "netns_inode", "mount_namespace_inode", "evidence", "signing_key_id", "signature"}
         if not isinstance(response, dict) or set(response) != required:
             raise ObserverServiceError("Observer response schema is invalid.")
         evidence_value = response["evidence"]
@@ -111,6 +115,7 @@ class ObserverUnixClient:
                 or response["vm_pid"] != paths["vm_pid"]
                 or response["vm_start_time_ticks"] != paths["vm_start_time_ticks"]
                 or response["netns_inode"] != netns_inode
+                or response["mount_namespace_inode"] != mount_namespace_inode
                 or evidence_value["observed_attempt_id"] != request.attempt_id
                 or not isinstance(response["signature"], str)):
             raise ObserverServiceError("Observer response identity, nonce, or key mismatch.")
@@ -140,6 +145,9 @@ class ObserverUnixClient:
                     or attestation["vm_start_time_ticks"] <= 0
                     or isinstance(attestation.get("netns_inode"), bool)
                     or not isinstance(attestation.get("netns_inode"), int) or attestation["netns_inode"] <= 0
+                    or isinstance(attestation.get("mount_namespace_inode"), bool)
+                    or not isinstance(attestation.get("mount_namespace_inode"), int)
+                    or attestation["mount_namespace_inode"] <= 0
                     or unsigned.get("evidence") != {
                         "vm_process_absent": evidence.vm_process_absent,
                         "cgroup_empty": evidence.cgroup_empty,
