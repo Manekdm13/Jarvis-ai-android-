@@ -50,7 +50,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             jail = root / "srv" / "jailer" / "attempt space" / "root"
-            escaped_mount = str(jail / "workspace").replace(" ", r"\\040")
+            escaped_mount = str(jail / "workspace").replace(" ", r"\040")
             observer = self.make_observer(root, escaped_mount)
             evidence = observer.observe(
                 attempt_id="attempt-123",
