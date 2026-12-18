@@ -11,6 +11,7 @@ import base64
 import grp
 import json
 import os
+import re
 import socket
 import stat
 import struct
@@ -105,7 +106,7 @@ class ObserverUnixService:
         if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (allowed_peer_uid, socket_gid)):
             raise ObserverServiceError("Observer peer credentials are invalid.")
         if (not isinstance(observer_id, str)
-                or not __import__("re").fullmatch(r"jarvis-host-observer-[a-z0-9-]{8,32}", observer_id)
+                or not re.fullmatch(r"jarvis-host-observer-[a-z0-9-]{8,32}", observer_id)
                 or not signing_key_id or len(signing_key_id) > 128 or not callable(signer)):
             raise ObserverServiceError("A provisioned observer identity, signing key ID, and signer are required.")
         if getattr(observer, "observer_id", None) != observer_id:
