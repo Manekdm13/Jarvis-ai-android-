@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import ssl
 import sys
 import unittest
@@ -6,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from firecracker_kvm_vsock_smoke import _exchange_guest_request
+from firecracker_kvm_vsock_smoke import _exchange_guest_request, _validate_response
 
 
 class _FakeTransport:
@@ -49,6 +51,21 @@ class FirecrackerKvmSmokeTransportTests(unittest.TestCase):
         self.assertEqual("/tmp/vsock.sock", call["vsock_uds_path"])
         self.assertEqual(4050, call["guest_port"])
         self.assertEqual(request, call["request"])
+
+
+    def test_nonzero_guest_profile_reports_verified_bounded_output(self):
+        output = b"AssertionError: specialist mission did not complete"
+        response = {
+            "schema_version": 1,
+            "attempt_id": "ci-fc-smoke",
+            "exit_code": 9,
+            "output_bytes": len(output),
+            "output_sha256": hashlib.sha256(output).hexdigest(),
+            "output_b64": base64.b64encode(output).decode("ascii"),
+        }
+        with self.assertRaisesRegex(RuntimeError, "Guest test profile failed: 9") as raised:
+            _validate_response(response)
+        self.assertIn("AssertionError: specialist mission did not complete", str(raised.exception))
 
     def test_smoke_client_rejects_non_absolute_proxy_path(self):
         with self.assertRaises(RuntimeError):
