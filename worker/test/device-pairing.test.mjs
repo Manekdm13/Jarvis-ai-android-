@@ -440,4 +440,29 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
   ));
   assert.equal(rejected.status, 400);
   assert.equal(db.tasks.length, 1);
+
+  const expiredPayload = {
+    ...payload,
+    mission: {
+      ...payload.mission,
+      execution_approval: {
+        ...payload.mission.execution_approval,
+        expires_at_ms: now - 1,
+      },
+    },
+  };
+  const expiredObject = { ...signedObject, dispatch_id: "host-mission-host-003", payload: expiredPayload };
+  const expiredTimestamp = Date.now();
+  const expiredNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const expiredCanonical = String(expiredTimestamp) + "." + expiredNonce + "." + JSON.stringify(expiredObject);
+  const expiredSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(expiredCanonical),
+  ));
+  const expired = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", {
+      ...expiredObject, timestamp: expiredTimestamp, nonce: expiredNonce, signature: expiredSignature,
+    }), env,
+  ));
+  assert.equal(expired.status, 400);
+  assert.equal(db.tasks.length, 1);
 });
