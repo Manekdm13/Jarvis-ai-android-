@@ -42,6 +42,7 @@ class IndependentObserverMountTests(unittest.TestCase):
         return observer.observe(
             attempt_id="attempt-1",
             netns_name="jarvis-attempt-1",
+            netns_inode=888,
             tap_name="tapjarvis1",
             cgroup_path=str(observer.cgroup_parent / "attempt-1"),
             jail_root="/var/lib/jarvis/jail/attempt-1/root",
@@ -77,6 +78,14 @@ class IndependentObserverMountTests(unittest.TestCase):
             process = root / "proc" / "456"
             process.mkdir()
             (process / "cmdline").write_bytes(b"unrelated\\x00process\\x00")
+            (process / "ns").mkdir()
+            (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "fd").mkdir()
+            (process / "net").mkdir()
+            (process / "net" / "dev").write_text(
+                "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+                encoding="ascii",
+            )
             (process / "cgroup").write_text("0::/user.slice\\n", encoding="ascii")
             (process / "mountinfo").write_text(
                 "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n",
@@ -97,6 +106,14 @@ class IndependentObserverMountTests(unittest.TestCase):
             process = root / "proc" / "456"
             process.mkdir()
             (process / "cmdline").write_bytes(b"unrelated\\x00process\\x00")
+            (process / "ns").mkdir()
+            (process / "ns" / "net").symlink_to("net:[999]")
+            (process / "fd").mkdir()
+            (process / "net").mkdir()
+            (process / "net" / "dev").write_text(
+                "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+                encoding="ascii",
+            )
             (process / "cgroup").write_text("0::/user.slice\\n", encoding="ascii")
             (process / "mountinfo").write_text(
                 "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n",
