@@ -441,6 +441,36 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
   assert.equal(rejected.status, 400);
   assert.equal(db.tasks.length, 1);
 
+  for (const [index, paths] of [
+    [4, [".ssh/id_ed25519"]],
+    [5, ["worker/src", "Worker/SRC"]],
+  ]) {
+    const unsafePayload = {
+      ...payload,
+      mission: {
+        ...payload.mission,
+        execution_approval: {
+          ...payload.mission.execution_approval,
+          allowed_paths: paths,
+        },
+      },
+    };
+    const unsafeObject = { ...signedObject, dispatch_id: `host-mission-host-00${index}`, payload: unsafePayload };
+    const unsafeTimestamp = Date.now();
+    const unsafeNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+    const unsafeCanonical = String(unsafeTimestamp) + "." + unsafeNonce + "." + JSON.stringify(unsafeObject);
+    const unsafeSignature = b64url(await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(unsafeCanonical),
+    ));
+    const unsafe = await responseJson(await worker.fetch(
+      makeRequest("/v1/device/tasks/signed", {
+        ...unsafeObject, timestamp: unsafeTimestamp, nonce: unsafeNonce, signature: unsafeSignature,
+      }), env,
+    ));
+    assert.equal(unsafe.status, 400);
+    assert.equal(db.tasks.length, 1);
+  }
+
   const expiredPayload = {
     ...payload,
     mission: {
