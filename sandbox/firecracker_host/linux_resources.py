@@ -137,8 +137,11 @@ class LinuxResourceManager:
             raise LinuxIsolationError("Administrator-delegated cgroup parent is missing.") from exc
         if not stat.S_ISDIR(parent_stat.st_mode) or stat.S_ISLNK(parent_stat.st_mode):
             raise LinuxIsolationError("Cgroup parent must be a real directory.")
-        if parent_stat.st_uid != self.expected_owner_uid or stat.S_IMODE(parent_stat.st_mode) & 0o022:
-            raise LinuxIsolationError("Cgroup parent must be root-owned and not group/world writable.")
+        if (parent_stat.st_uid != self.expected_owner_uid
+                or stat.S_IMODE(parent_stat.st_mode) != 0o755):
+            raise LinuxIsolationError(
+                "Cgroup parent must be root-owned mode 0755 so the separate observer can read cgroup.procs."
+            )
         controllers_path = str(self.cgroup_parent / "cgroup.controllers")
         try:
             available = set(self.read_text(controllers_path).split())
@@ -169,7 +172,7 @@ class LinuxResourceManager:
         created_netns = False
         created_table = False
         try:
-            cgroup.mkdir(mode=0o700)
+            cgroup.mkdir(mode=0o755)
             created_cgroup = True
             self.write_text(str(cgroup / "cpu.max"), f"{cpu * 100} 100000")
             self.write_text(str(cgroup / "memory.max"), str(memory))
