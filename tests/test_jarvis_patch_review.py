@@ -66,6 +66,9 @@ class PreTestPatchReviewTests(unittest.TestCase):
             "+        self.assertIn('answer = 42', Path('worker/src/answer.py').read_text())\n"
         )
         with patch.object(workspace, "WORKSPACES", workspaces):
+            review = workspace.review_patch_before_apply(patch_text, mission)
+            self.assertTrue(review["ok"], review)
+            self.assertEqual(["tests/test_answer.py", "worker/src/answer.py"], review["changed_files"])
             result = workspace.apply_patch({"patch": patch_text}, mission)
         self.assertEqual(
             ["tests/test_answer.py", "worker/src/answer.py"],
