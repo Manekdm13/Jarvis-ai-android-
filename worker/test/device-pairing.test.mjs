@@ -405,7 +405,7 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
         issued_at_ms: now - 1000,
         expires_at_ms: now + 5 * 60 * 1000,
         signing_key_id: "owner-ed25519-1",
-        signature: "owner-signature-placeholder-for-transport-test",
+        signature: "A".repeat(86),
       },
     },
   };
