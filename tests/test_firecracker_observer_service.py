@@ -80,6 +80,13 @@ class ObserverServiceTests(unittest.TestCase):
                 observer_id="jarvis-host-observer-other0001",
             )
 
+    def test_systemd_unit_requires_explicit_provisioned_observer_identity(self):
+        unit = __import__("pathlib").Path(
+            "sandbox/firecracker_host/systemd/jarvis-firecracker-observer.service"
+        ).read_text(encoding="utf-8")
+        self.assertIn("EnvironmentFile=/etc/jarvis-observer/observer.env", unit)
+        self.assertIn("--observer-id ${JARVIS_OBSERVER_ID}", unit)
+
     def test_client_rejects_unqualified_observer_identity(self):
         with self.assertRaisesRegex(Exception, "deployment-specific"):
             ObserverUnixClient(
