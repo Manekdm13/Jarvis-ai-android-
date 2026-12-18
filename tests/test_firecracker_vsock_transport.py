@@ -93,6 +93,7 @@ class VsockFrameTests(unittest.TestCase):
             "attempt_id": "attempt-1",
             "vm_pid": 1234,
             "netns_inode": 888,
+            "mount_namespace_inode": 777,
             "vm_start_time_ticks": 987654,
             "evidence": {
                 "vm_process_absent": True, "cgroup_empty": True,
