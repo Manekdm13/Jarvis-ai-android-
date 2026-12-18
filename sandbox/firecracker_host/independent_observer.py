@@ -62,14 +62,34 @@ class IndependentTeardownObserver:
         # A reused PID with a different kernel start time is not the VM process.
         return actual_start_ticks == expected_start_ticks
 
+    def _visible_proc_entries(self) -> list[Path]:
+        """Include per-thread proc entries; namespaces and fd tables can differ by TID."""
+        try:
+            processes = list(self.proc_root.iterdir())
+        except OSError as exc:
+            raise ObservationError("Cannot enumerate the host process table.") from exc
+        entries: list[Path] = []
+        for process in processes:
+            if not process.name.isdecimal():
+                continue
+            entries.append(process)
+            task_root = process / "task"
+            try:
+                tasks = list(task_root.iterdir())
+            except FileNotFoundError as exc:
+                if process.exists():
+                    raise ObservationError("Cannot enumerate a live process thread table.") from exc
+                continue
+            except OSError as exc:
+                raise ObservationError("Cannot inspect a process thread table.") from exc
+            entries.extend(task for task in tasks if task.name.isdecimal())
+        return entries
+
     def _namespace_referenced(self, expected_inode: int, namespace: str) -> bool:
         if (namespace not in {"mnt", "net"} or isinstance(expected_inode, bool)
                 or not isinstance(expected_inode, int) or expected_inode <= 0):
             raise ObservationError("Pinned namespace inode or type is invalid.")
-        try:
-            entries = list(self.proc_root.iterdir())
-        except OSError as exc:
-            raise ObservationError("Cannot enumerate process namespace references.") from exc
+        entries = self._visible_proc_entries()
         expected = f"{namespace}:[{expected_inode}]"
         for entry in entries:
             if not entry.name.isdecimal():
@@ -78,10 +98,10 @@ class IndependentTeardownObserver:
                 namespace_target = os.readlink(entry / "ns" / namespace)
             except FileNotFoundError as exc:
                 if entry.exists():
-                    raise ObservationError("Cannot inspect a live process network namespace reference.") from exc
+                    raise ObservationError("Cannot inspect a live process namespace reference.") from exc
                 continue
             except OSError as exc:
-                raise ObservationError("Cannot inspect a process network namespace reference.") from exc
+                raise ObservationError("Cannot inspect a process namespace reference.") from exc
             if namespace_target == expected:
                 return True
             fd_dir = entry / "fd"
@@ -108,10 +128,7 @@ class IndependentTeardownObserver:
 
     def _tap_present_anywhere(self, tap_name: str) -> bool:
         """Inspect process namespaces and named idle namespaces for a leaked TAP."""
-        try:
-            entries = list(self.proc_root.iterdir())
-        except OSError as exc:
-            raise ObservationError("Cannot enumerate network interfaces across namespaces.") from exc
+        entries = self._visible_proc_entries()
         for entry in entries:
             if not entry.name.isdecimal():
                 continue
@@ -185,15 +202,12 @@ class IndependentTeardownObserver:
 
         Checking only whether the jail directory was deleted is insufficient:
         an open mount can keep a filesystem alive after its path is removed.
-        The observer therefore scans each process's mountinfo, including its
-        own namespace, and fails closed if any mount table cannot be read.
+        The observer therefore scans each process and thread's mountinfo,
+        including its own namespace, and fails closed if any mount table cannot be read.
         """
         root = os.path.normpath(jail_root)
         found: list[tuple[int, str]] = []
-        try:
-            entries = list(self.proc_root.iterdir())
-        except OSError as exc:
-            raise ObservationError("Cannot enumerate mount namespaces.") from exc
+        entries = self._visible_proc_entries()
         for entry in entries:
             if not entry.name.isdecimal():
                 continue
