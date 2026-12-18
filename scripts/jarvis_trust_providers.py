@@ -28,6 +28,33 @@ def _canonical(value: Any) -> bytes:
                       allow_nan=False).encode("utf-8")
 
 
+def _verify_directory_chain(directory: Path, *, allowed_leaf_uid: int = 0) -> None:
+    """Reject symlinked or attacker-writable ancestors of trust material.
+
+    Root-owned sticky directories such as /tmp are permitted because the sticky
+    bit prevents unprivileged users from replacing another owner's directory
+    entry. The actual trust directory and all non-sticky ancestors remain root
+    owned and non-writable by group/other.
+    """
+    current = directory
+    leaf = True
+    while True:
+        info = current.stat(follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            raise TrustProviderError("Trust material directory chain contains a non-directory or symlink.")
+        expected_uid = allowed_leaf_uid if leaf else 0
+        mode = stat.S_IMODE(info.st_mode)
+        sticky_root = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+        if info.st_uid != expected_uid:
+            raise TrustProviderError("Trust material directory chain has an untrusted owner.")
+        if mode & (stat.S_IWGRP | stat.S_IWOTH) and not sticky_root:
+            raise TrustProviderError("Trust material directory chain is writable by an untrusted user.")
+        if current == current.parent:
+            break
+        current = current.parent
+        leaf = False
+
+
 def _trusted_public_key(name: str) -> tuple[Path, str]:
     configured = os.environ.get(name, "")
     if not configured:
@@ -42,6 +69,7 @@ def _trusted_public_key(name: str) -> tuple[Path, str]:
         info = path.stat(follow_symlinks=False)
         material = path.read_bytes()
         resolved_parent = path.parent.resolve(strict=True)
+        _verify_directory_chain(path.parent)
     except TrustProviderError:
         raise
     except (OSError, RuntimeError) as exc:
@@ -149,6 +177,7 @@ def _permission_tokens() -> list[str]:
         info = path.stat(follow_symlinks=False)
         payload = json.loads(path.read_text(encoding="utf-8"))
         resolved_parent = path.parent.resolve(strict=True)
+        _verify_directory_chain(path.parent, allowed_leaf_uid=os.geteuid())
     except TrustProviderError:
         raise
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
