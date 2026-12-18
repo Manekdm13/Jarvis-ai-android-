@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -6,6 +7,17 @@ MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_life_imp
 SPEC = importlib.util.spec_from_file_location("jarvis_life_improvement_test", MODULE_PATH)
 life = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(life)
+
+ROOT = Path(__file__).resolve().parents[1]
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+evaluator = load_module("life_improvement_evaluator_test", "scripts/jarvis_self_improvement_evaluator.py")
+growth = load_module("life_improvement_growth_test", "scripts/jarvis_capability_growth.py")
+orchestrator = load_module("life_improvement_orchestrator_test", "scripts/jarvis_three_engine_orchestrator.py")
 
 
 class LifeImprovementTests(unittest.TestCase):
@@ -87,6 +99,36 @@ class LifeImprovementTests(unittest.TestCase):
         mission["measurement"]["review_interval_days"] = 0
         with self.assertRaises(life.LifeImprovementError):
             life.evaluate_life_progress(mission, 2)
+
+
+    def test_life_mission_flows_through_all_three_engine_handoffs(self):
+        mission = self.plan()
+        decision = evaluator.evaluate_and_decide(mission, {})
+        self.assertEqual("action-01", decision["selected"]["target_id"])
+        with tempfile.TemporaryDirectory() as temp:
+            engine = growth.CapabilityGrowthEngine(
+                Path(temp) / "registry",
+                attestation_verifier=lambda _attestation: False,
+            )
+            result = orchestrator.execute_evaluated_cycle(
+                decision,
+                engine,
+                lambda: {
+                    "ok": True,
+                    "status": "completed",
+                    "revision": "a" * 40,
+                    "changed_files": ["scripts/jarvis_life_improvement.py", "tests/test_termux_agent_life_improvement.py"],
+                    "validation_attempt_id": "life-plan-attempt-001",
+                    "validation_receipt_sha256": "b" * 64,
+                    "validation_workspace_digest": "c" * 64,
+                    "evidence": "Life mission plan and progress evaluator validated.",
+                },
+            )
+            handoffs = result["engine_handoffs"]
+            self.assertEqual("action-01", handoffs["evaluation"]["target_id"])
+            self.assertEqual("identified", handoffs["capability_growth"]["status"])
+            self.assertTrue(handoffs["self_improvement"]["validated_execution"])
+            self.assertFalse(handoffs["capability_growth"]["permissions_granted"])
 
 
 if __name__ == "__main__":
