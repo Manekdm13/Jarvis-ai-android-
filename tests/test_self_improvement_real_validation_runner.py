@@ -190,7 +190,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         try:
             with patch.object(
                 workspace._LEDGER, "load_mission",
-                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-001", "task_id": "specialist-voice"},
+                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-001", "task_id": "specialist-voice", "command_profile": "python-tests"},
                               "tasks": [{"id": "specialist-voice", "status": "running"}]},
             ):
                 result = workspace.validate({"checks": ["python_tests"]}, self.mission)
@@ -222,7 +222,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         try:
             with patch.object(
                 workspace._LEDGER, "load_mission",
-                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-002", "task_id": "specialist-voice"},
+                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-002", "task_id": "specialist-voice", "command_profile": "python-tests"},
                               "tasks": [{"id": "specialist-voice", "status": "running"}]},
             ):
                 result = workspace.validate({"checks": ["python_tests"]}, self.mission)
