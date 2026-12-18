@@ -173,6 +173,19 @@ class IndependentObserverMountTests(unittest.TestCase):
             evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
             self.assertFalse(evidence.tap_device_removed)
 
+    def test_tap_in_idle_named_namespace_blocks_teardown(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
+            (observer.netns_root / "otherns").touch()
+            def inspect(argv, **kwargs):
+                if argv[:3] == ["/usr/sbin/ip", "-n", "otherns"]:
+                    return SimpleNamespace(returncode=0, stderr="", stdout="")
+                return SimpleNamespace(returncode=1, stderr="Device does not exist", stdout="")
+            observer.run = inspect
+            evidence = self.observe(observer, vm_pid=999, vm_start_time_ticks=777)
+            self.assertFalse(evidence.tap_device_removed)
+
     def test_unreadable_mount_table_fails_closed(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
