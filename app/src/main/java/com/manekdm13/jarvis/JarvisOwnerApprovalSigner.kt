@@ -18,7 +18,6 @@ import java.security.KeyStore
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
-import java.security.spec.X509EncodedKeySpec
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.Executor
