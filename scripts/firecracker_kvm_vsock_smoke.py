@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot the built JARVIS guest in Firecracker and run one bounded specialist test over vsock.
+"""Boot the built JARVIS guest and run three-engine plus specialist acceptance over mTLS vsock.
 
 This is an ephemeral GitHub-hosted KVM smoke test. It exercises the guest mTLS
 agent with disposable test certificates, but does not qualify production
@@ -308,7 +308,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     print(output.decode("utf-8", errors="replace"))
                     print("FIRECRACKER_KVM_VSOCK_SMOKE_OK three_engine=python-tests worker_specialists=node24-jitless")
                     return
-                raise RuntimeError(f"Guest did not complete all vsock profiles before timeout: {last_error}")
+                raise RuntimeError(f"Guest did not complete the approved python-tests profile before timeout: {last_error}")
             except Exception:
                 errors.flush()
                 tail = firecracker_log.read_text(encoding="utf-8", errors="replace")[-12000:]
