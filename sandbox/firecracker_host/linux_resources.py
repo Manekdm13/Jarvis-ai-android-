@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -66,6 +67,9 @@ class LinuxResourceManager:
         stat_path: Callable[[str], Any] | None = None,
         expected_owner_uid: int = 0,
         io_device: tuple[int, int] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        kill_timeout_seconds: float = 5.0,
     ):
         self.cgroup_parent = Path(cgroup_parent)
         self.netns_root = Path(netns_root)
@@ -77,6 +81,12 @@ class LinuxResourceManager:
         self.read_text = read_text or (lambda p: Path(p).read_text(encoding="ascii").strip())
         self.write_text = write_text or self._write_control
         self.stat_path = stat_path or (lambda value: Path(value).stat(follow_symlinks=False))
+        self.monotonic = monotonic
+        self.sleep = sleep
+        if (isinstance(kill_timeout_seconds, bool) or not isinstance(kill_timeout_seconds, (int, float))
+                or not 0 < kill_timeout_seconds <= 30):
+            raise LinuxIsolationError("Cgroup kill timeout is outside hard bounds.")
+        self.kill_timeout_seconds = float(kill_timeout_seconds)
         self._active: dict[str, Boundary] = {}
 
     @staticmethod
@@ -174,6 +184,10 @@ class LinuxResourceManager:
         try:
             cgroup.mkdir(mode=0o755)
             created_cgroup = True
+            if not self.exists(str(cgroup / "cgroup.kill")):
+                raise LinuxIsolationError(
+                    "Kernel cgroup.kill support is required to terminate every process in the attempt tree."
+                )
             self.write_text(str(cgroup / "cpu.max"), f"{cpu * 100} 100000")
             self.write_text(str(cgroup / "memory.max"), str(memory))
             # Prevent cgroup memory pressure from silently spilling guest
@@ -282,13 +296,38 @@ class LinuxResourceManager:
                 raise LinuxIsolationError("Unexpected nftables rule in deny-all namespace.")
 
     def terminate(self, boundary: Boundary) -> None:
-        """Remove namespace and cgroup only when the cgroup is already empty."""
+        """Kill the complete attempt cgroup tree and verify emptiness before removal."""
         current = self._active.get(boundary.attempt_id)
         if current != boundary:
             raise LinuxIsolationError("Boundary identity is not owned by this manager instance.")
-        procs = self.read_text(str(Path(boundary.cgroup_path) / "cgroup.procs"))
-        if procs.strip():
-            raise LinuxIsolationError("Refusing to remove cgroup while processes remain.")
+        cgroup = Path(boundary.cgroup_path)
+        kill_path = str(cgroup / "cgroup.kill")
+        events_path = str(cgroup / "cgroup.events")
+        procs_path = str(cgroup / "cgroup.procs")
+        if not self.exists(kill_path):
+            raise LinuxIsolationError("Kernel cgroup.kill disappeared; refusing unverified teardown.")
+        try:
+            # cgroup.kill is root-only host control. It kills all processes in
+            # this cgroup and descendants, including fork races and migrations.
+            self.write_text(kill_path, "1")
+        except OSError as exc:
+            raise LinuxIsolationError("Kernel could not kill the complete attempt cgroup tree.") from exc
+        deadline = self.monotonic() + self.kill_timeout_seconds
+        while True:
+            try:
+                event_values = {}
+                for line in self.read_text(events_path).splitlines():
+                    fields = line.split()
+                    if len(fields) == 2:
+                        event_values[fields[0]] = fields[1]
+                procs = self.read_text(procs_path).strip()
+            except OSError as exc:
+                raise LinuxIsolationError("Cannot verify cgroup kill completion.") from exc
+            if event_values.get("populated") == "0" and not procs:
+                break
+            if self.monotonic() >= deadline:
+                raise LinuxIsolationError("Attempt cgroup remained populated after bounded cgroup.kill.")
+            self.sleep(min(0.05, max(0.0, deadline - self.monotonic())))
         self._command(["/usr/sbin/ip", "netns", "exec", boundary.netns_name, "/usr/sbin/nft", "delete", "table", "inet", boundary.nft_table])
         self._command(["/usr/sbin/ip", "netns", "del", boundary.netns_name])
         Path(boundary.cgroup_path).rmdir()
