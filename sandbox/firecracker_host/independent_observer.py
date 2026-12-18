@@ -37,6 +37,31 @@ class IndependentTeardownObserver:
         self.proc_root = Path(proc_root)
         self.run = run
 
+    def _process_identity_alive(self, pid: int, expected_start_ticks: int) -> bool:
+        if (isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0
+                or isinstance(expected_start_ticks, bool)
+                or not isinstance(expected_start_ticks, int) or expected_start_ticks <= 0):
+            raise ObservationError("Pinned VM PID/start-time identity is invalid.")
+        stat_path = self.proc_root / str(pid) / "stat"
+        try:
+            raw = stat_path.read_text(encoding="ascii")
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            raise ObservationError("Cannot inspect the pinned VM process identity.") from exc
+        close = raw.rfind(")")
+        if close < 0:
+            raise ObservationError("Pinned VM process stat record is malformed.")
+        fields = raw[close + 1:].split()
+        if len(fields) <= 19:
+            raise ObservationError("Pinned VM process stat record lacks start-time ticks.")
+        try:
+            actual_start_ticks = int(fields[19], 10)
+        except ValueError as exc:
+            raise ObservationError("Pinned VM process start-time ticks are malformed.") from exc
+        # A reused PID with a different kernel start time is not the VM process.
+        return actual_start_ticks == expected_start_ticks
+
     def _matching_processes(self, attempt_id: str) -> list[int]:
         matches = []
         try:
@@ -102,7 +127,8 @@ class IndependentTeardownObserver:
         return found
 
     def observe(self, *, attempt_id: str, netns_name: str, tap_name: str,
-                cgroup_path: str, jail_root: str) -> TeardownEvidence:
+                cgroup_path: str, jail_root: str,
+                vm_pid: int, vm_start_time_ticks: int) -> TeardownEvidence:
         if not _ID.fullmatch(attempt_id):
             raise ObservationError("Invalid attempt identity.")
         expected_cgroup = self.cgroup_parent / attempt_id
@@ -110,6 +136,7 @@ class IndependentTeardownObserver:
             raise ObservationError("Cgroup path does not match the observer's configured root.")
         if not _ID.fullmatch(netns_name) or not tap_name or len(tap_name) > 15:
             raise ObservationError("Invalid network resource identity.")
+        vm_identity_alive = self._process_identity_alive(vm_pid, vm_start_time_ticks)
         processes = self._matching_processes(attempt_id)
         cgroup_exists = expected_cgroup.exists()
         cgroup_procs = ""
@@ -129,7 +156,7 @@ class IndependentTeardownObserver:
                               stdin=-3, stdout=-1, stderr=-1, text=True, timeout=5,
                               check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
             tap_absent = getattr(result, "returncode", 1) != 0
-        if processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or mounted_paths or not tap_absent:
+        if vm_identity_alive or processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or mounted_paths or not tap_absent:
             return TeardownEvidence(False, False, False, False, False, False,
                                     self.observer_id, attempt_id)
         return TeardownEvidence(True, True, True, True, True, True,
