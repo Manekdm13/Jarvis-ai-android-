@@ -91,6 +91,26 @@ class FirecrackerJailerArgTests(unittest.TestCase):
             process = JailerProcess(config(), proc_root=str(proc_root))
             self.assertEqual(777, process._process_start_time_ticks(4242))
 
+    def test_captures_unique_mount_namespace_inode_from_proc_handle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc_root = Path(temp)
+            process_dir = proc_root / "4242"
+            namespace_dir = process_dir / "ns"
+            namespace_dir.mkdir(parents=True)
+            (namespace_dir / "mnt").symlink_to("mnt:[4026532999]")
+            process = JailerProcess(config(), proc_root=str(proc_root))
+            self.assertEqual(4026532999, process._process_namespace_inode(4242, "mnt"))
+
+    def test_rejects_malformed_mount_namespace_handle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc_root = Path(temp)
+            namespace_dir = proc_root / "4242" / "ns"
+            namespace_dir.mkdir(parents=True)
+            (namespace_dir / "mnt").symlink_to("net:[4026532999]")
+            process = JailerProcess(config(), proc_root=str(proc_root))
+            with self.assertRaisesRegex(JailerError, "namespace handle is malformed"):
+                process._process_namespace_inode(4242, "mnt")
+
     def test_rejects_malformed_or_missing_kernel_process_identity(self):
         with tempfile.TemporaryDirectory() as temp:
             proc_root = Path(temp)
