@@ -95,7 +95,7 @@ jobs:
       - name: Install pinned guest image build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes debootstrap dracut e2fsprogs systemd
+          sudo apt-get install --yes debootstrap dracut e2fsprogs systemd curl xz-utils
       - name: Build pinned Firecracker guest kernel, initramfs and rootfs
         run: sudo bash sandbox/firecracker_host/build_guest_image.sh /tmp/jarvis-firecracker-guest
       - name: Verify emitted guest image manifest
