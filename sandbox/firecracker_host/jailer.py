@@ -193,7 +193,7 @@ class JailerProcess:
             target = os.readlink(self._proc_root / str(pid) / "ns" / namespace)
         except OSError as exc:
             raise JailerError("Cannot capture Firecracker process namespace identity.") from exc
-        match = re.fullmatch(rf"{namespace}:\\[(\\d+)\\]", target)
+        match = re.fullmatch(rf"{namespace}:\[(\d+)\]", target)
         if match is None:
             raise JailerError("Kernel process namespace handle is malformed.")
         inode = int(match.group(1), 10)
