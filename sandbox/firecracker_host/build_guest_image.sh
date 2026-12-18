@@ -18,7 +18,7 @@ OUT_DIR="$(mkdir -p "$OUT_DIR" && cd "$OUT_DIR" && pwd -P)"
 ROOTFS="$OUT_DIR/rootfs"
 ROOTFS_IMAGE="$OUT_DIR/rootfs.ext4"
 SNAPSHOT="https://snapshot.debian.org/archive/debian/20261215T000000Z"
-SUITE="trixie"
+SUITE="forky"
 ARCH="amd64"
 JARVIS_UID="10001"
 BUILD_FAILED=1
@@ -47,8 +47,14 @@ trap cleanup EXIT
 
 debootstrap --arch="$ARCH" --variant=minbase \
   --components=main \
-  --include=systemd,systemd-sysv,python3,linux-image-cloud-amd64,initramfs-tools,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
+  --include=systemd,systemd-sysv,python3,nodejs,linux-image-cloud-amd64,initramfs-tools,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
   "$SUITE" "$ROOTFS" "$SNAPSHOT"
+
+NODE_VERSION="$(chroot "$ROOTFS" /usr/bin/node --version)"
+if [[ "$NODE_VERSION" != "v24.24.0" ]]; then
+  echo "Pinned Debian forky Node.js runtime mismatch: expected v24.24.0, got $NODE_VERSION" >&2
+  exit 1
+fi
 
 install -d "$ROOTFS/usr/lib/python3/dist-packages/sandbox/firecracker_host"
 install -m 0644 "$REPO_ROOT/sandbox/__init__.py" "$ROOTFS/usr/lib/python3/dist-packages/sandbox/__init__.py"
