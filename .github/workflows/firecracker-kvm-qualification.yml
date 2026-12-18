@@ -16,6 +16,8 @@ on:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
       - "tests/test_firecracker_*.py"
+      - "worker/src/**"
+      - "worker/test/specialist_execution.integration.test.mjs"
       - ".github/workflows/firecracker-kvm-qualification.yml"
 
 permissions:
