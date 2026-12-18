@@ -91,7 +91,7 @@ internal class JarvisSelfImprovementExecutionBridge(
         require(maxIterations in 1..MAX_ITERATIONS_LIMIT)
         require(steps.isNotEmpty())
         require(mission.approvedByUser) { "An explicitly approved mission is required." }
-        require(mission.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED) {
+        check(mission.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED) {
             "Self-improvement execution is blocked until the dedicated host is independently qualified."
         }
         require(mission.createdAtMillis <= currentTimeMillis() && mission.expiresAtMillis > currentTimeMillis()) {
