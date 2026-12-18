@@ -71,6 +71,8 @@ class ObserverUnixClient:
             "tap_name": paths["tap_name"],
             "cgroup_path": paths["cgroup_path"],
             "jail_root": paths["jail_root"],
+            "vm_pid": paths["vm_pid"],
+            "vm_start_time_ticks": paths["vm_start_time_ticks"],
             "nonce": nonce,
         }
         raw = _canonical(payload)
