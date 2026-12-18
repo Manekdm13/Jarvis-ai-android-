@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import socket
 import struct
@@ -50,7 +51,7 @@ class ObserverUnixClient:
         if not path.is_absolute() or len(str(path)) > 100 or path.is_symlink():
             raise ObserverServiceError("Observer IPC path is invalid.")
         if (not isinstance(expected_observer_id, str)
-                or not __import__("re").fullmatch(r"jarvis-host-observer-[a-z0-9-]{8,32}", expected_observer_id)
+                or not re.fullmatch(r"jarvis-host-observer-[a-z0-9-]{8,32}", expected_observer_id)
                 or not expected_signing_key_id or not callable(signature_verifier)):
             raise ObserverServiceError("A deployment-specific pinned observer identity and signature verifier are required.")
         if not 0.1 <= timeout_seconds <= 30:
