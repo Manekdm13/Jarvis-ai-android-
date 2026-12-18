@@ -4,7 +4,9 @@ import socket
 import struct
 import unittest
 
-from sandbox.firecracker_host.observer_service import ObserverUnixService
+from sandbox.firecracker_host.observer_service import (
+    ObserverServiceError, ObserverUnixService, _qualified_observer_id,
+)
 from sandbox.firecracker_host.observer_client import ObserverUnixClient
 from sandbox.firecracker_host.supervisor import TeardownEvidence
 
