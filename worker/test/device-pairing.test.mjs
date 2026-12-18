@@ -362,3 +362,64 @@ test("pairing challenge locks after five failures and rejects expired codes", as
   }), env);
   assert.equal(expired.status, 410);
 });
+
+
+test("Android can signed-dispatch only fixed Firecracker execution envelopes to a paired host", async () => {
+  const deviceId = "dedicated-firecracker-host";
+  const deviceToken = "host-device-token-" + "h".repeat(48);
+  const bootstrap = "bootstrap-" + "b".repeat(48);
+  const db = new PairingDb(deviceId, await digest(deviceToken));
+  const env = { DEVICE_DB: db, JARVIS_DEVICE_TOKEN: bootstrap, CHAT_LIMITER: { limit: async () => ({ success: true }) } };
+  const pairKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pairKeys.publicKey);
+  db.keys.set(deviceId, { public_key_jwk: JSON.stringify(publicJwk), revoked_at: null });
+
+  const now = Date.now();
+  const payload = {
+    base_revision: "a".repeat(40),
+    checks: ["python_compile"],
+    profiles: ["python-compile"],
+    mission: {
+      id: "mission-host-001",
+      approved_by_user: true,
+      tasks: [{ id: "task-host-001" }],
+      execution_approval: {
+        mission_id: "mission-host-001",
+        task_id: "task-host-001",
+        command_profile: "python-compile",
+        signature: "owner-signature-placeholder-for-transport-test",
+      },
+    },
+  };
+  const dispatchId = "host-mission-host-001";
+  const signedObject = { device_id: deviceId, action: "firecracker_execution", dispatch_id: dispatchId, payload };
+  const timestamp = now;
+  const nonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const canonical = String(timestamp) + "." + nonce + "." + JSON.stringify(signedObject);
+  const signature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(canonical),
+  ));
+  const accepted = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", { ...signedObject, timestamp, nonce, signature }), env,
+  ));
+  assert.equal(accepted.status, 201);
+  assert.equal(accepted.body.status, "queued");
+  assert.equal(db.tasks.length, 1);
+  assert.equal(db.tasks[0][1], deviceId);
+  assert.equal(db.tasks[0][2], "firecracker_execution");
+  assert.deepEqual(JSON.parse(db.tasks[0][3]), payload);
+
+  const badPayload = { ...payload, profiles: ["arbitrary-shell"] };
+  const badObject = { ...signedObject, dispatch_id: "host-mission-host-002", payload: badPayload };
+  const badTimestamp = Date.now();
+  const badNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const badCanonical = String(badTimestamp) + "." + badNonce + "." + JSON.stringify(badObject);
+  const badSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey, new TextEncoder().encode(badCanonical),
+  ));
+  const rejected = await responseJson(await worker.fetch(
+    makeRequest("/v1/device/tasks/signed", { ...badObject, timestamp: badTimestamp, nonce: badNonce, signature: badSignature }), env,
+  ));
+  assert.equal(rejected.status, 400);
+  assert.equal(db.tasks.length, 1);
+});
