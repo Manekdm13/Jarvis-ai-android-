@@ -150,7 +150,7 @@ class GuestRuntimeTests(unittest.TestCase):
                 self.assertNotIn("-c", argv)
         self.assertIn("compileall.compile_dir", " ".join(PROFILES["python-compile"]))
         worker_argv = PROFILES["worker-specialists"]
-        self.assertEqual(worker_argv, ("/usr/bin/node", "--jitless", "--test", "worker/test/specialist_execution.integration.test.mjs"))
+        self.assertEqual(worker_argv, ("/usr/bin/node", "--experimental-strip-types", "--jitless", "--test", "worker/test/specialist_execution.integration.test.mjs"))
         self.assertNotIn("--no-expose-wasm", worker_argv)
         self.assertEqual(MAX_OUTPUT_BYTES, 64 * 1024)
 
