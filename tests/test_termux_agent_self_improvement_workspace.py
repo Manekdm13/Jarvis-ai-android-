@@ -574,38 +574,38 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         workspace.ensure_worktree(mission, self.base)
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n-export const answer = 1;\\n+export const answer = 2;\\n"
-            "diff --git a/tests/test_existing.py b/tests/test_existing.py\\n"
-            "--- a/tests/test_existing.py\\n+++ b/tests/test_existing.py\\n"
-            "@@ -1,2 +1,1 @@\\n def test_existing():\\n-    assert True\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\n"
+            "--- a/tests/test_existing.py\n+++ b/tests/test_existing.py\n"
+            "@@ -1,2 +1,1 @@\n def test_existing():\n-    assert True\n"
         )
         with self.assertRaisesRegex(workspace.WorkspaceError, "test_assertion_regression"):
             workspace.review_patch_before_apply(patch_text, mission)
         target = workspace.workspace_for(mission)
-        self.assertEqual("export const answer = 1;\\n",
+        self.assertEqual("export const answer = 1;\n",
                          (target / "worker/src/sample.ts").read_text())
-        self.assertEqual("def test_existing():\\n    assert True\\n",
+        self.assertEqual("def test_existing():\n    assert True\n",
                          (target / "tests/test_existing.py").read_text())
 
     def test_preimplementation_review_accepts_scoped_source_and_test_patch_without_applying(self):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         workspace.ensure_worktree(mission, self.base)
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n-export const answer = 1;\\n+export const answer = 2;\\n"
-            "diff --git a/tests/test_existing.py b/tests/test_existing.py\\n"
-            "--- a/tests/test_existing.py\\n+++ b/tests/test_existing.py\\n"
-            "@@ -1,2 +1,2 @@\\n def test_existing():\\n-    assert True\\n+    assert 1 == 1\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\n"
+            "--- a/tests/test_existing.py\n+++ b/tests/test_existing.py\n"
+            "@@ -1,2 +1,2 @@\n def test_existing():\n-    assert True\n+    assert 1 == 1\n"
         )
         result = workspace.review_patch_before_apply(patch_text, mission)
         self.assertTrue(result["ok"], result)
         self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"],
                          result["changed_files"])
         target = workspace.workspace_for(mission)
-        self.assertEqual("export const answer = 1;\\n",
+        self.assertEqual("export const answer = 1;\n",
                          (target / "worker/src/sample.ts").read_text())
 
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
