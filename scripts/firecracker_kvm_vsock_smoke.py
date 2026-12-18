@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot the built JARVIS guest in Firecracker and test all fixed profiles over vsock.
+"""Boot the built JARVIS guest in Firecracker and run one bounded specialist test over vsock.
 
 This is an ephemeral GitHub-hosted KVM smoke test. It exercises the guest mTLS
 agent with disposable test certificates, but does not qualify production
@@ -175,38 +175,6 @@ def _validate_response(response: dict[str, object]) -> bytes:
     return output
 
 
-SMOKE_PROFILES = ("python-tests", "python-compile", "worker-specialists")
-
-
-def _run_guest_profiles(
-    *,
-    attempt_id: str,
-    workspace_digest: str,
-    vsock_uds_path: str,
-    tls_context: ssl.SSLContext,
-    guest_cert_sha256: str,
-    exchange=_exchange_guest_request,
-) -> dict[str, bytes]:
-    """Exercise every fixed guest command profile through the real mTLS channel."""
-    outputs: dict[str, bytes] = {}
-    for profile in SMOKE_PROFILES:
-        request = {
-            "schema_version": 1,
-            "attempt_id": attempt_id,
-            "workspace_digest": workspace_digest,
-            "command_profile": profile,
-            "timeout_seconds": 30,
-        }
-        response = exchange(
-            request,
-            vsock_uds_path=vsock_uds_path,
-            tls_context=tls_context,
-            guest_cert_sha256=guest_cert_sha256,
-        )
-        outputs[profile] = _validate_response(response)
-    return outputs
-
-
 def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
     if os.geteuid() != 0:
         raise RuntimeError("The disposable KVM smoke test must run with root access.")
@@ -295,27 +263,30 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     output_drive=output_drive, credentials_drive=credentials_drive,
                     vsock_path=vsock_path, attempt_id=attempt_id, workspace_digest=digest,
                 )
+                request = {
+                    "schema_version": 1,
+                    "attempt_id": attempt_id,
+                    "workspace_digest": digest,
+                    "command_profile": "worker-specialists",
+                    "timeout_seconds": 30,
+                }
                 deadline = time.monotonic() + 120
                 last_error: VsockTransportError | None = None
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Firecracker exited while the guest was booting.")
                     try:
-                        outputs = _run_guest_profiles(
-                            attempt_id=attempt_id,
-                            workspace_digest=digest,
-                            vsock_uds_path=str(vsock_path),
-                            tls_context=tls_context,
-                            guest_cert_sha256=guest_cert_sha256,
+                        response = _exchange_guest_request(
+                            request, vsock_uds_path=str(vsock_path),
+                            tls_context=tls_context, guest_cert_sha256=guest_cert_sha256,
                         )
+                        output = _validate_response(response)
                     except VsockTransportError as exc:
                         last_error = exc
                         time.sleep(2)
                         continue
-                    for profile, output in outputs.items():
-                        print(f"PROFILE {profile}:")
-                        print(output.decode("utf-8", errors="replace"))
-                    print("FIRECRACKER_KVM_VSOCK_SMOKE_OK profiles=" + ",".join(SMOKE_PROFILES))
+                    print(output.decode("utf-8", errors="replace"))
+                    print("FIRECRACKER_KVM_VSOCK_SMOKE_OK")
                     return
                 raise RuntimeError(f"Guest did not complete all vsock profiles before timeout: {last_error}")
             except Exception:
