@@ -15,6 +15,13 @@ SPEC.loader.exec_module(workspace)
 
 
 class SelfImprovementWorkspaceTests(unittest.TestCase):
+    def test_worker_specialist_test_uses_the_pinned_node_24_guest_argv(self):
+        command = workspace.CHECKS["worker_specialist_tests"][0]
+        self.assertEqual(
+            ["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+             "worker/test/specialist_execution.integration.test.mjs"],
+            command,
+        )
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "repo"
