@@ -192,7 +192,10 @@ class LinuxResourceManager:
             self._command(["/usr/sbin/ip", "netns", "add", netns])
             created_netns = True
             try:
-                netns_info = self.stat_path(str(self.netns_root / netns))
+                netns_handle = self.netns_root / netns
+                if netns_handle.is_symlink():
+                    raise LinuxIsolationError("Network namespace handle must not be a symlink.")
+                netns_info = self.stat_path(str(netns_handle))
                 netns_inode = netns_info.st_ino
             except (OSError, AttributeError) as exc:
                 raise LinuxIsolationError("Cannot capture the new network namespace inode.") from exc
