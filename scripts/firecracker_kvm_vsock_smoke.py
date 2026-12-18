@@ -157,8 +157,6 @@ def _validate_response(response: dict[str, object]) -> bytes:
         raise RuntimeError("Guest returned a non-canonical response.")
     if response["schema_version"] != 1 or response["attempt_id"] != "ci-fc-smoke":
         raise RuntimeError("Guest response identity mismatch.")
-    if response["exit_code"] != 0:
-        raise RuntimeError("Guest test profile failed: " + str(response["exit_code"]))
     encoded = response["output_b64"]
     if not isinstance(encoded, str):
         raise RuntimeError("Guest output encoding is invalid.")
@@ -168,6 +166,12 @@ def _validate_response(response: dict[str, object]) -> bytes:
         raise RuntimeError("Guest output is not valid base64.") from exc
     if response["output_bytes"] != len(output) or response["output_sha256"] != hashlib.sha256(output).hexdigest():
         raise RuntimeError("Guest output length or SHA-256 digest mismatch.")
+    if response["exit_code"] != 0:
+        # Preserve the actual command failure in CI logs. Previously the smoke
+        # surfaced only the numeric status, hiding Node's test-runner diagnostics.
+        detail = output.decode("utf-8", errors="replace")[-8000:].strip()
+        suffix = f"; guest output: {detail}" if detail else "; guest output was empty"
+        raise RuntimeError("Guest test profile failed: " + str(response["exit_code"]) + suffix)
     return output
 
 
