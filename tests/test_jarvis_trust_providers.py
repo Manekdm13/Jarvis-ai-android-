@@ -29,22 +29,44 @@ class TrustProviderTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
-        self.path = root / "permission-grants.json"
+        data_dir = root / "data"
+        trust_dir = root / "trust"
+        data_dir.mkdir(mode=0o700)
+        trust_dir.mkdir(mode=0o755)
+        self._sudo = os.geteuid() != 0
+        if self._sudo:
+            subprocess.run(["sudo", "chown", "root:root", str(root), str(trust_dir)], check=True, timeout=5)
+            subprocess.run(["sudo", "chmod", "0755", str(root), str(trust_dir)], check=True, timeout=5)
+        else:
+            os.chown(trust_dir, 0, 0)
+            os.chmod(root, 0o755)
+            os.chmod(trust_dir, 0o755)
+        self.root = root
+        self.data_dir = data_dir
+        self.trust_dir = trust_dir
+        self.path = data_dir / "permission-grants.json"
         self.private = {}
         self.public = {}
         for name in ("sandbox", "owner", "permission"):
-            private = root / (name + "-private.pem")
-            public = root / (name + "-public.pem")
+            private = data_dir / (name + "-private.pem")
+            public_temp = data_dir / (name + "-public.pem")
+            public = trust_dir / (name + "-public.pem")
             subprocess.run(
                 ["/usr/bin/openssl", "genpkey", "-algorithm", "ED25519", "-out", str(private)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=5,
             )
             subprocess.run(
-                ["/usr/bin/openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public)],
+                ["/usr/bin/openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public_temp)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=5,
             )
             private.chmod(0o600)
-            public.chmod(0o644)
+            if self._sudo:
+                subprocess.run(["sudo", "install", "-o", "root", "-g", "root", "-m", "0444",
+                                str(public_temp), str(public)], check=True, timeout=5)
+            else:
+                os.replace(public_temp, public)
+                os.chown(public, 0, 0)
+                public.chmod(0o444)
             self.private[name] = private
             self.public[name] = public
         self.keys = {
@@ -61,6 +83,9 @@ class TrustProviderTests(unittest.TestCase):
 
     def tearDown(self):
         self.env.stop()
+        if self._sudo:
+            subprocess.run(["sudo", "chown", "-R", f"{os.getuid()}:{os.getgid}", str(self.root)],
+                           check=True, timeout=10)
         self.temp.cleanup()
 
     def claims(self, issuer, audience, **extra):
@@ -144,8 +169,11 @@ class TrustProviderTests(unittest.TestCase):
                 trust.build_trust_verifiers()
 
     def test_group_or_world_writable_public_key_is_rejected(self):
-        self.public["owner"].chmod(0o666)
-        with self.assertRaisesRegex(trust.TrustProviderError, "unsafe ownership"):
+        if self._sudo:
+            subprocess.run(["sudo", "chmod", "0666", str(self.public["owner"])], check=True, timeout=5)
+        else:
+            self.public["owner"].chmod(0o666)
+        with self.assertRaisesRegex(trust.TrustProviderError, "protected directory"):
             trust.build_trust_verifiers()
 
 
