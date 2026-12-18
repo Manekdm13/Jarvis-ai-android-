@@ -74,7 +74,7 @@ export async function searchTinyFish(
       results.push({
         title: item.title.trim().slice(0, 240),
         url: target.href.slice(0, 2048),
-        snippet: typeof item.snippet === "string" ? item.snippet.replace(/\\s+/g, " ").trim().slice(0, 600) : "",
+        snippet: typeof item.snippet === "string" ? item.snippet.replace(/\s+/g, " ").trim().slice(0, 600) : "",
       });
       if (results.length >= MAX_RESULTS) break;
     } catch { /* Ignore malformed or unsafe result URLs. */ }
