@@ -138,13 +138,16 @@ class GuestRuntimeTests(unittest.TestCase):
 
     def test_profiles_are_fixed_argv_without_shell_or_request_paths(self):
         self.assertEqual(set(PROFILES), {"python-tests", "python-compile", "worker-specialists"})
-        for argv in PROFILES.values():
+        for profile, argv in PROFILES.items():
             self.assertIsInstance(argv, tuple)
             self.assertTrue(argv[0].startswith("/usr/bin/"))
             self.assertNotIn("/bin/sh", argv)
             self.assertNotIn("/bin/bash", argv)
-            self.assertIn("-c", argv)
-            self.assertIn("pycache_prefix=/tmp/pycache", argv)
+            if profile.startswith("python-"):
+                self.assertIn("-c", argv)
+                self.assertIn("pycache_prefix=/tmp/pycache", argv)
+            else:
+                self.assertNotIn("-c", argv)
         self.assertIn("compileall.compile_dir", " ".join(PROFILES["python-compile"]))
         worker_argv = PROFILES["worker-specialists"]
         self.assertEqual(worker_argv[:3], ("/usr/bin/node", "--experimental-strip-types", "--test"))
