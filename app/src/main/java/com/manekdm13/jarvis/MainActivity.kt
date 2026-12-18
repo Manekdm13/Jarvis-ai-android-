@@ -399,7 +399,16 @@ class MainActivity : ComponentActivity() {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
                 JarvisVoiceSessionService.ACTION_TRANSCRIPT -> { voicePartialTranscript?.invoke(""); dispatchPendingVoiceEvents() }
-                JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
+                JarvisVoiceSessionService.ACTION_PARTIAL -> {
+                    // Use partial recognition for low-latency barge-in. Reject
+                    // likely speaker echo so JARVIS does not cancel its own reply.
+                    if (value.isNotBlank() && voiceTurnGuard.isLikelyUserBargeIn(
+                            value, currentSpokenText, cloudPlaybackActive || localTtsPlaybackActive
+                        )) {
+                        stopCurrentSpeech()
+                    }
+                    voicePartialTranscript?.invoke(value)
+                }
                 JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> {
                     // A fatal service startup/recognition error must also end the visible call state.
