@@ -30,6 +30,12 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "import compileall; raise SystemExit("
         "not compileall.compile_dir('/workspace', quiet=1, force=True))",
     ),
+    # Node 24 is pinned in the immutable guest image. This runs the
+    # dependency-free specialist integration test, not the full Worker suite.
+    "worker-specialists": (
+        "/usr/bin/node", "--experimental-strip-types", "--test",
+        "worker/test/specialist_execution.integration.test.mjs",
+    ),
 }
 
 
