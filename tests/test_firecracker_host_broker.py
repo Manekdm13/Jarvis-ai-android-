@@ -15,19 +15,37 @@ from sandbox.firecracker_host.host_broker import (
 class HostBrokerTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        now_ms = int(__import__("time").time() * 1000)
+        approval = {
+            "schema_version": 1,
+            "owner_id": "owner-1",
+            "mission_id": "mission-001",
+            "attempt_id": "attempt-001",
+            "task_id": "task-001",
+            "workspace_digest": "b" * 64,
+            "fencing_token": "c" * 64,
+            "command_profile": "worker-specialists",
+            "allowed_paths": ["worker/src", "worker/test"],
+            "resource_limits": {
+                "cpu_millis": 2000, "memory_bytes": 2 * 1024**3,
+                "disk_bytes": 4 * 1024**3, "pids": 128,
+                "wall_clock_ms": 60_000, "output_bytes": 1024 * 1024,
+            },
+            "network_policy": "deny_all",
+            "issued_at_ms": now_ms,
+            "expires_at_ms": now_ms + 60_000,
+            "signing_key_id": "owner-ed25519-1",
+            "signature": "owner-signed-approval",
+        }
         self.request = {
             "schema_version": 1,
             "operation": "execute",
             "request_id": "dispatch-12345678",
             "mission": {
                 "id": "mission-001",
+                "approved_by_user": True,
                 "tasks": [{"id": "task-001"}],
-                "execution_approval": {
-                    "mission_id": "mission-001",
-                    "task_id": "task-001",
-                    "command_profile": "worker-specialists",
-                    "signature": "owner-signed-approval",
-                },
+                "execution_approval": approval,
             },
             "checks": ["worker_specialist_tests"],
             "profiles": ["worker-specialists"],
@@ -115,6 +133,32 @@ class HostBrokerTests(unittest.TestCase):
             self.assertFalse(any(call[0] == "HOST" for call in self.calls))
             self.calls.clear()
 
+
+    def test_malformed_or_mismatched_owner_approval_never_reaches_host_socket(self):
+        mutations = (
+            lambda approval: approval.update(signature=""),
+            lambda approval: approval.update(task_id="task-not-in-mission"),
+            lambda approval: approval.update(command_profile="python-tests"),
+            lambda approval: approval.update(network_policy="allow_all"),
+            lambda approval: approval.update(unexpected="field"),
+            lambda approval: approval.update(expires_at_ms=approval["issued_at_ms"] - 1),
+        )
+        for mutate in mutations:
+            task = json.loads(json.dumps(self.task))
+            approval = task["payload"]["mission"]["execution_approval"]
+            mutate(approval)
+            broker = self.broker(task=task)
+            broker.run_once()
+            self.assertFalse(any(call[0] == "HOST" for call in self.calls))
+            result = [call for call in self.calls if call[0] == "POST" and call[1].endswith("/result")][0]
+            self.assertEqual("failed", result[3]["status"])
+            self.calls.clear()
+
+    def test_host_broker_checks_approval_shape_but_does_not_claim_to_verify_owner_signature(self):
+        request = HostBroker._execution_request(self.task)
+        self.assertEqual("owner-ed25519-1", request["mission"]["execution_approval"]["signing_key_id"])
+        # Cryptographic verification remains exclusively in the pinned host
+        # workspace request builder; this layer rejects malformed scope only.
 
     def test_active_task_lease_is_renewed_for_the_host_identity(self):
         broker = self.broker()
