@@ -36,15 +36,18 @@ def _trusted_public_key(name: str) -> tuple[Path, str]:
     if not path.is_absolute() or path.is_symlink() or not path.is_file():
         raise TrustProviderError(f"Pinned public key {name} must be an absolute regular non-symlink file.")
     try:
+        parent_info = path.parent.stat(follow_symlinks=False)
         info = path.stat(follow_symlinks=False)
         material = path.read_bytes()
     except OSError as exc:
         raise TrustProviderError(f"Pinned public key {name} is unreadable.") from exc
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid())
-            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    if (path.parent.is_symlink() or not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid != 0 or parent_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            or info.st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
             or not 1 <= len(material) <= 16_384
             or not material.lstrip().startswith(b"-----BEGIN PUBLIC KEY-----")):
-        raise TrustProviderError(f"Pinned public key {name} has unsafe ownership, mode, or encoding.")
+        raise TrustProviderError(f"Pinned public key {name} must be root-owned, read-only, and stored in a protected directory.")
     return path, hashlib.sha256(material).hexdigest()
 
 
