@@ -15,6 +15,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
         (pid / "cgroup").write_text("0::/\n", encoding="ascii")
         (pid / "ns").mkdir()
         (pid / "ns" / "net").symlink_to("net:[999]")
+        (pid / "ns" / "mnt").symlink_to("mnt:[999]")
         (pid / "fd").mkdir()
         (pid / "net").mkdir()
         (pid / "net" / "dev").write_text(
@@ -49,6 +50,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 attempt_id="attempt-123",
                 netns_name="jv-attempt-123",
                 netns_inode=888,
+                mount_namespace_inode=777,
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
@@ -67,6 +69,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 attempt_id="attempt-123",
                 netns_name="jv-attempt-123",
                 netns_inode=888,
+                mount_namespace_inode=777,
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
@@ -84,6 +87,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 attempt_id="attempt-123",
                 netns_name="jv-attempt-123",
                 netns_inode=888,
+                mount_namespace_inode=777,
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
