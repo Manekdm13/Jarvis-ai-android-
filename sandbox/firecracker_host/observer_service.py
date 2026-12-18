@@ -82,6 +82,24 @@ def _write_frame(conn: socket.socket, value: dict[str, Any]) -> None:
     conn.sendall(_HEADER.pack(len(payload)) + payload)
 
 
+def _require_root_owned_directory_chain(directory: Path) -> None:
+    current = directory
+    while True:
+        try:
+            info = current.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise ObserverServiceError("Observer trust directory is unavailable.") from exc
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or info.st_uid != 0
+                or stat.S_IMODE(info.st_mode) & (stat.S_IWGRP | stat.S_IWOTH)):
+            raise ObserverServiceError(
+                "Observer trust directory chain must be real, root-owned, and not group/world writable."
+            )
+        if current == current.parent:
+            break
+        current = current.parent
+
+
 class OpenSSLDetachedSigner:
     """Ed25519 detached signer backed by a key readable only by observer UID."""
 
@@ -89,6 +107,7 @@ class OpenSSLDetachedSigner:
         key = Path(private_key_path)
         if not key.is_absolute() or key.is_symlink() or not key.is_file():
             raise ObserverServiceError("Observer signing key must be an existing absolute regular file.")
+        _require_root_owned_directory_chain(key.parent)
         info = key.stat(follow_symlinks=False)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                 or stat.S_IMODE(info.st_mode) != 0o400):
@@ -96,6 +115,12 @@ class OpenSSLDetachedSigner:
         binary = Path(openssl_path)
         if not binary.is_absolute() or not binary.is_file() or binary.is_symlink():
             raise ObserverServiceError("Pinned OpenSSL executable is unavailable.")
+        _require_root_owned_directory_chain(binary.parent)
+        binary_info = binary.stat(follow_symlinks=False)
+        if (not stat.S_ISREG(binary_info.st_mode) or binary_info.st_uid != 0
+                or stat.S_IMODE(binary_info.st_mode) & (stat.S_IWGRP | stat.S_IWOTH)
+                or not binary_info.st_mode & 0o111):
+            raise ObserverServiceError("Pinned OpenSSL executable must be root-owned, executable, and non-writable by group/other.")
         self.key_path = str(key)
         self.openssl_path = str(binary)
 
@@ -203,6 +228,10 @@ class ObserverUnixService:
             raise ObserverServiceError("Refusing to replace an existing observer socket path.")
         if not path.parent.is_dir() or path.parent.is_symlink():
             raise ObserverServiceError("Observer socket directory must be pre-provisioned.")
+        parent_info = path.parent.stat(follow_symlinks=False)
+        if (parent_info.st_uid != os.geteuid()
+                or stat.S_IMODE(parent_info.st_mode) & (stat.S_IWGRP | stat.S_IWOTH)):
+            raise ObserverServiceError("Observer socket directory must be observer-owned and not group/world writable.")
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             server.bind(self.socket_path)
