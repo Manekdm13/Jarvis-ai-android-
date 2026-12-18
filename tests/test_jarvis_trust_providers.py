@@ -156,6 +156,31 @@ class TrustProviderTests(unittest.TestCase):
             "artifact_sha256": "a" * 64, "checks": ["unit"],
         }))
 
+    def test_ancestor_symlink_is_rejected_for_pinned_public_key(self):
+        nested = self.trust_dir / "nested"
+        nested.mkdir(mode=0o755)
+        actual = nested / "owner-public.pem"
+        actual.write_bytes(self.public["owner"].read_bytes())
+        actual.chmod(0o444)
+        alias = self.root / "alias"
+        alias.symlink_to(self.trust_dir, target_is_directory=True)
+        with patch.dict(os.environ, {
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_FILE": str(alias / "nested" / "owner-public.pem"),
+        }):
+            with self.assertRaises(trust.TrustProviderError):
+                trust.build_trust_verifiers()
+
+    def test_noncanonical_nan_claims_fail_closed_without_crashing(self):
+        claims = self.claims(
+            "jarvis-firecracker-host", "jarvis-capability-validation",
+            result="passed", artifact_sha256="a" * 64, checks=["unit"], untrusted=float("nan"),
+        )
+        token = signed(claims, self.private["sandbox"])
+        self.assertFalse(self.verifiers[0]({
+            "signed_token": token, "result": "passed",
+            "artifact_sha256": "a" * 64, "checks": ["unit"],
+        }))
+
     def test_missing_public_key_fails_closed(self):
         with patch.dict(os.environ, {"JARVIS_OWNER_APPROVAL_PUBLIC_KEY_FILE": ""}):
             with self.assertRaises(trust.TrustProviderError):
