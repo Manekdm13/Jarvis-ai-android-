@@ -49,6 +49,15 @@ def configure_firecracker_validation(
             raise FirecrackerBootstrapError("Production bootstrap requires the durable SQLite AttemptLedger.")
         if not isinstance(output_quarantiner, OutputQuarantiner):
             raise FirecrackerBootstrapError("Production bootstrap requires the immutable host OutputQuarantiner.")
+        unresolved = attempt_ledger.list_unresolved_attempts()
+        if unresolved:
+            identities = ", ".join(
+                f"{item['attempt_id']}:{item['state']}" for item in unresolved[:8]
+            )
+            raise FirecrackerBootstrapError(
+                "Production host startup is blocked by unresolved prior attempts; "
+                "administrator recovery and independent teardown proof are required: " + identities
+            )
     if getattr(host_backend, "output_quarantiner", None) is not output_quarantiner:
         raise FirecrackerBootstrapError("Supervisor and workspace decoder must share one output quarantine.")
     if not callable(getattr(output_quarantiner, "decode_for_workspace", None)):
