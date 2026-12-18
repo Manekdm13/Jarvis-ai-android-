@@ -990,6 +990,51 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
+def review_patch_before_apply(patch: str, mission: dict) -> dict:
+    """Review a proposed patch before it can modify even the isolated worktree.
+
+    This is a deterministic first gate. The post-apply diff review remains in
+    place as a second independent check before any validation command runs.
+    """
+    if not isinstance(patch, str) or not patch.strip():
+        raise WorkspaceError("Pre-implementation review requires a non-empty patch.")
+    target = workspace_for(mission)
+    if not target.is_dir():
+        raise WorkspaceError("Pre-implementation review requires the isolated mission worktree.")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
+        handle.write(patch)
+        patch_path = Path(handle.name)
+    try:
+        parsed = run(["git", "apply", "--numstat", "--recount", str(patch_path)], target, 30)
+        if parsed.returncode:
+            raise WorkspaceError("Pre-implementation review could not parse the proposed patch: " + parsed.stdout[-1200:])
+        paths = []
+        for line in parsed.stdout.splitlines():
+            parts = line.split("\\t")
+            if len(parts) == 3:
+                paths.append(parts[2])
+    finally:
+        patch_path.unlink(missing_ok=True)
+    if not paths or len(set(paths)) != len(paths):
+        raise WorkspaceError("Pre-implementation review rejected an empty or ambiguous file list.")
+    if len(paths) > mission["max_changed_files"]:
+        raise WorkspaceError("Pre-implementation review rejected a patch over the changed-file budget.")
+    if any(not allowed_path(path, mission["allowed_paths"]) or PROTECTED.search(path) for path in paths):
+        raise WorkspaceError("Pre-implementation review rejected a path outside the approved mission scope.")
+    if not _specialist_patch_has_source_and_test(paths):
+        raise WorkspaceError("Pre-implementation review requires both production source and automated regression-test changes.")
+    findings = _PATCH_REVIEW.review_diff(patch)
+    if findings:
+        raise WorkspaceError("Pre-implementation review found blocking issues: " +
+                             json.dumps(findings, ensure_ascii=False)[:2500])
+    return {
+        "ok": True,
+        "changed_files": sorted(paths),
+        "findings": [],
+        "evidence": "Proposed diff passed deterministic safety, test-regression, file-scope and source-plus-test checks before application.",
+    }
+
+
 def apply_patch(request: dict, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
@@ -1639,6 +1684,28 @@ def autonomous_improve(request, mission):
                     "base_revision": base, "revision": base, "summary": summary,
                     "changed_files": [], "attempts": attempts,
                     "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
+        try:
+            pre_implementation_review = review_patch_before_apply(patch, mission)
+        except WorkspaceError as exc:
+            failure = "Pre-implementation review rejected patch: " + str(exc)
+            attempts.append({"attempt": number, "summary": summary,
+                             "changed_files": [], "validation_ok": False,
+                             "pre_implementation_review": {"ok": False, "error": str(exc)},
+                             "validation": []})
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "pre_implementation_review_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "pre_implementation_review_error": str(exc)},
+            )
+            continue
+        ledger_checkpoint(
+            mission["id"],
+            {"phase": "pre_implementation_review_passed", "attempt": number,
+             "changed_files": pre_implementation_review["changed_files"],
+             "review": pre_implementation_review,
+             "workspace_revision": git(target, "rev-parse", "HEAD")},
+        )
         try:
             applied = apply_patch({"patch": patch}, mission)
         except WorkspaceError as exc:
