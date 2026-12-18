@@ -106,7 +106,7 @@ class IndependentTeardownObserver:
         return False
 
     def _tap_present_anywhere(self, tap_name: str) -> bool:
-        """Inspect /proc/PID/net/dev across every process network namespace."""
+        """Inspect process namespaces and named idle namespaces for a leaked TAP."""
         try:
             entries = list(self.proc_root.iterdir())
         except OSError as exc:
@@ -128,6 +128,31 @@ class IndependentTeardownObserver:
                 interface = line.split(":", 1)[0].strip().split("@", 1)[0]
                 if interface == tap_name:
                     return True
+        # A namespace can be held only by its /run/netns bind mount, with no
+        # process currently inside it. Inspect every named namespace too.
+        if self.run is not None:
+            try:
+                named_namespaces = list(self.netns_root.iterdir())
+            except OSError as exc:
+                raise ObservationError("Cannot enumerate named network namespaces.") from exc
+            for namespace in named_namespaces:
+                if not namespace.exists():
+                    continue
+                if not _ID.fullmatch(namespace.name) or namespace.is_symlink():
+                    raise ObservationError("Named network namespace handle is unsafe.")
+                try:
+                    result = self.run(
+                        ["/usr/sbin/ip", "-n", namespace.name, "link", "show", "dev", tap_name],
+                        stdin=-3, stdout=-1, stderr=-1, text=True, timeout=5,
+                        check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"},
+                    )
+                except Exception as exc:
+                    raise ObservationError("Cannot inspect TAP state in a named network namespace.") from exc
+                if getattr(result, "returncode", 1) == 0:
+                    return True
+                stderr = str(getattr(result, "stderr", ""))
+                if "does not exist" not in stderr.lower():
+                    raise ObservationError("Named namespace TAP inspection was inconclusive.")
         return False
 
     def _matching_processes(self, attempt_id: str) -> list[int]:
