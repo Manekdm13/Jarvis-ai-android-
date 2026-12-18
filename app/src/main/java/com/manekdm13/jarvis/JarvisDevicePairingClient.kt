@@ -105,7 +105,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         check(preferences.putStrings(mapOf("host_dispatch_state_$dispatchId" to "queued"))) {
             "Host task was queued but its recovery state could not be persisted."
         }
-        return "Owner-approved Firecracker task queued for paired host $hostId. Execution remains unverified."
+        return "Firecracker dispatch envelope queued for paired host $hostId. The dedicated host must still verify the owner signature and execution evidence; nothing has executed yet."
     }
 
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
