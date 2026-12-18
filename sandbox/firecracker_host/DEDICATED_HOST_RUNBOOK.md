@@ -49,6 +49,38 @@ A dedicated Linux host must be provisioned by an administrator with:
    root-owned, non-writable public-key files and verifies signatures with the
    pinned `/usr/bin/openssl`; it must never receive the private keys.
 
+## Android-to-host control-plane milestone
+
+The Android application currently stores an explicitly approved self-improvement mission in its
+Keystore-protected mission ledger. It must not send that mission through the legacy Termux
+device queue: Termux pairing is a separate trust domain and does not establish the dedicated
+Firecracker host's identity, isolation, or receipt authority.
+
+Before the Android app may submit work to this host, commission all of the following as one
+separate control-plane capability:
+
+- A host identity and enrollment protocol distinct from the Termux device key, with Android
+  signing keys held in Android Keystore and revocation checked on every request.
+- An authenticated, replay-resistant HTTPS control plane that binds the owner, mission,
+  dispatch, timestamp, nonce, and immutable payload digest; retries must be idempotent.
+- A dedicated host service with durable queue/attempt state and fail-closed forwarding into
+  the already-qualified `AttemptSupervisor`; the Cloudflare Worker must never run guest
+  commands or accept model-generated shell/argv data.
+- A fresh owner-signed grant for every exact attempt, binding the attempt/task IDs, staged
+  workspace digest, fencing token, fixed command profile, allowed paths, and resource limits.
+  Broad mission consent is not a substitute for this per-attempt signature.
+- Signed completion receipts bound to the dispatch and attempt, verified teardown evidence,
+  status reconciliation, revocation, cancellation, expiry, and duplicate/replay tests.
+- A persistent administrator-provisioned KVM host, immutable guest artifacts, cgroup/network
+  controls, separately credentialed observer, key custody, and dedicated-host adversarial
+  qualification. Ephemeral GitHub KVM runs do not satisfy this requirement.
+
+Until these gates are commissioned and independently tested, the Android command only persists
+the approved mission and explains that it is waiting for host commissioning. It does not queue
+work to Termux, consume a one-time execution approval, launch a local process, or claim that
+repository code was executed. This is an intentional fail-closed state, not a completed remote
+execution path.
+
 ## Still required before execution can be enabled
 
 - Complete and provision a production HostBackend: durable attempt claim/fencing,
