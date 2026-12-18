@@ -5,6 +5,7 @@ import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.t
 import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
+import { searchTinyFish } from "./tinyfish_search.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -37,7 +38,17 @@ async function searchPublicWeb(
   query: string,
   signal: AbortSignal,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
-  if (!env.BROWSER) throw new Error("Cloudflare Browser Run is not configured.");
+  // Prefer the documented TinyFish Search API when a server-side key is configured.
+  // If unavailable or temporarily failing, retain the existing Cloudflare Browser fallback.
+  if (env.TINYFISH_API_KEY) {
+    try {
+      return await searchTinyFish(query, env.TINYFISH_API_KEY, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (!env.BROWSER) throw error;
+    }
+  }
+  if (!env.BROWSER) throw new Error("No web research provider is configured.");
   const browser: any = await puppeteer.launch(env.BROWSER);
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
@@ -1281,7 +1292,7 @@ export default {
     const coreToolRegistry = new ToolRegistry();
     registerCoreTools(
       coreToolRegistry,
-      env.BROWSER ? (query, signal) => searchPublicWeb(env, query, signal) : undefined,
+      (env.BROWSER || env.TINYFISH_API_KEY) ? (query, signal) => searchPublicWeb(env, query, signal) : undefined,
     );
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
