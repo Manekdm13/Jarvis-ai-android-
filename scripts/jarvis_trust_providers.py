@@ -33,15 +33,20 @@ def _trusted_public_key(name: str) -> tuple[Path, str]:
     if not configured:
         raise TrustProviderError(f"Required pinned public key file {name} is not configured.")
     path = Path(configured).expanduser()
-    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+    if not path.is_absolute():
         raise TrustProviderError(f"Pinned public key {name} must be an absolute regular non-symlink file.")
     try:
+        if path.is_symlink() or not path.is_file():
+            raise TrustProviderError(f"Pinned public key {name} must be an absolute regular non-symlink file.")
         parent_info = path.parent.stat(follow_symlinks=False)
         info = path.stat(follow_symlinks=False)
         material = path.read_bytes()
-    except OSError as exc:
-        raise TrustProviderError(f"Pinned public key {name} is unreadable.") from exc
-    if (path.parent.is_symlink() or path.parent.resolve(strict=True) != path.parent
+        resolved_parent = path.parent.resolve(strict=True)
+    except TrustProviderError:
+        raise
+    except (OSError, RuntimeError) as exc:
+        raise TrustProviderError(f"Pinned public key {name} or its parent is unreadable or unsafe.") from exc
+    if (path.parent.is_symlink() or resolved_parent != path.parent
             or not stat.S_ISDIR(parent_info.st_mode)
             or parent_info.st_uid != 0 or parent_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
             or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
@@ -64,19 +69,29 @@ def _decode_token(token: str) -> tuple[dict, bytes, bytes]:
         claims = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeError, json.JSONDecodeError) as exc:
         raise TrustProviderError("Signed trust token payload or signature is invalid.") from exc
+    try:
+        canonical_claims = _canonical(claims)
+    except (TypeError, ValueError) as exc:
+        raise TrustProviderError("Signed trust token claims are not canonical JSON.") from exc
     if (base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != parts[0]
             or base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=") != parts[1]
-            or len(signature) != 64 or not isinstance(claims, dict) or _canonical(claims) != raw):
+            or len(signature) != 64 or not isinstance(claims, dict) or canonical_claims != raw):
         raise TrustProviderError("Signed trust token is non-canonical or not an Ed25519 signature.")
     return claims, raw, signature
 
 
 def _verify_signature(payload: bytes, signature: bytes, public_key: Path) -> None:
     openssl = Path("/usr/bin/openssl")
-    if (not openssl.is_file() or openssl.is_symlink()
-            or openssl.stat(follow_symlinks=False).st_uid != 0
-            or openssl.stat(follow_symlinks=False).st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
-        raise TrustProviderError("Root-owned pinned OpenSSL verifier is unavailable or writable by untrusted users.")
+    try:
+        openssl_info = openssl.stat(follow_symlinks=False)
+        if (not openssl.is_file() or openssl.is_symlink()
+                or openssl_info.st_uid != 0
+                or openssl_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+            raise TrustProviderError("Root-owned pinned OpenSSL verifier is unavailable or writable by untrusted users.")
+    except TrustProviderError:
+        raise
+    except OSError as exc:
+        raise TrustProviderError("Root-owned pinned OpenSSL verifier cannot be inspected.") from exc
     try:
         with tempfile.TemporaryDirectory(prefix="jarvis-trust-verify-") as temp:
             root = Path(temp)
@@ -125,15 +140,20 @@ def _permission_tokens() -> list[str]:
     if not configured:
         raise TrustProviderError("Trusted permission-grant bundle is not configured.")
     path = Path(configured).expanduser()
-    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+    if not path.is_absolute():
         raise TrustProviderError("Permission-grant bundle must be an absolute regular non-symlink file.")
     try:
+        if path.is_symlink() or not path.is_file():
+            raise TrustProviderError("Permission-grant bundle must be an absolute regular non-symlink file.")
         parent_info = path.parent.stat(follow_symlinks=False)
         info = path.stat(follow_symlinks=False)
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise TrustProviderError("Permission-grant bundle or its parent is unreadable.") from exc
-    if (path.parent.is_symlink() or not stat.S_ISDIR(parent_info.st_mode)
+        resolved_parent = path.parent.resolve(strict=True)
+    except TrustProviderError:
+        raise
+    except (OSError, RuntimeError, json.JSONDecodeError) as exc:
+        raise TrustProviderError("Permission-grant bundle or its parent is unreadable or unsafe.") from exc
+    if (path.parent.is_symlink() or resolved_parent != path.parent or not stat.S_ISDIR(parent_info.st_mode)
             or parent_info.st_uid not in (0, os.geteuid())
             or parent_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
             or info.st_uid not in (0, os.geteuid()) or not stat.S_ISREG(info.st_mode)
