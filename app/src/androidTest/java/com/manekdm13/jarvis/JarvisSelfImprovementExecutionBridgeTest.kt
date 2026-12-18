@@ -27,7 +27,8 @@ class JarvisSelfImprovementExecutionBridgeTest {
         approvedByUser = true,
         createdAtMillis = 1L,
         expiresAtMillis = 100_000L,
-        maxChangedFiles = 5
+        maxChangedFiles = 5,
+        executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
     )
 
     private fun finding() = JarvisImprovementFinding(
@@ -46,6 +47,36 @@ class JarvisSelfImprovementExecutionBridgeTest {
     )
 
     private val noExternalApprovals = JarvisActionApprovalLedger { _, _, _, _ -> false }
+
+    @Test(expected = IllegalStateException::class)
+    fun waitingMissionCannotInspectOrModifyRepositoryBeforeDedicatedHostQualification() {
+        val waiting = mission().copy(
+            executionState = JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST
+        )
+        val store = JarvisSelfImprovementMissionStore(context).also { it.save(waiting) }
+        val workspace = object : JarvisSelfImprovementWorkspace {
+            override fun inspect(mission: JarvisSelfImprovementMission) =
+                error("Inspection must not start before the host is independently qualified.")
+
+            override fun implementStep(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                step: JarvisImprovementStep,
+                baseRevision: String,
+                iteration: Int
+            ) = error("Implementation must not start before host qualification.")
+
+            override fun validate(
+                mission: JarvisSelfImprovementMission,
+                finding: JarvisImprovementFinding,
+                baseRevision: String,
+                iteration: Int
+            ) = error("Validation must not start before host qualification.")
+        }
+        JarvisSelfImprovementExecutionBridge(
+            store, JarvisSelfImprovementCoordinator(context)
+        ).execute(waiting, "finding-1", steps(), workspace, noExternalApprovals, nowMillis = 10L)
+    }
 
     @Test
     fun executesInspectionImplementationAndValidationBeforeReviewReady() {

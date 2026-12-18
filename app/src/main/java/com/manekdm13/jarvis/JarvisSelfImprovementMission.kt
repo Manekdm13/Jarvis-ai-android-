@@ -71,6 +71,7 @@ data class JarvisSelfImprovementMission(
  */
 enum class JarvisSelfImprovementExecutionState {
     WAITING_FOR_DEDICATED_HOST,
+    DEDICATED_HOST_QUALIFIED,
     LEGACY_TERMUX_DISPATCHED
 }
 

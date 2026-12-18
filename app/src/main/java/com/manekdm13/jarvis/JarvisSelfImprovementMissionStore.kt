@@ -37,7 +37,15 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         }
     }
 
-    /** Only pre-gate missions that were actually dispatched to Termux may use its pause queue. */
+    /** Only missions whose persisted state was advanced after dedicated-host qualification may execute. */
+    fun findDedicatedHostQualifiedMissions(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        }
+
+    /** Only explicitly recorded pre-gate Termux missions may use its pause queue. */
     fun findLegacyTermuxMissionsToPause(nowMillis: Long): List<JarvisSelfImprovementMission> =
         loadAll().filter {
             it.approvedByUser &&

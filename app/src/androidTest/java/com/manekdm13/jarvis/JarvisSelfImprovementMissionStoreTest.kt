@@ -86,9 +86,16 @@ class JarvisSelfImprovementMissionStoreTest {
         store.save(mission(id = "legacy").copy(
             executionState = JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
         ))
-        val pauseCandidates = JarvisSelfImprovementMissionStore(context)
-            .findLegacyTermuxMissionsToPause(9_999L)
+        store.save(mission(id = "qualified").copy(
+            executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        ))
+        val recovered = JarvisSelfImprovementMissionStore(context)
+        val pauseCandidates = recovered.findLegacyTermuxMissionsToPause(9_999L)
         assertEquals(listOf("legacy"), pauseCandidates.map { it.id })
+        assertEquals(
+            listOf("qualified"),
+            recovered.findDedicatedHostQualifiedMissions(9_999L).map { it.id }
+        )
         assertEquals(
             JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
             store.loadAll().first { it.id == "waiting" }.executionState
