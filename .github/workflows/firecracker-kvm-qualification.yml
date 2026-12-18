@@ -12,6 +12,7 @@ on:
     branches:
       - main
       - feat/three-engine-integrated-acceptance-20261217
+      - feat/firecracker-fixed-python-compile-profile-20261218
     paths:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
