@@ -43,6 +43,8 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
+                vm_pid=456,
+                vm_start_time_ticks=777,
             )
             self.assertFalse(evidence.writable_mounts_absent)
 
@@ -58,6 +60,8 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
+                vm_pid=456,
+                vm_start_time_ticks=777,
             )
             self.assertFalse(evidence.writable_mounts_absent)
 
@@ -72,6 +76,8 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
+                vm_pid=456,
+                vm_start_time_ticks=777,
             )
             self.assertTrue(evidence.writable_mounts_absent)
             self.assertEqual(observer.observer_id, evidence.observer_id)
