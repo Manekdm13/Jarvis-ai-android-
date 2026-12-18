@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from sandbox.firecracker_host.linux_resources import (
     LinuxIsolationError,
@@ -74,6 +75,7 @@ class LinuxResourceManagerTests(unittest.TestCase):
             exists=self.host.exists,
             read_text=self.host.read,
             write_text=self.host.write,
+            stat_path=lambda _path: SimpleNamespace(st_ino=12345),
         )
 
     def limits(self):
