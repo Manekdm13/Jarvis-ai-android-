@@ -264,7 +264,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             approval.optString("owner_id").isNotBlank() &&
             approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
             approval.optString("signing_key_id").isNotBlank() &&
-            approval.optString("signature").length in 1..1024 &&
+            approval.optString("signature").matches(Regex("[A-Za-z0-9_-]{86}")) &&
             approval.optString("workspace_digest").matches(Regex("[0-9a-f]{64}")) &&
             approval.optString("fencing_token").matches(Regex("[0-9a-f]{64,128}")) &&
             approval.optString("network_policy") == "deny_all") {
