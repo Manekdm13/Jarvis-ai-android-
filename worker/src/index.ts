@@ -4,6 +4,7 @@ import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
+import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 
 export interface Env {
@@ -1283,6 +1284,9 @@ export default {
       coreToolRegistry,
       env.BROWSER ? (query, signal) => searchPublicWeb(env, query, signal) : undefined,
     );
+    if (env.BROWSER) {
+      registerIncomeOpportunityTools(coreToolRegistry, (query, signal) => searchPublicWeb(env, query, signal));
+    }
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
     const brainToolRouter = new BrainToolRouter(
