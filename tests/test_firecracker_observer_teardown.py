@@ -68,6 +68,12 @@ class IndependentObserverMountTests(unittest.TestCase):
             observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
             process = root / "proc" / "456"
             process.mkdir()
+            (process / "cmdline").write_bytes(b"unrelated\\x00process\\x00")
+            (process / "cgroup").write_text("0::/user.slice\\n", encoding="ascii")
+            (process / "mountinfo").write_text(
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n",
+                encoding="utf-8",
+            )
             fields = ["0"] * 18 + ["777"]
             (process / "stat").write_text(
                 "456 (firecracker (jailer)) S " + " ".join(fields),
@@ -82,6 +88,12 @@ class IndependentObserverMountTests(unittest.TestCase):
             observer = self.make_observer(root, "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n")
             process = root / "proc" / "456"
             process.mkdir()
+            (process / "cmdline").write_bytes(b"unrelated\\x00process\\x00")
+            (process / "cgroup").write_text("0::/user.slice\\n", encoding="ascii")
+            (process / "mountinfo").write_text(
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\\n",
+                encoding="utf-8",
+            )
             fields = ["0"] * 18 + ["999"]
             (process / "stat").write_text(
                 "456 (unrelated process) S " + " ".join(fields),
