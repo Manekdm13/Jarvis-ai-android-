@@ -137,7 +137,7 @@ class GuestRuntimeTests(unittest.TestCase):
             _identity_from_kernel_cmdline("console=ttyS0")
 
     def test_profiles_are_fixed_argv_without_shell_or_request_paths(self):
-        self.assertEqual(set(PROFILES), {"python-tests", "python-compile"})
+        self.assertEqual(set(PROFILES), {"python-tests", "python-compile", "worker-specialists"})
         for argv in PROFILES.values():
             self.assertIsInstance(argv, tuple)
             self.assertTrue(argv[0].startswith("/usr/bin/"))
@@ -146,6 +146,9 @@ class GuestRuntimeTests(unittest.TestCase):
             self.assertIn("-c", argv)
             self.assertIn("pycache_prefix=/tmp/pycache", argv)
         self.assertIn("compileall.compile_dir", " ".join(PROFILES["python-compile"]))
+        worker_argv = PROFILES["worker-specialists"]
+        self.assertEqual(worker_argv[:3], ("/usr/bin/node", "--experimental-strip-types", "--test"))
+        self.assertEqual(worker_argv[3], "worker/test/specialist_execution.integration.test.mjs")
         self.assertEqual(MAX_OUTPUT_BYTES, 64 * 1024)
 
 
