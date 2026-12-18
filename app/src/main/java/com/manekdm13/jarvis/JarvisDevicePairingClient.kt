@@ -311,14 +311,32 @@ internal class JarvisDevicePairingClient(context: Context) {
 
         val allowedPaths = approval.optJSONArray("allowed_paths")
             ?: throw IllegalArgumentException("Owner-approved paths are required.")
+        val forbiddenSegments = setOf(
+            ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+            ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential"
+        )
+        val forbiddenNames = setOf(
+            ".env", ".env.local", ".npmrc", ".pypirc", ".netrc",
+            "id_rsa", "id_ed25519", "authorized_keys",
+            "google-services.json", "local.properties"
+        )
+        val seenPaths = mutableSetOf<String>()
         require(allowedPaths.length() in 1..64 &&
             (0 until allowedPaths.length()).all { index ->
                 val path = allowedPaths.optString(index)
+                val parts = path.split("/")
+                val lowered = parts.map { it.lowercase(Locale.ROOT) }
+                val name = lowered.lastOrNull().orEmpty()
+                val key = path.lowercase(Locale.ROOT)
                 path.isNotBlank() && path.length <= 180 && !path.startsWith("/") &&
-                    !path.contains("\\") &&
-                    path.split("/").all { it.isNotBlank() && it != "." && it != ".." }
+                    !path.contains("\\\\") && !path.contains('\u0000') &&
+                    parts.all { it.isNotBlank() && it != "." && it != ".." } &&
+                    lowered.none { it in forbiddenSegments } &&
+                    name !in forbiddenNames && !name.startsWith(".env.") &&
+                    listOf(".pem", ".key", ".p12", ".pfx", ".keystore", ".jks").none { name.endsWith(it) } &&
+                    seenPaths.add(key)
             }) {
-            "Owner approval contains an invalid or unbounded path allowlist."
+            "Owner approval contains an invalid, duplicate, protected, or unbounded path allowlist."
         }
 
         val limits = approval.optJSONObject("resource_limits")
