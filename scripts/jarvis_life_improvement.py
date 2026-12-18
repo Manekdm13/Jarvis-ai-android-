@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 from typing import Any
 
 DOMAINS = {
@@ -140,9 +139,15 @@ def evaluate_life_progress(mission: dict, current_value: int | float) -> dict:
     target = _number(measurement.get("target"), "target")
     current = _number(current_value, "current_value")
     direction = measurement.get("direction")
-    if direction not in ("increase", "decrease") or baseline == target:
+    if (direction == "increase" and target > baseline
+            or direction == "decrease" and target < baseline):
+        pass
+    else:
         raise LifeImprovementError("mission measurement direction or range is invalid.")
-    fraction = ((current - baseline) / (target - baseline))
+    interval = measurement.get("review_interval_days")
+    if not isinstance(interval, int) or isinstance(interval, bool) or not 1 <= interval <= MAX_REVIEW_DAYS:
+        raise LifeImprovementError("mission review interval is invalid.")
+    fraction = (current - baseline) / (target - baseline)
     if fraction >= 1:
         status = "target_reached"
     elif fraction > 0:
@@ -160,5 +165,5 @@ def evaluate_life_progress(mission: dict, current_value: int | float) -> dict:
         "progress_fraction": round(fraction, 4),
         "evidence_source": "user_supplied_observation",
         "causality_claimed": False,
-        "next_review_interval_days": measurement.get("review_interval_days"),
+        "next_review_interval_days": interval,
     }
