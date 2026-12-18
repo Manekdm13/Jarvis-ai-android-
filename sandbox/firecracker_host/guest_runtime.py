@@ -34,7 +34,7 @@ PROFILES: dict[str, tuple[str, ...]] = {
     # standalone ESM bundle. The guest runs JavaScript only: no guest-side
     # TypeScript/WASM compiler is needed under MemoryDenyWriteExecute.
     "worker-specialists": (
-        "/usr/bin/node", "--jitless", "--test",
+        "/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
         "worker/test/specialist_execution.integration.test.mjs",
     ),
 }
