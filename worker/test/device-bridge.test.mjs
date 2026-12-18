@@ -535,13 +535,13 @@ test("dedicated Firecracker execution can be queued only through bootstrap autho
   const db = mockDb();
   const payload = {
     mission: {
-      id: "mission-host-001",
+      id: "mission-host-001", approved_by_user: true,
       tasks: [{ id: "task-host-001" }],
       execution_approval: {
         mission_id: "mission-host-001",
         task_id: "task-host-001",
         command_profile: "worker-specialists",
-        signature: "owner-signed-approval",
+        signature: "owner-signed-approval-".padEnd(64, "s"),
       },
     },
     checks: ["worker_specialist_tests"],

@@ -212,6 +212,52 @@ function validateSelfImprovementPayload(value: unknown): string | null {
 }
 
 
+/** Validate a fixed-profile request before it is placed in the dedicated host queue. */
+function validateFirecrackerExecutionPayload(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "A host execution payload object is required.";
+  const payload = value as Record<string, unknown>;
+  if (Object.keys(payload).sort().join(",") !== "base_revision,checks,mission,profiles") {
+    return "Host execution payload contains unknown or missing fields.";
+  }
+  if (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision)) {
+    return "Host execution requires a full immutable source revision.";
+  }
+  const profileChecks: Record<string, string> = {
+    "python-tests": "python_tests",
+    "python-compile": "python_compile",
+    "worker-specialists": "worker_specialist_tests",
+  };
+  const checks = payload.checks;
+  const profiles = payload.profiles;
+  if (!Array.isArray(checks) || checks.length !== 1 ||
+      !Array.isArray(profiles) || profiles.length !== 1 ||
+      typeof checks[0] !== "string" || typeof profiles[0] !== "string" ||
+      profileChecks[profiles[0]] !== checks[0]) {
+    return "Host execution must select exactly one supported profile/check pair.";
+  }
+  const mission = payload.mission;
+  if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "A mission envelope is required.";
+  const envelope = mission as Record<string, unknown>;
+  if (typeof envelope.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(envelope.id) ||
+      envelope.approved_by_user !== true || !Array.isArray(envelope.tasks) ||
+      envelope.tasks.length < 1 || envelope.tasks.length > 32) {
+    return "Host execution requires a bounded explicitly approved mission and task list.";
+  }
+  const approval = envelope.execution_approval;
+  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return "A direct owner execution approval is required.";
+  const signed = approval as Record<string, unknown>;
+  if (signed.mission_id !== envelope.id ||
+      typeof signed.task_id !== "string" ||
+      !envelope.tasks.some(task => !!task && typeof task === "object" &&
+        !Array.isArray(task) && (task as Record<string, unknown>).id === signed.task_id) ||
+      signed.command_profile !== profiles[0] ||
+      typeof signed.signature !== "string" || signed.signature.length < 32 ||
+      signed.signature.length > 4096) {
+    return "Owner approval must bind this mission, one task, and the exact fixed command profile.";
+  }
+  return null;
+}
+
 function base64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -521,6 +567,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       ? body.payload : {};
     if (body.action === "self_improvement_workspace") {
       const validationError = validateSelfImprovementPayload(rawPayload);
+      if (validationError) return json({ error: validationError }, 400);
+    }
+    if (body.action === "firecracker_execution") {
+      const validationError = validateFirecrackerExecutionPayload(rawPayload);
       if (validationError) return json({ error: validationError }, 400);
     }
     const payload = JSON.stringify(rawPayload).slice(0, 8000);

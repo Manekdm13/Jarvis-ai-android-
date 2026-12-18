@@ -112,7 +112,7 @@ class HostBrokerTests(unittest.TestCase):
             self.calls.clear()
 
 
-    def test_active_task_lease_is_renewed_and_renewal_loss_is_detected(self):
+    def test_active_task_lease_is_renewed_for_the_host_identity(self):
         broker = self.broker()
         class StopAfterOneRenewal:
             def __init__(self):
@@ -155,6 +155,27 @@ class HostBrokerTests(unittest.TestCase):
         with self.assertRaises(HostBrokerError):
             HostBroker(gateway_url="https://gateway.example", device_id="host-prod-01",
                        device_token="short", socket_path="/run/host.sock")
+
+    def test_lease_renewal_failure_marks_the_claim_lost(self):
+        broker = self.broker()
+        original = broker.http_json
+        def reject_renewal(method, url, token, payload=None):
+            if url.endswith("/renew"):
+                return {"ok": False}
+            return original(method, url, token, payload)
+        broker.http_json = reject_renewal
+        class StopAfterRejectedRenewal:
+            def __init__(self):
+                self.calls = 0
+            def wait(self, _seconds):
+                self.calls += 1
+                return self.calls > 1
+        lost = threading.Event()
+        broker._renew_lease(
+            "dispatch-12345678", "claim-" + "x" * 40,
+            StopAfterRejectedRenewal(), lost,
+        )
+        self.assertTrue(lost.is_set())
 
     def test_config_is_root_owned_private_and_schema_exact(self):
         with tempfile.TemporaryDirectory() as temp:
