@@ -367,11 +367,15 @@ class FirecrackerHostBackend:
         config = runtime.config
         if boundary is None or config is None:
             raise HostBackendError("Cannot request teardown attestation without complete resource identities.")
+        if runtime.vm is None or runtime.vm.process_start_time_ticks <= 0:
+            raise HostBackendError("Cannot attest teardown without the launched VM PID/start-time identity.")
         paths = {
             "cgroup_path": boundary.cgroup_path,
             "netns_name": boundary.netns_name,
             "tap_name": boundary.tap_name,
             "jail_root": str(Path(config.chroot_base) / Path(config.firecracker_path).name / request.attempt_id / "root"),
+            "vm_pid": runtime.vm.process.pid,
+            "vm_start_time_ticks": runtime.vm.process_start_time_ticks,
         }
         evidence, attestation = self.teardown_observer(request, paths)
         if not isinstance(evidence, TeardownEvidence) or not isinstance(attestation, dict):
