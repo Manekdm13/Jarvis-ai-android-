@@ -278,10 +278,11 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
   const issued = signed.issued_at_ms;
   const expires = signed.expires_at_ms;
   const now = Date.now();
-  if (!Number.isSafeInteger(issued) || !Number.isSafeInteger(expires) ||
-      (issued as number) < 0 || (expires as number) <= (issued as number) ||
-      now < (issued as number) || now >= (expires as number) ||
-      (expires as number) - (issued as number) > 10 * 60 * 1000) {
+  if (typeof issued !== "number" || !Number.isSafeInteger(issued) ||
+      typeof expires !== "number" || !Number.isSafeInteger(expires) ||
+      issued < 0 || expires <= issued ||
+      now < issued || now >= expires ||
+      expires - issued > 10 * 60 * 1000) {
     return "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap.";
   }
   const allowedPaths = signed.allowed_paths;
@@ -306,7 +307,7 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
   }
   const resourceLimits = limits as Record<string, unknown>;
   if (Object.entries(limitCaps).some(([name, cap]) =>
-    !Number.isSafeInteger(resourceLimits[name]) ||
+    typeof resourceLimits[name] !== "number" || !Number.isSafeInteger(resourceLimits[name]) ||
     (resourceLimits[name] as number) <= 0 || (resourceLimits[name] as number) > cap
   )) {
     return "Owner approval resource limits exceed the host hard caps.";
