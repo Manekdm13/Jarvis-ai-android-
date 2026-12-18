@@ -48,6 +48,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
             evidence = observer.observe(
                 attempt_id="attempt-123",
                 netns_name="jv-attempt-123",
+                netns_inode=888,
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
@@ -65,6 +66,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
             evidence = observer.observe(
                 attempt_id="attempt-123",
                 netns_name="jv-attempt-123",
+                netns_inode=888,
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
@@ -81,6 +83,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
             evidence = observer.observe(
                 attempt_id="attempt-123",
                 netns_name="jv-attempt-123",
+                netns_inode=888,
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
