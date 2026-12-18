@@ -33,6 +33,9 @@ test("Income Operator searches multiple earning channels and marks every lead un
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.match(query, /Pakistan/);
+  assert.match(query, /worldwide and internationally/i);
+  assert.match(query, /cross-border freelance work/i);
+  assert.match(query, /countries served|residency restrictions/i);
   assert.match(query, /Google Opinion Rewards/);
   assert.match(query, /withdrawal|payment methods/i);
   assert.equal(result.result.data.verification, "candidate_unverified");
