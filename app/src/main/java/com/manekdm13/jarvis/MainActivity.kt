@@ -662,6 +662,22 @@ private fun JarvisApp(
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
         when {
+            normalizedCommand.startsWith("pair dedicated host ") -> {
+                val parts = question.trim().split(Regex("\\s+"), limit = 5)
+                if (parts.size != 5) {
+                    record(question, "Use: pair dedicated host <host device ID> <one-time pairing code>. Generate the code on the separately provisioned host device. Pairing does not qualify or enable execution.")
+                } else {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                JarvisDevicePairingClient(context).pairDedicatedHost(gatewayUrl, parts[3], parts[4])
+                            }
+                        }
+                        record(question, result.getOrElse { "Dedicated-host pairing failed: ${it.message ?: "unknown error"}. No host was paired." })
+                    }
+                }
+                return
+            }
             normalizedCommand.startsWith("pair device ") -> {
                 val parts = question.trim().split(Regex("\\s+"), limit = 4)
                 if (parts.size != 4) {
