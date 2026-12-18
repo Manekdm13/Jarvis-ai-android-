@@ -51,6 +51,7 @@ trap cleanup EXIT
 
 debootstrap --arch="$ARCH" --variant=minbase \
   --components=main \
+  --exclude=dracut,dracut-core,dracut-install \
   --include=systemd,systemd-sysv,python3,nodejs,linux-image-cloud-amd64,initramfs-tools,iproute2,kmod,util-linux,e2fsprogs,ca-certificates \
   "$SUITE" "$ROOTFS" "$SNAPSHOT"
 
