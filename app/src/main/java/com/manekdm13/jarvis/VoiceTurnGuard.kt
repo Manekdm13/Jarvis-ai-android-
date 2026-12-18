@@ -47,10 +47,15 @@ internal class VoiceTurnGuard(
         if (!playbackActive) return false
         val heard = normalize(transcript)
         val stopCommands = setOf("stop", "بس", "رکیں", "خاموش", "نہیں", "stop talking", "wait", "cancel", "pause", "hold on")
-        if (heard in stopCommands) return true
+        val spoken = normalize(assistantText)
+        if (heard in stopCommands) {
+            // A short command can be an echo too: do not interrupt when JARVIS
+            // is itself speaking that exact word or phrase.
+            if (spoken == heard || spoken.contains(heard)) return false
+            return true
+        }
         if (heard.length < MIN_BARGE_IN_CHARS || heard.split(' ').count { it.length > 1 } < MIN_BARGE_IN_WORDS) return false
         if (isLikelyAssistantEcho(transcript, assistantText, playbackActive = true)) return false
-        val spoken = normalize(assistantText)
         if (spoken.isNotBlank() && (spoken.startsWith(heard) || spoken.contains(heard))) return false
         return heard.length >= MIN_BARGE_IN_CHARS
     }
