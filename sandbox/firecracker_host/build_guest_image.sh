@@ -41,6 +41,10 @@ cleanup() {
   if mountpoint -q "$ROOTFS/proc"; then umount -l "$ROOTFS/proc"; fi
   if [[ "${BUILD_FAILED:-0}" == "1" ]]; then
     echo "guest image build failed; partial output retained for diagnosis" >&2
+    if [[ -s "$ROOTFS/debootstrap/debootstrap.log" ]]; then
+      echo "---- debootstrap failure details (last 160 lines) ----" >&2
+      tail -n 160 "$ROOTFS/debootstrap/debootstrap.log" >&2
+    fi
   fi
 }
 trap cleanup EXIT
