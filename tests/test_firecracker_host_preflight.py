@@ -16,6 +16,7 @@ class FirecrackerHostPreflightTests(unittest.TestCase):
             "system": lambda: "Linux",
             "euid": lambda: 0,
             "cgroups": lambda: {"cpu", "memory", "pids", "io"},
+            "cgroup_kill": lambda: True,
             "kvm": lambda path: True,
             "memory": lambda: 8 * 1024**3,
             "disk": lambda: 40 * 1024**3,
@@ -36,6 +37,12 @@ class FirecrackerHostPreflightTests(unittest.TestCase):
         result = preflight.inspect_host(probes)
         self.assertEqual("host_prerequisites_missing", result["status"])
         self.assertIn("cgroup_v2_controllers", result["failed_checks"])
+
+    def test_missing_recursive_cgroup_kill_blocks_candidate(self):
+        probes = self.ready_probes()
+        probes["cgroup_kill"] = lambda: False
+        result = preflight.inspect_host(probes)
+        self.assertIn("cgroup_recursive_kill", result["failed_checks"])
 
     def test_missing_kvm_blocks_candidate(self):
         probes = self.ready_probes()
