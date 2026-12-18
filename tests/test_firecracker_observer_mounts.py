@@ -18,7 +18,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
         (pid / "fd").mkdir()
         (pid / "net").mkdir()
         (pid / "net" / "dev").write_text(
-            "Inter-| Receive | Transmit\\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\\n",
+            "Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n",
             encoding="ascii",
         )
         (pid / "mountinfo").write_text(
