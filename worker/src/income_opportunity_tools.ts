@@ -114,11 +114,11 @@ function safeResults(value: unknown): IncomeLead[] {
 function buildQuery(input: IncomeDiscoveryInput): string {
   const channels = input.channels.map((channel) => CHANNEL_GUIDANCE[channel]).join("; ");
   return [
-    input.country.trim(),
+    `Applicant residence: ${input.country.trim()}. Search worldwide and internationally, not only in the applicant country; include remote roles and clients that accept applicants residing in ${input.country.trim()}, cross-border freelance work, and global platforms. Also include relevant opportunities based locally in ${input.country.trim()}.`,
     input.skills.map((skill) => skill.trim()).join(" "),
     input.workSummary.trim(),
     channels,
-    "official eligibility application availability payment methods fees scam warnings",
+    "official eligibility application availability payment methods fees scam warnings; worldwide international remote work; countries served; residency restrictions; work authorization; cross-border hiring; payout availability for applicant country",
   ].join(" ");
 }
 
@@ -126,7 +126,7 @@ export function registerIncomeOpportunityTools(registry: ToolRegistry, search: S
   registry.register<IncomeDiscoveryInput, IncomeDiscoveryOutput>({
     name: "income.opportunities.discover",
     version: "1.0.0",
-    description: "Income Operator: discover public earning and work leads across freelance, remote employment, microtasks, creator monetization, Google programs and local services. Search leads are unverified; it does not create accounts, apply, publish, accept contracts or move money.",
+    description: "Income Operator: discover public earning and work leads worldwide, including cross-border remote employment and freelance clients, global platforms, creator monetization, Google programs and local services. Applicant country is an eligibility and payout filter, never a geographic search restriction. Search leads are unverified; it does not create accounts, apply, publish, accept contracts or move money.",
     requiredScopes: [],
     timeoutMs: 35_000,
     idempotent: true,
