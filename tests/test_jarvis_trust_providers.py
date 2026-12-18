@@ -84,7 +84,7 @@ class TrustProviderTests(unittest.TestCase):
     def tearDown(self):
         self.env.stop()
         if self._sudo:
-            subprocess.run(["sudo", "chown", "-R", f"{os.getuid()}:{os.getgid}", str(self.root)],
+            subprocess.run(["sudo", "chown", "-R", f"{os.getuid()}:{os.getgid()}", str(self.root)],
                            check=True, timeout=10)
         self.temp.cleanup()
 
