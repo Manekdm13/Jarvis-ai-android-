@@ -377,6 +377,7 @@ class FirecrackerHostBackend:
             "jail_root": str(Path(config.chroot_base) / Path(config.firecracker_path).name / request.attempt_id / "root"),
             "vm_pid": runtime.vm.process.pid,
             "vm_start_time_ticks": runtime.vm.process_start_time_ticks,
+            "mount_namespace_inode": runtime.vm.mount_namespace_inode,
         }
         evidence, attestation = self.teardown_observer(request, paths)
         if not isinstance(evidence, TeardownEvidence) or not isinstance(attestation, dict):
@@ -384,7 +385,8 @@ class FirecrackerHostBackend:
         if (attestation.get("attempt_id") != request.attempt_id
                 or attestation.get("vm_pid") != runtime.vm.process.pid
                 or attestation.get("vm_start_time_ticks") != runtime.vm.process_start_time_ticks
-                or attestation.get("netns_inode") != boundary.netns_inode):
+                or attestation.get("netns_inode") != boundary.netns_inode
+                or attestation.get("mount_namespace_inode") != runtime.vm.mount_namespace_inode):
             raise HostBackendError("Independent observer signature is not bound to the launched VM process identity.")
         if self.verify_observer_attestation(evidence, attestation) is not True:
             raise HostBackendError("Independent observer signature failed pinned-key verification.")
