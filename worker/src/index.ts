@@ -299,7 +299,7 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
   const pathsAreSafe = Array.isArray(allowedPaths) && allowedPaths.length >= 1 &&
     allowedPaths.length <= 64 && allowedPaths.every(path => {
       if (typeof path !== "string" || path.length < 1 || path.length > 180 ||
-          path.startsWith("/") || path.includes("\\\\") || path.includes("\\0")) return false;
+          path.startsWith("/") || path.includes("\\") || path.includes("\u0000")) return false;
       const parts = path.split("/");
       const lowered = parts.map(part => part.toLowerCase());
       const name = lowered[lowered.length - 1];
@@ -307,7 +307,7 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
       if (parts.some(part => part === "" || part === "." || part === "..") ||
           lowered.some(part => forbiddenSegments.has(part)) ||
           forbiddenNames.has(name) || name.startsWith(".env.") ||
-          /\\.(pem|key|p12|pfx|keystore|jks)$/.test(name) || seenPaths.has(key)) return false;
+          /\.(pem|key|p12|pfx|keystore|jks)$/.test(name) || seenPaths.has(key)) return false;
       seenPaths.add(key);
       return true;
     });
