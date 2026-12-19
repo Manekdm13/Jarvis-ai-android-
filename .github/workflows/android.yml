@@ -73,15 +73,21 @@ jobs:
           if-no-files-found: error
 
   live-self-improvement-integration:
-    # This makes one real, bounded request to the public JARVIS AI gateway.
-    # It operates only in a temporary fixture repository and never pushes or publishes.
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # Never point an unpaired PR job at the production gateway. This live test
+    # requires an explicitly configured staging Worker and dedicated CI device.
+    if: (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    env:
+      JARVIS_AI_GATEWAY_URL: ${{ vars.JARVIS_STAGING_GATEWAY_URL }}
+      JARVIS_CI_DEVICE_ID: ${{ vars.JARVIS_CI_DEVICE_ID }}
+      JARVIS_CI_PRIVATE_KEY_PEM: ${{ secrets.JARVIS_CI_PRIVATE_KEY_PEM }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Exercise live gateway patch planning and the fail-closed execution gate
+      - name: Install pinned P-256 signing dependency
+        run: python3 -m pip install --user cryptography==45.0.7
+      - name: Exercise signed staging gateway patch planning and fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
