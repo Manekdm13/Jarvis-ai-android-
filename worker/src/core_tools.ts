@@ -647,18 +647,18 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     registry.register<FreelanceFitInput, FreelanceFitOutput>({
       name: "freelance.evaluate", version: "1.0.0",
-      description: "Screen a supplied freelance listing against user-provided skills and experience using transparent text overlap. Returns review warnings and extracted requirements; not proof of ability or client legitimacy.",
+      description: "Evaluate a freelance listing against JARVIS registered tools and identify practical-test or self-improvement needs. Does not score the owner's qualifications or prove client legitimacy.",
       requiredScopes: [], timeoutMs: 1_000, idempotent: true, maxAttempts: 1,
       validate: validateFreelanceFitInput,
-      execute: async (input) => evaluateFreelanceFit(input),
+      execute: async (input) => evaluateFreelanceFit(input, registry.list()),
       verify: (input, output) =>
-        JSON.stringify(output) === JSON.stringify(evaluateFreelanceFit(input)),
+        JSON.stringify(output) === JSON.stringify(evaluateFreelanceFit(input, registry.list())),
     });
 
     registry.register<FreelanceProposalInput, FreelanceProposalOutput>({
       name: "freelance.proposal.draft",
       version: "1.0.0",
-      description: "Draft a truthful, tailored freelance proposal from a supplied listing and user-provided profile facts. Returns a review-only draft; never submits or contacts a client.",
+      description: "Draft a truthful JARVIS-execution proposal without relying on the owner's qualifications or inventing human experience. Follows platform AI-assistance disclosure rules; review-only and never submits or contacts a client.",
       requiredScopes: [],
       timeoutMs: 1_000,
       idempotent: true,
