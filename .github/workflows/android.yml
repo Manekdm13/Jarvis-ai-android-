@@ -80,7 +80,12 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Exercise live gateway patch planning and the fail-closed execution gate
+      - name: Exercise scoped patch planning and the fail-closed execution gate
+        run: python3 scripts/test_live_self_improvement_gateway.py
+      - name: Optional live-provider gateway smoke test
+        if: vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true'
+        env:
+          JARVIS_LIVE_GATEWAY_SMOKE: "1"
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
