@@ -3,7 +3,7 @@ name: Income research Worker validation
 on:
   push:
     branches:
-      - "feat/jarvis-business-research-delivery-20261219"
+      - "main"
   pull_request:
     branches:
       - "feat/income-operator-readiness-gates-20261219"
@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-income-research-validation-${{ github.ref }}
-  cancel-in-progress: false
+  group: jarvis-income-research-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   worker-validation:
