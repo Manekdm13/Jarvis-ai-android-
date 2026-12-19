@@ -1590,11 +1590,12 @@ export default {
                   if (typeof item === "string") lines.push("- " + item);
                 });
               } else if (step.tool === "business.research.deliver" && data !== null && typeof data === "object" && !Array.isArray(data)) {
-                const report = data as { target?: any; status?: unknown; leads?: unknown; csv?: unknown; artifact?: any; quality?: any; limitations?: unknown };
+                const report = data as { target?: any; status?: unknown; leads?: unknown; failedCandidates?: unknown; csv?: unknown; artifact?: any; quality?: any; limitations?: unknown };
                 const leads = Array.isArray(report.leads) ? report.leads : [];
+                const failedCandidates = Array.isArray(report.failedCandidates) ? report.failedCandidates : [];
                 lines.push("JARVIS Business Research & Lead Generation — " + String(report.status || "unverified"));
                 lines.push("Target: " + String(report.target?.industry || "") + " | " + String(report.target?.targetMarket || "") + " | " + String(report.target?.country || ""));
-                lines.push("Quality: " + String(report.quality?.pagesRead || 0) + " pages read; " + String(report.quality?.withPublicBusinessEmail || 0) + " with role-based public email; " + String(report.quality?.withPublicBusinessPhone || 0) + " with public phone candidate; " + String(report.quality?.duplicateWebsitesRemoved || 0) + " duplicate websites removed.");
+                lines.push("Quality: " + String(report.quality?.discovered || 0) + " readable leads from " + String(report.quality?.pagesAttempted || 0) + " page attempts; " + String(report.quality?.unreadable || 0) + " unreadable; " + String(report.quality?.rejectedRedirects || 0) + " rejected redirects; " + String(report.quality?.withPublicBusinessEmail || 0) + " with role-based public email; " + String(report.quality?.withPublicBusinessPhone || 0) + " with public phone candidate; " + String(report.quality?.duplicateWebsitesRemoved || 0) + " duplicate websites removed.");
                 leads.forEach((lead: any, index: number) => {
                   if (!lead || typeof lead.company !== "string") return;
                   lines.push((index + 1) + ". " + lead.company + " [" + String(lead.status || "unverified") + "]");
@@ -1610,6 +1611,13 @@ export default {
                   if (typeof lead.evidenceExcerpt === "string" && lead.evidenceExcerpt) lines.push("Page evidence: " + lead.evidenceExcerpt.slice(0, 420));
                   lines.push("Source: " + String(lead.sourceUrl || ""));
                 });
+                if (failedCandidates.length) {
+                  lines.push("Excluded source attempts (not included in the CSV):");
+                  failedCandidates.slice(0, 12).forEach((candidate: any) => {
+                    if (!candidate || typeof candidate.company !== "string") return;
+                    lines.push("- " + candidate.company + " [" + String(candidate.status || "unreadable") + "] " + String(candidate.sourceUrl || ""));
+                  });
+                }
                 if (report.artifact && typeof report.artifact.downloadUrl === "string") {
                   lines.push("Downloadable CSV deliverable: " + report.artifact.downloadUrl);
                   lines.push("Artifact expires: " + String(report.artifact.expiresAt || "unknown"));
