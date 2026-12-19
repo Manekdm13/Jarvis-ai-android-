@@ -1208,6 +1208,7 @@ export default {
     }
     const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
     if (isGatewayHealth) {
+      const providerHealth = await providerHealthSnapshot(env);
       return json({
         ok: true,
         authenticationRequired: true,
@@ -1221,8 +1222,8 @@ export default {
           workers_ai: Boolean(env.AI),
           cloudflare_browser: Boolean(env.BROWSER),
         },
-        providerHealth: (await providerHealthSnapshot(env)).providers,
-        providerHealthPersistence: (await providerHealthSnapshot(env)).persistence,
+        providerHealth: providerHealth.providers,
+        providerHealthPersistence: providerHealth.persistence,
       });
     }
     const protectedPost = request.method === "POST" &&
