@@ -47,6 +47,19 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Android is securely paired with Termux device $deviceId."
     }
 
+    /** Signs one exact gateway HTTP request using the Android Keystore key registered during pairing. */
+    fun signGatewayRequest(method: String, pathAndQuery: String, body: String): Map<String, String> {
+        val deviceId = preferences.getString(KEY_DEVICE_ID, null)
+            ?: throw IllegalStateException("Pair this Android installation with an enrolled Termux device before using the online gateway.")
+        require(pathAndQuery.startsWith("/") && !pathAndQuery.startsWith("//")) { "Invalid gateway request path." }
+        val timestamp = System.currentTimeMillis().toString()
+        val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
+        val canonical = listOf(timestamp, nonce, method.uppercase(Locale.ROOT), pathAndQuery, sha256Hex(body)).joinToString(".")
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(getOrCreateKeyPair(deviceId).private)
+        signer.update(canonical.toByteArray(Charsets.UTF_8))
+        return mapOf("X-Jarvis-Device-Id" to deviceId, "X-Jarvis-Timestamp" to timestamp, "X-Jarvis-Nonce" to nonce, "X-Jarvis-Signature" to base64Url(signer.sign()))
+    }
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
     fun dispatch(baseUrl: String, payload: JSONObject): String {
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
