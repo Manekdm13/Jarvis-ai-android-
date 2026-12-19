@@ -33,7 +33,9 @@ const MAX_COOLDOWN_MS = 5 * 60_000;
 export function classifyProviderFailure(error: unknown): "auth" | "rate_limit" | "transient" | "provider_error" {
   const message = error instanceof Error ? error.message : String(error);
   const status = message.match(/HTTP\s+(\d{3})/i)?.[1];
-  if (status === "401" || status === "403") return "auth";
+  // Google AI Studio can return HTTP 400 for API_KEY_INVALID; treat it as a
+  // credential failure so the gateway does not keep retrying a known-bad key.
+  if (status === "401" || status === "403" || /API_KEY_INVALID|invalid api key|api key not valid|invalid credential/i.test(message)) return "auth";
   if (status === "429") return "rate_limit";
   if (status && Number(status) >= 500) return "transient";
   if (/timed out|timeout|network|fetch failed|connection reset|temporar/i.test(message)) return "transient";
