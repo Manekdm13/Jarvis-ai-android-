@@ -22,6 +22,9 @@ test("business service discovery drafts only offers backed by registered special
   registerCapability(registry, "research.compare");
   registerCapability(registry, "food.calculate");
   registerCapability(registry, "business.research.deliver");
+  registerCapability(registry, "google.sheets.create");
+  registerCapability(registry, "google.sheets.write");
+  registerCapability(registry, "google.sheets.share");
   registerCapability(registry, "freelance.evaluate");
   registerCapability(registry, "freelance.proposal.draft");
   registerServiceBusinessTools(registry);
@@ -60,7 +63,19 @@ test("business service discovery never advertises a capability whose specialist 
   assert.ok(result.data.notYetSellable.length >= 3);
 });
 
-test("business service discovery rejects malformed owner and market inputs", async () => {
+
+test("lead-generation service is not advertised until Google Sheets delivery is connected", async () => {
+  const registry = new ToolRegistry();
+  registerCapability(registry, "business.research.deliver");
+  registerServiceBusinessTools(registry);
+  const result = await registry.execute("business.services.discover", {
+    ownerName: "Faizan",
+    targetMarket: "international freelance marketplaces",
+  }, { grantedScopes: [], requestId: "business-service-sheets-gap" });
+  assert.equal(result.ok, true);
+  assert.ok(!result.data.offers.some((offer) => offer.id === "business-lead-generation"));
+});
+\ntest("business service discovery rejects malformed owner and market inputs", async () => {
   const registry = new ToolRegistry();
   registerServiceBusinessTools(registry);
 
