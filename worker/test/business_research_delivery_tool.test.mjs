@@ -171,8 +171,11 @@ test("business research keeps CSV output when durable artifact storage is unavai
   const registry = new ToolRegistry();
   registerBusinessResearchDeliveryTool(
     registry,
-    async (query) => ({ query, results: [] }),
-    async (url) => ({ finalUrl: url, httpStatus: 200, title: "Unused", text: pageText }),
+    async (query) => ({
+      query,
+      results: [{ title: "Acme Foods", url: "https://acmefoods.example/contact", snippet: "Food packaging supplier" }],
+    }),
+    async (url) => ({ finalUrl: url, httpStatus: 200, title: "Acme Foods", text: pageText }),
     async () => { throw new Error("income_artifacts table is not yet migrated"); },
   );
   const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
@@ -187,6 +190,6 @@ test("business research keeps CSV output when durable artifact storage is unavai
   );
   assert.equal(result.result.ok, true);
   assert.equal(result.result.data.artifact, null);
-  assert.match(result.result.data.csv, /Company/);
+  assert.match(result.result.data.csv, /Acme Foods/);
   assert.ok(result.result.data.limitations.some((item) => /write check failed/.test(item)));
 });
