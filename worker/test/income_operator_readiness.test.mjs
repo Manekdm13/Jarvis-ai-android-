@@ -107,6 +107,7 @@ test("a missing tool or missing qualification blocks the whole income workflow",
   );
 
   assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.businessResearchReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "artifact_quality_and_delivery")?.status,
     "missing");
 });
