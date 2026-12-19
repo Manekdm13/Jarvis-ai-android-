@@ -76,21 +76,26 @@ jobs:
           if-no-files-found: error
 
   live-self-improvement-integration:
-    # Never point an unpaired PR job at the production gateway. This live test
-    # requires an explicitly configured staging Worker and dedicated CI device.
-    if: (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
+    # Always qualify deterministic patch planning and the fail-closed execution
+    # boundary. Provider availability must not mask a security regression.
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    env:
-      JARVIS_AI_GATEWAY_URL: ${{ vars.JARVIS_STAGING_GATEWAY_URL }}
-      JARVIS_CI_DEVICE_ID: ${{ vars.JARVIS_CI_DEVICE_ID }}
-      JARVIS_CI_PRIVATE_KEY_PEM: ${{ secrets.JARVIS_CI_PRIVATE_KEY_PEM }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Install pinned P-256 signing dependency
+      - name: Exercise deterministic patch planning and fail-closed execution gate
+        run: python3 scripts/test_live_self_improvement_gateway.py
+      - name: Install pinned signing dependency for optional live smoke
+        if: vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
         run: python3 -m pip install --user cryptography==45.0.7
-      - name: Exercise signed staging gateway patch planning and fail-closed execution gate
+      - name: Exercise optional signed staging-gateway provider smoke
+        if: vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
+        env:
+          JARVIS_AI_GATEWAY_URL: ${{ vars.JARVIS_STAGING_GATEWAY_URL }}
+          JARVIS_CI_DEVICE_ID: ${{ vars.JARVIS_CI_DEVICE_ID }}
+          JARVIS_CI_PRIVATE_KEY_PEM: ${{ secrets.JARVIS_CI_PRIVATE_KEY_PEM }}
+          JARVIS_LIVE_GATEWAY_SMOKE: "1"
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
