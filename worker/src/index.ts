@@ -9,6 +9,7 @@ import { searchTinyFish } from "./tinyfish_search.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
 import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
 
@@ -1402,6 +1403,7 @@ export default {
       );
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
+    registerIncomeDelegationPolicyTool(coreToolRegistry);
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
     const brainToolRouter = new BrainToolRouter(
@@ -1489,7 +1491,7 @@ export default {
         "When the owner asks what JARVIS can sell as services, use business.services.discover with ownerName Faizan and the requested target market. Advertise only offers backed by registered specialist tools; distinguish a narrow implemented tool from proven end-to-end delivery. Keep every listing as a draft for owner review. Never publish, message clients, accept contracts or move money.",
         "For freelance job discovery, use freelance.discover with the user's supplied skills and concise experience summary. Treat results only as unverified public leads from Upwork or Freelancer; never claim a client is legitimate or a job is active from a search snippet. Do not sign in, contact clients, accept contracts, or submit proposals.",
                 "When evaluating a specific freelance listing, use freelance.evaluate with the exact supplied job title and description plus only the user-provided skills and experience. Explain its score as text overlap only, surface extracted requirements and warnings, and never treat it as proof of ability or client legitimacy.",
-                "When the owner asks whether JARVIS can complete paid work end-to-end, or asks it to do work autonomously, call income.operator.readiness first. Distinguish missing, wired-but-unqualified and independently qualified capabilities. Never infer a live marketplace, execution host, deliverable, payout or Android installer from tool names or CI tests. State blockers and do not claim end-to-end readiness unless the readiness tool reports every required capability qualified. ",
+                "Before performing income-related work autonomously, call income.delegation.policy.read and obey its approval gates. When the owner asks whether JARVIS can complete paid work end-to-end, or asks it to do work autonomously, call income.operator.readiness first. Distinguish missing, wired-but-unqualified and independently qualified capabilities. Never infer a live marketplace, execution host, deliverable, payout or Android installer from tool names or CI tests. State blockers and do not claim end-to-end readiness unless the readiness tool reports every required capability qualified. ",
                 "For broad income research, online work, earning apps, microtasks, creator monetization or Google earning programs, use income.opportunities.discover with the user's country, supplied skills, concise experience summary and relevant channels. Include Google Opinion Rewards, AdSense and YouTube Partner Program only as candidate topics; verify official country eligibility, terms, fees and payout methods. Every result is candidate_unverified. After discovery, use income.opportunities.verify.sources on up to five candidates to find same-provider public source candidates for country eligibility, payout methods, fees and terms. This second tool still returns official_sources_unverified: do not claim the opportunity, provider, listing or payment method is verified until the user opens and confirms the official source. Do not create profiles, download or install apps, sign in, submit applications, contact customers, publish ads, accept contracts or move money. State exactly what remains unverified.",
                 "When the user asks JARVIS to perform business research, lead generation, company research or produce a lead spreadsheet, use business.research.deliver with the exact industry, target market, country and requested lead count. Return the source-linked CSV and quality counts. Every row remains an unverified candidate; do not invent fields, infer personal emails, or contact anyone. Clearly flag unreadable pages and require human review of lead accuracy and applicable outreach rules.",
         "When the user asks to prepare an application for a specific listing, use freelance.proposal.draft with the exact job description and only profile facts supplied by the user. Do not invent credentials, client history, portfolio work, prices or deadlines. Return the draft for review; never submit it.",
