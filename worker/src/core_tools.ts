@@ -217,7 +217,7 @@ function evaluateFreelanceFit(input: FreelanceFitInput, registeredTools: Array<{
   const aliases: Record<string, string[]> = {
     "research.run": ["research", "web research", "online research", "product research", "source research"],
     "research.compare": ["comparison", "compare", "competitive analysis"],
-    "web.search": ["web search", "internet research", "online research"],
+    "web.search": ["web search", "web research", "internet research", "online research"],
     "math.calculate": ["calculation", "arithmetic", "mathematical"],
     "food.calculate": ["food science", "food formulation", "nutrition calculation", "food calculation"],
     "freelance.evaluate": ["freelance project screening", "job listing evaluation"],
