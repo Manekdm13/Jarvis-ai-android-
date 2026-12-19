@@ -6,6 +6,7 @@ export type IncomeOperatorQualificationKey =
   | "businessResearchDeliveryQualified"
   | "googleSheetsIntegrationQualified"
   | "ownerAuthenticationQualified"
+  | "serviceListingPublishingQualified"
   | "marketplaceOAuthScopesQualified"
   | "ownerDelegationPolicyQualified"
   | "dedicatedHostAttested"
@@ -88,6 +89,13 @@ const REQUIREMENTS: Array<{
       "marketplace.upwork.contracts.accept",
     ],
     qualification: "marketplaceOAuthScopesQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "owner_profile_service_listings",
+    label: "Publish verified JARVIS service offers under the owner-owned profile where platform rules permit",
+    requiredTools: ["marketplace.services.listings.publish"],
+    qualification: "serviceListingPublishingQualified",
     incomeCritical: true,
   },
   {
