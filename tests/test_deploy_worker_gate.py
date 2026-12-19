@@ -50,6 +50,8 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             "JARVIS_FIRECRACKER_HOST_DEVICE_ID",
             "device_app_keys",
             "token_hash",
+            "last_seen_at",
+            "datetime('now', '-5 minutes')",
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, self.source)
