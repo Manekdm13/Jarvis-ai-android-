@@ -109,9 +109,10 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "results": [
                 {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
                 {"check": "worker_tests", "command": "fixture Worker tests", "exit_code": 0},
-                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
-                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
             ],
+            "attempt_id": "attempt-specialist-001",
+            "receipt_sha256": "a" * 64,
+            "workspace_digest": "b" * 64,
         }
         with (
             patch.object(workspace, "ask_model", side_effect=[
