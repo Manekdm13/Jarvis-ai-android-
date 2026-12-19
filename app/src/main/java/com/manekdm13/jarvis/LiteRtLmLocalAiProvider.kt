@@ -23,7 +23,7 @@ internal class LiteRtLmLocalAiProvider(
     context: Context,
     private val expectedSha256: String
 ) : LocalAiProvider, Closeable {
-    private val modelFile = File(File(context.applicationContext.filesDir, MODEL_DIRECTORY), MODEL_FILE_NAME)
+    private val modelFile = GemmaModelCatalog.modelFile(context)
     private val dispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jarvis-litert-inference").apply { isDaemon = true }
     }.asCoroutineDispatcher()
@@ -125,8 +125,6 @@ internal class LiteRtLmLocalAiProvider(
     }
 
     private companion object {
-        const val MODEL_DIRECTORY = "models"
-        const val MODEL_FILE_NAME = "jarvis-model.litertlm"
         val SHA256_PATTERN = Regex("^[a-fA-F0-9]{64}$")
     }
 }
