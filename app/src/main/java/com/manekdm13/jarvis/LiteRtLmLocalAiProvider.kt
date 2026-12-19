@@ -81,7 +81,7 @@ internal class LiteRtLmLocalAiProvider(
                 "The local inference engine was not initialized."
             }.createConversation()
             val output = StringBuilder()
-            activeConversation.sendMessageStream(prompt).collect { chunk ->
+            activeConversation.sendMessageAsync(prompt).collect { chunk ->
                 output.append(chunk)
             }
             output.toString().trim().also {
