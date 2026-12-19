@@ -277,6 +277,38 @@ test("business research strips tracking URLs and rejects credential-bearing sear
   assert.equal(result.result.data.leads[0].sourceUrl, "https://acmefoods.example/contact");
 });
 
+
+test("business research rejects artifact links that do not target the exact bearer download route", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [{ title: "Acme Foods", url: "https://acmefoods.example/contact", snippet: "Food packaging" }],
+    }),
+    async (url) => ({ finalUrl: url, httpStatus: 200, title: "Acme Foods", text: pageText }),
+    async () => ({
+      id: "123e4567-e89b-42d3-a456-426614174000",
+      filename: "acme-foods.csv",
+      downloadUrl: "https://acmefoods.example/not-the-artifact?token=" + "a".repeat(43),
+      createdAt: "2026-12-19T00:00:00.000Z",
+      expiresAt: "2026-12-26T00:00:00.000Z",
+    }),
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging",
+      targetMarket: "Faisalabad manufacturers",
+      country: "Pakistan",
+      maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-artifact-url-guard" },
+  );
+  assert.equal(result.result.ok, false);
+  assert.match(result.result.error, /verification/i);
+});
+
 test("business research input rejects unsafe or excessive requests", async () => {
   const registry = new ToolRegistry();
   registerBusinessResearchDeliveryTool(registry, async (query) => ({ query, results: [] }),
