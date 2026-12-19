@@ -59,7 +59,7 @@ test("direct-model execution mode bypasses registered-tool planning for strict p
   await withMockFetch([providerReply], async (calls) => {
     const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
     const response = await postChat(
-      "Implement one bounded code improvement and return only JSON with summary and patch fields.",
+      "Implement one bounded code change and return only JSON with summary and patch fields. Include a unified diff hunk like @@ -1 +1 @@ in the patch.",
       env,
       "direct_model",
     );
