@@ -96,12 +96,17 @@ function extractRoleEmails(text: string): string[] {
 
 function extractPhones(text: string): string[] {
   const found = new Set<string>();
-  const pattern = /(?:\+?\d[\d\s().-]{7,}\d)/g;
-  for (const match of text.matchAll(pattern)) {
-    const phone = match[0].replace(/\s+/g, " ").trim();
-    const digits = phone.replace(/\D/g, "");
-    if (digits.length >= 9 && digits.length <= 15) found.add(phone);
-    if (found.size >= 3) break;
+  const patterns = [
+    /\\b(?:phone|telephone|tel|call|mobile|whatsapp)\\s*(?:number)?\\s*[:\\-]?\\s*(\\+?\\d[\\d\\s().-]{7,}\\d)/gi,
+    /\\btel:\\s*(\\+?\\d[\\d\\s().-]{7,}\\d)/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const phone = match[1].replace(/\\s+/g, " ").trim();
+      const digits = phone.replace(/\\D/g, "");
+      if (digits.length >= 9 && digits.length <= 15) found.add(phone);
+      if (found.size >= 3) return [...found];
+    }
   }
   return [...found];
 }
