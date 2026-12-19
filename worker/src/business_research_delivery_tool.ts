@@ -176,7 +176,7 @@ export function registerBusinessResearchDeliveryTool(
     version: "1.0.0",
     description: "Research a requested industry and target market using public search and read accessible HTTPS business pages. Produce a deduplicated, source-linked lead table and CSV with only role-based public business email patterns and public phone candidates found in page text. Every lead remains unverified until a human confirms the business, contact details, relevance and permission to contact. Read-only; no outreach, account access, scraping behind logins, contract acceptance or submission.",
     requiredScopes: [],
-    timeoutMs: 90_000,
+    timeoutMs: 120_000,
     idempotent: true,
     maxAttempts: 1,
     validate: validInput,
@@ -227,7 +227,7 @@ export function registerBusinessResearchDeliveryTool(
       }
 
       const attempted: BusinessLead[] = [];
-      const maxAttempts = Math.min(validCandidates.length, input.maxLeads * 2);
+      const maxAttempts = Math.min(validCandidates.length, input.maxLeads * 3);
       // Read in pairs to improve coverage without creating a burst of browser sessions.
       for (let offset = 0; offset < maxAttempts;) {
         if (context.signal.aborted) throw new Error("Business research was cancelled.");
@@ -348,7 +348,7 @@ export function registerBusinessResearchDeliveryTool(
       output.target.country === input.country.trim() &&
       output.leads.length <= input.maxLeads &&
       output.leads.every((lead) => lead.status === "source_read_candidate") &&
-      output.failedCandidates.length <= input.maxLeads * 2 &&
+      output.failedCandidates.length <= input.maxLeads * 3 &&
       output.failedCandidates.every((lead) => {
         const host = hostOf(lead.website);
         const sourceHost = hostOf(lead.sourceUrl);
