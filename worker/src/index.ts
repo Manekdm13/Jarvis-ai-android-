@@ -1569,16 +1569,18 @@ export default {
                 }
                 lines.push(String(business.operatingBoundary || "No external business action has been taken."));
               } else if (step.tool === "freelance.evaluate" && data !== null && typeof data === "object" && !Array.isArray(data)) {
-                const fit = data as { textMatchScore?: unknown; recommendation?: unknown; matchedSkills?: unknown; unmatchedProfileSkills?: unknown; explicitRequirements?: unknown; reviewWarnings?: unknown };
-                lines.push("Freelance job-fit screen (text overlap only; not a verified ability score):");
-                lines.push("Text-match score: " + String(fit.textMatchScore ?? 0) + "% — " + String(fit.recommendation || "needs_review"));
-                if (Array.isArray(fit.matchedSkills)) lines.push("Matched supplied skills: " + fit.matchedSkills.join(", "));
-                if (Array.isArray(fit.unmatchedProfileSkills)) lines.push("Not found in listing text: " + fit.unmatchedProfileSkills.join(", "));
-                if (Array.isArray(fit.explicitRequirements)) lines.push("Requirements to verify: " + fit.explicitRequirements.join("; "));
+                const fit = data as { executionOperator?: unknown; recommendation?: unknown; matchedCapabilities?: unknown; explicitRequirements?: unknown; ownerFactsRequired?: unknown; selfImprovementPotential?: unknown; reviewWarnings?: unknown };
+                lines.push("Freelance job-fit screen — JARVIS capability assessment, not owner-CV scoring:");
+                lines.push("Execution operator: " + String(fit.executionOperator || "JARVIS"));
+                lines.push("Next step: " + String(fit.recommendation || "needs_review"));
+                if (Array.isArray(fit.matchedCapabilities) && fit.matchedCapabilities.length) lines.push("Matched JARVIS tools: " + fit.matchedCapabilities.join(", "));
+                if (Array.isArray(fit.explicitRequirements)) lines.push("Listing requirements to verify: " + fit.explicitRequirements.join("; "));
+                if (Array.isArray(fit.ownerFactsRequired) && fit.ownerFactsRequired.length) lines.push("Human/account-owner requirements: " + fit.ownerFactsRequired.join("; "));
+                if (fit.selfImprovementPotential === true) lines.push("Capability gap: eligible for bounded self-improvement assessment; do not promise delivery until a practical test passes.");
                 if (Array.isArray(fit.reviewWarnings)) fit.reviewWarnings.forEach((warning: unknown) => { if (typeof warning === "string") lines.push("- " + warning); });
               } else if (step.tool === "freelance.proposal.draft" && data !== null && typeof data === "object" && !Array.isArray(data)) {
-                const draft = data as { status?: unknown; proposal?: unknown; factsToConfirm?: unknown; safety?: unknown };
-                lines.push("Freelance proposal — draft for your review only:");
+                const draft = data as { status?: unknown; executionOperator?: unknown; proposal?: unknown; factsToConfirm?: unknown; safety?: unknown };
+                lines.push("Freelance proposal — " + String(draft.executionOperator || "JARVIS") + " execution under the owner profile; draft for review only:");
                 lines.push(String(draft.proposal || ""));
                 if (Array.isArray(draft.factsToConfirm)) {
                   lines.push("Before sending:");
