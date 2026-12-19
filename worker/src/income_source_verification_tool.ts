@@ -62,7 +62,7 @@ type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "s
 function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSourceCandidate[] {
   if (!value || typeof value !== "object" ||
       !Array.isArray((value as {results?: unknown}).results)) return [];
-  const sources: VerificationSource[] = [];
+  const sources: VerificationSourceCandidate[] = [];
   const seen = new Set<string>();
   for (const raw of (value as {results: unknown[]}).results.slice(0, 20)) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
