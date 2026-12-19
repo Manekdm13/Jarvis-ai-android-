@@ -142,6 +142,7 @@ export function registerBusinessResearchDeliveryTool(
       ];
       const searchResponses = await Promise.all(queryVariants.map((query) => search(query, context.signal)));
       const merged = new Map<string, { title: string; url: string; snippet: string }>();
+      const duplicateSearchHosts = new Set<string>();
       for (const response of searchResponses) {
         if (!response || !Array.isArray(response.results)) {
           throw new Error("Research provider returned an invalid result set.");
@@ -151,6 +152,7 @@ export function registerBusinessResearchDeliveryTool(
           const host = hostOf(candidate.url);
           if (!host) continue;
           const existing = merged.get(host);
+          if (existing) duplicateSearchHosts.add(host);
           if (!existing || (candidate.snippet?.length || 0) > (existing.snippet?.length || 0)) {
             merged.set(host, candidate);
           }
@@ -159,7 +161,7 @@ export function registerBusinessResearchDeliveryTool(
       const candidates = [...merged.values()].slice(0, Math.min(60, input.maxLeads * 6));
       const seen = new Set<string>();
       const leads: BusinessLead[] = [];
-      let duplicateWebsitesRemoved = 0;
+      let duplicateWebsitesRemoved = duplicateSearchHosts.size;
       let pagesRead = 0;
       for (const candidate of candidates) {
         if (context.signal.aborted) throw new Error("Business research was cancelled.");
