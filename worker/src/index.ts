@@ -1081,7 +1081,7 @@ async function askGrok(env: Env, system: string, prompt: string): Promise<{ repl
 
 async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   if (!env.AI) throw new Error("Cloudflare Workers AI binding is unavailable");
-  const model = env.WORKERS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const model = env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash";
   const result = await env.AI.run(model, {
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,
