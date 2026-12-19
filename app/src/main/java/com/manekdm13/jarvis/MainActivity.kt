@@ -745,19 +745,58 @@ private fun JarvisApp(
                 }
                 return
             }
-            JarvisSelfImprovementCommand.isDirectApproval(question) -> {
-                try {
-                    val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
-                    JarvisSelfImprovementMissionStore(context).save(mission)
-                    check(mission.executionState == JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST) {
-                        "A new self-improvement mission must remain waiting until the dedicated host is independently qualified."
+            normalizedCommand.startsWith("mission status ") -> {
+                val missionId = normalizedCommand.substringAfter("mission status ").trim()
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            AiGatewayClient.configure(context)
+                            AiGatewayClient.getCanonicalMissionStatus(gatewayUrl, missionId)
+                        }
                     }
-                    record(
-                        question,
-                        "Your approved self-improvement mission is securely saved on this device. Status: waiting for dedicated host. Mission ID: ${mission.id}. It was not queued to the paired Termux device or another execution host. Source-code validation and execution remain blocked until a dedicated Firecracker host is independently qualified and a fresh owner-signed approval is verified for each attempt."
-                    )
-                } catch (error: Exception) {
-                    record(question, "I could not safely prepare the self-improvement mission: ${error.message ?: "unknown storage error"}. No task was dispatched.")
+                    record(question, result.fold(
+                        { response ->
+                            val mission = response.optJSONObject("mission")
+                            val state = mission?.optString("state")?.takeIf { it.isNotBlank() } ?: "unknown"
+                            val tasks = mission?.optJSONArray("tasks")
+                            val taskSummary = tasks?.let { array ->
+                                (0 until array.length()).mapNotNull { index ->
+                                    array.optJSONObject(index)?.let { task ->
+                                        "${task.optString("task_id")}: ${task.optString("state")} (${task.optString("specialist_id")})"
+                                    }
+                                }.joinToString("\n")
+                            }.orEmpty()
+                            "Canonical mission $missionId is $state. Execution enabled: ${response.optBoolean("executionEnabled", false)}." +
+                                if (taskSummary.isNotBlank()) "\n$taskSummary" else ""
+                        },
+                        { "Canonical mission status is unavailable: ${it.message ?: "unknown gateway error"}." }
+                    ))
+                }
+                return
+            }
+            JarvisSelfImprovementCommand.isDirectApproval(question) -> {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
+                            val store = JarvisSelfImprovementMissionStore(context)
+                            store.save(mission)
+                            check(mission.executionState == JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST) {
+                                "A new self-improvement mission must remain waiting until the dedicated host is independently qualified."
+                            }
+                            AiGatewayClient.configure(context)
+                            val canonical = AiGatewayClient.createCanonicalMission(gatewayUrl, mission)
+                            mission to canonical
+                        }
+                    }
+                    record(question, result.fold(
+                        { (mission, canonical) ->
+                            "Your approved mission is saved locally and in the canonical Cloudflare D1 ledger. Status: ${canonical.optString("state", "created")}; execution enabled: ${canonical.optBoolean("executionEnabled", false)}. Mission ID: ${mission.id}. The workflow remains approval-gated; no source execution was dispatched. A fresh hardware-backed owner approval and independent dedicated-host qualification are still required for each attempt."
+                        },
+                        { error ->
+                            "The mission could not be fully synchronized. Local approval may be saved, but the canonical D1/Workflow record was not confirmed: ${error.message ?: "unknown error"}. No source execution was dispatched."
+                        }
+                    ))
                 }
                 return
             }
@@ -856,12 +895,12 @@ private fun JarvisApp(
                     isThinking = true
                     val history = buildString {
                         if (activeUserProfile.isNotBlank()) {
-                            append("USER PROFILE (saved by the user):\\n")
+                            append("USER PROFILE (saved by the user):\n")
                             append(activeUserProfile.trim())
-                            append("\\n\\n")
+                            append("\n\n")
                         }
-                        append("RECENT CONVERSATION:\\n")
-                        append(messages.takeLast(20).joinToString("\\n"))
+                        append("RECENT CONVERSATION:\n")
+                        append(messages.takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
                         try {
@@ -882,7 +921,7 @@ private fun JarvisApp(
                                     withContext(Dispatchers.IO) {
                                         AiGatewayClient.reply(
                                             gatewayUrl,
-                                            "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
+                                            "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\n\nUSER QUESTION:\n$question\n\nBROWSER EVIDENCE:\n$evidence",
                                             history,
                                             "research"
                                         )
@@ -890,7 +929,7 @@ private fun JarvisApp(
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\\n\\nRaw browser evidence:\\n$evidence"
+                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\n\nRaw browser evidence:\n$evidence"
                                 }
                             }
                             record(question, answer)
