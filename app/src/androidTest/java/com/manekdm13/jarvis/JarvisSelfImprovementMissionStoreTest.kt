@@ -81,6 +81,43 @@ class JarvisSelfImprovementMissionStoreTest {
     }
 
     @Test
+    fun persistedHostQualifiedFlagWithoutAttestationIsDowngradedOnRecovery() {
+        val selfAsserted = mission(id = "unattested-qualified").copy(
+            executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        )
+        val legacyPayload = org.json.JSONArray().put(org.json.JSONObject().apply {
+            put("id", selfAsserted.id)
+            put("goal", selfAsserted.goal)
+            put("approvedByUser", selfAsserted.approvedByUser)
+            put("createdAtMillis", selfAsserted.createdAtMillis)
+            put("expiresAtMillis", selfAsserted.expiresAtMillis)
+            put("maxChangedFiles", selfAsserted.maxChangedFiles)
+            put("maxBuildMinutes", selfAsserted.maxBuildMinutes)
+            put("maxNetworkMegabytes", selfAsserted.maxNetworkMegabytes)
+            put("allowedDomains", org.json.JSONArray().apply {
+                selfAsserted.allowedDomains.sortedBy { it.name }.forEach { put(it.name) }
+            })
+            put("allowedPaths", org.json.JSONArray().apply {
+                selfAsserted.allowedPaths.sorted().forEach { put(it) }
+            })
+            put("executionState", JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED.name)
+        })
+        val seedStore = JarvisSelfImprovementMissionStore(context)
+        val encrypt = seedStore.javaClass.getDeclaredMethod("encrypt", String::class.java).apply {
+            isAccessible = true
+        }
+        val ciphertext = encrypt.invoke(seedStore, legacyPayload.toString()) as String
+        preferences.edit().putString("missions_ciphertext_v1", ciphertext).commit()
+
+        val recovered = JarvisSelfImprovementMissionStore(context)
+        assertEquals(
+            JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
+            recovered.loadAll().single().executionState
+        )
+        assertTrue(recovered.findDedicatedHostQualifiedMissions(1_000L).isEmpty())
+    }
+
+    @Test
     fun onlyExplicitlyLegacyDispatchedMissionsCanBePausedThroughTermux() {
         val store = JarvisSelfImprovementMissionStore(context)
         store.save(mission(id = "waiting"))
