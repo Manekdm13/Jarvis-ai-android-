@@ -1,7 +1,5 @@
 package com.manekdm13.jarvis
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -10,29 +8,31 @@ class JarvisOwnerApprovalEnvelopeValidatorTest {
     private val keyId = "jarvis-owner-p256-0123456789abcdef01234567"
     private val now = 1_800_000_000_000L
 
-    private fun validApproval(): JSONObject = JSONObject()
-        .put("schema_version", 1)
-        .put("owner_id", ownerId)
-        .put("mission_id", "mission-123")
-        .put("attempt_id", "attempt-001")
-        .put("task_id", "task-123")
-        .put("workspace_digest", "a".repeat(64))
-        .put("fencing_token", "b".repeat(64))
-        .put("command_profile", "python-tests")
-        .put("allowed_paths", JSONArray().put("scripts").put("tests"))
-        .put("resource_limits", JSONObject()
-            .put("cpu_millis", 2000)
-            .put("memory_bytes", 1024L * 1024 * 1024)
-            .put("disk_bytes", 1024L * 1024 * 1024)
-            .put("pids", 64)
-            .put("wall_clock_ms", 60_000)
-            .put("output_bytes", 1_000_000))
-        .put("network_policy", "deny_all")
-        .put("issued_at_ms", now - 1_000)
-        .put("expires_at_ms", now + 60_000)
-        .put("signing_key_id", keyId)
+    private fun validApproval(): MutableMap<String, Any?> = mutableMapOf(
+        "schema_version" to 1,
+        "owner_id" to ownerId,
+        "mission_id" to "mission-123",
+        "attempt_id" to "attempt-001",
+        "task_id" to "task-123",
+        "workspace_digest" to "a".repeat(64),
+        "fencing_token" to "b".repeat(64),
+        "command_profile" to "python-tests",
+        "allowed_paths" to listOf("scripts", "tests"),
+        "resource_limits" to mutableMapOf<String, Any?>(
+            "cpu_millis" to 2000,
+            "memory_bytes" to 1024L * 1024 * 1024,
+            "disk_bytes" to 1024L * 1024 * 1024,
+            "pids" to 64,
+            "wall_clock_ms" to 60_000,
+            "output_bytes" to 1_000_000
+        ),
+        "network_policy" to "deny_all",
+        "issued_at_ms" to now - 1_000,
+        "expires_at_ms" to now + 60_000,
+        "signing_key_id" to keyId
+    )
 
-    private fun validate(value: JSONObject) =
+    private fun validate(value: Map<String, Any?>) =
         JarvisOwnerApprovalEnvelopeValidator.validate(value, ownerId, keyId, now)
 
     @Test
@@ -42,61 +42,62 @@ class JarvisOwnerApprovalEnvelopeValidatorTest {
 
     @Test
     fun rejectsStringSchemaVersionEvenWhenItLooksNumeric() {
-        val value = validApproval().put("schema_version", "1")
+        val value = validApproval().apply { put("schema_version", "1") }
         assertThrows(IllegalArgumentException::class.java) { validate(value) }
     }
 
     @Test
     fun rejectsUnsupportedProfileAndNetworkPolicy() {
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("command_profile", "arbitrary-shell"))
+            validate(validApproval().apply { put("command_profile", "arbitrary-shell") })
         }
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("network_policy", "allow_internet"))
+            validate(validApproval().apply { put("network_policy", "allow_internet") })
         }
     }
 
     @Test
     fun rejectsExpiredAndOverlongApprovals() {
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("expires_at_ms", now))
+            validate(validApproval().apply { put("expires_at_ms", now) })
         }
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("expires_at_ms", now + 10 * 60 * 1000L + 1))
+            validate(validApproval().apply { put("expires_at_ms", now + 10 * 60 * 1000L + 1) })
         }
     }
 
     @Test
     fun rejectsProtectedAndCaseCollidingPaths() {
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("allowed_paths", JSONArray().put("scripts").put(".GIT/config")))
+            validate(validApproval().apply { put("allowed_paths", listOf("scripts", ".GIT/config")) })
         }
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("allowed_paths", JSONArray().put("scripts").put("Scripts")))
+            validate(validApproval().apply { put("allowed_paths", listOf("scripts", "Scripts")) })
         }
     }
 
     @Test
     fun rejectsIncompleteOrExcessiveResourceLimits() {
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("resource_limits", JSONObject().put("cpu_millis", 1)))
+            validate(validApproval().apply { put("resource_limits", mapOf("cpu_millis" to 1)) })
         }
         assertThrows(IllegalArgumentException::class.java) {
-            val limits = validApproval().getJSONObject("resource_limits")
-            validate(validApproval().put("resource_limits", limits.put("memory_bytes", 17L * 1024 * 1024 * 1024)))
+            val limits = validApproval()["resource_limits"] as MutableMap<String, Any?>
+            limits["memory_bytes"] = 17L * 1024 * 1024 * 1024
+            validate(validApproval().apply { put("resource_limits", limits) })
         }
     }
 
     @Test
     fun rejectsFractionalIntegralLookingAndUnsafeTimestamps() {
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("issued_at_ms", now - 0.5))
+            validate(validApproval().apply { put("issued_at_ms", now - 0.5) })
         }
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("issued_at_ms", (now - 1_000).toDouble()))
+            validate(validApproval().apply { put("issued_at_ms", (now - 1_000).toDouble()) })
         }
         assertThrows(IllegalArgumentException::class.java) {
-            validate(validApproval().put("expires_at_ms", 9_007_199_254_740_992L))
+            validate(validApproval().apply { put("expires_at_ms", 9_007_199_254_740_992L) })
         }
     }
 
@@ -107,6 +108,16 @@ class JarvisOwnerApprovalEnvelopeValidatorTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             JarvisOwnerApprovalEnvelopeValidator.validate(validApproval(), ownerId, "other-key", now)
+        }
+    }
+
+    @Test
+    fun rejectsMalformedFieldsAndNonStringPathEntries() {
+        assertThrows(IllegalArgumentException::class.java) {
+            validate(validApproval().apply { put("extra", "unknown") })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validate(validApproval().apply { put("allowed_paths", listOf("scripts", 7)) })
         }
     }
 }
