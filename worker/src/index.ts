@@ -43,7 +43,10 @@ async function searchPublicWeb(
   env: Env,
   query: string,
   signal: AbortSignal,
+  clientIp: string,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
+  const budget = await env.CHAT_LIMITER.limit({ key: "public-search:" + clientIp });
+  if (!budget.success) throw new Error("Public web search rate limit reached for this network.");
   // Prefer the documented TinyFish Search API when a server-side key is configured.
   // If unavailable or temporarily failing, retain the existing Cloudflare Browser fallback.
   if (env.TINYFISH_API_KEY) {
@@ -115,8 +118,11 @@ async function readPublicOfficialPage(
   env: Env,
   sourceUrl: string,
   signal: AbortSignal,
+  clientIp: string,
   timeoutMs = 18_000,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
+  const budget = await env.CHAT_LIMITER.limit({ key: "public-page-read:" + clientIp });
+  if (!budget.success) throw new Error("Public source page-read rate limit reached for this network.");
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
   const host = target.hostname.toLowerCase().replace(/^www\./, "");
@@ -1392,11 +1398,11 @@ export default {
     registerCoreTools(coreToolRegistry, publicSearch);
     if (publicSearch) {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
-      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
+      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal, clientIp));
       registerBusinessResearchDeliveryTool(
         coreToolRegistry,
         publicSearch,
-        (url, signal) => readPublicOfficialPage(env, url, signal, 8_000),
+        (url, signal) => readPublicOfficialPage(env, url, signal, clientIp, 8_000),
         env.DEVICE_DB
           ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, new URL(request.url).origin, filename, content)
           : undefined,
