@@ -974,6 +974,77 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertIn("capability_trust_provider_status", result)
 
 
+    def test_real_evaluator_capability_growth_and_self_improvement_executor_handoff(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        # Keep the roadmap complete while retaining one explicit failed
+        # acceptance signal for the evaluator to rank as the next repair.
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            evidence = {
+                "passed": task["id"] != "brain",
+                "checks": [{"passed": task["id"] != "brain"}],
+            }
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence=evidence,
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        observed = []
+
+        def isolated_executor(*args):
+            # The capability gap must already be durably recorded before the
+            # isolated implementation executor receives the evaluated task.
+            engine = workspace._GROWTH.CapabilityGrowthEngine(
+                workspace.MISSION_LEDGER_ROOT / "capability-growth",
+                attestation_verifier=lambda _attestation: False,
+            )
+            gaps = engine.list_gaps()
+            observed.extend(gaps)
+            decision = args[3]
+            self.assertEqual("brain", decision["selected"]["target_id"])
+            return {
+                "ok": True,
+                "status": "completed",
+                "revision": "c" * 40,
+                "changed_files": ["worker/src/sample.ts"],
+                "validation_attempt_id": "attempt-three-engine-001",
+                "validation_receipt_sha256": "f" * 64,
+                "validation_workspace_digest": "e" * 64,
+                "evidence": "The bounded executor returned a receipt-bound validation result.",
+            }
+
+        with patch.object(workspace, "_execute_evaluated_specialist_cycle",
+                          side_effect=isolated_executor) as dispatch:
+            result = workspace.start_or_resume_mission(
+                {"base_revision": self.base}, self.mission
+            )
+
+        self.assertEqual(1, len(observed))
+        self.assertEqual("identified", observed[0]["status"])
+        self.assertEqual("brain", observed[0]["target_id"])
+        self.assertEqual(1, dispatch.call_count)
+        self.assertEqual("brain", result["evaluation"]["selected_target"])
+        handoffs = result["engine_handoffs"]
+        self.assertEqual("identified", handoffs["capability_growth"]["status"])
+        self.assertTrue(handoffs["self_improvement"]["validated_execution"])
+        self.assertEqual("attempt-three-engine-001",
+                         handoffs["self_improvement"]["validation_attempt_id"])
+        self.assertFalse(handoffs["capability_growth"]["permissions_granted"])
+        self.assertEqual("awaiting_implementation_artifact",
+                         handoffs["capability_growth"]["candidate_state"])
+        state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual(result["engine_handoffs"], state["last_engine_handoffs"])
+        self.assertEqual("improved", state["cycle_history"][-1]["outcome"])
+
+
     def test_failed_cycle_records_attempt_and_reuses_immutable_decision_on_retry(self):
         plan = workspace._ROADMAP.build_mission_plan()
         record = workspace._LEDGER.create_mission(
