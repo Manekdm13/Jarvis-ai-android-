@@ -51,6 +51,7 @@ jobs:
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
           const required = [
             "worker-validation",
+            "income-research-validation",
             "worker-typecheck",
             "build",
             "emulator-smoke-test",
