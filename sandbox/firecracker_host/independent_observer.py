@@ -114,12 +114,27 @@ class IndependentTeardownObserver:
         mounted_paths = self._mounts_beneath(jail_root)
         # A TAP interface is global to its network namespace. Its absence must
         # be checked through an independently privileged iproute2 probe.
-        tap_absent = False
-        if self.run is not None:
-            result = self.run(["/usr/sbin/ip", "link", "show", "dev", tap_name],
-                              stdin=-3, stdout=-1, stderr=-1, text=True, timeout=5,
-                              check=False, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"})
-            tap_absent = getattr(result, "returncode", 1) != 0
+        if self.run is None:
+            raise ObservationError("Cannot independently inspect TAP device state.")
+        # The TAP is created inside the per-attempt network namespace. Looking
+        # only in the observer's default namespace would falsely report it gone.
+        argv = (["/usr/sbin/ip", "-n", netns_name, "link", "show", "dev", tap_name]
+                if netns_exists else ["/usr/sbin/ip", "link", "show", "dev", tap_name])
+        try:
+            result = self.run(argv, stdin=-3, stdout=-1, stderr=-1, text=True,
+                              timeout=5, check=False,
+                              env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"})
+        except Exception as exc:
+            raise ObservationError("Cannot independently inspect TAP device state.") from exc
+        return_code = getattr(result, "returncode", None)
+        diagnostic = (str(getattr(result, "stdout", "")) + "\n" +
+                      str(getattr(result, "stderr", ""))).lower()
+        if return_code == 0:
+            tap_absent = False
+        elif return_code == 1 and ("does not exist" in diagnostic or "cannot find device" in diagnostic):
+            tap_absent = True
+        else:
+            raise ObservationError("TAP absence could not be proven from the expected network namespace.")
         if processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or mounted_paths or not tap_absent:
             return TeardownEvidence(False, False, False, False, False, False,
                                     "host-observer-unqualified", attempt_id)
