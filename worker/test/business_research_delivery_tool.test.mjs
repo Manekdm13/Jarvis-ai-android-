@@ -148,6 +148,37 @@ test("business research continues past unreadable sites to fill the requested re
   assert.ok(!result.result.data.csv.includes("Bad One"));
 });
 
+
+test("business research rejects nonstandard HTTPS ports before browser navigation", async () => {
+  const registry = new ToolRegistry();
+  let pageReads = 0;
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [{ title: "Suspicious Port", url: "https://public.example:8443/contact", snippet: "Business contact" }],
+    }),
+    async (url) => {
+      pageReads++;
+      return { finalUrl: url, httpStatus: 200, title: "Should not read", text: pageText };
+    },
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "software",
+      targetMarket: "small businesses",
+      country: "Pakistan",
+      maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-port-boundary" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.equal(pageReads, 0);
+  assert.equal(result.result.data.leads.length, 0);
+  assert.equal(result.result.data.quality.pagesAttempted, 0);
+});
+
 test("business research input rejects unsafe or excessive requests", async () => {
   const registry = new ToolRegistry();
   registerBusinessResearchDeliveryTool(registry, async (query) => ({ query, results: [] }),
