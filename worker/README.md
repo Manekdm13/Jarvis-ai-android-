@@ -1,20 +1,21 @@
 # JARVIS online AI gateway
 
-This Cloudflare Worker keeps provider API keys off the Android APK and GitHub. Android sends chat text over HTTPS; the current chat and read-only browser routes are public, IP-rate-limited endpoints. Per-device authentication and abuse-resistant quotas remain production-readiness blockers.
+This Cloudflare Worker keeps provider API keys off the Android APK and GitHub. Chat, read-only browser research, TTS, and food-calculation POST routes require replay-protected P-256 signatures from an enrolled Android Keystore key. Requests are rate-limited by both edge-observed IP and paired-device identity. Only the health GET endpoints are public.
 
 ## Current provider routing
 
-The provider order is task-aware and direct-to-provider. JARVIS calls each provider official API directly; no model aggregator or broker is in the routing path. Unconfigured providers are skipped, and the Worker tries the remaining configured providers in order:
+The provider order is task-aware and direct-to-provider. JARVIS calls each provider's official API directly; no model aggregator or broker is in the routing path. Providers without credentials are skipped. Optional providers that may consume paid quota are also disabled unless explicitly enabled:
 
-- General chat: Gemini → Groq → Cloudflare Workers AI → Grok.
-- Technical/coding prompts: Groq → Gemini → Cloudflare Workers AI → Grok.
-- Grok is a final fallback only; it is attempted only when earlier configured providers fail and `GROK_API_KEY` is present.
+- General chat: Gemini → Groq → Workers AI (only when `WORKERS_AI_ENABLED=true`) → Grok (only when `GROK_ENABLED=true`).
+- Technical/coding prompts: Groq → Gemini → Workers AI (only when enabled) → Grok (only when enabled).
+- Grok requires both `GROK_API_KEY` and `GROK_ENABLED=true`; it is disabled by default.
+- Workers AI requires the `AI` binding and `WORKERS_AI_ENABLED=true`; it is disabled by default to prevent unexpected usage or overage charges.
 
 Current default model identifiers are configured in `wrangler.toml`:
 
 - Gemini: `gemini-3.1-flash-lite` (Worker secret: `JARVIS_AI_KEY`; `GEMINI_API_KEY` is also accepted as an alias).
 - Groq: `openai/gpt-oss-20b` (optional Worker secret: `GROQ_API_KEY`).
-- Cloudflare Workers AI: `@cf/meta/llama-3.1-8b-instruct` using the `AI` binding.
+- Cloudflare Workers AI: `@cf/zai-org/glm-4.7-flash` using the `AI` binding. This is an optional fallback; it is disabled by default.
 - xAI Grok: `grok-4.7` through the xAI Responses API (Worker secret: `GROK_API_KEY`; optional model override: `GROK_MODEL`). This provider may incur xAI API charges and is not a free-tier guarantee.
 
 Provider availability, rate limits, quotas, and pricing depend on the provider account and can change. Check each provider's current dashboard before relying on a free quota or enabling a provider that may incur charges.
@@ -30,13 +31,7 @@ Configure `JARVIS_AI_KEY` as a Cloudflare Worker secret through the authenticate
 
 The chat, read-only browser, TTS and food-calculation POST endpoints require a signature from the Android installation's P-256 key stored in Android Keystore. The private key never leaves the phone. The Worker checks the enrolled device, active paired public key, a 60-second timestamp window, a request-body hash and a one-time nonce. Requests are rate-limited first by edge-observed IP and then by paired device. A shared bearer token is not used by the Android app.
 
-Pairing requires an already-enrolled Termux device and its device-scoped credential. On the enrolled Termux environment, run:
-
-```sh
-python scripts/jarvis_termux_agent.py --pairing-code
-```
-
-Enter the displayed one-time code in JARVIS Android settings within five minutes. The code is single-use. Do not send the code or device credential in chat or commit it to Git. If a device is revoked, its paired Android key is rejected; re-enrollment requires an authorized owner-controlled recovery.
+Pairing requires an administrator-enrolled device identity and a short-lived, single-use challenge created through the authorized bootstrap flow. The Android app stores its P-256 private key in Android Keystore and submits only the public key. Dedicated-host pairing must use a distinct host identity and credential; never reuse the Redmi device identity or a Termux credential for the production host. Do not send pairing codes or device credentials in chat or commit them to Git. If a device is revoked, its paired Android key is rejected; re-enrollment requires an authorized owner-controlled recovery.
 
 The public `/v1/health` endpoint reports configuration only and does not authorize gateway operations. CORS is not an authentication control.
 
@@ -53,7 +48,7 @@ The model names can be overridden using the corresponding non-secret variables i
 
 ## Cloudflare Browser Run web research (default)
 
-The public, IP-rate-limited `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
+The paired-device-authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
 
 The binding is configured in `wrangler.toml`:
 
@@ -72,27 +67,26 @@ Health reports `providers.cloudflare_browser` as a boolean binding-availability 
 - Pairing requires an already-enrolled device, a one-time high-entropy code, and an Android Keystore P-256 public key. Revocation is enforced by the enrolled device and app-key records.
 - The edge limiter is keyed by paired device; TTS and food-calculation handlers also retain endpoint-specific limits.
 - Provider API keys remain Cloudflare Worker secrets and are never sent to Android.
-- The Worker rate-limits public chat/browser requests by Cloudflare-observed client IP using `CHAT_LIMITER` and checks request size.
+- Protected POST routes are authenticated with P-256 device signatures, timestamp freshness and nonce replay protection; both IP and device rate limits are applied.
 - The health endpoint reveals configuration status only, never secret values.
 - Phone actions remain local to Android and require user-visible approval. The Worker cannot operate the phone.
 - Treat conversation content sent to an online model as data leaving the device. Do not send passwords, OTPs, authentication tokens, or other secrets.
 
 ## API
 
-**Production warning:** these public endpoints are not suitable for unrestricted production exposure until device authentication and stronger abuse controls are implemented.
+The health endpoints are public and configuration-only. Protected POST routes require the Android device-signature headers; a shared bearer Authorization header is not used for chat.
 
+`GET /health` and `GET /v1/health` return gateway status and boolean provider configuration flags.
 
-`GET /health` returns gateway status and boolean provider configuration flags.
-
-`POST /v1/chat` accepts a JSON body and currently does not require an Authorization header:
+`POST /v1/chat` accepts a JSON body only after the paired-device signature is verified:
 
 ```json
 { "message": "Hello JARVIS", "history": "Recent local conversation text" }
 ```
 
-Successful responses include `reply`, `provider`, `model`, and the routing strategy. The route is IP-rate-limited. If all configured providers fail, the Worker returns a provider error summary without exposing API key values.
+Successful responses include `reply`, `provider`, `model`, and the routing strategy. The route is device-authenticated and rate-limited by IP and device. If all configured providers fail, the Worker returns a provider error summary without exposing API key values.
 
 
 ## Device bridge rollout
 
-The authenticated Termux device queue is intentionally not enabled in production by this README's basic setup steps. Before deploying the device-scoped authentication and D1 task queue, follow the approval-gated [device bridge production rollout runbook](../docs/DEVICE_BRIDGE_PRODUCTION_ROLLOUT.md). It includes the live D1 migration preflight, backup, legacy-device re-enrollment, and harmless diagnostics smoke test.
+The dedicated-host task broker is implemented and tested, but a production host, root-owned host service, immutable guest image, observer identity, host-specific device credential, and independent host qualification are still required. Keep execution disabled until the [dedicated-host runbook](../sandbox/firecracker_host/DEDICATED_HOST_RUNBOOK.md) is completed and the production host passes its acceptance suite. Do not fall back to Termux or a GitHub-hosted runner for source-code execution.
