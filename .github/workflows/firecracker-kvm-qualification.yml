@@ -23,9 +23,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Only the newest candidate for a PR needs a full guest-image/KVM qualification.
+  # Keep active guest-image and KVM acceptance runs alive; do not cancel them on follow-up commits.
   group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   firecracker-unit-tests:
