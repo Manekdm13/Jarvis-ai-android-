@@ -89,3 +89,14 @@ test("provider diagnostics never expose config fingerprints or credentials", asy
   assert.equal(JSON.stringify(summary).includes(fingerprint), false);
   assert.equal(summary[0].lastErrorClass, "transient");
 });
+
+
+test("provider diagnostics report unknown after a configuration fingerprint changes", async () => {
+  const db = memoryDb();
+  const oldFingerprint = await providerConfigFingerprint("groq", "old-model", "old-key");
+  await recordProviderFailure(db, "groq", oldFingerprint, new Error("Groq HTTP 401"), 1000);
+  const newFingerprint = await providerConfigFingerprint("groq", "new-model", "new-key");
+  const [summary] = await providerHealthSummary(db, ["groq"], { groq: newFingerprint }, 1001);
+  assert.equal(summary.status, "unknown");
+  assert.equal(summary.lastErrorClass, null);
+});
