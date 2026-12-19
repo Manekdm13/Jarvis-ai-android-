@@ -734,12 +734,6 @@ async function tokenFingerprint(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Short display-only fingerprint for the public health response. */
-async function shortTokenFingerprint(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest).slice(0, 8), byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
 /** Compare bearer tokens without returning early on the first differing byte. */
 /** Accept both the documented JARVIS name and the standard Gemini secret name. */
 function geminiApiKey(env: Env): string {
