@@ -408,7 +408,7 @@ export function registerBusinessResearchDeliveryTool(
         const host = hostOf(lead.website);
         const sourceHost = hostOf(lead.sourceUrl);
         return !!host && !!sourceHost &&
-          (sourceHost === host || sourceHost.endsWith("." + host) || host.endsWith("." + sourceHost)) &&
+          (sourceHost === host || sourceHost.endsWith("." + host)) &&
           lead.company.length > 0 && lead.company.length <= 180 &&
           lead.evidenceExcerpt.length <= 1000 &&
           Number.isInteger(lead.relevanceScore) && lead.relevanceScore >= 0 && lead.relevanceScore <= 100 &&
