@@ -61,9 +61,9 @@ function validatePlan(tasks: MissionTaskInput[]): void {
   if (!Array.isArray(tasks) || tasks.length < 1 || tasks.length > 30) throw new MissionContractError("Mission plan must contain 1–30 tasks.");
   const ids = new Set<string>();
   for (const task of tasks) {
-    if (!task || typeof task !== "object" || !ID.test(task.id) || ids.has(task.id)) throw new MissionContractError("Task IDs must be unique valid identifiers.");
+    if (!task || typeof task !== "object" || typeof task.id !== "string" || !ID.test(task.id) || ids.has(task.id)) throw new MissionContractError("Task IDs must be unique valid identifiers.");
     ids.add(task.id);
-    if (!/^[a-z][a-z0-9_.-]{1,63}$/.test(task.specialist_id)) throw new MissionContractError("Specialist identity is invalid.");
+    if (typeof task.specialist_id !== "string" || !/^[a-z][a-z0-9_.-]{1,63}$/.test(task.specialist_id)) throw new MissionContractError("Specialist identity is invalid.");
     if (!Array.isArray(task.depends_on || []) || (task.depends_on || []).some((value) => typeof value !== "string")) throw new MissionContractError("Task dependencies are invalid.");
     if (!task.input_schema || typeof task.input_schema !== "object" || Array.isArray(task.input_schema)) throw new MissionContractError("Task input schema is required.");
     if (typeof task.postcondition !== "string" || task.postcondition.trim().length < 8 || task.postcondition.length > 500) throw new MissionContractError("A measurable task postcondition is required.");
@@ -84,11 +84,11 @@ function validatePlan(tasks: MissionTaskInput[]): void {
   for (const id of graph.keys()) visit(id);
 }
 export function validateMissionInput(input: MissionCreateInput): void {
-  if (!input || typeof input !== "object" || !ID.test(input.mission_id)) throw new MissionContractError("Stable mission ID is invalid.");
+  if (!input || typeof input !== "object" || typeof input.mission_id !== "string" || !ID.test(input.mission_id)) throw new MissionContractError("Stable mission ID is invalid.");
   if (typeof input.objective !== "string" || !input.objective.trim() || input.objective.length > 4000) throw new MissionContractError("Original objective must contain 1–4000 characters.");
   validatePlan(input.plan);
   if (!Array.isArray(input.allowed_paths) || input.allowed_paths.length < 1 || input.allowed_paths.length > 40 ||
-      input.allowed_paths.some((path) => typeof path !== "string" || !path || path.startsWith("/") || path.split("/").includes("..") || path.includes("\\") || path.length > 200)) {
+      input.allowed_paths.some((path) => typeof path !== "string" || !path || path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "." || part === "") || path.includes("\\") || path.length > 200)) {
     throw new MissionContractError("Allowed paths must be bounded repository-relative paths.");
   }
   const limits = input.resource_limits;
@@ -131,7 +131,7 @@ export async function createCanonicalMission(db: D1DatabaseLike, input: MissionC
   return { ...existing, tasks: taskRows.results };
 }
 export async function loadCanonicalMission(db: D1DatabaseLike, missionId: string, ownerDeviceId: string): Promise<Record<string, unknown> | null> {
-  if (!ID.test(missionId)) throw new MissionContractError("Mission ID is invalid.");
+  if (typeof missionId !== "string" || !ID.test(missionId)) throw new MissionContractError("Mission ID is invalid.");
   if (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId)) throw new MissionContractError("Authenticated owner device identity is invalid.");
   const mission = await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?").bind(missionId, ownerDeviceId).first<Record<string, unknown>>();
   if (!mission) return null;
@@ -142,9 +142,10 @@ export async function transitionCanonicalMission(
   db: D1DatabaseLike, missionId: string, ownerDeviceId: string, expectedState: MissionState, expectedRevision: number,
   nextState: MissionState, eventType: string, payload: Record<string, unknown>
 ): Promise<void> {
+  if (typeof missionId !== "string" || !ID.test(missionId)) throw new MissionContractError("Mission ID is invalid.");
   if (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId)) throw new MissionContractError("Authenticated owner device identity is invalid.");
   if (!STATES.has(expectedState) || !STATES.has(nextState) || !TRANSITIONS[expectedState].includes(nextState)) throw new MissionContractError("Mission state transition is not permitted.");
-  if (!Number.isInteger(expectedRevision) || expectedRevision < 1 || !/^[a-z][a-z0-9_.-]{1,95}$/.test(eventType)) throw new MissionContractError("Mission transition metadata is invalid.");
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 1 || typeof eventType !== "string" || !/^[a-z][a-z0-9_.-]{1,95}$/.test(eventType)) throw new MissionContractError("Mission transition metadata is invalid.");
   const encodedPayload = json(payload);
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || encodedPayload.length > 16_384) throw new MissionContractError("Mission checkpoint payload must be a bounded JSON object.");
   if (["host_qualification", "dispatching", "running", "validating", "completed"].includes(nextState)) {
@@ -182,8 +183,8 @@ export async function transitionCanonicalMission(
 export async function appendMissionAttempt(
   db: D1DatabaseLike, input: { missionId: string; ownerDeviceId: string; taskId: string; attemptId: string; dispatchId: string; fencingToken: string; leaseExpiresAtMs: number }
 ): Promise<void> {
-  if (!ID.test(input.missionId) || !ID.test(input.taskId) || !ID.test(input.attemptId) ||
-      !ID.test(input.dispatchId) || !/^[a-f0-9]{64}$/.test(input.fencingToken) ||
+  if (typeof input.missionId !== "string" || !ID.test(input.missionId) || typeof input.taskId !== "string" || !ID.test(input.taskId) ||
+      typeof input.attemptId !== "string" || !ID.test(input.attemptId) || typeof input.dispatchId !== "string" || !ID.test(input.dispatchId) || !/^[a-f0-9]{64}$/.test(input.fencingToken) ||
       !Number.isSafeInteger(input.leaseExpiresAtMs) || input.leaseExpiresAtMs <= Date.now()) {
     throw new MissionContractError("Attempt identity, fencing token, or lease is invalid.");
   }
