@@ -73,7 +73,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 cgroup_path=str(cgroup / "attempt-123"),
                 jail_root=str(root / "srv" / "jailer" / "attempt-123" / "root"),
             )
-            self.assertIn(["/usr/sbin/ip", "-n", "jv-attempt-123", "link", "show", "dev", "jvtattempt"], calls)
+            self.assertEqual([], calls, "an existing namespace already proves teardown is incomplete")
             self.assertFalse(evidence.tap_device_removed)
 
     def test_unknown_ip_failure_does_not_prove_tap_absence(self):
