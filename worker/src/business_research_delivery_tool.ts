@@ -57,7 +57,7 @@ function validInput(value: unknown): value is BusinessResearchInput {
     typeof v.industry === "string" && v.industry.trim().length >= 2 && v.industry.length <= 100 &&
     typeof v.targetMarket === "string" && v.targetMarket.trim().length >= 2 && v.targetMarket.length <= 120 &&
     typeof v.country === "string" && v.country.trim().length >= 2 && v.country.length <= 80 &&
-    Number.isInteger(v.maxLeads) && (v.maxLeads as number) >= 1 && (v.maxLeads as number) <= 10;
+    Number.isInteger(v.maxLeads) && (v.maxLeads as number) >= 1 && (v.maxLeads as number) <= 8;
 }
 
 function hostOf(value: string): string | null {
