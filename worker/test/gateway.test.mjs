@@ -761,7 +761,7 @@ test("provider health diagnostics require bearer auth and expose only operationa
   const authorized = await worker.fetch(new Request(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": "203.0.113.10" },
-  }), env());
+  }), env({ DEVICE_DB: undefined }));
   const data = await authorized.json();
   assert.equal(authorized.status, 200);
   assert.equal(data.persistence, "isolate-memory-only");
