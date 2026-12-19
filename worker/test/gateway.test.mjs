@@ -27,7 +27,7 @@ const authDb = {
       }
     };
   },
-  async batch() { return []; }
+  async batch(statements) { const results = []; for (const statement of statements) results.push(await statement.run()); return results; }
 };
 const env = (extra = {}) => ({
   DEVICE_DB: authDb,
@@ -90,7 +90,7 @@ test("natural TTS endpoint keeps Gemini credentials server-side and returns audi
     assert.equal(capturedHeaders.get("x-goog-api-key"), "test-gemini-key");
     assert.deepEqual(capturedBody.generationConfig.responseModalities, ["AUDIO"]);
     assert.equal(capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Achird");
-    assert.deepEqual(limiterCalls, ["device:android-ci-device", "tts:203.0.113.10"]);
+    assert.deepEqual(limiterCalls, ["auth-ip:203.0.113.10", "device:android-ci-device", "tts:203.0.113.10"]);
   } finally { globalThis.fetch = original; }
 });
 
@@ -111,6 +111,35 @@ test("gateway chat rejects missing paired-device signatures", async () => {
   const res = await realWorkerFetch(request({ message: "unauthenticated request" }), env());
   assert.equal(res.status, 401);
   assert.match((await res.json()).error, /paired-device signature/i);
+});
+
+test("gateway signed requests reject replayed nonces and bind signatures to exact bodies", async () => {
+  const body = JSON.stringify({ message: "replay test" });
+  const timestamp = String(Date.now());
+  const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
+  const path = "/v1/chat";
+  const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))).toString("hex");
+  const canonical = [timestamp, nonce, "POST", path, hash].join(".");
+  const signature = Buffer.from(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, authKeys.privateKey, new TextEncoder().encode(canonical)
+  )).toString("base64url");
+  const headers = {
+    "Content-Type": "application/json",
+    "X-Jarvis-Device-Id": "android-ci-device",
+    "X-Jarvis-Timestamp": timestamp,
+    "X-Jarvis-Nonce": nonce,
+    "X-Jarvis-Signature": signature,
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => response({ model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Authenticated" }] }] });
+  try {
+    const first = await realWorkerFetch(new Request("https://jarvis.example" + path, { method: "POST", headers, body }), env());
+    assert.equal(first.status, 200);
+    const replay = await realWorkerFetch(new Request("https://jarvis.example" + path, { method: "POST", headers, body }), env());
+    assert.equal(replay.status, 409);
+    const changedBody = await realWorkerFetch(new Request("https://jarvis.example" + path, { method: "POST", headers, body: JSON.stringify({ message: "tampered" }) }), env());
+    assert.equal(changedBody.status, 401);
+  } finally { globalThis.fetch = original; }
 });
 
 test("versioned health endpoint is public and reports configured providers", async () => {
@@ -142,7 +171,7 @@ test("paired-device chat sends helpful answer guidance and applies device rate l
     assert.match(capturedBody.input, /previous question/);
     assert.match(capturedBody.input, /User message:\nhello/);
     assert.equal(capturedBody.generation_config.max_output_tokens, 3200);
-    assert.deepEqual(limiterCalls, ["device:android-ci-device"]);
+    assert.deepEqual(limiterCalls, ["auth-ip:203.0.113.10", "device:android-ci-device"]);
   } finally { globalThis.fetch = original; }
 });
 
