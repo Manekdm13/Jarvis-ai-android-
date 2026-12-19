@@ -152,6 +152,37 @@ test("business research continues past unreadable sites to fill the requested re
 });
 
 
+
+test("business research rejects redirects from a company subdomain to its parent domain", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [{ title: "Subdomain Listing", url: "https://sales.example.com/contact", snippet: "Company contact" }],
+    }),
+    async () => ({
+      finalUrl: "https://example.com/",
+      httpStatus: 200,
+      title: "Parent domain",
+      text: pageText,
+    }),
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "software",
+      targetMarket: "small businesses",
+      country: "Pakistan",
+      maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-parent-redirect" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.leads.length, 0);
+  assert.equal(result.result.data.failedCandidates[0].status, "rejected_redirect");
+});
+
 test("business research rejects nonstandard HTTPS ports before browser navigation", async () => {
   const registry = new ToolRegistry();
   let pageReads = 0;
