@@ -223,9 +223,14 @@ export function registerBusinessResearchDeliveryTool(
       let pagesRead = 0;
       const maxAttempts = Math.min(validCandidates.length, input.maxLeads * 2);
       // Read in pairs to improve coverage without creating a burst of browser sessions.
-      for (let offset = 0; offset < maxAttempts; offset += 2) {
+      for (let offset = 0; offset < maxAttempts;) {
         if (context.signal.aborted) throw new Error("Business research was cancelled.");
-        const batch = validCandidates.slice(offset, Math.min(offset + 2, maxAttempts));
+        const successfulSoFar = attempted.filter((lead) => lead.status === "source_read_candidate").length;
+        if (successfulSoFar >= input.maxLeads) break;
+        const batchSize = Math.min(2, input.maxLeads - successfulSoFar);
+        const batch = validCandidates.slice(offset, Math.min(offset + batchSize, maxAttempts));
+        if (batch.length === 0) break;
+        offset += batch.length;
         const batchResults = await Promise.all(batch.map(async ({ candidate, host, website }): Promise<BusinessLead> => {
           try {
             const page = await readPage(candidate.url, context.signal);
