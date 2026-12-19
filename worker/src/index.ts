@@ -1090,7 +1090,7 @@ async function askGrok(env: Env, system: string, prompt: string): Promise<{ repl
 }
 
 function workersAiEnabled(env: Env): boolean {
-  return workersAiEnabled(env) && (env.WORKERS_AI_ENABLED || "").trim().toLowerCase() === "true";
+  return Boolean(env.AI) && (env.WORKERS_AI_ENABLED || "").trim().toLowerCase() === "true";
 }
 
 function workersAiModel(env: Env): string {
