@@ -190,7 +190,9 @@ export function registerBusinessResearchDeliveryTool(
           throw new Error("Research provider returned an invalid result set.");
         }
         for (const candidate of response.results) {
-          if (typeof candidate.url !== "string" || typeof candidate.title !== "string") continue;
+          if (typeof candidate.url !== "string" || candidate.url.length > 2048 ||
+            typeof candidate.title !== "string" || candidate.title.trim().length === 0 || candidate.title.length > 240 ||
+            typeof candidate.snippet !== "string" || candidate.snippet.length > 600) continue;
           const host = hostOf(candidate.url);
           if (!host) continue;
           const existing = merged.get(host);
@@ -337,7 +339,17 @@ export function registerBusinessResearchDeliveryTool(
       output.leads.length <= input.maxLeads &&
       output.leads.every((lead) => lead.status === "source_read_candidate") &&
       output.failedCandidates.length <= input.maxLeads * 2 &&
-      output.failedCandidates.every((lead) => lead.status === "unreadable" || lead.status === "rejected_redirect") &&
+      output.failedCandidates.every((lead) => {
+        const host = hostOf(lead.website);
+        const sourceHost = hostOf(lead.sourceUrl);
+        return !!host && !!sourceHost &&
+          (sourceHost === host || sourceHost.endsWith("." + host) || host.endsWith("." + sourceHost)) &&
+          lead.company.length > 0 && lead.company.length <= 180 &&
+          lead.evidenceExcerpt === "" && lead.publicBusinessEmails.length === 0 &&
+          lead.publicBusinessPhones.length === 0 && lead.publicDecisionMakers.length === 0 &&
+          lead.relevanceScore === 0 && lead.matchedTerms.length === 0 &&
+          (lead.status === "unreadable" || lead.status === "rejected_redirect");
+      }) &&
       output.quality.discovered === output.leads.length &&
       output.quality.pagesAttempted === output.leads.length + output.failedCandidates.length &&
       output.quality.pagesRead === output.quality.discovered &&
