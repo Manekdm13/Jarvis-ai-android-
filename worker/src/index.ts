@@ -24,6 +24,7 @@ export interface Env {
   GROK_API_KEY?: string;
   GROK_MODEL?: string;
   TINYFISH_API_KEY?: string;
+  JARVIS_PUBLIC_ORIGIN?: string;
   GEMINI_MODEL?: string;
   OPENROUTER_MODEL?: string;
   GROQ_MODEL?: string;
@@ -1417,13 +1418,15 @@ export default {
     if (env.BROWSER && publicSearch) {
       registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch,
         (url, signal) => readPublicOfficialPage(env, url, signal, clientIp));
+      const artifactOrigin = env.JARVIS_PUBLIC_ORIGIN || "";
       registerBusinessResearchDeliveryTool(
         coreToolRegistry,
         publicSearch,
         (url, signal) => readPublicOfficialPage(env, url, signal, clientIp, 8_000),
-        env.DEVICE_DB
-          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, new URL(request.url).origin, filename, content)
+        env.DEVICE_DB && artifactOrigin
+          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, artifactOrigin, filename, content)
           : undefined,
+        artifactOrigin || undefined,
       );
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
