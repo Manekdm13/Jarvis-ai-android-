@@ -1126,8 +1126,20 @@ async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,
   });
-  const reply = typeof result?.response === "string" ? result.response.trim() : "";
-  if (!reply) throw new Error("Cloudflare Workers AI returned an empty response");
+  // Workers AI model outputs are not uniform: legacy text-generation models
+  // return { response }, while GLM-4.7-Flash documents the OpenAI-compatible
+  // { choices: [{ message: { content } }] } shape.
+  const rawReply = typeof result?.response === "string" ? result.response
+    : typeof result?.choices?.[0]?.message?.content === "string" ? result.choices[0].message.content
+    : Array.isArray(result?.choices?.[0]?.message?.content)
+      ? result.choices[0].message.content.map((part: any) => typeof part?.text === "string" ? part.text : "").join("")
+      : typeof result?.output_text === "string" ? result.output_text
+      : "";
+  const reply = rawReply.trim();
+  if (!reply) {
+    const finishReason = result?.choices?.[0]?.finish_reason;
+    throw new Error(`Cloudflare Workers AI returned no text output${finishReason ? ` (finish reason: ${String(finishReason).slice(0, 80)})` : ""}`);
+  }
   return { reply, model };
 }
 
