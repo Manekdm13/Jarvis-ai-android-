@@ -1,6 +1,8 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { loadCanonicalMission, transitionCanonicalMission, type D1DatabaseLike, type MissionState } from "./mission_lifecycle.ts";
 
+export const HOST_APPROVAL_EVENT_TYPE = "host-qualified-owner-approval";
+
 interface MissionWorkflowEnv { DEVICE_DB: D1DatabaseLike; }
 interface MissionWorkflowParams { missionId: string; ownerDeviceId: string; }
 
@@ -48,7 +50,7 @@ export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, Miss
     }
     // Durable wait follows the canonical approval checkpoint; no host event sender exists yet.
     await step.waitForEvent("mission.wait-for-host-qualified-approval.v1", {
-      type: "host-qualified-owner-approval",
+      type: HOST_APPROVAL_EVENT_TYPE,
       timeout: "30 days"
     });
     const afterEvent = await step.do("mission.recheck-host-qualification.v1", async () => {

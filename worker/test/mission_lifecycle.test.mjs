@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateMissionInput, MissionContractError, transitionCanonicalMission, createCanonicalMission, loadCanonicalMission } from "../src/mission_lifecycle.ts";
+import { HOST_APPROVAL_EVENT_TYPE } from "../src/mission_workflow.ts";
 
 const valid = {
   mission_id: "mission-acceptance-001",
@@ -141,4 +142,8 @@ test("mission transitions are scoped to the authenticated owner in both ledger w
   assert.deepEqual(statements[0].values.slice(-4), [valid.mission_id, "redmi-owner", "planning", 2]);
   assert.match(statements[1].sql, /owner_device_id = \?/);
   assert.deepEqual(statements[1].values.slice(-4), [valid.mission_id, "redmi-owner", "awaiting_approval", 3]);
+});
+
+test("Cloudflare approval event type uses only supported event-type characters", () => {
+  assert.match(HOST_APPROVAL_EVENT_TYPE, /^[A-Za-z0-9_-]{1,100}$/);
 });
