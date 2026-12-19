@@ -130,7 +130,8 @@ test("mission transitions are scoped to the authenticated owner in both ledger w
   const db = {
     prepare(sql) {
       return {
-        bind(...values) { statements.push({ sql, values }); return this; }
+        bind(...values) { statements.push({ sql, values }); return this; },
+        async first() { return null; }
       };
     },
     async batch(items) {
@@ -146,4 +147,62 @@ test("mission transitions are scoped to the authenticated owner in both ledger w
 
 test("Cloudflare approval event type uses only supported event-type characters", () => {
   assert.match(HOST_APPROVAL_EVENT_TYPE, /^[A-Za-z0-9_-]{1,100}$/);
+});
+
+test("mission transition retries reconcile an already committed matching event", async () => {
+  let batches = 0;
+  const payload = { execution_enabled: false };
+  const encoded = JSON.stringify(payload);
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          this.values = values;
+          this.sql = sql;
+          return this;
+        },
+        async first() {
+          if (this.sql.includes("FROM jarvis_mission_events")) {
+            return {
+              event_type: "workflow.approval.required",
+              from_state: "planning",
+              to_state: "awaiting_approval",
+              payload_json: encoded,
+              mission_state: "awaiting_approval",
+              mission_revision: 3
+            };
+          }
+          return null;
+        }
+      };
+    },
+    async batch() {
+      batches += 1;
+      return [];
+    }
+  };
+  await transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "planning", 2,
+    "awaiting_approval", "workflow.approval.required", payload);
+  assert.equal(batches, 0);
+});
+test("mission transition retry rejects a conflicting event at the same revision", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { this.sql = sql; return this; },
+        async first() {
+          return this.sql.includes("FROM jarvis_mission_events")
+            ? { event_type: "other.event", from_state: "planning", to_state: "awaiting_approval",
+                payload_json: "{}", mission_revision: 3 }
+            : null;
+        }
+      };
+    },
+    async batch() { throw new Error("must not mutate"); }
+  };
+  await assert.rejects(
+    transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "planning", 2,
+      "awaiting_approval", "workflow.approval.required", { execution_enabled: false }),
+    /already occupied/
+  );
 });

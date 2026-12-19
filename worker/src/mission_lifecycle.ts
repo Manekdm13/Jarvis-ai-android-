@@ -152,13 +152,27 @@ export async function transitionCanonicalMission(
       "Execution-state advancement is disabled until the hardware-backed approval, independent host attestation, authenticated broker, and receipt-verification adapters are connected."
     );
   }
+  // Reconcile a retry after the D1 batch committed but before the Workflow step
+  // checkpoint was durably recorded. A matching immutable event is the idempotency key.
+  const eventSequence = expectedRevision + 1;
+  const existingEvent = await db.prepare(
+    "SELECT e.event_type, e.from_state, e.to_state, e.payload_json, m.state AS mission_state, m.revision AS mission_revision FROM jarvis_mission_events e JOIN jarvis_missions m ON m.mission_id = e.mission_id WHERE e.mission_id = ? AND m.owner_device_id = ? AND e.sequence = ?"
+  ).bind(missionId, ownerDeviceId, eventSequence).first<Record<string, unknown>>();
+  if (existingEvent) {
+    if (existingEvent.event_type === eventType &&
+        existingEvent.from_state === expectedState &&
+        existingEvent.to_state === nextState &&
+        existingEvent.payload_json === encodedPayload &&
+        Number(existingEvent.mission_revision) >= eventSequence) return;
+    throw new MissionContractError("Mission event sequence is already occupied by a different transition.");
+  }
   const now = Date.now();
   const update = db.prepare(
     "UPDATE jarvis_missions SET state = ?, revision = revision + 1, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND owner_device_id = ? AND state = ? AND revision = ?"
-  ).bind(nextState, json(payload), now, missionId, ownerDeviceId, expectedState, expectedRevision);
+  ).bind(nextState, encodedPayload, now, missionId, ownerDeviceId, expectedState, expectedRevision);
   const event = db.prepare(
     "INSERT INTO jarvis_mission_events (mission_id, sequence, event_type, from_state, to_state, payload_json, created_at_ms) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ? AND state = ? AND revision = ?)"
-  ).bind(missionId, expectedRevision + 1, eventType, expectedState, nextState, json(payload), now,
+  ).bind(missionId, eventSequence, eventType, expectedState, nextState, encodedPayload, now,
     missionId, ownerDeviceId, nextState, expectedRevision + 1);
   const results = await db.batch([update, event]);
   if (!results[0]?.meta || results[0].meta.changes !== 1 || !results[1]?.meta || results[1].meta.changes !== 1) {
