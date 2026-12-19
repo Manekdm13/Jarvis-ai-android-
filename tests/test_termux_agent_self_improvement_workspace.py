@@ -413,23 +413,18 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
-            "diff --git a/tests/test_existing.py b/tests/test_existing.py\\n"
-            "--- a/tests/test_existing.py\\n"
-            "+++ b/tests/test_existing.py\\n"
-            "+from pathlib import Path\\n"
-            " def test_existing():\\n"
-            "-    assert True\\n"
-            "+    assert \"answer = 2\" in Path(\"worker/src/sample.ts\").read_text()\\n"
+            " diff --git a/tests/test_sample.py b/tests/test_sample.py\n"
+            "--- /dev/null\n+++ b/tests/test_sample.py\n"
+            "@@ -0,0 +1,2 @@\n"
+            "+from pathlib import Path\n"
+            "+assert '42' in Path('worker/src/sample.ts').read_text()"
         )
         result = workspace.apply_patch({"patch": patch_text}, mission)
         self.assertTrue(result["ok"], result)
-        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["paths"])
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["paths"])
         target = workspace.workspace_for(mission)
         self.assertIn("42", (target / "worker/src/sample.ts").read_text())
-        self.assertEqual("def test_existing():\n    assert True\n",
-                         (target / "tests/test_existing.py").read_text())
         self.assertTrue((target / "tests/test_sample.py").is_file())
-
     def test_patch_outside_scope_is_rejected(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
@@ -621,14 +616,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+++ b/worker/src/sample.ts\\n"
             "-export const answer = 1;\\n"
             "+export const answer = 2;\\n"
-            "diff --git a/tests/test_sample.py b/tests/test_sample.py\\n"
-            "--- /dev/null\\n"
-            "+++ b/tests/test_sample.py\\n"
-            "+import unittest\\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\\n"
+            "--- a/tests/test_existing.py\\n"
+            "+++ b/tests/test_existing.py\\n"
             "+from pathlib import Path\\n"
-            "+class SampleTests(unittest.TestCase):\\n"
-            "+    def test_answer_is_two(self):\\n"
-            "+        self.assertIn(\"answer = 2\", Path(\"worker/src/sample.ts\").read_text())\\n"
+            " def test_existing():\\n"
+            "-    assert True\\n"
+            "+    assert \"answer = 2\" in Path(\"worker/src/sample.ts\").read_text()\\n"
         )
         # The model sometimes serializes patch line breaks twice. Review must
         # normalize exactly the same patch that apply_patch will later consume.
@@ -636,9 +630,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["changed_files"])
         target = workspace.workspace_for(mission)
-        self.assertEqual("export const answer = 1;\\n",
+        self.assertEqual("export const answer = 1;\n",
                          (target / "worker/src/sample.ts").read_text())
-
+        self.assertEqual("def test_existing():\n    assert True\n",
+                         (target / "tests/test_existing.py").read_text())
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
