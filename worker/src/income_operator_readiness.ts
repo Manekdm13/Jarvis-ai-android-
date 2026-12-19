@@ -47,8 +47,8 @@ const REQUIREMENTS: Array<{
   },
   {
     id: "official_source_verification",
-    label: "Read and verify official eligibility, fees, terms and payout pages",
-    requiredTools: ["income.opportunities.verify.content"],
+    label: "Read official eligibility, fees, terms and payout pages; retain human verification gate",
+    requiredTools: ["income.opportunities.verify.sources"],
     qualification: "incomeSourceReaderQualified",
     incomeCritical: true,
   },
@@ -147,7 +147,7 @@ export function assessIncomeOperatorReadiness(
     capabilities,
     limitations: [
       "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
-      "The current official-source tool finds same-provider source candidates only. It does not read and validate the source-page contents.",
+      "The official-source tool reads same-provider public pages and returns excerpts as evidence candidates only; it does not establish legal authority, completeness, freshness or eligibility.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
