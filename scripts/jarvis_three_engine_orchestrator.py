@@ -58,6 +58,15 @@ def execute_evaluated_cycle(
         and len(workspace_digest) == 64
         and all(char in "0123456789abcdef" for char in workspace_digest)
     )
+    if result.get("ok") is True and status == "completed" and not passed:
+        # A specialist's self-reported completion is not an accepted result.
+        # Without the independent supervisor receipt and workspace binding,
+        # propagate a blocked state so the continuous loop cannot count growth.
+        result["ok"] = False
+        result["status"] = "blocked"
+        result["error"] = "Executor reported completion without a verified supervisor receipt and workspace digest."
+        status = "blocked"
+
     candidate = result.get("capability_candidate")
     candidate_record = None
     candidate_error = None
