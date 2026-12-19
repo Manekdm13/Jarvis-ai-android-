@@ -1,0 +1,50 @@
+# JARVIS Autonomous Income Operator — Acceptance Gates
+
+## User outcome
+
+JARVIS should independently discover suitable work, evaluate whether it is genuine and available to a Pakistan-based applicant, prepare accurate applications, perform accepted digital work, quality-check and deliver it, track earnings, and observe the marketplace's payout to the user's verified account. It must also be able to improve itself by identifying missing capabilities, implementing changes in an isolated qualified environment, testing them, and retaining only verified improvements.
+
+This is an acceptance target, not a claim that the current build can do it.
+
+## Current state
+
+The income branch has public multi-channel opportunity discovery and same-provider source-candidate discovery. The latter does **not** fetch and validate official source-page contents. The existing freelance proposal tool creates a draft only. There is no registered official marketplace OAuth/API adapter, contract reader, work-execution adapter, deliverable submission adapter, earnings/payout reader, verified payout-destination adapter, or Android app-install action.
+
+The Android manifest declares `REQUEST_INSTALL_PACKAGES`, but a permission declaration is not an installer implementation. Android still requires the user to allow installs from the particular source and the system package-installer confirmation.
+
+## Required capabilities
+
+1. **Discovery:** Search global and local opportunities without treating Pakistan as a search boundary; filter eligibility and payouts for Pakistan.
+2. **Source verification:** Fetch official provider pages, inspect current content and record evidence for residency, age, fees, payout methods, terms, closing dates and listing state. A search snippet or same-domain URL is not verification.
+3. **Marketplace integration:** Use official OAuth/API/MCP scopes only. No password collection, scraping, headless UI extraction, rate-limit evasion or unauthorized browser automation. Keep the owner in control of platform authorizations and review requirements.
+4. **Contract gate:** Do not begin billable work until the exact contract is active and scope, budget, acceptance criteria and deadline are captured. Never accept a contract, change a rate or agree to scope outside the user's delegated policy.
+5. **Work execution:** Run code and files in the dedicated, independently attested Firecracker environment. No Termux, ordinary-host or GitHub-runner fallback for untrusted source-code execution. Every attempt needs provenance, resource limits and a verifiable result receipt.
+6. **Artifact production and QA:** Create real deliverables (for example, spreadsheets, research briefs and code), run relevant checks, compare against client acceptance criteria, repair failures, and retain source references.
+7. **Delivery:** Submit only through the authorized platform integration, after the required review/approval. Persist the platform's delivery receipt and timestamp; never infer delivery from a generated file.
+8. **Earnings and payout:** Read contract earnings and payout status through the provider. Configure the payout destination only through the provider's secure account settings. JARVIS may verify an opaque destination reference and observe withdrawals; it must not ask for bank credentials in chat, initiate third-party transfers, or pay recruiters/clients.
+9. **App installation:** Discover official app sources, verify package identity/signature and permissions, then hand off to Android's package installer. Preserve Android's per-source unknown-app permission and install confirmation. No silent sideloading or accessibility-based bypass.
+10. **Self-improvement:** Evaluator identifies a measured gap; capability growth proposes a bounded change; execution applies it only in a qualified isolated host; tests and independent checks prove it; the three-engine receipt records before/after capability and rollback path.
+
+## Required end-to-end proof
+
+A production acceptance run must use a real, user-authorized platform integration and a real low-risk paid contract (not mocked data). It must demonstrate:
+
+- opportunity search and official-source verification;
+- truthful profile/proposal preparation and any platform-required owner review;
+- a live active contract before work starts;
+- work executed in the qualified host with traceable tool provenance;
+- artifact QA against the contract's acceptance criteria;
+- successful delivery and a provider-issued receipt;
+- earnings and payout status observed from the provider;
+- payout reaching the user's verified provider-managed account, without exposing bank credentials to JARVIS or ChatGPT;
+- a separate self-improvement cycle that adds and verifies a missing capability without weakening the safety gates.
+
+Mock tests are useful for policy and failure-path coverage but are not production proof. CI passing is not proof of an authenticated marketplace, a persistent host, successful client delivery or a bank payout.
+
+## Delegation and approval model
+
+The owner may establish a standing delegation policy for bounded task categories, spending/earning thresholds, maximum concurrent contracts, approved apps, deadlines and stop conditions. Platform-specific terms still apply. For Upwork, use its official API/MCP authorization rather than scraping or UI automation; AI-generated proposals and messages must receive the review/approval required by the platform's current terms. Contract acceptance and material scope changes require explicit authorization unless the provider and a later owner-approved policy expressly permit otherwise.
+
+## Current readiness tool
+
+`income.operator.readiness` reports registered tool wiring separately from independent qualification evidence. The production Worker supplies no qualification evidence today, so it must report the workflow as not ready. Unit tests may inject synthetic evidence to test the readiness logic; such tests must never be presented as live qualification.
