@@ -309,8 +309,8 @@ export function registerBusinessResearchDeliveryTool(
       (output.artifact === null || (
         typeof output.artifact.id === "string" &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(output.artifact.id) &&
-        typeof output.artifact.filename === "string" && /^[a-z0-9-]+\\.csv$/.test(output.artifact.filename) &&
-        typeof output.artifact.downloadUrl === "string" && /^https:\\/\\//.test(output.artifact.downloadUrl) &&
+        typeof output.artifact.filename === "string" && /^[a-z0-9-]+\.csv$/.test(output.artifact.filename) &&
+        typeof output.artifact.downloadUrl === "string" && /^https:\/\//.test(output.artifact.downloadUrl) &&
         Number.isFinite(Date.parse(output.artifact.createdAt)) &&
         Number.isFinite(Date.parse(output.artifact.expiresAt)) &&
         Date.parse(output.artifact.expiresAt) > Date.parse(output.artifact.createdAt)
