@@ -66,7 +66,7 @@ internal object AiGatewayClient {
                 providers?.optBoolean("cloudflare_browser", false) == true -> "Cloudflare Browser is configured."
                 else -> "No browser provider is configured."
             }
-            return "Gateway reached successfully. Protected requests use this phone's paired Keystore identity; no shared bearer token is used. $providerStatus $browserStatus"
+            return "Public gateway health is reachable and reports paired-device authentication is required. This check does not verify that this Android installation is paired or that a signed request succeeds. $providerStatus $browserStatus"
         } finally {
             connection.disconnect()
         }
