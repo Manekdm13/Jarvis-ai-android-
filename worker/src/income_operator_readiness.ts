@@ -5,6 +5,7 @@ export type IncomeOperatorQualificationKey =
   | "incomeSourceReaderQualified"
   | "businessResearchDeliveryQualified"
   | "googleSheetsIntegrationQualified"
+  | "ownerAuthenticationQualified"
   | "marketplaceOAuthScopesQualified"
   | "ownerDelegationPolicyQualified"
   | "dedicatedHostAttested"
@@ -67,6 +68,13 @@ const REQUIREMENTS: Array<{
     label: "Create and populate the client-required Google Sheet, then provide a shareable deliverable",
     requiredTools: ["google.sheets.create", "google.sheets.write", "google.sheets.share"],
     qualification: "googleSheetsIntegrationQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "owner_authenticated_session",
+    label: "Verify an authenticated owner principal before any account connection or privileged external action",
+    requiredTools: ["owner.session.verify"],
+    qualification: "ownerAuthenticationQualified",
     incomeCritical: true,
   },
   {
@@ -156,7 +164,8 @@ export function assessIncomeOperatorReadiness(
     .every((capability) => capability.status === "qualified");
   const businessResearchReady =
     capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
-    capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified";
+    capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified";
   const appInstallationReady = capabilities.find((capability) =>
     capability.id === "android_app_installation")?.status === "qualified";
   return {
@@ -170,6 +179,7 @@ export function assessIncomeOperatorReadiness(
       "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
       "The official-source tool reads same-provider public pages and returns excerpts as evidence candidates only; it does not establish legal authority, completeness, freshness or eligibility.",
       "Business research outputs are source-linked candidates, not independently verified businesses or permission to contact them; a human must review the data and applicable outreach rules. The current Worker produces an import-ready CSV, not a Google Sheet, until an authorized Sheets integration is connected.",
+      "The current chat endpoint is rate-limited but does not establish an authenticated owner principal; account linking, external sharing and privileged marketplace actions must remain disabled until owner authentication and per-action approvals are qualified.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
@@ -199,7 +209,8 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
         .every((capability) => capability.status === "qualified") &&
       output.businessResearchReady === (
         output.capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
-        output.capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified"
+        output.capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified"
       ) &&
       output.appInstallationReady === (output.capabilities.find((capability) =>
         capability.id === "android_app_installation")?.status === "qualified") &&
@@ -207,6 +218,6 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 8,
+      output.limitations.length === 9,
   });
 }
