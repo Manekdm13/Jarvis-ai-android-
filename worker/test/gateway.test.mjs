@@ -629,6 +629,37 @@ test("provider timeout remains active while reading the response body and allows
 });
 
 
+
+test("council failures are not retried during sequential provider fallback", async () => {
+  const original = globalThis.fetch;
+  const providerCalls = [];
+  let workersAiCalls = 0;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    providerCalls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) return response({ error: { message: "invalid key" } }, 401);
+    if (target.includes("api.groq.com")) return response({ error: { message: "quota exhausted" } }, 429);
+    throw new Error("Unexpected provider request: " + target);
+  };
+  try {
+    const res = await worker.fetch(request({
+      message: "Compare and design a robust approach for a durable task recovery architecture, including risks and implementation trade-offs.",
+    }), env({
+      AI: { run: async () => {
+        workersAiCalls++;
+        return { response: "Workers AI recovered the request." };
+      } },
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "workers_ai");
+    assert.equal(data.reply, "Workers AI recovered the request.");
+    assert.equal(providerCalls.filter(url => url.includes("generativelanguage.googleapis.com")).length, 1);
+    assert.equal(providerCalls.filter(url => url.includes("api.groq.com")).length, 1);
+    assert.equal(workersAiCalls, 1);
+  } finally { globalThis.fetch = original; }
+});
+
 test("complex requests use two independent providers and a distinct council chair", async () => {
   const original = globalThis.fetch;
   const providerCalls = [];
