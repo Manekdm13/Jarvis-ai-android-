@@ -1140,7 +1140,8 @@ export default {
     if (isGatewayHealth) {
       return json({
         ok: true,
-        publicAccess: true,
+        authenticationRequired: true,
+        authentication: "paired_device_p256_signature",
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
         providers: {
