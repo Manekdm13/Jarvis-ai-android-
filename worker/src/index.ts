@@ -105,6 +105,55 @@ async function searchPublicWeb(
 }
 
 
+async function readPublicOfficialPage(
+  env: Env,
+  sourceUrl: string,
+  signal: AbortSignal,
+): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
+  if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
+  const target = new URL(sourceUrl);
+  const host = target.hostname.toLowerCase().replace(/^www\\./, "");
+  const privateIpv4 = /^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.)/;
+  if (target.protocol !== "https:" || target.username || target.password ||
+      !host.includes(".") || host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") ||
+      privateIpv4.test(host) || host === "0.0.0.0" || host === "::1") {
+    throw new Error("Only public HTTPS source pages can be read.");
+  }
+  const browser: any = await puppeteer.launch(env.BROWSER);
+  const closeOnAbort = () => { void browser.close(); };
+  signal.addEventListener("abort", closeOnAbort, { once: true });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultNavigationTimeout(18_000);
+    const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
+    if (signal.aborted) throw new Error("Official source read was cancelled.");
+    const extracted = await page.evaluate(() => {
+      const doc = (globalThis as any).document;
+      const body = doc?.body;
+      const title = String(doc?.title || "").trim();
+      const text = String(body?.innerText || body?.textContent || "")
+        .replace(/\\s+/g, " ").trim();
+      return { title, text };
+    });
+    const finalUrl = page.url();
+    const final = new URL(finalUrl);
+    if (final.protocol !== "https:" || final.username || final.password) {
+      throw new Error("Official source redirected to an unsafe URL.");
+    }
+    return {
+      finalUrl,
+      httpStatus: typeof response?.status === "function" ? response.status() : null,
+      title: String(extracted.title || "").slice(0, 240),
+      text: String(extracted.text || "").slice(0, 1800),
+    };
+  } finally {
+    signal.removeEventListener("abort", closeOnAbort);
+    try { await browser.close(); } catch { /* Best-effort browser cleanup. */ }
+  }
+}
+
+
 
 type D1StatementLike = {
   bind(...values: unknown[]): D1StatementLike;
@@ -1299,7 +1348,7 @@ export default {
     registerCoreTools(coreToolRegistry, publicSearch);
     if (publicSearch) {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
-      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch);
+      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
     registerFoodScienceTools(coreToolRegistry);
