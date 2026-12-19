@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.ts";
 
-const token = "a".repeat(64);
 const limiterCalls = [];
 const limiter = { limit: async ({ key }) => { limiterCalls.push(key); return { success: true }; } };
 const env = (extra = {}) => ({
@@ -61,21 +60,6 @@ test("natural TTS rejects unsupported voice names and missing text", async () =>
     body: JSON.stringify({ voice: "Aoede" })
     }), env());
   assert.equal(missingText.status, 400);
-});
-
-test("health exposes configuration flags but no secrets", async () => {
-  const res = await worker.fetch(new Request("https://jarvis.example/health"), env());
-  const data = await res.json();
-  assert.equal(res.status, 200);
-  assert.equal(data.authenticationConfigured, true);
-  assert.equal(JSON.stringify(data).includes(token), false);
-});
-
-test("health exposes only a short one-way app-token fingerprint", async () => {
-  const res = await worker.fetch(new Request("https://jarvis.example/health"), env());
-  const data = await res.json();
-  assert.match(data.appTokenFingerprint, /^[a-f0-9]{16}$/);
-  assert.equal(JSON.stringify(data).includes(token), false);
 });
 
 test("versioned health endpoint is public and reports tokenless access", async () => {
@@ -415,7 +399,7 @@ test("web-agent rejects literal public IPs before launching a browser", async ()
   const res = await worker.fetch(
     new Request("https://jarvis.example/v1/web-agent", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: "https://8.8.8.8/", goal: "Read this page." })
     }),
     env({ BROWSER: {} }));
@@ -432,12 +416,6 @@ test("web-agent reports missing Cloudflare Browser configuration clearly", async
     env({ BROWSER: undefined }));
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /Cloudflare Browser Run binding/);
-});
-
-test("gateway token accepts harmless surrounding whitespace from secret paste", async () => {
-  const wrappedToken = `  \n${token}\r\n  `;
-  const res = await worker.fetch(request({ message: "hello" }), env({ JARVIS_APP_TOKEN: wrappedToken }));
-  assert.equal(res.status, 200);
 });
 
 test("provider timeout remains active while reading the response body and allows fallback", async () => {
