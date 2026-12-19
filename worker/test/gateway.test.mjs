@@ -147,7 +147,8 @@ test("versioned health endpoint is public and reports configured providers", asy
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
-  assert.equal(data.publicAccess, true);
+  assert.equal(data.authenticationRequired, true);
+  assert.equal(data.authentication, "paired_device_p256_signature");
 });
 
 test("paired-device chat sends helpful answer guidance and applies device rate limiting", async () => {
@@ -463,7 +464,7 @@ test("Cloudflare rate-limit binding receives the documented key object", async (
   const res = await gatewayFetch(
     request({ message: "hello" }),
     env({ CHAT_LIMITER: { limit: async (options) => { received = options; return { success: false }; } } }));
-  assert.deepEqual(received, { key: "device:android-ci-device" });
+  assert.deepEqual(received, { key: "auth-ip:203.0.113.10" });
   assert.equal(res.status, 429);
 });
 
