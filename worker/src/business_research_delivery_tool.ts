@@ -73,7 +73,7 @@ function validInput(value: unknown): value is BusinessResearchInput {
 function hostOf(value: string): string | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password) return null;
+    if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return null;
     return url.hostname.toLowerCase().replace(/^www\./, "");
   } catch { return null; }
 }
