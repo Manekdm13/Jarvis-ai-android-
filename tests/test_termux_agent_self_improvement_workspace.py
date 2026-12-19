@@ -365,16 +365,16 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
     def test_ai_patch_parser_accepts_one_markdown_json_fence(self):
         import json
         patch_text = (
-            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
-            "--- a/worker/src/sample.ts\\n+++ b/worker/src/sample.ts\\n"
-            "@@ -1 +1 @@\\n-export const answer = 1;\\n+export const answer = 42;\\n"
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
         )
-        fenced = "```json\\n" + json.dumps({"summary": "Fix sample", "patch": patch_text}) + "\\n```"
+        fenced = "```json\n" + json.dumps({"summary": "Fix sample", "patch": patch_text}) + "\n```"
         summary, parsed = workspace.parse_ai_patch(fenced)
         self.assertEqual("Fix sample", summary)
         self.assertEqual(patch_text, parsed)
         with self.assertRaises(workspace.WorkspaceError):
-            workspace.parse_ai_patch(fenced + "\\nextra prose")
+            workspace.parse_ai_patch(fenced + "\nextra prose")
 
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
