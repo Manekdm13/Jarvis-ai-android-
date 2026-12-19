@@ -667,6 +667,7 @@ test("council failures are not retried during sequential provider fallback", asy
     providerCalls.push(target);
     if (target.includes("generativelanguage.googleapis.com")) return response({ error: { message: "invalid key" } }, 401);
     if (target.includes("api.groq.com")) return response({ error: { message: "quota exhausted" } }, 429);
+    if (target.includes("openrouter.ai")) return response({ error: { message: "provider unavailable" } }, 503);
     throw new Error("Unexpected provider request: " + target);
   };
   try {
@@ -684,6 +685,7 @@ test("council failures are not retried during sequential provider fallback", asy
     assert.equal(data.reply, "Workers AI recovered the request.");
     assert.equal(providerCalls.filter(url => url.includes("generativelanguage.googleapis.com")).length, 1);
     assert.equal(providerCalls.filter(url => url.includes("api.groq.com")).length, 1);
+    assert.equal(providerCalls.filter(url => url.includes("openrouter.ai")).length, 1);
     assert.equal(workersAiCalls, 1);
   } finally { globalThis.fetch = original; }
 });
