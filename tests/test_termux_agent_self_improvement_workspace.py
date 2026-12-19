@@ -189,7 +189,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         replies = [
             {"ok": True, "status": "no_change", "revision": revisions[0], "changed_files": []},
             {"ok": True, "status": "completed", "revision": revisions[1],
-             "changed_files": ["worker/src/verified_improvement.ts"]},
+             "changed_files": ["worker/src/verified_improvement.ts"],
+             "validation_attempt_id": "attempt-test-cycle-002",
+             "validation_receipt_sha256": "c" * 64,
+             "validation_workspace_digest": "d" * 64},
         ]
         with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
