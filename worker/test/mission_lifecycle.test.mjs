@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateMissionInput, MissionContractError, transitionCanonicalMission, createCanonicalMission, loadCanonicalMission } from "../src/mission_lifecycle.ts";
+import { validateMissionInput, MissionContractError, transitionCanonicalMission, createCanonicalMission, loadCanonicalMission, listReadyMissionTasks } from "../src/mission_lifecycle.ts";
 import { HOST_APPROVAL_EVENT_TYPE, MissionWorkflow } from "../src/mission_workflow.ts";
 
 const valid = {
@@ -53,6 +53,35 @@ test("mission rejects path traversal and excessive resource budgets", () => {
   excessive.resource_limits.max_parallel_tasks = 99;
   assert.throws(() => validateMissionInput(excessive), MissionContractError);
 });
+test("specialist scheduler exposes only dependency-ready tasks after execution authorization", async () => {
+  const tasks = [
+    { task_id: "research", specialist_id: "research.specialist", depends_on_json: "[]", postcondition: "Evidence is traceable.", risk: "low", state: "completed" },
+    { task_id: "implement", specialist_id: "coding.specialist", depends_on_json: "[\"research\"]", postcondition: "Patch passes review.", risk: "high", state: "pending" },
+    { task_id: "validate", specialist_id: "validation.specialist", depends_on_json: "[\"implement\"]", postcondition: "Independent tests pass.", risk: "high", state: "pending" }
+  ];
+  let missionState = "awaiting_approval";
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { this.sql = sql; return this; },
+        async first() {
+          return this.sql.includes("SELECT * FROM jarvis_missions")
+            ? { mission_id: valid.mission_id, owner_device_id: "redmi-owner", state: missionState, revision: 4 }
+            : null;
+        },
+        async all() { return { results: tasks }; }
+      };
+    }
+  };
+  assert.deepEqual(await listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), []);
+  missionState = "running";
+  assert.deepEqual(await listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), [
+    { taskId: "implement", specialistId: "coding.specialist", dependsOn: ["research"], postcondition: "Patch passes review.", risk: "high" }
+  ]);
+  tasks[0].state = "pending";
+  await assert.rejects(listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), MissionContractError);
+});
+
 test("completion cannot be declared without independently verified receipt and artifact evidence", async () => {
   const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
   await assert.rejects(
