@@ -65,7 +65,9 @@ test("401 disables a provider until its model or credential fingerprint changes"
   });
   const changed = await providerConfigFingerprint("gemini", "gemini-model-a", "replacement-key");
   assert.deepEqual(await providerCanAttempt(db, "gemini", changed, 1002), { allowed: true });
-  assert.equal(db.rows.get("gemini").status, "healthy");
+  assert.equal(db.rows.get("gemini").status, "disabled", "the old configuration's failure must not be rewritten as success");
+  const [newConfigSummary] = await providerHealthSummary(db, ["gemini"], { gemini: changed }, 1003);
+  assert.equal(newConfigSummary.status, "unknown", "a changed credential is eligible for a test but is not healthy until inference succeeds");
 });
 
 test("429 cooldown expires and successful inference resets health", async () => {
