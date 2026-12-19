@@ -23,7 +23,7 @@ internal class LiteRtLmLocalAiProvider(
     context: Context,
     private val expectedSha256: String
 ) : LocalAiProvider, Closeable {
-    private val modelFile = File(File(context.filesDir, MODEL_DIRECTORY), MODEL_FILE_NAME)
+    private val modelFile = File(File(context.applicationContext.filesDir, MODEL_DIRECTORY), MODEL_FILE_NAME)
     private val dispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jarvis-litert-inference").apply { isDaemon = true }
     }.asCoroutineDispatcher()
