@@ -1181,8 +1181,18 @@ def ask_model(prompt, context):
 
 
 def parse_ai_patch(reply):
+    # Providers sometimes wrap an otherwise valid JSON object in a Markdown
+    # JSON fence. Accept exactly one complete object and reject any trailing
+    # prose or second object; never try to salvage a partial patch.
+    candidate = reply.strip() if isinstance(reply, str) else reply
+    if isinstance(candidate, str) and candidate.startswith("```"):
+        first_line, separator, remainder = candidate.partition("\\n")
+        if separator and first_line.strip().lower() in ("```json", "```"):
+            closing = remainder.rfind("\\n```")
+            if closing >= 0 and not remainder[closing + 4:].strip():
+                candidate = remainder[:closing].strip()
     try:
-        data = json.loads(reply)
+        data = json.loads(candidate)
     except (json.JSONDecodeError, TypeError) as exc:
         raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
     if not isinstance(data, dict):
