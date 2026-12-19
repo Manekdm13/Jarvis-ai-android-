@@ -81,8 +81,9 @@ internal class JarvisDevicePairingClient(context: Context) {
         require(payload.optString("base_revision").matches(Regex("[0-9a-f]{40}"))) {
             "Host dispatch requires an immutable full source revision."
         }
-        val dispatchId = "host-" + sha256Hex("$hostId:$missionId").take(48)
-        val stableTaskId = "dispatch-" + sha256Hex("$hostId:$dispatchId").take(40)
+        val attemptId = envelope.getJSONObject("execution_approval").getString("attempt_id")
+        val dispatchId = JarvisDedicatedHostDispatchIdentity.dispatchId(hostId, missionId, attemptId)
+        val stableTaskId = JarvisDedicatedHostDispatchIdentity.taskId(hostId, dispatchId)
         check(preferences.putStrings(mapOf("host_dispatch_payload_$dispatchId" to payload.toString(),
             "host_dispatch_task_$dispatchId" to stableTaskId, "host_dispatch_state_$dispatchId" to "dispatching"))) {
             "Could not persist the approved host dispatch before network I/O."
@@ -160,9 +161,15 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Read durable queue state using the paired Android signing key, never a Termux token. */
     fun taskStatus(baseUrl: String, taskId: String): JSONObject {
-        require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
             ?: throw IllegalStateException("No Termux device is paired.")
+        return taskStatusForDevice(baseUrl, taskId, deviceId)
+    }
+
+    /** Read a task using the Android signing identity belonging to the selected enrolled device. */
+    private fun taskStatusForDevice(baseUrl: String, taskId: String, deviceId: String): JSONObject {
+        require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
+        require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid paired device ID." }
         val keyPair = getOrCreateKeyPair(deviceId)
         val timestamp = System.currentTimeMillis()
         val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
@@ -239,6 +246,42 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
     }
 
+
+    /** Reconcile queued dedicated-host attempts independently of the legacy Termux device. */
+    fun reconcilePendingDedicatedHostDispatches(baseUrl: String): List<JSONObject> {
+        val hostId = preferences.getString(KEY_HOST_DEVICE_ID, null) ?: return emptyList()
+        val pending = preferences.allStringEntries().entries
+            .filter { it.key.startsWith("host_dispatch_task_") }
+            .mapNotNull { entry ->
+                val dispatchId = entry.key.removePrefix("host_dispatch_task_")
+                val taskId = entry.value
+                val state = preferences.getString("host_dispatch_state_$dispatchId", "").orEmpty()
+                if (state in setOf("completed", "failed", "cancelled")) null
+                else Triple(dispatchId, taskId, state)
+            }
+        return pending.mapNotNull { (dispatchId, taskId, _) ->
+            runCatching {
+                val response = taskStatusForDevice(baseUrl, taskId, hostId)
+                val task = response.optJSONObject("task") ?: return@runCatching null
+                val state = task.optString("status")
+                if (state.isNotBlank()) {
+                    check(preferences.putStrings(mapOf("host_dispatch_state_$dispatchId" to state))) {
+                        "Could not persist reconciled dedicated-host dispatch state securely."
+                    }
+                }
+                val payload = JSONObject(
+                    preferences.getString("host_dispatch_payload_$dispatchId", "{}").orEmpty()
+                )
+                JSONObject()
+                    .put("dispatch_id", dispatchId)
+                    .put("task_id", taskId)
+                    .put("title", payload.optJSONObject("mission")?.optString("goal").orEmpty()
+                        .ifBlank { "JARVIS dedicated-host execution" })
+                    .put("task", task)
+                    .put("events", response.optJSONArray("events") ?: JSONArray())
+            }.getOrNull()
+        }
+    }
 
     /** Validate the exact host approval envelope locally; cryptographic verification remains host-side. */
     private fun validateDedicatedHostApproval(
