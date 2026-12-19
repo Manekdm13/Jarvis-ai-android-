@@ -43,7 +43,10 @@ type BusinessResearchOutput = {
   artifact: CsvArtifact | null;
   quality: {
     discovered: number;
+    pagesAttempted: number;
     pagesRead: number;
+    unreadable: number;
+    rejectedRedirects: number;
     withPublicBusinessEmail: number;
     withPublicBusinessPhone: number;
     duplicateWebsitesRemoved: number;
@@ -145,7 +148,7 @@ function csvCell(value: string): string {
 function makeCsv(leads: BusinessLead[]): string {
   const rows = [
     ["Company", "Website", "Public business email", "Public business phone", "Public decision-maker names", "Decision-maker roles", "Relevance score", "Matched search terms", "Evidence excerpt", "Source title", "Source URL", "Research status"],
-    ...leads.map((lead) => [
+    ...leads.filter((lead) => lead.status === "source_read_candidate").map((lead) => [
       lead.company, lead.website, lead.publicBusinessEmails.join("; "),
       lead.publicBusinessPhones.join("; "), lead.publicDecisionMakers.map((person) => person.name).join("; "),
       lead.publicDecisionMakers.map((person) => person.role).join("; "),
@@ -289,10 +292,13 @@ export function registerBusinessResearchDeliveryTool(
         csv,
         artifact,
         quality: {
-          discovered: outputLeads.length,
+          discovered: outputLeads.filter((lead) => lead.status === "source_read_candidate").length,
+          pagesAttempted: outputLeads.length,
           pagesRead,
-          withPublicBusinessEmail: outputLeads.filter((lead) => lead.publicBusinessEmails.length > 0).length,
-          withPublicBusinessPhone: outputLeads.filter((lead) => lead.publicBusinessPhones.length > 0).length,
+          unreadable: outputLeads.filter((lead) => lead.status === "unreadable").length,
+          rejectedRedirects: outputLeads.filter((lead) => lead.status === "rejected_redirect").length,
+          withPublicBusinessEmail: outputLeads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessEmails.length > 0).length,
+          withPublicBusinessPhone: outputLeads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessPhones.length > 0).length,
           duplicateWebsitesRemoved,
         },
         limitations: [
@@ -312,10 +318,13 @@ export function registerBusinessResearchDeliveryTool(
       output.target.targetMarket === input.targetMarket.trim() &&
       output.target.country === input.country.trim() &&
       output.leads.length <= input.maxLeads &&
-      output.quality.discovered === output.leads.length &&
-      output.quality.pagesRead === output.leads.filter((lead) => lead.status === "source_read_candidate").length &&
-      output.quality.withPublicBusinessEmail === output.leads.filter((lead) => lead.publicBusinessEmails.length > 0).length &&
-      output.quality.withPublicBusinessPhone === output.leads.filter((lead) => lead.publicBusinessPhones.length > 0).length &&
+      output.quality.discovered === output.leads.filter((lead) => lead.status === "source_read_candidate").length &&
+      output.quality.pagesAttempted === output.leads.length &&
+      output.quality.pagesRead === output.quality.discovered &&
+      output.quality.unreadable === output.leads.filter((lead) => lead.status === "unreadable").length &&
+      output.quality.rejectedRedirects === output.leads.filter((lead) => lead.status === "rejected_redirect").length &&
+      output.quality.withPublicBusinessEmail === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessEmails.length > 0).length &&
+      output.quality.withPublicBusinessPhone === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessPhones.length > 0).length &&
       output.csv === makeCsv(output.leads) &&
       (output.artifact === null || (
         typeof output.artifact.id === "string" &&
