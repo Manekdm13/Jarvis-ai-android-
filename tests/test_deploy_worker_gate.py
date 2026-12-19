@@ -61,6 +61,13 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
 
+    def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
+        root = WORKFLOW.parents[2]
+        for name in ("android.yml", "direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
+            workflow = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn("cancel-in-progress: false", workflow)
+
     def test_optional_provider_fallbacks_are_cost_gated_by_default(self):
         wrangler = (WORKFLOW.parents[2] / "worker" / "wrangler.toml").read_text(encoding="utf-8")
         self.assertIn('GROK_ENABLED = "false"', wrangler)
