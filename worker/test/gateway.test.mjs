@@ -318,6 +318,40 @@ test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async 
   } finally { globalThis.fetch = original; }
 });
 
+test("replacement _2 provider secrets are used when primary secret names are absent", async () => {
+  const original = globalThis.fetch;
+  const cases = [
+    { provider: "gemini", alias: "GEMINI_API_KEY_2", url: "generativelanguage.googleapis.com", reply: { model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Gemini alias 2" }] }] }, header: "x-goog-api-key" },
+    { provider: "groq", alias: "GROQ_API_KEY_2", url: "api.groq.com", reply: { model: "groq-test", choices: [{ message: { content: "Groq alias 2" } }] }, header: "authorization" },
+    { provider: "openrouter", alias: "OPENROUTER_API_KEY_2", url: "openrouter.ai", reply: { model: "openrouter-test", choices: [{ message: { content: "OpenRouter alias 2" } }] }, header: "authorization" },
+    { provider: "grok", alias: "GROK_API_KEY_2", url: "api.x.ai", reply: { model: "grok-test", output_text: "Grok alias 2" }, header: "authorization" },
+  ];
+  try {
+    for (const item of cases) {
+      let capturedHeader = "";
+      globalThis.fetch = async (url, init) => {
+        assert.match(String(url), new RegExp(item.url));
+        capturedHeader = new Headers(init?.headers).get(item.header) || "";
+        return response(item.reply);
+      };
+      const secrets = {
+        JARVIS_AI_KEY: undefined, GEMINI_API_KEY: undefined, GEMINI_API_KEY_2: undefined,
+        OPENROUTER_API_KEY: undefined, OPENROUTER_API_KEY_2: undefined,
+        GROQ_API_KEY: undefined, GROQ_API_KEY_2: undefined,
+        GROK_API_KEY: undefined, GROK_API_KEY_2: undefined,
+        AI: undefined,
+      };
+      secrets[item.alias] = "replacement-secret-for-test";
+      const res = await worker.fetch(request({ message: "hello" }), env(secrets));
+      const data = await res.json();
+      assert.equal(res.status, 200, item.provider + " should accept its replacement secret");
+      assert.equal(data.provider, item.provider);
+      assert.equal(capturedHeader, item.header === "authorization"
+        ? "Bearer replacement-secret-for-test" : "replacement-secret-for-test");
+    }
+  } finally { globalThis.fetch = original; }
+});
+
 test("Gemini-only configuration works without an OpenRouter key", async () => {
   const original = globalThis.fetch;
   let calledUrl = "";
