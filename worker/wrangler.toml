@@ -7,6 +7,7 @@ GEMINI_MODEL = "gemini-3.1-flash-lite"
 OPENROUTER_MODEL = "openrouter/free"
 GROQ_MODEL = "openai/gpt-oss-20b"
 GROK_MODEL = "grok-4.7"
+JARVIS_PUBLIC_ORIGIN = "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
 WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
 
 [ai]
@@ -28,3 +29,6 @@ binding = "DEVICE_DB"
 database_name = "jarvis-device-bridge"
 database_id = "63240602-5f29-49a0-be97-c210ff4c6275"
 migrations_dir = "migrations/device-bridge"
+
+[triggers]
+crons = ["17 3 * * *"]
