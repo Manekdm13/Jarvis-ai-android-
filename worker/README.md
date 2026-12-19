@@ -26,6 +26,20 @@ Provider availability, rate limits, quotas, and pricing depend on the provider a
 
 Configure `JARVIS_AI_KEY` as a Cloudflare Worker secret through the authenticated Wrangler CLI session. Never paste provider keys into the Android app, GitHub, or ChatGPT. The app does not contain provider credentials.
 
+## Android device authentication and pairing
+
+The chat, read-only browser, TTS and food-calculation POST endpoints require a signature from the Android installation's P-256 key stored in Android Keystore. The private key never leaves the phone. The Worker checks the enrolled device, active paired public key, a 60-second timestamp window, a request-body hash and a one-time nonce. Requests are rate-limited first by edge-observed IP and then by paired device. A shared bearer token is not used by the Android app.
+
+Pairing requires an already-enrolled Termux device and its device-scoped credential. On the enrolled Termux environment, run:
+
+```sh
+python scripts/jarvis_termux_agent.py --pairing-code
+```
+
+Enter the displayed one-time code in JARVIS Android settings within five minutes. The code is single-use. Do not send the code or device credential in chat or commit it to Git. If a device is revoked, its paired Android key is rejected; re-enrollment requires an authorized owner-controlled recovery.
+
+The public `/v1/health` endpoint reports configuration only and does not authorize gateway operations. CORS is not an authentication control.
+
 ## Optional provider secrets
 
 Only configure providers you intend to use:
