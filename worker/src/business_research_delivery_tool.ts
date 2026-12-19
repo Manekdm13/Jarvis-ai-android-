@@ -220,7 +220,6 @@ export function registerBusinessResearchDeliveryTool(
       }
 
       const attempted: BusinessLead[] = [];
-      let pagesRead = 0;
       const maxAttempts = Math.min(validCandidates.length, input.maxLeads * 2);
       // Read in pairs to improve coverage without creating a burst of browser sessions.
       for (let offset = 0; offset < maxAttempts;) {
@@ -281,7 +280,6 @@ export function registerBusinessResearchDeliveryTool(
           }
         }));
         attempted.push(...batchResults);
-        pagesRead += batchResults.filter((lead) => lead.status === "source_read_candidate").length;
         if (attempted.filter((lead) => lead.status === "source_read_candidate").length >= input.maxLeads) break;
       }
       const outputLeads = attempted.filter((lead) => lead.status === "source_read_candidate").slice(0, input.maxLeads);
@@ -372,6 +370,6 @@ export function registerBusinessResearchDeliveryTool(
             person.role.trim().length >= 2 && person.role.length <= 80) &&
           ["source_read_candidate", "unreadable", "rejected_redirect"].includes(lead.status);
       }) &&
-      output.limitations.length === (output.artifact ? 5 : 6),
+      output.limitations.length === (output.artifact ? 6 : 7),
   });
 }
