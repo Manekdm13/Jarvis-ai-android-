@@ -4,7 +4,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "wrangler types && tsc --noEmit",
     "test": "node --experimental-strip-types --experimental-loader ./test/cloudflare-workers-loader.mjs --test"
   },
   "devDependencies": {
