@@ -1555,6 +1555,10 @@ export default {
                   if (Array.isArray(lead.matchedTerms) && lead.matchedTerms.length) lines.push("Matched target terms: " + lead.matchedTerms.join(", "));
                   if (Array.isArray(lead.publicBusinessEmails) && lead.publicBusinessEmails.length) lines.push("Public business email candidates: " + lead.publicBusinessEmails.join(", "));
                   if (Array.isArray(lead.publicBusinessPhones) && lead.publicBusinessPhones.length) lines.push("Public business phone candidates: " + lead.publicBusinessPhones.join(", "));
+                  if (Array.isArray(lead.publicDecisionMakers) && lead.publicDecisionMakers.length) {
+                    lines.push("Public decision-makers (names/roles explicitly labelled on source page): " +
+                      lead.publicDecisionMakers.map((person: any) => String(person.name) + " — " + String(person.role)).join("; "));
+                  }
                   if (typeof lead.evidenceExcerpt === "string" && lead.evidenceExcerpt) lines.push("Page evidence: " + lead.evidenceExcerpt.slice(0, 420));
                   lines.push("Source: " + String(lead.sourceUrl || ""));
                 });
