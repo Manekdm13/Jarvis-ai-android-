@@ -1194,7 +1194,20 @@ def parse_ai_patch(reply):
     try:
         data = json.loads(candidate)
     except (json.JSONDecodeError, TypeError) as exc:
-        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
+        # A few providers prepend a short sentence before their JSON object.
+        # Decode exactly one object from the first opening brace, then permit
+        # only whitespace or a closing Markdown fence after it. Patch scope and
+        # unified-diff validation still run independently after this parse.
+        if not isinstance(candidate, str) or "{" not in candidate:
+            raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
+        start = candidate.find("{")
+        try:
+            data, consumed = json.JSONDecoder().raw_decode(candidate[start:])
+        except json.JSONDecodeError as nested:
+            raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from nested
+        trailing = candidate[start + consumed:].strip()
+        if trailing not in ("", "```"):
+            raise WorkspaceError("AI response contains content after its JSON patch object.")
     if not isinstance(data, dict):
         raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
     summary_value = data.get("summary")
