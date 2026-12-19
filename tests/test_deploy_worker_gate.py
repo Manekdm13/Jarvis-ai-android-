@@ -99,7 +99,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         android = WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml"
         source = android.read_text(encoding="utf-8")
         start = source.index("  live-self-improvement-integration:")
-        end = source.index("\\n  build:", start)
+        end = source.index("\n  build:", start)
         job = source[start:end]
         self.assertIn(
             "if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')",
