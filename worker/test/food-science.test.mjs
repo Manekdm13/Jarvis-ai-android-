@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.ts";
+import { createPairedGatewayHarness } from "./paired_gateway_harness.mjs";
+const gateway = await createPairedGatewayHarness(worker);
 import { calculateFoodMetric } from "../src/food-science.ts";
 
-const env = {
-  CHAT_LIMITER: { limit: async () => ({ success: true }) },
-};
+const env = gateway.env();
 
 test("food mass fraction calculation returns deterministic percentage and formula", () => {
   const result = calculateFoodMetric({
@@ -66,7 +66,7 @@ test("food calculation endpoint is rate limited and returns explicit limitations
       totalMass: 500,
     }),
   });
-  const response = await worker.fetch(request, env);
+  const response = await gateway.fetch(request, env);
   const data = await response.json();
   assert.equal(response.status, 200);
   assert.equal(data.ok, true);
