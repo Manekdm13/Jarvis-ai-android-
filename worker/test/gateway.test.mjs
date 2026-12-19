@@ -204,7 +204,7 @@ test("paired-device chat sends helpful answer guidance and applies device rate l
   limiterCalls.length = 0;
   globalThis.fetch = async (_url, init) => {
     capturedBody = JSON.parse(String(init?.body || "{}"));
-    return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Tokenless chat works" }] }] });
+    return response({ model: "gemini-3.5-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Tokenless chat works" }] }] });
   };
   try {
     const res = await gatewayFetch(request({ message: "hello", history: "YOU: previous question", specialistId: "knowledge" }), env());
@@ -241,7 +241,7 @@ test("browser research endpoint authenticates the paired Android device", async 
 
 test("paired-device chat returns a provider response without a shared bearer token", async () => {
   const original = globalThis.fetch;
-  globalThis.fetch = async () => response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Hello" }] }] });
+  globalThis.fetch = async () => response({ model: "gemini-3.5-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Hello" }] }] });
   try {
     const res = await gatewayFetch(request({ message: "hello" }), env());
     const data = await res.json();
@@ -256,7 +256,7 @@ test("specialist identity is validated and enforced in the trusted provider syst
   let capturedBody = null;
   globalThis.fetch = async (_url, init) => {
     capturedBody = JSON.parse(String(init?.body || "{}"));
-    return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Food safety answer" }] }] });
+    return response({ model: "gemini-3.5-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Food safety answer" }] }] });
   };
   try {
     const res = await gatewayFetch(request({ message: "Assess a HACCP hazard", specialistId: "food" }), env());
@@ -378,7 +378,7 @@ test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async 
   let calledKey = "";
   globalThis.fetch = async (_url, init) => {
     calledKey = new Headers(init?.headers).get("x-goog-api-key") || "";
-    return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Alias works" }] }] });
+    return response({ model: "gemini-3.5-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Alias works" }] }] });
   };
   try {
     const onlyGemini = env({
@@ -406,7 +406,7 @@ test("Gemini-only configuration works without a broker key", async () => {
   globalThis.fetch = async (url, init) => {
     calledUrl = String(url);
     calledHeaders = new Headers(init?.headers);
-    return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Gemini only" }] }] });
+    return response({ model: "gemini-3.5-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Gemini only" }] }] });
   };
   try {
     const res = await gatewayFetch(
