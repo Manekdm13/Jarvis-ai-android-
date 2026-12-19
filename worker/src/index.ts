@@ -1088,9 +1088,19 @@ async function askGrok(env: Env, system: string, prompt: string): Promise<{ repl
   return { reply, model: data?.model || model };
 }
 
-async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
+async function workersAiModel(env: Env): string {
+  const configured = (env.WORKERS_AI_MODEL || "").trim();
+  // Ignore retired model overrides instead of allowing stale dashboard variables
+  // to disable the only provider that needs no separate API credential.
+  if (/infire-llama|@cf\\/(?:meta|meta-llama)\\/llama-3\\.1-8b-instruct(?:-awq)?$/i.test(configured)) {
+    return "@cf/zai-org/glm-4.7-flash";
+  }
+  return configured || "@cf/zai-org/glm-4.7-flash";
+}
+
+function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   if (!env.AI) throw new Error("Cloudflare Workers AI binding is unavailable");
-  const model = env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash";
+  const model = workersAiModel(env);
   const result = await env.AI.run(model, {
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,
@@ -1143,7 +1153,7 @@ function providerHealthConfig(env: Env, provider: Provider): { model: string; cr
   if (provider === "openrouter") return { model: env.OPENROUTER_MODEL || "openrouter/free", credential: cleanSecret(env.OPENROUTER_API_KEY) };
   if (provider === "groq") return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: cleanSecret(env.GROQ_API_KEY) };
   if (provider === "grok") return { model: env.GROK_MODEL || "grok-4.7", credential: cleanSecret(env.GROK_API_KEY) };
-  return { model: env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash", credential: "cloudflare-ai-binding" };
+  return { model: workersAiModel(env), credential: "cloudflare-ai-binding" };
 }
 
 async function providerFingerprint(env: Env, provider: Provider): Promise<string> {
