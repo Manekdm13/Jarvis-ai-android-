@@ -64,6 +64,7 @@ class ObserverAttestationServiceTests(unittest.TestCase):
             "tap_name": "jvtattempt",
             "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-123",
             "jail_root": "/srv/jailer/firecracker/attempt-123/root",
+            "netns_inode": 4026533001,
         }
 
     def test_signed_observer_attestation_round_trips_over_peer_credentialled_ipc(self):
@@ -98,6 +99,7 @@ class ObserverAttestationServiceTests(unittest.TestCase):
                 "tap_name": "jvtattempt",
                 "cgroup_path": "/sys/fs/cgroup/jarvis.slice/attempt-123",
                 "jail_root": "/srv/jailer/firecracker/attempt-123/root",
+                "netns_inode": 4026533001,
             },
         )
         thread.join(timeout=3)
