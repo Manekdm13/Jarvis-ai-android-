@@ -42,4 +42,5 @@ jobs:
 
       - name: Verify production Worker deployment safeguards
         working-directory: .
+        timeout-minutes: 2
         run: python3 -m unittest discover -s tests -p 'test_deploy_worker_gate.py' -v
