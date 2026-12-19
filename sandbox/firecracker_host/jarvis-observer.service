@@ -1,0 +1,37 @@
+[Unit]
+Description=JARVIS independent Firecracker teardown observer
+After=local-fs.target
+Before=jarvis-firecracker-supervisor.service
+
+[Service]
+Type=simple
+User=jarvis-observer
+Group=jarvis-supervisor
+SupplementaryGroups=jarvis-supervisor
+WorkingDirectory=/opt/jarvis
+RuntimeDirectory=jarvis-observer
+RuntimeDirectoryMode=0750
+LoadCredential=observer-ed25519-private:/etc/jarvis-observer/observer-ed25519-private.pem
+ExecStart=/usr/bin/python3 -m sandbox.firecracker_host.observer_service --observer-id jarvis-observer-prod --private-key %d/observer-ed25519-private --expected-peer-uid 0
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+CapabilityBoundingSet=CAP_SYS_PTRACE
+AmbientCapabilities=CAP_SYS_PTRACE
+ReadOnlyPaths=/proc /sys/fs/cgroup /run/netns /srv/jailer/firecracker
+ReadWritePaths=/run/jarvis-observer
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
