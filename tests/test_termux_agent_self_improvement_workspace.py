@@ -391,6 +391,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch(payload + "\n" + json.dumps({"summary": "second", "patch": ""}))
 
+    def test_ai_patch_parser_skips_braces_in_provider_preamble(self):
+        import json
+        payload = json.dumps({"summary": "Fix sample", "patch": ""})
+        summary, patch_text = workspace.parse_ai_patch(
+            "I considered the shape {not valid JSON} before producing this object:\\n" + payload
+        )
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual("", patch_text)
+
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
         (self.root / "worker" / "src" / "config.ts").write_text('const API_TOKEN = "' + secret + '";\n')
