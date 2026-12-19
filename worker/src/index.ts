@@ -1206,6 +1206,33 @@ async function askProvider(
   }
 }
 
+/**
+ * Summarize extracted page content through the same provider health, cooldown,
+ * and credential policy used by chat. Raw extraction remains the fail-safe.
+ */
+export async function summarizeWebPageWithProviders(
+  env: Env,
+  goal: string,
+  system: string,
+  prompt: string,
+  fallback: string,
+): Promise<{ answer: string; model: string; provider: Provider | "raw-page-extraction" }> {
+  const available: Record<Provider, boolean> = {
+    gemini: Boolean(geminiApiKey(env)),
+    openrouter: Boolean(openRouterApiKey(env)),
+    groq: Boolean(groqApiKey(env)),
+    grok: Boolean(grokApiKey(env)),
+    workers_ai: workersAiEnabled(env),
+  };
+  for (const provider of providerOrder(goal).filter((item) => available[item])) {
+    try {
+      const result = await askProvider(env, provider, system, prompt);
+      return { answer: result.reply, model: result.model, provider };
+    } catch { /* Continue through health-gated fallback providers. */ }
+  }
+  return { answer: fallback, model: "raw-page-extraction", provider: "raw-page-extraction" };
+}
+
 /** Two independent drafts and a distinct chair; null preserves the existing fallback path. */
 async function runLlmCouncil(
   env: Env,
@@ -1457,27 +1484,10 @@ export default {
           ].join(" ");
           const prompt = "User goal:\n" + goal + "\n\nWebpage URL: " + finalUrl +
             "\nTitle: " + pageData.title + "\n\nUntrusted webpage text:\n" + pageData.text;
-          const available: Record<Provider, boolean> = {
-            gemini: Boolean(geminiApiKey(env)),
-            openrouter: Boolean(openRouterApiKey(env)),
-            groq: Boolean(groqApiKey(env)),
-            grok: Boolean(grokApiKey(env)),
-            workers_ai: workersAiEnabled(env),
-          };
-          let answer = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
-          let model = "raw-page-extraction";
-          for (const provider of providerOrder(goal).filter((item) => available[item])) {
-            try {
-              const result = provider === "gemini" ? await askGemini(env, system, prompt)
-                : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
-                : provider === "groq" ? await askGroq(env, system, prompt)
-                : provider === "grok" ? await askGrok(env, system, prompt)
-                : await askWorkersAI(env, system, prompt);
-              answer = result.reply;
-              model = result.model;
-              break;
-            } catch { /* Keep extracted page text as a usable fallback. */ }
-          }
+          const fallback = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
+          const summary = await summarizeWebPageWithProviders(env, goal, system, prompt, fallback);
+          const answer = summary.answer;
+          const model = summary.model;
           return json({
             result: { url: finalUrl, title: pageData.title, answer, pageText: pageData.text, links: pageData.links },
             provider: "cloudflare_browser",
