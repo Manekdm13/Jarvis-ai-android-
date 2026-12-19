@@ -45,6 +45,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   const result = assessIncomeOperatorReadiness([
     "income.opportunities.discover",
     "income.opportunities.verify.sources",
+    "business.research.deliver",
     "freelance.evaluate",
     "freelance.proposal.draft",
   ]);
