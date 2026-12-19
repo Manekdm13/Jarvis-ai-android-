@@ -1092,7 +1092,7 @@ async function workersAiModel(env: Env): string {
   const configured = (env.WORKERS_AI_MODEL || "").trim();
   // Ignore retired model overrides instead of allowing stale dashboard variables
   // to disable the only provider that needs no separate API credential.
-  if (/infire-llama|@cf\\/(?:meta|meta-llama)\\/llama-3\\.1-8b-instruct(?:-awq)?$/i.test(configured)) {
+  if (/infire-llama|@cf\/(?:meta|meta-llama)\/llama-3\.1-8b-instruct(?:-awq)?$/i.test(configured)) {
     return "@cf/zai-org/glm-4.7-flash";
   }
   return configured || "@cf/zai-org/glm-4.7-flash";
