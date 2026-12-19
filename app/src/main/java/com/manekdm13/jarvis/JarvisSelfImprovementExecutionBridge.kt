@@ -74,7 +74,7 @@ data class JarvisSelfImprovementExecutionResult(
  * the persisted mission envelope. Consequential actions are intentionally absent.
  */
 internal class JarvisSelfImprovementExecutionBridge(
-    private val missions: JarvisSelfImprovementMissionStore,
+    private val missions: JarvisSelfImprovementMissionAuthorizationRepository,
     private val coordinator: JarvisSelfImprovementCoordinator
 ) {
     fun execute(
