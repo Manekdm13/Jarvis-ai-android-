@@ -229,6 +229,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AiGatewayClient.configure(applicationContext)
         // Reconcile the encrypted task ledger with WorkManager after process restart.
         try {
             recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext))
