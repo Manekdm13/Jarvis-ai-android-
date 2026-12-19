@@ -3,6 +3,7 @@ name: Income research Worker validation
 on:
   push:
     branches:
+      - "main"
       - "feat/jarvis-direct-provider-routing-20261219"
       - "feat/jarvis-business-research-delivery-20261219"
       - "feat/jarvis-business-research-delivery-rebased-20261219"
