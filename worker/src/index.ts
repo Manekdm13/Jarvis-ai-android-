@@ -1089,7 +1089,7 @@ const JARVIS_PATCH_RESPONSE_SCHEMA = {
 };
 
 async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode = false): Promise<{ reply: string; model: string }> {
-  const model = env.GEMINI_MODEL || "gemini-3.1-flash-lite";
+  const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   // Gemini 3.x uses the Interactions API; generateContent is the legacy API path.
   const response = await fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
@@ -1217,7 +1217,7 @@ function shouldUseCouncil(message: string): boolean {
 
 function providerHealthConfig(env: Env, provider: Provider): { model: string; credential: string } {
   if (provider === "gemini") {
-    return { model: env.GEMINI_MODEL || "gemini-3.1-flash-lite", credential: geminiApiKey(env) };
+    return { model: env.GEMINI_MODEL || "gemini-3.5-flash-lite", credential: geminiApiKey(env) };
   }
   if (provider === "groq") {
     return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: cleanSecret(env.GROQ_API_KEY) };
