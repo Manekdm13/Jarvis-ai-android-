@@ -140,6 +140,14 @@ class PinnedP256OwnerVerifierTests(unittest.TestCase):
                 writable, expected_owner_uid=os.geteuid(), openssl_binary=self.openssl,
             )
 
+        original = self.write_config(self.root / "linked-original.json", self.valid_config())
+        hardlink = self.root / "linked-copy.json"
+        os.link(original, hardlink)
+        with self.assertRaises(OwnerSignatureError):
+            load_pinned_owner_signature_verifier(
+                original, expected_owner_uid=os.geteuid(), openssl_binary=self.openssl,
+            )
+
         target = self.write_config(self.root / "target.json", self.valid_config())
         link = self.root / "owner-link.json"
         link.symlink_to(target)
