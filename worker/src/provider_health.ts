@@ -72,24 +72,27 @@ async function readState(db: ProviderHealthDb | undefined, provider: ProviderHea
       const row = await db.prepare(
         "SELECT config_fingerprint, status, failure_count, cooldown_until_ms, last_error_class, last_latency_ms, last_success_at_ms FROM gateway_provider_health WHERE provider = ?",
       ).bind(provider).first<HealthRow>();
-      if (row) return fromRow(row);
+      return row ? fromRow(row) : null;
     } catch { /* A not-yet-applied migration must not break chat; isolate memory remains a fallback. */ }
   }
   return processFallback.get(provider + ":" + fingerprint) || null;
 }
 
 async function writeState(db: ProviderHealthDb | undefined, provider: ProviderHealthName, state: HealthState, now: number): Promise<void> {
+  if (db) {
+    try {
+      await db.prepare(
+        "INSERT INTO gateway_provider_health (provider, config_fingerprint, status, failure_count, cooldown_until_ms, last_error_class, last_latency_ms, last_success_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider) DO UPDATE SET config_fingerprint = excluded.config_fingerprint, status = excluded.status, failure_count = excluded.failure_count, cooldown_until_ms = excluded.cooldown_until_ms, last_error_class = excluded.last_error_class, last_latency_ms = excluded.last_latency_ms, last_success_at_ms = excluded.last_success_at_ms, updated_at_ms = excluded.updated_at_ms",
+      ).bind(
+        provider, state.configFingerprint, state.status, state.failureCount,
+        state.cooldownUntilMs, state.lastErrorClass, state.lastLatencyMs,
+        state.lastSuccessAtMs, now,
+      ).run();
+      processFallback.delete(provider + ":" + state.configFingerprint);
+      return;
+    } catch { /* Keep the gateway available if health persistence is temporarily unavailable. */ }
+  }
   processFallback.set(provider + ":" + state.configFingerprint, state);
-  if (!db) return;
-  try {
-    await db.prepare(
-      "INSERT INTO gateway_provider_health (provider, config_fingerprint, status, failure_count, cooldown_until_ms, last_error_class, last_latency_ms, last_success_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider) DO UPDATE SET config_fingerprint = excluded.config_fingerprint, status = excluded.status, failure_count = excluded.failure_count, cooldown_until_ms = excluded.cooldown_until_ms, last_error_class = excluded.last_error_class, last_latency_ms = excluded.last_latency_ms, last_success_at_ms = excluded.last_success_at_ms, updated_at_ms = excluded.updated_at_ms",
-    ).bind(
-      provider, state.configFingerprint, state.status, state.failureCount,
-      state.cooldownUntilMs, state.lastErrorClass, state.lastLatencyMs,
-      state.lastSuccessAtMs, now,
-    ).run();
-  } catch { /* Keep the gateway available if health persistence is temporarily unavailable. */ }
 }
 
 export async function providerCanAttempt(
