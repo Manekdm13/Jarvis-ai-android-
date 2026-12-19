@@ -371,6 +371,12 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
   const db = new PairingDb(deviceId, await digest(deviceToken));
   const env = { DEVICE_DB: db, JARVIS_DEVICE_TOKEN: bootstrap, CHAT_LIMITER: { limit: async () => ({ success: true }) } };
   const pairKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const ownerKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const ownerApprovalRaw = new Uint8Array(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, ownerKeys.privateKey,
+    new TextEncoder().encode("exact owner-approved mission payload"),
+  ));
+  const ownerApprovalDer = rawEcdsaToDer(ownerApprovalRaw);
   const publicJwk = await crypto.subtle.exportKey("jwk", pairKeys.publicKey);
   db.keys.set(deviceId, { public_key_jwk: JSON.stringify(publicJwk), revoked_at: null });
 
@@ -404,8 +410,8 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
         network_policy: "deny_all",
         issued_at_ms: now - 1000,
         expires_at_ms: now + 5 * 60 * 1000,
-        signing_key_id: "owner-ed25519-1",
-        signature: "A".repeat(86),
+        signing_key_id: "jarvis-owner-p256-test",
+        signature: b64url(ownerApprovalDer),
       },
     },
   };
@@ -426,6 +432,35 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
   assert.equal(db.tasks[0][1], deviceId);
   assert.equal(db.tasks[0][2], "firecracker_execution");
   assert.deepEqual(JSON.parse(db.tasks[0][3]), payload);
+
+  // Android's owner key emits canonical ASN.1 DER. The 64-byte raw P1363
+  // representation is a different format and must never enter the host queue.
+  const rawOwnerPayload = {
+    ...payload,
+    mission: {
+      ...payload.mission,
+      execution_approval: {
+        ...payload.mission.execution_approval,
+        signature: b64url(ownerApprovalRaw),
+      },
+    },
+  };
+  const rawOwnerObject = {
+    ...signedObject, dispatch_id: "host-mission-host-raw-owner-signature", payload: rawOwnerPayload,
+  };
+  const rawOwnerTimestamp = Date.now();
+  const rawOwnerNonce = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const rawOwnerCanonical = String(rawOwnerTimestamp) + "." + rawOwnerNonce + "." + JSON.stringify(rawOwnerObject);
+  const rawOwnerDispatchSignature = b64url(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pairKeys.privateKey,
+    new TextEncoder().encode(rawOwnerCanonical),
+  ));
+  const rawOwnerRejected = await responseJson(await worker.fetch(makeRequest(
+    "/v1/device/tasks/signed",
+    { ...rawOwnerObject, timestamp: rawOwnerTimestamp, nonce: rawOwnerNonce, signature: rawOwnerDispatchSignature },
+  ), env));
+  assert.equal(rawOwnerRejected.status, 400);
+  assert.equal(db.tasks.length, 1);
 
   const badPayload = { ...payload, profiles: ["arbitrary-shell"] };
   const badObject = { ...signedObject, dispatch_id: "host-mission-host-002", payload: badPayload };
