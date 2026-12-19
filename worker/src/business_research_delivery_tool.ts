@@ -312,7 +312,7 @@ export function registerBusinessResearchDeliveryTool(
         quality: {
           discovered: outputLeads.filter((lead) => lead.status === "source_read_candidate").length,
           pagesAttempted: outputLeads.length + failedCandidates.length,
-          pagesRead,
+          pagesRead: outputLeads.length,
           unreadable: failedCandidates.filter((lead) => lead.status === "unreadable").length,
           rejectedRedirects: failedCandidates.filter((lead) => lead.status === "rejected_redirect").length,
           withPublicBusinessEmail: outputLeads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessEmails.length > 0).length,
@@ -323,6 +323,7 @@ export function registerBusinessResearchDeliveryTool(
           "Search rankings and page text do not prove that a business is active, relevant, independently verified or willing to be contacted.",
           "Contact details are public-page candidates only; confirm accuracy, business ownership and applicable privacy/anti-spam rules before outreach.",
           "Only role-based business email patterns are extracted; personal email addresses and inferred contact details are intentionally excluded.",
+          "Decision-maker names are included only when the public source explicitly labels a name with a role; the tool does not infer identities.",
           "The tool does not send messages, submit forms, sign in, bypass access controls, accept contracts or claim that a paid deliverable has been accepted.",
           "A human must review the CSV, validate each lead and confirm the client's exact acceptance criteria before delivery.",
           ...(artifact ? [] : ["A durable downloadable CSV artifact was not created because the artifact store is not configured or its write check failed; the CSV content is still included below."]),
