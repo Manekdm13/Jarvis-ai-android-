@@ -2130,13 +2130,134 @@ def execute_next_task(request, mission):
 
 
 
-def run_mission(request, mission):
-    """Advance a durable specialist mission through a small bounded batch.
+def _execute_three_engine_specialist_step(mission: dict, base_revision: str) -> dict:
+    """Run one DAG task through evaluator -> capability gap -> real executor."""
+    mission_id = mission["id"]
+    record = _LEDGER.load_mission(mission_id, MISSION_LEDGER_ROOT)
+    if record.get("approved_by_user") is not True or record.get("authorization_revoked") is True:
+        raise WorkspaceError("The durable specialist mission is not approved to continue.")
 
-    Each specialist still uses execute_next_task's isolated worktree, explicit
-    mission approval, validation suite, repair budget, and revision-bound ledger
-    evidence. A batch stops on the first failed/blocked task and can be resumed
-    by invoking this operation again with the same mission ID and base revision.
+    # Recover a task interrupted by process termination before evaluation, so
+    # the evaluator sees it as pending and can select it without racing another
+    # in-flight task.
+    interrupted = next(
+        (item for item in record["tasks"] if item.get("status") == "running"),
+        None,
+    )
+    if interrupted is not None:
+        record = _LEDGER.transition_task(
+            mission_id,
+            interrupted["id"],
+            "pending",
+            expected_revision=record["revision"],
+            checkpoint={"resume_reason": "three-engine scheduler recovered an interrupted task"},
+            root=MISSION_LEDGER_ROOT,
+        )
+
+    state = _load_continuous_state(mission_id)
+    decision = _EVALUATOR.evaluate_and_decide(record, state, pending_only=True)
+    selected = decision.get("selected")
+    if not isinstance(selected, dict) or not isinstance(selected.get("target_id"), str):
+        next_task = _LEDGER.next_ready_task(record)
+        completed = all(item.get("status") == "completed" for item in record["tasks"])
+        return {
+            "ok": completed,
+            "operation": "run_mission",
+            "mission_id": mission_id,
+            "status": "completed" if completed else "blocked",
+            "task_id": None,
+            "next_task": next_task,
+            "engine_handoffs": None,
+            "evidence": (
+                "The specialist DAG is complete."
+                if completed else
+                "No evaluator-selected pending task is currently dependency-ready. Failed or blocked prerequisites remain unchanged."
+            ),
+        }
+
+    task_id = selected["target_id"]
+    capability_engine, trust_status = _build_capability_growth_engine()
+
+    def execute_selected_task() -> dict:
+        result = execute_next_task(
+            {"base_revision": base_revision, "task_id": task_id},
+            mission,
+        )
+        changed_files = result.get("changed_files")
+        if (result.get("ok") is True and result.get("status") == "completed"
+                and isinstance(changed_files, list) and changed_files):
+            target_slug = re.sub(r"[^a-z0-9-]+", "-", task_id.lower()).strip("-")
+            target_slug = (target_slug or "specialist")[:38].strip("-")
+            candidate_name = target_slug + "-" + hashlib.sha256(
+                (mission_id + ":" + task_id).encode("utf-8")
+            ).hexdigest()[:8]
+            result["capability_candidate"] = {
+                "manifest": {
+                    "name": candidate_name,
+                    "version": "1.0.0",
+                    "description": str(selected.get("target") or task_id)[:500],
+                    "required_scopes": ["jarvis:internal"],
+                },
+                "workspace": str(workspace_for(mission)),
+                "changed_files": changed_files,
+            }
+        return result
+
+    try:
+        result = _ORCHESTRATOR.execute_evaluated_cycle(
+            decision,
+            capability_engine,
+            execute_selected_task,
+        )
+    except Exception as exc:
+        raise WorkspaceError(
+            "Three-engine specialist hand-off failed after recording the evaluator gap: "
+            + str(exc)[:400]
+        ) from exc
+
+    handoff = result.get("engine_handoffs")
+    history = state.get("specialist_engine_handoffs", [])
+    if not isinstance(history, list):
+        history = []
+    self_improvement = handoff.get("self_improvement", {}) if isinstance(handoff, dict) else {}
+    growth = handoff.get("capability_growth", {}) if isinstance(handoff, dict) else {}
+    outcome = (
+        "validated_improvement"
+        if self_improvement.get("validated_execution") is True
+        else "completed_without_verified_code_change"
+        if result.get("ok") is True and result.get("status") == "completed"
+        else "blocked_or_failed"
+    )
+    history.append({
+        "evaluation_id": decision["evaluation_id"],
+        "gap_id": growth.get("gap_id"),
+        "target_id": task_id,
+        "outcome": outcome,
+        "candidate_state": growth.get("candidate_state"),
+        "revision": result.get("revision"),
+        "validation_attempt_id": result.get("validation_attempt_id"),
+        "at_ms": int(time.time() * 1000),
+    })
+    state["specialist_engine_handoffs"] = history[-100:]
+    state["last_engine_handoffs"] = handoff
+    state["last_capability_trust_provider_status"] = trust_status
+    _save_continuous_state(mission_id, state)
+    result["capability_trust_provider_status"] = trust_status
+    result["evidence"] = (
+        str(result.get("evidence") or "")
+        + " Evaluator decision and capability gap were durably recorded before this specialist executor ran. "
+        + "Capability promotion and permission grants remain separately gated."
+    ).strip()
+    return result
+
+
+def run_mission(request, mission):
+    """Advance a small specialist batch with all three engineering engines wired per task.
+
+    The evaluator selects one dependency-ready pending specialist, capability
+    growth persists the evidence gap before execution, and the existing isolated
+    self-improvement executor implements and validates that exact task. Each
+    invocation remains bounded to at most two tasks and stops on failure.
     """
     max_tasks = request.get("max_tasks", 1)
     if isinstance(max_tasks, bool) or not isinstance(max_tasks, int) or not 1 <= max_tasks <= 2:
@@ -2148,29 +2269,35 @@ def run_mission(request, mission):
     if not re.fullmatch(r"[0-9a-f]{40}", base):
         raise WorkspaceError("A full base commit SHA is required for mission execution.")
 
-    # The Termux bridge has a 30-minute subprocess ceiling. Bound each validation
-    # pass to four minutes and each invocation to at most two specialist tasks so
-    # two repair attempts plus gateway calls fit inside that ceiling with headroom.
-    bounded_mission = dict(mission)
-    bounded_mission["max_build_minutes"] = min(mission["max_build_minutes"], 4)
     progress = []
+    engine_handoffs = []
     for _ in range(max_tasks):
-        result = execute_next_task({"base_revision": base}, bounded_mission)
+        result = _execute_three_engine_specialist_step(mission, base)
+        handoff = result.get("engine_handoffs")
         progress.append({
             "task_id": result.get("task_id"),
             "status": result.get("status"),
             "revision": result.get("revision"),
             "changed_files": result.get("changed_files", []),
             "attempts": result.get("attempts", []),
+            "engine_handoffs": handoff,
         })
+        if isinstance(handoff, dict):
+            engine_handoffs.append(handoff)
         if not result.get("ok"):
             return {
                 "ok": False, "operation": "run_mission", "mission_id": mission["id"],
                 "status": result.get("status", "failed"), "base_revision": base,
                 "completed_in_batch": sum(item["status"] == "completed" for item in progress),
                 "progress": progress, "next_task": result.get("next_task"),
+                "engine_handoffs": engine_handoffs,
+                "capability_trust_provider_status": result.get("capability_trust_provider_status"),
                 "error": result.get("error", "A specialist task did not complete successfully."),
-                "evidence": "Execution stopped at the first failed or blocked task. The durable ledger and isolated workspace were retained; rerun the same mission after diagnosis or repair.",
+                "evidence": (
+                    "Execution stopped at the first failed or blocked task. The evaluator gap, capability record, "
+                    "durable task ledger and isolated workspace were retained for diagnosis. "
+                    "No capability was promoted and no permission was granted."
+                ),
             }
         next_task = result.get("next_task")
         if next_task is None:
@@ -2179,15 +2306,18 @@ def run_mission(request, mission):
                 "status": "completed", "base_revision": base,
                 "completed_in_batch": sum(item["status"] == "completed" for item in progress),
                 "progress": progress, "next_task": None,
-                "evidence": "The durable mission reports no remaining dependency-ready task. Completion is based on the ledger and task evidence, not the batch size.",
+                "engine_handoffs": engine_handoffs,
+                "capability_trust_provider_status": result.get("capability_trust_provider_status"),
+                "evidence": "The durable mission reports no remaining dependency-ready task. Each executed task passed through evaluator, capability-gap recording and the isolated self-improvement executor.",
             }
 
     return {
         "ok": True, "operation": "run_mission", "mission_id": mission["id"],
         "status": "paused", "base_revision": base,
         "completed_in_batch": sum(item["status"] == "completed" for item in progress),
-        "progress": progress, "next_task": next_task,
-        "evidence": "The configured per-invocation task budget was reached. The mission remains resumable; invoke run_mission again with the same mission ID and base revision to continue.",
+        "progress": progress, "next_task": progress[-1].get("task_id") if progress else None,
+        "engine_handoffs": engine_handoffs,
+        "evidence": "The configured per-invocation task budget was reached. The mission remains resumable; each task hand-off is durably recorded.",
     }
 
 
