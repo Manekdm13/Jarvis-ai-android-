@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -147,6 +148,13 @@ class PinnedP256OwnerVerifier:
                 or stat.S_IMODE(info.st_mode) & 0o022 or not os.access(resolved, os.X_OK)):
             raise OwnerSignatureError("OpenSSL verifier binary must be a root-owned, non-writable executable.")
 
+        spki_der = _spki_der_from_jwk(public_key_jwk, signing_key_id=signing_key_id)
+        derived_key_id = "jarvis-owner-p256-" + hashlib.sha256(spki_der).hexdigest()[:24]
+        if signing_key_id != derived_key_id:
+            raise OwnerSignatureError(
+                "Pinned signing-key ID does not match the fingerprint-derived Android owner key ID."
+            )
+
         self.owner_id = owner_id
         self.signing_key_id = signing_key_id
         self.max_payload_bytes = max_payload_bytes
@@ -154,7 +162,7 @@ class PinnedP256OwnerVerifier:
         self.openssl_binary = str(resolved)
         self._public_key_pem = (
             b"-----BEGIN PUBLIC KEY-----\n"
-            + base64.encodebytes(_spki_der_from_jwk(public_key_jwk, signing_key_id=signing_key_id))
+            + base64.encodebytes(spki_der)
             + b"-----END PUBLIC KEY-----\n"
         )
         self._validate_pinned_public_key()
