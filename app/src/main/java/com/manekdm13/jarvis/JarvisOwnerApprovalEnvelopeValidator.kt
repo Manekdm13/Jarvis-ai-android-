@@ -113,13 +113,17 @@ internal object JarvisOwnerApprovalEnvelopeValidator {
     }
 
     private fun safeInteger(value: Any?): Long? {
-        val number = value as? Number ?: return null
-        val doubleValue = number.toDouble()
-        if (!doubleValue.isFinite() || kotlin.math.abs(doubleValue) > MAX_SAFE_INTEGER.toDouble()) {
-            return null
+        // The host verifier requires Python int, not float—even values such as
+        // 1.0 are rejected. Accept only JSON integer representations here.
+        val longValue = when (value) {
+            is Byte -> value.toLong()
+            is Short -> value.toLong()
+            is Int -> value.toLong()
+            is Long -> value
+            else -> return null
         }
-        val longValue = number.toLong()
-        return longValue.takeIf { doubleValue == it.toDouble() }
+        if (kotlin.math.abs(longValue.toDouble()) > MAX_SAFE_INTEGER.toDouble()) return null
+        return longValue
     }
 
     private fun isSafePath(path: String): Boolean {
