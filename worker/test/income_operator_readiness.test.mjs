@@ -60,6 +60,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   const result = assessIncomeOperatorReadiness([
     "income.opportunities.discover",
     "income.opportunities.verify.sources",
+    "business.research.deliver",
     "freelance.evaluate",
     "freelance.proposal.draft",
   ]);
@@ -79,7 +80,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status,
-    "missing");
+    "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status,
@@ -97,6 +98,7 @@ test("tool names without independent production qualification never enable readi
   const result = assessIncomeOperatorReadiness(allRequiredTools);
 
   assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.businessResearchReady, false);
   assert.equal(result.appInstallationReady, false);
   assert.equal(result.endToEndOperatorReady, false);
   assert.ok(result.capabilities.every((item) => item.status === "wired_unqualified"));
@@ -121,6 +123,26 @@ test("a missing tool or missing qualification blocks the whole income workflow",
   assert.equal(result.incomeWorkflowReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "artifact_quality_and_delivery")?.status,
     "missing");
+});
+
+test("business research is not ready for a Google Sheets client brief without Sheets tools", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools.filter((name) => !name.startsWith("google.sheets.")),
+    allQualifications,
+  );
+  assert.equal(result.businessResearchReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status, "qualified");
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "missing");
+});
+
+test("Google Sheets business research is not ready without authenticated owner sessions", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools.filter((name) => name !== "owner.session.verify"),
+    allQualifications,
+  );
+  assert.equal(result.businessResearchReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "qualified");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status, "missing");
 });
 
 test("Brain can request an honest live readiness inventory", async () => {
