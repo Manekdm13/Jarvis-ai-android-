@@ -66,7 +66,7 @@ internal object AiGatewayClient {
                 providers?.optBoolean("cloudflare_browser", false) == true -> "Cloudflare Browser is configured."
                 else -> "No browser provider is configured."
             }
-            return "Gateway reached successfully. No private token is required. $providerStatus $browserStatus"
+            return "Gateway reached successfully. Protected requests use this phone's paired Keystore identity; no shared bearer token is used. $providerStatus $browserStatus"
         } finally {
             connection.disconnect()
         }
