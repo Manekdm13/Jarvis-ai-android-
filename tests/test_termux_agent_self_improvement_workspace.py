@@ -608,6 +608,33 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("export const answer = 1;\n",
                          (target / "worker/src/sample.ts").read_text())
 
+    def test_preimplementation_review_normalizes_escaped_headerless_model_patch(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.ensure_worktree(mission, self.base)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 2;\\n"
+            "diff --git a/tests/test_sample.py b/tests/test_sample.py\\n"
+            "--- /dev/null\\n"
+            "+++ b/tests/test_sample.py\\n"
+            "+import unittest\\n"
+            "+from pathlib import Path\\n"
+            "+class SampleTests(unittest.TestCase):\\n"
+            "+    def test_answer_is_two(self):\\n"
+            "+        self.assertIn(\\"answer = 2\\", Path(\\"worker/src/sample.ts\\").read_text())\\n"
+        )
+        # The model sometimes serializes patch line breaks twice. Review must
+        # normalize exactly the same patch that apply_patch will later consume.
+        result = workspace.review_patch_before_apply(patch_text, mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
+        target = workspace.workspace_for(mission)
+        self.assertEqual("export const answer = 1;\\n",
+                         (target / "worker/src/sample.ts").read_text())
+
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
