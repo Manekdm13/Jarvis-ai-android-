@@ -37,7 +37,7 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 function safeFilename(value: string): string {
-  const withoutExtension = value.replace(/\\.csv$/i, "");
+  const withoutExtension = value.toLowerCase().endsWith(".csv") ? value.slice(0, -4) : value;
   const stem = withoutExtension.toLowerCase().normalize("NFKD")
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "business-leads";
   return stem + ".csv";
