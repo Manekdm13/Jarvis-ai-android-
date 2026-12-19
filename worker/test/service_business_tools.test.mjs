@@ -21,6 +21,7 @@ test("business service discovery drafts only offers backed by registered special
   registerCapability(registry, "research.run");
   registerCapability(registry, "research.compare");
   registerCapability(registry, "food.calculate");
+  registerCapability(registry, "business.research.deliver");
   registerCapability(registry, "freelance.evaluate");
   registerCapability(registry, "freelance.proposal.draft");
   registerServiceBusinessTools(registry);
@@ -36,7 +37,7 @@ test("business service discovery drafts only offers backed by registered special
   assert.equal(result.data.executionOperator, "JARVIS");
   assert.equal(result.data.capabilityAssessmentBasis, "verified_registered_jarvis_tools_not_owner_qualifications");
   assert.equal(result.data.platformDisclosurePolicy, "follow_platform_identity_and_ai_assistance_rules");
-  assert.equal(result.data.offers.length, 4);
+  assert.equal(result.data.offers.length, 5);
   assert.ok(result.data.offers.every((offer) => offer.listingStatus === "draft_for_owner_review"));
   assert.ok(result.data.offers.every((offer) => offer.capabilityTools.length > 0));
   assert.ok(result.data.offers.every((offer) => offer.ownerApprovalRequired.length > 0));
