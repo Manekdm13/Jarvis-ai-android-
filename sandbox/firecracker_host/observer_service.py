@@ -29,7 +29,7 @@ _OBSERVER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 _ATTEMPT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 _REQUEST_FIELDS = {
     "schema_version", "nonce", "attempt_id", "netns_name",
-    "tap_name", "cgroup_path", "jail_root",
+    "tap_name", "cgroup_path", "jail_root", "netns_inode",
 }
 _EVIDENCE_FIELDS = {
     "vm_process_absent", "cgroup_empty", "process_tree_empty",
@@ -207,12 +207,16 @@ class ObserverAttestationService:
         for field in ("netns_name", "tap_name", "cgroup_path", "jail_root"):
             if not isinstance(request.get(field), str) or not request[field] or len(request[field]) > 512:
                 raise ObserverServiceError("Observer resource identity is invalid: " + field)
+        netns_inode = request.get("netns_inode")
+        if isinstance(netns_inode, bool) or not isinstance(netns_inode, int) or netns_inode <= 0:
+            raise ObserverServiceError("Observer network namespace inode is invalid.")
         evidence = self.observer.observe(
             attempt_id=attempt_id,
             netns_name=request["netns_name"],
             tap_name=request["tap_name"],
             cgroup_path=request["cgroup_path"],
             jail_root=request["jail_root"],
+            expected_netns_inode=netns_inode,
         )
         body = {
             "schema_version": 1,
@@ -315,6 +319,7 @@ class ObserverAttestationClient:
             "tap_name": paths["tap_name"],
             "cgroup_path": paths["cgroup_path"],
             "jail_root": paths["jail_root"],
+            "netns_inode": paths["netns_inode"],
         }
         response = self._exchange(payload)
         if set(response) != {"schema_version", "nonce", "observer_id", "attempt_id", "observed_at_ms", "evidence", "signature"}:
