@@ -9,6 +9,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
@@ -17,12 +18,13 @@ import kotlinx.coroutines.withContext
  * background thread because LiteRT-LM initialization, generation, and close
  * are blocking/native operations and must not run on the UI thread.
  */
-internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
+internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider, AutoCloseable {
     private val appContext = context.applicationContext
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jarvis-local-ai").apply { isDaemon = true }
     }
     private val dispatcher = executor.asCoroutineDispatcher()
+    private val closed = AtomicBoolean(false)
 
     @Volatile
     private var currentStatus: LocalModelStatus = LocalModelStatus.NOT_DOWNLOADED
@@ -39,6 +41,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
      */
     suspend fun loadIfPresent(modelFile: File = File(appContext.filesDir, MODEL_FILE_NAME)) {
         withContext(dispatcher) {
+            check(!closed.get()) { "Local AI provider is closed." }
             if (currentStatus == LocalModelStatus.READY || currentStatus == LocalModelStatus.BUSY) return@withContext
             if (!modelFile.isFile || modelFile.length() <= 0L) {
                 currentStatus = LocalModelStatus.NOT_DOWNLOADED
@@ -83,6 +86,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     }
 
     override suspend fun generate(prompt: String): String = withContext(dispatcher) {
+        check(!closed.get()) { "Local AI provider is closed." }
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         check(currentStatus == LocalModelStatus.READY) {
             "Offline AI model is not ready (status: $currentStatus)."
@@ -99,6 +103,21 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         } finally {
             currentStatus = if (conversation != null) LocalModelStatus.READY else LocalModelStatus.FAILED
         }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        runCatching {
+            executor.execute {
+                runCatching { conversation?.close() }
+                conversation = null
+                runCatching { engine?.close() }
+                engine = null
+                currentStatus = LocalModelStatus.NOT_DOWNLOADED
+            }
+        }
+        // Closing the dispatcher shuts down the executor after queued cleanup runs.
+        dispatcher.close()
     }
 
     companion object {
