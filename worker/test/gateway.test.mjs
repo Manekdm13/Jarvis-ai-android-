@@ -4,19 +4,64 @@ import worker from "../src/index.ts";
 
 const limiterCalls = [];
 const limiter = { limit: async ({ key }) => { limiterCalls.push(key); return { success: true }; } };
+const authKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+const authPublicJwk = await crypto.subtle.exportKey("jwk", authKeys.publicKey);
+const usedNonces = new Set();
+const authDb = {
+  prepare(sql) {
+    let values = [];
+    return {
+      bind(...args) { values = args; return this; },
+      async first() {
+        if (sql.includes("SELECT device_id, revoked_at FROM devices")) return { device_id: values[0], revoked_at: null };
+        if (sql.includes("SELECT public_key_jwk FROM device_app_keys")) return { public_key_jwk: JSON.stringify(authPublicJwk) };
+        return null;
+      },
+      async run() {
+        if (sql.includes("INSERT INTO device_dispatch_nonces")) {
+          const key = values[0] + ":" + values[1];
+          if (usedNonces.has(key)) throw new Error("duplicate nonce");
+          usedNonces.add(key);
+        }
+        return { success: true };
+      }
+    };
+  },
+  async batch() { return []; }
+};
 const env = (extra = {}) => ({
+  DEVICE_DB: authDb,
   JARVIS_AI_KEY: "test-gemini-key",
   GROQ_API_KEY: "test-groq-key",
   AI: { run: async () => ({ response: "Workers AI test" }) },
   CHAT_LIMITER: limiter,
   ...extra
-    });
+});
 const request = (body, bearer = null) => new Request("https://jarvis.example/v1/chat", {
   method: "POST",
   headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), "CF-Connecting-IP": "203.0.113.10" },
   body: JSON.stringify(body)
     });
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
+const realWorkerFetch = worker.fetch.bind(worker);
+const gatewayFetch = async (request, bindings) => {
+  const url = new URL(request.url);
+  if (["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate"].includes(url.pathname)) {
+    const body = request.method === "GET" ? "" : await request.clone().text();
+    const timestamp = String(Date.now());
+    const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
+    const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))).toString("hex");
+    const canonical = [timestamp, nonce, request.method.toUpperCase(), url.pathname + url.search, hash].join(".");
+    const signature = Buffer.from(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, authKeys.privateKey, new TextEncoder().encode(canonical))).toString("base64url");
+    const headers = new Headers(request.headers);
+    headers.set("X-Jarvis-Device-Id", "android-ci-device");
+    headers.set("X-Jarvis-Timestamp", timestamp);
+    headers.set("X-Jarvis-Nonce", nonce);
+    headers.set("X-Jarvis-Signature", signature);
+    request = new Request(request, { headers });
+  }
+  return realWorkerFetch(request, { ...bindings, DEVICE_DB: bindings.DEVICE_DB || authDb });
+};
 
 test("natural TTS endpoint keeps Gemini credentials server-side and returns audio", async () => {
   const original = globalThis.fetch;
@@ -31,7 +76,7 @@ test("natural TTS endpoint keeps Gemini credentials server-side and returns audi
   };
   limiterCalls.length = 0;
   try {
-    const res = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
+    const res = await gatewayFetch(new Request("https://jarvis.example/v1/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
       body: JSON.stringify({ text: "Hello, I'm JARVIS.", voice: "Achird" })
@@ -91,7 +136,7 @@ test("chat succeeds without Authorization, sends helpful answer guidance, and ap
     assert.match(capturedBody.input, /previous question/);
     assert.match(capturedBody.input, /User message:\nhello/);
     assert.equal(capturedBody.generation_config.max_output_tokens, 3200);
-    assert.deepEqual(limiterCalls, ["ip:203.0.113.10"]);
+    assert.deepEqual(limiterCalls, ["device:android-ci-device"]);
   } finally { globalThis.fetch = original; }
 });
 
