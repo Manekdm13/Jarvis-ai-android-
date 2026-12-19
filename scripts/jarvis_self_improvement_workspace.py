@@ -1555,11 +1555,49 @@ def ask_model(prompt, context):
     return reply.strip()
 
 
-def parse_ai_patch(reply):
+def _extract_ai_json_object(reply):
+    """Accept strict JSON or one JSON object wrapped in a model markdown fence."""
+    if not isinstance(reply, str):
+        raise WorkspaceError("AI response must be text containing a JSON object.")
+    candidate = reply.strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^\`\`\`(?:json)?\s*", "", candidate, count=1, flags=re.IGNORECASE)
+        candidate = re.sub(r"\s*\`\`\`$", "", candidate, count=1)
     try:
-        data = json.loads(reply)
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        # Some providers prepend a short sentence despite the JSON-only contract.
+        # Extract exactly one balanced object; json.loads still validates all syntax.
+        start = candidate.find("{")
+        if start < 0:
+            raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.")
+        depth, quoted, escaped = 0, False, False
+        for index in range(start, len(candidate)):
+            char = candidate[index]
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+                continue
+            if char == '"':
+                quoted = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(candidate[start:index + 1])
+                    except json.JSONDecodeError as exc:
+                        raise WorkspaceError("AI response contained a malformed JSON object: " + str(exc)) from exc
+        raise WorkspaceError("AI response did not contain a complete JSON object.")
+
+
+def parse_ai_patch(reply):
+    data = _extract_ai_json_object(reply)
     if not isinstance(data, dict):
         raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
     summary_value = data.get("summary")
@@ -1687,7 +1725,11 @@ def autonomous_improve(request, mission):
         try:
             pre_implementation_review = review_patch_before_apply(patch, mission)
         except WorkspaceError as exc:
-            failure = "Pre-implementation review rejected patch: " + str(exc)
+            failure = (
+                "Pre-implementation review rejected patch: " + str(exc)
+                + "\\nRejected patch excerpt (repair this exact diff; do not repeat it):\\n"
+                + patch[:2200]
+            )
             attempts.append({"attempt": number, "summary": summary,
                              "changed_files": [], "validation_ok": False,
                              "pre_implementation_review": {"ok": False, "error": str(exc)},
@@ -1709,7 +1751,11 @@ def autonomous_improve(request, mission):
         try:
             applied = apply_patch({"patch": patch}, mission)
         except WorkspaceError as exc:
-            failure = "Patch application failed: " + str(exc)
+            failure = (
+                "Patch application failed: " + str(exc)
+                + "\\nRejected patch excerpt (repair this exact diff; do not repeat it):\\n"
+                + patch[:2200]
+            )
             attempts.append({"attempt": number, "summary": summary,
                              "changed_files": [], "validation_ok": False,
                              "validation": [], "patch_error": str(exc)})
