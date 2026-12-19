@@ -257,13 +257,15 @@ export function registerBusinessResearchDeliveryTool(
               };
             }
             const text = page.text.replace(/\\s+/g, " ").trim();
-            const title = page.title.trim().slice(0, 180) || candidate.title.trim().slice(0, 180);
+            const sourceTitle = page.title.trim().slice(0, 180) || candidate.title.trim().slice(0, 180);
+            const genericTitle = /^(?:contact(?: us)?|about(?: us)?|home(?:page)?|welcome|team|leadership|our team|official website)(?:\\b|$)/i.test(sourceTitle);
+            const title = genericTitle ? candidate.title.trim().slice(0, 180) : sourceTitle;
             const relevanceResult = relevance(title + " " + candidate.snippet + " " + text, input);
             return {
               company: title,
               website,
               sourceUrl: page.finalUrl,
-              sourceTitle: title,
+              sourceTitle,
               evidenceExcerpt: text.slice(0, 1000),
               publicBusinessEmails: extractRoleEmails(text),
               publicBusinessPhones: extractPhones(text),
