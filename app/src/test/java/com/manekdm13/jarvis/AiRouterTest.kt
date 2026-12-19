@@ -78,7 +78,7 @@ class AiRouterTest {
         override suspend fun generate(prompt: String): String { calls++; failure?.let { throw it }; return response }
     }
     private class FakeLocal(
-        private val response: String,
+        private val response: String = "local answer",
         override val status: LocalModelStatus = LocalModelStatus.READY,
         private val failure: Exception? = null
     ) : LocalAiProvider {
