@@ -54,11 +54,9 @@ async function searchPublicWeb(
     }
   }
   if (!env.BROWSER) throw new Error("No web research provider is configured.");
-  // Browser Run guardrails confine all HTTP(S) navigation and subresource requests
-  // to the source host and its subdomains; this prevents redirects from escaping
-  // to unrelated hosts and reduces the browser's SSRF exposure.
+  // The search fallback needs only Google hosts; third-party page loads are blocked.
   const browser: any = await puppeteer.launch(env.BROWSER, {
-    guardrails: { allowedDomains: [host, "*." + host] },
+    guardrails: { allowedDomains: ["google.com", "*.google.com"] },
   });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
@@ -128,7 +126,12 @@ async function readPublicOfficialPage(
       isIpLiteral) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
-  const browser: any = await puppeteer.launch(env.BROWSER);
+  // Browser Run guardrails confine all HTTP(S) navigation and subresource requests
+  // to the source host and its subdomains, preventing redirects from escaping
+  // to unrelated hosts.
+  const browser: any = await puppeteer.launch(env.BROWSER, {
+    guardrails: { allowedDomains: [host, "*." + host] },
+  });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
