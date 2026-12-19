@@ -419,6 +419,8 @@ test("Cloudflare Workers AI uses the current free-tier model as a provider fallb
   let selectedModel = "";
   const res = await worker.fetch(request({ message: "hello" }), env({
     JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
+    // Simulate the stale dashboard override seen in the failed live run.
+    WORKERS_AI_MODEL: "@cf/meta/infire-llama-3.1-8b-instruct",
     AI: { run: async (model) => {
       selectedModel = model;
       return { response: "Cloudflare reply" };
