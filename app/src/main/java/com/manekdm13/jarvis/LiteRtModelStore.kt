@@ -1,6 +1,8 @@
 package com.manekdm13.jarvis
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -22,6 +24,13 @@ internal class LiteRtModelStore(context: Context) {
 
     suspend fun download(onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit) {
         withContext(Dispatchers.IO) {
+            val connectivity = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = connectivity.activeNetwork
+            val capabilities = network?.let(connectivity::getNetworkCapabilities)
+            check(capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+                "Connect to an unmetered Wi-Fi network before downloading the 614 MB local model."
+            }
             val temporary = File(appContext.filesDir, "${MODEL_FILE_NAME}.part")
             val requiredFree = (MODEL_SIZE_BYTES - temporary.length()).coerceAtLeast(0L) + MIN_FREE_SPACE_BYTES
             check(appContext.filesDir.usableSpace >= requiredFree) {
