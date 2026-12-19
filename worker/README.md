@@ -45,7 +45,7 @@ npx wrangler d1 migrations apply jarvis-device-bridge --remote
 
 This is a production database mutation and must be reviewed and authorized before running it. Do not apply the migration as part of ordinary CI or local tests.
 
-After the migration and Worker version are deployed, call `GET /v1/provider-health` with the JARVIS bearer token. The response contains only provider status, error class, latency, and cooldown expiry. A status of `unknown` means no inference result has yet been recorded for the current model/credential configuration; it does not mean the provider has been live-tested.
+After the migration and Worker version are deployed, call `GET /v1/provider-health` with the JARVIS bearer token (the endpoint rejects requests without a valid bearer token). The response contains only provider status, error class, latency, and cooldown expiry. A status of `unknown` means no inference result has yet been recorded for the current model/credential configuration; it does not mean the provider has been live-tested.
 
 A 401/403 provider response disables that provider until its model or credential changes. A 429 applies a 60-second cooldown; transient failures use bounded exponential cooldown. Successful inference clears failure state. D1 outages degrade to isolate-local memory and are explicitly reported as such by the endpoint.
 
