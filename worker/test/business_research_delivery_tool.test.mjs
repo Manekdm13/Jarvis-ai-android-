@@ -106,5 +106,6 @@ test("business research input rejects unsafe or excessive requests", async () =>
     } },
     { grantedScopes: [], requestId: "business-research-invalid" },
   );
-  assert.equal(result.routed, false);
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, false);
 });
