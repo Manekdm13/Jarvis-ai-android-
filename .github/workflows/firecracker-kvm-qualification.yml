@@ -1,14 +1,10 @@
 name: JARVIS Firecracker sandbox qualification
 
 on:
+  # Feature branches are qualified by pull_request; keep push qualification on main only.
   push:
     branches:
       - main
-      - feat/three-engine-integrated-acceptance-20261217
-      # Fixed-profile guest changes are qualified on their feature branch.
-      - feat/firecracker-fixed-python-compile-profile-20261218
-      - feat/firecracker-node-specialist-profile-20261218
-      - feat/firecracker-outbound-host-broker-20261218
   pull_request:
     branches:
       - main
@@ -28,10 +24,9 @@ permissions:
   contents: read
 
 concurrency:
-  # GitHub keeps only one pending run per group, so a PR/ref group replaces older
-  # pending commits even with cancel-in-progress false. Use a unique run group.
-  group: jarvis-firecracker-qualification-${{ github.run_id }}
-  cancel-in-progress: false
+  # Run the latest candidate for each PR; avoid wasting KVM runners on superseded commits.
+  group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   firecracker-unit-tests:
