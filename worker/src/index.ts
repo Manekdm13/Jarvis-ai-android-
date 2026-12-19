@@ -1099,6 +1099,7 @@ async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode
     },
     body: JSON.stringify({
       model,
+      store: false,
       system_instruction: system,
       input: prompt,
       generation_config: { temperature: jsonPatchMode ? 0.1 : 0.7, max_output_tokens: 3200 },
@@ -1166,6 +1167,7 @@ async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode =
     },
     body: JSON.stringify({
       model,
+      store: false,
       input: [
         { role: "system", content: system },
         { role: "user", content: prompt },
