@@ -1181,56 +1181,33 @@ def ask_model(prompt, context):
 
 
 def parse_ai_patch(reply):
-    # Providers sometimes wrap an otherwise valid JSON object in a Markdown
-    # JSON fence. Accept exactly one complete object and reject any trailing
-    # prose or second object; never try to salvage a partial patch.
-    candidate = reply.strip() if isinstance(reply, str) else reply
-    if isinstance(candidate, str) and candidate.startswith("```"):
-        first_line, separator, remainder = candidate.partition("\n")
-        if separator and first_line.strip().lower() in ("```json", "```"):
-            closing = remainder.rfind("\n```")
-            if closing >= 0 and not remainder[closing + 4:].strip():
-                candidate = remainder[:closing].strip()
-    try:
-        data = json.loads(candidate)
-    except (json.JSONDecodeError, TypeError) as exc:
-        # A few providers prepend a short sentence before their JSON object.
-        # Decode exactly one object from the first opening brace, then permit
-        # only whitespace or a closing Markdown fence after it. Patch scope and
-        # unified-diff validation still run independently after this parse.
-        if not isinstance(candidate, str) or "{" not in candidate:
-            raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
-        start = candidate.find("{")
+    # Provider replies may contain prose, Markdown fences, or braces in the
+    # explanation. Find exactly one complete JSON object with the required
+    # schema; never salvage a partial diff or accept multiple patch objects.
+    if not isinstance(reply, str) or not reply.strip():
+        raise WorkspaceError("AI response was empty or not text.")
+    decoder = json.JSONDecoder()
+    matches = []
+    for index, character in enumerate(reply):
+        if character != "{":
+            continue
         try:
-            data, consumed = json.JSONDecoder().raw_decode(candidate[start:])
-        except json.JSONDecodeError as nested:
-            raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from nested
-        trailing = candidate[start + consumed:]
-        # Providers may append a brief explanation after the JSON object.
-        # Permit ordinary prose, but never accept a second structured patch
-        # object: inspect each later opening brace with the strict JSON decoder.
-        offset = 0
-        while True:
-            next_object = trailing.find("{", offset)
-            if next_object < 0:
-                break
-            try:
-                extra, _extra_consumed = json.JSONDecoder().raw_decode(trailing[next_object:])
-            except json.JSONDecodeError:
-                offset = next_object + 1
-                continue
-            if isinstance(extra, dict) and ("summary" in extra or "patch" in extra):
+            data, _consumed = decoder.raw_decode(reply[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and "summary" in data and "patch" in data:
+            matches.append(data)
+            if len(matches) > 1:
                 raise WorkspaceError("AI response contains more than one patch object.")
-            offset = next_object + 1
-    if not isinstance(data, dict):
-        raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
+    if len(matches) != 1:
+        raise WorkspaceError("AI response did not contain exactly one complete JSON patch object.")
+    data = matches[0]
     summary_value = data.get("summary")
     patch = data.get("patch")
     if not isinstance(summary_value, str) or not isinstance(patch, str):
         raise WorkspaceError("AI response must contain string summary and patch fields.")
     summary = summary_value.strip()[:500] or "AI-generated improvement"
     if not patch.strip():
-        # An intentional no-op is distinct from malformed or incomplete model output.
         return summary, ""
     if "diff --git " in patch and not patch.startswith("diff --git "):
         patch = patch[patch.index("diff --git "):].strip()
