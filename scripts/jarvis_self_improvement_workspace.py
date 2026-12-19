@@ -7,6 +7,7 @@ Requests are JSON objects supplied by the authenticated Termux task bridge.
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import hashlib
 import importlib.util
@@ -990,6 +991,37 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
+def normalize_proposed_patch(target: Path, patch: str, mission: dict) -> str:
+    """Apply the exact deterministic diff normalization used by review and apply."""
+    newline = chr(10)
+    escaped_newline = chr(92) + "n"
+    if escaped_newline in patch:
+        normalized = []
+        cursor = 0
+        while True:
+            position = patch.find(escaped_newline, cursor)
+            if position < 0:
+                normalized.append(patch[cursor:])
+                break
+            slash_start = position
+            while slash_start > cursor and patch[slash_start - 1] == chr(92):
+                slash_start -= 1
+            next_position = position + len(escaped_newline)
+            following = patch[next_position:]
+            if next_position == len(patch) or following.startswith(
+                ("diff --git ", "index ", "new file mode ", "deleted file mode ",
+                 "--- ", "+++ ", "@@ ", "@@", " ", "+", "-")
+            ):
+                normalized.extend((patch[cursor:slash_start], newline))
+            else:
+                normalized.append(patch[cursor:next_position])
+            cursor = next_position
+        patch = "".join(normalized)
+    patch = normalize_new_file_modes(target, patch, mission)
+    patch = normalize_model_patch_headers(target, patch, mission)
+    return normalize_patch_file_separators(patch)
+
+
 def review_patch_before_apply(patch: str, mission: dict) -> dict:
     """Review a proposed patch before it can modify even the isolated worktree.
 
@@ -1001,6 +1033,7 @@ def review_patch_before_apply(patch: str, mission: dict) -> dict:
     target = workspace_for(mission)
     if not target.is_dir():
         raise WorkspaceError("Pre-implementation review requires the isolated mission worktree.")
+    patch = normalize_proposed_patch(target, patch, mission)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
         patch_path = Path(handle.name)
@@ -1042,34 +1075,7 @@ def apply_patch(request: dict, mission: dict) -> dict:
     patch = request.get("patch")
     if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
         raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
-    # Normalize escaped patch-line separators, including multiply escaped newlines,
-    # but preserve backslash-n sequences inside source-code content.
-    newline = chr(10)
-    escaped_newline = chr(92) + "n"
-    if escaped_newline in patch:
-        normalized = []
-        cursor = 0
-        while True:
-            position = patch.find(escaped_newline, cursor)
-            if position < 0:
-                normalized.append(patch[cursor:])
-                break
-            slash_start = position
-            while slash_start > cursor and patch[slash_start - 1] == chr(92):
-                slash_start -= 1
-            next_position = position + len(escaped_newline)
-            following = patch[next_position:]
-            if next_position == len(patch) or following.startswith(
-                ("diff --git ", "index ", "new file mode ", "deleted file mode ",
-                 "--- ", "+++ ", "@@ ", "@@", " ", "+", "-")
-            ):
-                normalized.extend((patch[cursor:slash_start], newline))
-            else:
-                normalized.append(patch[cursor:next_position])
-            cursor = next_position
-        patch = "".join(normalized)
-    patch = normalize_new_file_modes(target, patch, mission)
-    patch = normalize_model_patch_headers(target, patch, mission)
+    patch = normalize_proposed_patch(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
@@ -1504,23 +1510,50 @@ def model_context(target, mission, extra=""):
 
 
 def ask_model(prompt, context):
-    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
-    if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
+    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "").strip().rstrip("/")
+    if not base.startswith("https://"): raise WorkspaceError("A configured HTTPS staging AI gateway is required.")
+    device_id = os.environ.get("JARVIS_CI_DEVICE_ID", "").strip()
+    private_pem = os.environ.get("JARVIS_CI_PRIVATE_KEY_PEM", "")
+    if not device_id or not private_pem:
+        raise WorkspaceError("A paired CI device ID and P-256 private key are required for signed gateway access.")
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        private_key = serialization.load_pem_private_key(private_pem.encode("utf-8"), password=None)
+        if not isinstance(private_key, ec.EllipticCurvePrivateKey) or private_key.curve.name != "secp256r1":
+            raise ValueError("CI gateway key must be a P-256 EC private key")
+    except Exception as exc:
+        raise WorkspaceError("CI gateway signing key is invalid: " + str(exc)[:200]) from exc
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
-    body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
-    req = urllib.request.Request(
-        endpoint, data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            # Use an explicit product client identifier rather than urllib's
-            # default Python-urllib signature, which edge bot rules may reject.
-            "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
-        },
-        method="POST",
-    )
+    path = "/v1/chat"
+    body = json.dumps({
+        "message": prompt[:5800],
+        "history": context[:11800],
+        "outputFormat": "jarvis_patch_v1",
+    }, separators=(",", ":")).encode()
+    body_hash = hashlib.sha256(body).hexdigest()
     data = None
     for attempt in range(5):
+        # Every attempt gets a fresh nonce and signature. A previous request may
+        # have reached the Worker even when its response was lost; replaying the
+        # same signed nonce would then be correctly rejected by the gateway.
+        timestamp = str(int(time.time() * 1000))
+        nonce = base64.urlsafe_b64encode(os.urandom(24)).rstrip(b"=").decode("ascii")
+        canonical = ".".join((timestamp, nonce, "POST", path, body_hash)).encode("utf-8")
+        signature = private_key.sign(canonical, ec.ECDSA(hashes.SHA256()))
+        req = urllib.request.Request(
+            endpoint, data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
+                "X-Jarvis-Device-Id": device_id,
+                "X-Jarvis-Timestamp": timestamp,
+                "X-Jarvis-Nonce": nonce,
+                "X-Jarvis-Signature": base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii"),
+            },
+            method="POST",
+        )
         try:
             with urllib.request.urlopen(req, timeout=150) as response:
                 data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
@@ -1555,11 +1588,49 @@ def ask_model(prompt, context):
     return reply.strip()
 
 
-def parse_ai_patch(reply):
+def _extract_ai_json_object(reply):
+    """Accept strict JSON or one JSON object wrapped in a model markdown fence."""
+    if not isinstance(reply, str):
+        raise WorkspaceError("AI response must be text containing a JSON object.")
+    candidate = reply.strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^\`\`\`(?:json)?\s*", "", candidate, count=1, flags=re.IGNORECASE)
+        candidate = re.sub(r"\s*\`\`\`$", "", candidate, count=1)
     try:
-        data = json.loads(reply)
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        # Some providers prepend a short sentence despite the JSON-only contract.
+        # Extract exactly one balanced object; json.loads still validates all syntax.
+        start = candidate.find("{")
+        if start < 0:
+            raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.")
+        depth, quoted, escaped = 0, False, False
+        for index in range(start, len(candidate)):
+            char = candidate[index]
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+                continue
+            if char == '"':
+                quoted = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(candidate[start:index + 1])
+                    except json.JSONDecodeError as exc:
+                        raise WorkspaceError("AI response contained a malformed JSON object: " + str(exc)) from exc
+        raise WorkspaceError("AI response did not contain a complete JSON object.")
+
+
+def parse_ai_patch(reply):
+    data = _extract_ai_json_object(reply)
     if not isinstance(data, dict):
         raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
     summary_value = data.get("summary")
@@ -1687,7 +1758,11 @@ def autonomous_improve(request, mission):
         try:
             pre_implementation_review = review_patch_before_apply(patch, mission)
         except WorkspaceError as exc:
-            failure = "Pre-implementation review rejected patch: " + str(exc)
+            failure = (
+                "Pre-implementation review rejected patch: " + str(exc)
+                + "\\nRejected patch excerpt (repair this exact diff; do not repeat it):\\n"
+                + patch[:2200]
+            )
             attempts.append({"attempt": number, "summary": summary,
                              "changed_files": [], "validation_ok": False,
                              "pre_implementation_review": {"ok": False, "error": str(exc)},
@@ -1709,7 +1784,11 @@ def autonomous_improve(request, mission):
         try:
             applied = apply_patch({"patch": patch}, mission)
         except WorkspaceError as exc:
-            failure = "Patch application failed: " + str(exc)
+            failure = (
+                "Patch application failed: " + str(exc)
+                + "\\nRejected patch excerpt (repair this exact diff; do not repeat it):\\n"
+                + patch[:2200]
+            )
             attempts.append({"attempt": number, "summary": summary,
                              "changed_files": [], "validation_ok": False,
                              "validation": [], "patch_error": str(exc)})

@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.ts";
+import { createPairedGatewayHarness } from "./paired_gateway_harness.mjs";
+const gateway = await createPairedGatewayHarness(worker);
 
 function environment() {
-  return {
-    CHAT_LIMITER: { limit: async () => ({ success: true }) },
-  };
+  return gateway.env();
 }
 
 async function postChat(message, env = environment()) {
@@ -14,7 +14,7 @@ async function postChat(message, env = environment()) {
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.10" },
     body: JSON.stringify({ message }),
   });
-  return worker.fetch(request, env);
+  return gateway.fetch(request, env);
 }
 
 async function withMockFetch(responses, run) {

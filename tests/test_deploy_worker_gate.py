@@ -1,0 +1,97 @@
+from pathlib import Path
+import unittest
+
+
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "deploy-worker.yml"
+
+
+class ProductionWorkerDeployGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_deployment_is_manual_and_explicitly_confirmed(self):
+        self.assertIn("workflow_dispatch:", self.source)
+        self.assertIn("default: false", self.source)
+        self.assertIn("inputs.deploy_production == true", self.source)
+        self.assertIn("github.ref == 'refs/heads/main'", self.source)
+        self.assertNotIn("\n  push:", self.source)
+        self.assertNotIn("\n  pull_request:", self.source)
+
+    def test_source_must_be_an_exact_merged_commit(self):
+        self.assertIn("SOURCE_REF", self.source)
+        self.assertIn("^[0-9a-f]{40}$", self.source)
+        self.assertIn('git merge-base --is-ancestor "$SOURCE_REF" origin/main', self.source)
+        self.assertNotIn("ac5b26a549827972815e385601258947263b9941", self.source)
+
+    def test_all_production_checks_are_required_to_succeed(self):
+        for check in (
+            "worker-validation",
+            "worker-typecheck",
+            "build",
+            "emulator-smoke-test",
+            "live-self-improvement-integration",
+            "live-browser-run",
+            "firecracker-unit-tests",
+            "guest-image-build",
+            "firecracker-kvm-vsock-smoke",
+        ):
+            with self.subTest(check=check):
+                self.assertIn('"' + check + '"', self.source)
+        self.assertIn('latest.conclusion !== "success"', self.source)
+
+    def test_production_deploy_requires_a_qualified_paired_host_before_migrations(self):
+        preflight = self.source.index("Verify production Firecracker host identity is qualified and paired")
+        migration = self.source.index("wrangler d1 migrations apply")
+        self.assertLess(preflight, migration)
+        for requirement in (
+            "JARVIS_FIRECRACKER_HOST_QUALIFIED",
+            "JARVIS_FIRECRACKER_HOST_DEVICE_ID",
+            "device_app_keys",
+            "token_hash",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, self.source)
+
+    def test_remote_migrations_are_applied_before_worker_deployment(self):
+        migration = self.source.index("wrangler d1 migrations apply")
+        deployment = self.source.index("npx wrangler deploy")
+        self.assertLess(migration, deployment)
+
+    def test_cloudflare_token_is_only_read_from_actions_secret(self):
+        self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
+        self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
+
+    def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
+        root = WORKFLOW.parents[2]
+        for name in ("android.yml", "direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
+            workflow = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn("cancel-in-progress: false", workflow)
+
+    def test_optional_provider_fallbacks_are_cost_gated_by_default(self):
+        wrangler = (WORKFLOW.parents[2] / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+        self.assertIn('GROK_ENABLED = "false"', wrangler)
+        self.assertIn('WORKERS_AI_ENABLED = "false"', wrangler)
+        self.assertIn('WORKERS_AI_MODEL = "@cf/zai-org/glm-4.7-flash"', wrangler)
+        self.assertNotIn("@cf/meta/llama-3.1-8b-instruct", wrangler)
+
+    def test_deployment_source_contains_and_qualifies_the_host_broker(self):
+        root = WORKFLOW.parents[2]
+        broker = root / "sandbox" / "firecracker_host" / "host_broker.py"
+        broker_tests = root / "tests" / "test_firecracker_host_broker.py"
+        broker_unit = root / "sandbox" / "firecracker_host" / "systemd" / "jarvis-firecracker-broker.service"
+        firecracker_workflow = (root / ".github" / "workflows" / "firecracker-kvm-qualification.yml").read_text(encoding="utf-8")
+        worker_source = (root / "worker" / "src" / "index.ts").read_text(encoding="utf-8")
+        android_dispatch = (root / "app" / "src" / "main" / "java" / "com" / "manekdm13" / "jarvis" / "JarvisDevicePairingClient.kt").read_text(encoding="utf-8")
+        self.assertTrue(broker.is_file())
+        self.assertTrue(broker_tests.is_file())
+        self.assertTrue(broker_unit.is_file())
+        self.assertIn("test_firecracker_host_*.py", firecracker_workflow)
+        self.assertIn('"firecracker_execution"', worker_source)
+        self.assertIn("validateFirecrackerExecutionPayload", worker_source)
+        self.assertIn("dispatchDedicatedHost", android_dispatch)
+
+
+if __name__ == "__main__":
+    unittest.main()

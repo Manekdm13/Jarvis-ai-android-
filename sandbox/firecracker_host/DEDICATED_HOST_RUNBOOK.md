@@ -8,6 +8,7 @@
 - A wall-clock watchdog, bounded guest output collection, and supervisor lifecycle state machine.
 - A read-only teardown observer plus a separate Unix-socket observer service/client. The service checks peer UID credentials and signs nonce-bound evidence. The development default observer identity remains deliberately unqualified and is rejected by the supervisor. Production startup requires a provisioned `JARVIS_OBSERVER_ID` in `/etc/jarvis-observer/observer.env`; the systemd unit passes this exact identity into the evidence signer.
 - A fixed-profile guest agent. It accepts only allowlisted command profiles; it does not accept shell text, executable paths, environment variables, or arbitrary command arguments.
+- A pinned Android ES256 owner-public-key verifier (`owner_signature.py`) that validates exact public JWK fields, fingerprint-derived key IDs, canonical DER ECDSA signatures, root-owned mode-0400 key-pin files, and bounded OpenSSL verification. Its unit tests use generated test keys only; production pinning remains administrator-controlled.
 - The pinned guest-image build recipe now creates the amd64 kernel, initramfs, ext4 rootfs, and SHA-256 manifest; installs the systemd guest service, Python guest package, Node.js 24.22.2, and fixed specialist test bundle prerequisites; and configures separate read-only workspace and credential drives plus a bounded writable output drive.
 - The Firecracker GitHub Actions qualification workflow installs pinned build tools, builds that guest image, verifies its manifest and kernel configuration, downloads a checksum-pinned Firecracker release, boots the built image with KVM, provisions disposable per-attempt test certificates on a read-only credential disk, and executes the guest specialist smoke test over authenticated mTLS AF_VSOCK. This is real guest-boot and guest-agent evidence on an ephemeral GitHub-hosted runner.
 - Unit/security suites cover the supervisor, host primitives, observer IPC, guest confinement, credential disks, mTLS transport, owner-approval binding, durable CID registry, output quarantine, and the evaluator → capability-growth → self-improvement hand-off.
@@ -22,7 +23,7 @@ The authority-bearing production dependencies remain absent and must be administ
 - A root-only local Unix-domain host-control service entrypoint (`host_service.py`) and systemd unit. It requires a mode-0400 root-owned config, a SHA-256-pinned runtime factory beneath `/opt/jarvis-host`, a short-lived signed host qualification manifest bound to the host config, guest image and supervisor revision, and kernel-verified `SO_PEERCRED` peer UIDs. It accepts only the three fixed guest profiles and exact checked-out source revision. It has no TCP listener or Termux/ordinary-host fallback.
 - The pinned runtime factory is deliberately administrator-supplied and is not yet present in this repository or deployed. It must instantiate the same durable attempt ledger, `LedgerBoundBackend`, Firecracker backend, per-attempt TLS issuer/revoker, separately credentialed observer client, pinned owner verifier, receipt signer/verifier, quarantine store and workspace request builder. Without this external module and production keys, the host service refuses to start.
 - A long-lived host service that instantiates the concrete `FirecrackerHostBackend`, wires it through `AttemptSupervisor` and `LedgerBoundBackend`, and is the only service allowed to claim attempts and launch guests.
-- Production owner-key verification and authentication of the calling JARVIS service. Test signature verifiers in CI are not production owner identity.
+- Production pinned owner-key configuration and runtime-factory wiring. The Android ES256 verifier implementation (`owner_signature.py`) is now present and unit-tested; the host still needs an administrator-pinned public JWK in a root-owned mode-0400 config and a production runtime factory that passes `PinnedP256OwnerVerifier` into `verify_owner_approval`. Test keys and test signature verifiers are not production owner identity.
 - A production per-attempt guest certificate issuer, host trust roots, protected key custody, rotation, and revocation. CI uses disposable certificates and must not be mistaken for production credential custody.
 - A separately credentialed independent observer with an administrator-qualified UID, protected Ed25519 signing key, pinned verifier identity, and independently validated process/cgroup/namespace/TAP/mount/jail observations. Production deployment must provide `/etc/jarvis-observer/observer.env` with a non-placeholder `JARVIS_OBSERVER_ID`, protected from untrusted modification, and bind that exact identity into the host qualification manifest. The development default remains `host-observer-unqualified`, which the supervisor rejects.
 - Durable production attempt fencing/claim ledger, receipt signer and pinned receipt verifier, durable output quarantine, and restart/replay recovery tests.
@@ -41,6 +42,69 @@ The authority-bearing production dependencies remain absent and must be administ
 9. Run adversarial crash, timeout, resource-exhaustion, invalid-certificate, replay, tampered-output, incomplete-teardown, and clean-retry tests. Preserve failed attempts in quarantine.
 
 10. Install the observer and host-control systemd units only after provisioning their protected configuration. The observer environment file must set a non-placeholder, administrator-qualified observer ID that matches the signed host qualification manifest. Keep the root-only host service config mode 0400 and its digest-pinned runtime factory under `/opt/jarvis-host`. Verify service identities, Unix-socket peer UID allowlist, and qualification expiry/revalidation before allowing any caller to connect.
+
+## Outbound host broker (transport implementation; production disabled)
+
+The outbound broker is a separate, unprivileged systemd service. It polls the existing
+HTTPS device-task API using a host-specific device identity and bearer credential,
+renews the task lease while an attempt is running, and forwards only the
+`firecracker_execution` action to the root-owned host service over its private
+Unix socket. It rejects arbitrary shell commands, unknown payload fields,
+unsupported profile/check pairs, stale revisions, and unverified/mismatched
+host receipts. Guest stdout is not copied into the queue database; only a bounded
+receipt-bound summary is reported.
+
+### Broker provisioning prerequisites
+
+1. Provision a distinct Worker device identity for the dedicated host (do not reuse
+   the Redmi/Termux device identity). Enrol it through the existing administrator
+   bootstrap flow with a unique random device token. The Worker stores only its
+   token fingerprint. Keep the raw token in the host's protected broker config.
+2. Create `/etc/jarvis-host/broker.json` as root-owned, group-readable only by
+   `jarvis-host`, mode `0440`. It must contain exactly:
+   `schema_version`, `gateway_url` (HTTPS origin), `device_id`,
+   `device_token`, `socket_path`, and `poll_interval_seconds`.
+   Never commit real credentials or paste them into ChatGPT. The broker `device_id` must exactly equal the host service qualification `host_id`; the broker rejects any receipt from a different host identity.
+3. Create the `jarvis-broker` service account and add it only to the
+   `jarvis-host` socket group. Add its numeric UID to the root-owned
+   `allowed_peer_uids` list in the host service config. Keep the host service
+   socket group and broker identity separate from guest and observer identities.
+4. Install `jarvis-firecracker-broker.service` alongside the host and observer
+   units. It has outbound HTTPS plus Unix-socket access only; it has no guest
+   device access, KVM access, shell interface, or permission to modify the host
+   runtime configuration.
+5. Queue a `firecracker_execution` task to the dedicated host's device ID only
+   after a real owner-signed mission envelope has been prepared. The current
+   bootstrap-only queue route is an administrative provisioning/test path; the
+   Android signed-dispatch flow has not yet been extended to select a host target.
+   Do not use this as a production mission dispatch path.
+
+### Broker acceptance and remaining integration
+
+- Unit tests cover HTTPS-only gateway configuration, strict task/action/profile
+  validation, bounded result handling, no guest-output persistence, and rejection
+  of a receipt that does not bind the request, host, mission, and exact source SHA.
+- The existing Worker device-task claim/renew/result endpoints provide the
+  10-minute lease and stale-claim rejection. The broker renews every 120 seconds
+  during host execution and does not publish a result after losing its lease.
+- The broker forwards the owner's approval envelope unchanged. The independently
+  provisioned runtime factory must still verify the owner signature and exact
+  mission/task/profile binding before the supervisor launches a guest.
+- This transport code and its CI tests do not provision the dedicated host,
+  create production credentials, qualify the host, or enable execution. Android
+  mission approval → host-target selection → signed Worker dispatch remains the
+  next integration task. Until that is implemented and independently qualified,
+  missions must remain waiting/blocked.
+
+
+## Production deployment gate
+
+The manual Worker deployment workflow is fail-closed until the dedicated host is independently qualified and its identity is paired:
+
+- Set the repository Actions variable `JARVIS_FIRECRACKER_HOST_DEVICE_ID` to the dedicated host's exact enrolled device ID.
+- Set `JARVIS_FIRECRACKER_HOST_QUALIFIED=true` only after the host, runtime factory, observer, immutable image, owner-key pinning, teardown, and receipt-binding acceptance tests have all passed on the actual production host.
+- The workflow checks that the configured host ID has an active Worker device record, a non-empty device-token hash, and an active paired P-256 app key before applying D1 migrations or deploying the Worker.
+- The GitHub-hosted KVM smoke test is necessary but does not qualify a production host. Never set the qualification variable based only on CI.
 
 ## Safety gate
 

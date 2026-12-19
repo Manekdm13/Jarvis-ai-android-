@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Exact CI-verified source commit to deploy"
+        description: "Exact 40-character source commit already merged into main and fully CI-verified"
         required: true
-        default: "ac5b26a549827972815e385601258947263b9941"
         type: string
       deploy_production:
         description: "Confirm production D1 migrations and Cloudflare Worker deployment"
@@ -16,10 +15,11 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.source_ref == 'ac5b26a549827972815e385601258947263b9941'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.source_ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,6 +27,51 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - name: Verify exact source is on main and every production gate passed
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_ref must be an exact 40-character lowercase commit SHA."
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$SOURCE_REF" origin/main; then
+            echo "::error::The selected source commit is not merged into main."
+            exit 1
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
+          node - checks.json <<'NODE'
+          const fs = require("node:fs");
+          const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
+          const required = [
+            "worker-validation",
+            "worker-typecheck",
+            "build",
+            "emulator-smoke-test",
+            "live-self-improvement-integration",
+            "live-browser-run",
+            "firecracker-unit-tests",
+            "guest-image-build",
+            "firecracker-kvm-vsock-smoke"
+          ];
+          for (const name of required) {
+            const runs = checks.filter((check) => check.name === name)
+              .sort((a, b) => Date.parse(b.completed_at || b.started_at || 0) - Date.parse(a.completed_at || a.started_at || 0));
+            const latest = runs[0];
+            if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+              throw new Error("Production deployment blocked: latest required check '" + name +
+                "' is missing or not successful (status=" + (latest?.status || "missing") +
+                ", conclusion=" + (latest?.conclusion || "missing") + ").");
+            }
+          }
+          console.log("Exact merged source commit passed all required Android, Worker, live gateway and Firecracker checks.");
+          NODE
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -42,6 +87,40 @@ jobs:
         run: |
           npm test
           npm run typecheck
+
+      - name: Verify production Firecracker host identity is qualified and paired
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          HOST_DEVICE_ID: ${{ vars.JARVIS_FIRECRACKER_HOST_DEVICE_ID }}
+          HOST_QUALIFIED: ${{ vars.JARVIS_FIRECRACKER_HOST_QUALIFIED }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          if [[ "$HOST_QUALIFIED" != "true" ]]; then
+            echo "::error::Production deploy blocked: JARVIS_FIRECRACKER_HOST_QUALIFIED must be true only after independent host qualification."
+            exit 1
+          fi
+          if [[ ! "$HOST_DEVICE_ID" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::Production deploy blocked: set JARVIS_FIRECRACKER_HOST_DEVICE_ID to the dedicated host's enrolled device ID."
+            exit 1
+          fi
+          export SQL="SELECT COUNT(*) AS host_ready FROM devices d JOIN device_app_keys k ON k.device_id = d.device_id WHERE d.device_id = '$HOST_DEVICE_ID' AND d.revoked_at IS NULL AND k.revoked_at IS NULL AND length(d.token_hash) > 0 AND length(k.public_key_jwk) > 0"
+          BODY="$(node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))' )"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/63240602-5f29-49a0-be97-c210ff4c6275/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const data = JSON.parse(process.env.RESPONSE || "{}");
+          const count = data.result?.[0]?.results?.[0]?.host_ready;
+          if (data.success !== true || count !== 1) {
+            throw new Error("Production deploy blocked: dedicated host device must have one active device record and paired P-256 app key.");
+          }
+          console.log("Dedicated host device record and paired P-256 key are active.");
+          NODE
 
       - name: Apply pending additive D1 migrations
         working-directory: worker

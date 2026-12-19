@@ -2,10 +2,10 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    branches: [ "main", "feat/**", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-persist-approved-standing-scope", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "test/*" ]
+    branches: [ "main" ]
   pull_request:
     # PR filters match the target/base branch, including stacked self-improvement PRs.
-    branches: [ "main", "feat/firecracker-node-specialist-profile-20261218", "feat/capability-growth-engine-foundation", "feat/three-engine-execution-loop", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
+    branches: [ "main", "feat/**", "feat/firecracker-node-specialist-profile-20261218", "feat/capability-growth-engine-foundation", "feat/three-engine-execution-loop", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
@@ -18,12 +18,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Serialize CI for the same PR/ref across commits to avoid duplicate emulator
-  # boots and concurrent dependency downloads competing for runner/repository limits.
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}
-  # Preserve the full validation result for each candidate commit. The PR is
-  # advanced frequently during integration; cancelling emulator/Worker jobs
-  # midway prevents a trustworthy combined acceptance signal.
+  # Keep only the newest candidate for a PR/ref. Rapid fix commits must not leave
+  # obsolete emulator runs queued with no jobs behind the current acceptance run.
+  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +31,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Install pinned P-256 signing dependency for signed gateway tests
+        run: python3 -m pip install --user cryptography==45.0.7
       - name: Test Termux agent retry policy
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test autonomous pre-test patch review gate
@@ -76,15 +76,21 @@ jobs:
           if-no-files-found: error
 
   live-self-improvement-integration:
-    # This makes one real, bounded request to the public JARVIS AI gateway.
-    # It operates only in a temporary fixture repository and never pushes or publishes.
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # Never point an unpaired PR job at the production gateway. This live test
+    # requires an explicitly configured staging Worker and dedicated CI device.
+    if: (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    env:
+      JARVIS_AI_GATEWAY_URL: ${{ vars.JARVIS_STAGING_GATEWAY_URL }}
+      JARVIS_CI_DEVICE_ID: ${{ vars.JARVIS_CI_DEVICE_ID }}
+      JARVIS_CI_PRIVATE_KEY_PEM: ${{ secrets.JARVIS_CI_PRIVATE_KEY_PEM }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Exercise live gateway patch planning and the fail-closed execution gate
+      - name: Install pinned P-256 signing dependency
+        run: python3 -m pip install --user cryptography==45.0.7
+      - name: Exercise signed staging gateway patch planning and fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
@@ -234,13 +240,12 @@ jobs:
           retention-days: 7
 
   live-browser-run:
-    # Run the same read-only live gateway smoke on PRs before integration, not only after main receives a push.
-    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [worker-typecheck, build, emulator-smoke-test]
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - name: Verify tokenless Cloudflare gateway health, chat, and browser run
+      - name: Verify live paired-device gateway security boundary
         env:
           WORKER_URL: https://jarvis-ai-gateway.juttfaizan794.workers.dev
         shell: bash
@@ -252,33 +257,20 @@ jobs:
           BROWSER="$(mktemp)"
           trap 'rm -f "$HEALTH" "$CHAT" "$BROWSER"' EXIT
           HEALTH_STATUS="$(curl --silent --show-error --max-time 20 -o "$HEALTH" -w '%{http_code}' "$WORKER_URL/v1/health")"
-          test "$HEALTH_STATUS" = "200" || { echo "::error::Tokenless gateway health returned HTTP $HEALTH_STATUS."; cat "$HEALTH"; exit 1; }
+          test "$HEALTH_STATUS" = "200" || { echo "::error::Gateway health returned HTTP $HEALTH_STATUS."; cat "$HEALTH"; exit 1; }
           node - "$HEALTH" <<'NODE'
           const fs = require('node:fs');
           const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (data.ok !== true || data.publicAccess !== true) throw new Error('Gateway did not advertise tokenless app access.');
-          NODE
-          CHAT_STATUS="$(curl --silent --show-error --max-time 75 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"Reply with the exact text JARVIS_TOKENLESS_CHAT_OK","history":"","specialistId":null}')"
-          test "$CHAT_STATUS" = "200" || { echo "::error::Tokenless chat returned HTTP $CHAT_STATUS."; cat "$CHAT"; exit 1; }
-          node - "$CHAT" <<'NODE'
-          const fs = require('node:fs');
-          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Tokenless chat returned no AI reply.');
-          console.log('Tokenless chat completed via provider:', data.provider);
-          NODE
-          BROWSER_STATUS="$(curl --silent --show-error --max-time 60 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
-          test "$BROWSER_STATUS" = "200" || { echo "::error::Tokenless Browser Run returned HTTP $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
-          node - "$BROWSER" <<'NODE'
-          const fs = require('node:fs');
-          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (data.provider !== 'cloudflare_browser' || data.status !== 'completed' ||
-              data.mode !== 'read_only' || !data.result?.title ||
-              !data.result?.url?.startsWith('https://example.com')) {
-            throw new Error('Tokenless Browser Run did not meet the read-only success contract.');
+          if (data.ok !== true || data.authenticationRequired !== true ||
+              data.authentication !== 'paired_device_p256_signature') {
+            throw new Error('Gateway does not advertise the paired-device P-256 authentication contract.');
           }
-          console.log('Tokenless Cloudflare Browser Run passed:', data.result.title);
           NODE
-
+          CHAT_STATUS="$(curl --silent --show-error --max-time 20 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"anonymous security probe","history":"","specialistId":null}')"
+          test "$CHAT_STATUS" = "401" || { echo "::error::Unauthenticated chat must return HTTP 401, got $CHAT_STATUS."; cat "$CHAT"; exit 1; }
+          BROWSER_STATUS="$(curl --silent --show-error --max-time 20 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"This unauthenticated request must be rejected."}')"
+          test "$BROWSER_STATUS" = "401" || { echo "::error::Unauthenticated browser access must return HTTP 401, got $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
+          echo "Live gateway exposes health metadata only; anonymous chat and browser requests are rejected."
   signed-installable-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.build_signed_apk == true
     needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]

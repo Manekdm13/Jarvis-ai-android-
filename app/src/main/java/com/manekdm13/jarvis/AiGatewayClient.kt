@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.content.Context
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,6 +25,11 @@ internal class AiGatewayHttpException(
 }
 
 internal object AiGatewayClient {
+    @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
+    fun configure(context: Context) { pairedDeviceSigner = JarvisDevicePairingClient(context.applicationContext) }
+    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> =
+        (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized.")).signGatewayRequest(method, path, body)
+
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -44,24 +50,23 @@ internal object AiGatewayClient {
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull()
-            if (status == 401) return "Gateway rejected this request. Check that the Worker has the tokenless app routes deployed."
+            if (status == 401) return "Gateway rejected this request. Pair this Android installation with an enrolled JARVIS device."
             if (status !in 200..299) {
                 val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
                 return detail ?: "Gateway health check returned HTTP $status."
             }
-            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("publicAccess", false)) {
-                return "Gateway responded, but did not confirm tokenless public access."
+            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("authenticationRequired", false)) {
+                return "Gateway responded, but did not confirm paired-device authentication."
             }
             val providers = json.optJSONObject("providers")
-            val configured = listOf("gemini", "groq", "openrouter", "workers_ai", "grok")
+            val configured = listOf("gemini", "groq", "workers_ai", "grok")
                 .filter { providers?.optBoolean(it, false) == true }
             val providerStatus = if (configured.isEmpty()) "No AI providers are configured." else "Configured AI providers: " + configured.joinToString(", ") + "."
             val browserStatus = when {
                 providers?.optBoolean("cloudflare_browser", false) == true -> "Cloudflare Browser is configured."
-                providers?.optBoolean("tinyfish", false) == true -> "TinyFish is configured."
                 else -> "No browser provider is configured."
             }
-            return "Gateway reached successfully. No private token is required. $providerStatus $browserStatus"
+            return "Public gateway health is reachable and reports paired-device authentication is required. This check does not verify that this Android installation is paired or that a signed request succeeds. $providerStatus $browserStatus"
         } finally {
             connection.disconnect()
         }
@@ -86,6 +91,7 @@ internal object AiGatewayClient {
             readTimeout = 60_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/chat", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -149,6 +155,7 @@ internal object AiGatewayClient {
             readTimeout = 50_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/tts", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -185,6 +192,7 @@ internal object AiGatewayClient {
             readTimeout = 180_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/web-agent", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -194,7 +202,7 @@ internal object AiGatewayClient {
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 val message = response?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: "TinyFish web agent returned HTTP $status."
+                    ?: "Cloudflare Browser Run returned HTTP $status."
                 val details = response?.optString("details")?.takeIf { it.isNotBlank() }
                 throw AiGatewayHttpException(status, if (details != null) "$message $details" else message)
             }

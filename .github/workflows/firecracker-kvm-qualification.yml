@@ -1,16 +1,14 @@
 name: JARVIS Firecracker sandbox qualification
 
 on:
+  # Feature branches are qualified by pull_request; keep push qualification on main only.
   push:
     branches:
       - main
-      - feat/three-engine-integrated-acceptance-20261217
-      # Fixed-profile guest changes are qualified on their feature branch.
-      - feat/firecracker-fixed-python-compile-profile-20261218
-      - feat/firecracker-node-specialist-profile-20261218
   pull_request:
     branches:
       - main
+      - feat/fiverr-seller-mcp-readiness-20261219
       - feat/three-engine-integrated-acceptance-20261217
       - feat/firecracker-fixed-python-compile-profile-20261218
     paths:
@@ -25,9 +23,8 @@ permissions:
   contents: read
 
 concurrency:
+  # Keep active guest-image and KVM acceptance runs alive; do not cancel them on follow-up commits.
   group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
-  # Keep qualification runs alive: cancelling a guest-image build mid-build wastes
-  # the expensive immutable-image job and leaves the PR without a complete result.
   cancel-in-progress: false
 
 jobs:
@@ -55,6 +52,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_jarvis_firecracker_approval_gate.py' -v
       - name: Test persisted owner execution approval lifecycle
         run: python3 -m unittest discover -s tests -p 'test_jarvis_mission_execution_approval.py' -v
+      - name: Test pinned Android ES256 owner public-key verification
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_owner_signature.py' -v
       - name: Test JARVIS supervisor bootstrap trust wiring
         run: python3 -m unittest discover -s tests -p 'test_jarvis_firecracker_bootstrap.py' -v
       - name: Test owner-approved workspace snapshot and request builder

@@ -1,0 +1,44 @@
+name: JARVIS direct-provider routing validation
+
+on:
+  push:
+    branches:
+      - "main"
+  pull_request:
+    branches:
+      - "feat/fiverr-seller-mcp-readiness-20261219"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-direct-provider-routing-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
+  cancel-in-progress: false
+
+jobs:
+  worker-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-package-lock
+      - name: Run all Worker tests
+        run: npm test
+      - name: Type-check Worker
+        run: npm run typecheck
+      - name: Validate Worker deployment bundle without deploying
+        run: npx wrangler deploy --dry-run --outdir dist
+
+      - name: Verify production Worker deployment safeguards
+        working-directory: .
+        run: python3 -m unittest discover -s tests -p 'test_deploy_worker_gate.py' -v
