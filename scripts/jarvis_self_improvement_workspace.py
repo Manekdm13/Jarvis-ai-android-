@@ -1560,17 +1560,42 @@ def ask_model(prompt, context):
     return reply.strip()
 
 
+def _decode_ai_patch_object(reply):
+    """Decode a strict JSON patch object, tolerating common presentation wrappers.
+
+    Providers sometimes wrap otherwise valid JSON in Markdown fences or a short
+    preamble. Extracting a candidate object is safe only because the caller still
+    validates the exact summary/patch types and the patch review gate validates
+    every path and unified-diff header before anything is applied.
+    """
+    if not isinstance(reply, str) or len(reply.encode("utf-8")) > 24000:
+        raise WorkspaceError("AI patch response is missing or exceeds the 24 KiB response limit.")
+    candidates = [reply.strip()]
+    for match in re.finditer(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", reply, re.IGNORECASE):
+        candidates.append(match.group(1))
+    decoder = json.JSONDecoder()
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except (json.JSONDecodeError, TypeError):
+            value = None
+        if isinstance(value, dict) and isinstance(value.get("summary"), str) and isinstance(value.get("patch"), str):
+            return value
+    # Handle a concise provider preamble without accepting arbitrary prose as a patch.
+    for match in re.finditer(r"\{", reply):
+        try:
+            value, _end = decoder.raw_decode(reply[match.start():])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(value, dict) and isinstance(value.get("summary"), str) and isinstance(value.get("patch"), str):
+            return value
+    raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.")
+
+
 def parse_ai_patch(reply):
-    try:
-        data = json.loads(reply)
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
-    if not isinstance(data, dict):
-        raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
+    data = _decode_ai_patch_object(reply)
     summary_value = data.get("summary")
     patch = data.get("patch")
-    if not isinstance(summary_value, str) or not isinstance(patch, str):
-        raise WorkspaceError("AI response must contain string summary and patch fields.")
     summary = summary_value.strip()[:500] or "AI-generated improvement"
     if not patch.strip():
         # An intentional no-op is distinct from malformed or incomplete model output.

@@ -462,8 +462,21 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         summary, parsed = workspace.parse_ai_patch(json.dumps({"summary": "Fix sample", "patch": patch_text}))
         self.assertEqual("Fix sample", summary)
         self.assertEqual(patch_text, parsed)
+        fenced = "Here is the requested result:\n```json\n" + json.dumps({"summary": "Fix sample", "patch": patch_text}) + "\n```"
+        self.assertEqual(("Fix sample", patch_text), workspace.parse_ai_patch(fenced))
+        prefaced = "Structured result follows: " + json.dumps({"summary": "Fix sample", "patch": patch_text})
+        self.assertEqual(("Fix sample", patch_text), workspace.parse_ai_patch(prefaced))
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch("I cannot provide a patch for this request.")
+        # Enforce both transport-response and patch-size limits before review/apply.
+        oversized_response = json.dumps({"summary": "No change", "patch": ""}) + (" " * 24000)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(oversized_response)
+        oversized_patch = "diff --git a/sample.py b/sample.py\\n" + ("x" * 6000)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(json.dumps({"summary": "Too large", "patch": oversized_patch}))
 
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
@@ -656,7 +669,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             validate_mock.call_args.args[0]["checks"],
         )
         self.assertTrue(result["ok"], result)
-        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
         self.assertIn("not pushed", result["evidence"])
         self.assertNotEqual(self.base, result["revision"])
