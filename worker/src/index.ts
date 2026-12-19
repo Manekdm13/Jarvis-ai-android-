@@ -150,8 +150,12 @@ async function readPublicOfficialPage(
       const doc = (globalThis as any).document;
       const body = doc?.body;
       const title = String(doc?.title || "").trim();
-      const text = String(body?.innerText || body?.textContent || "")
+      const bodyText = String(body?.innerText || body?.textContent || "")
         .replace(/\s+/g, " ").trim();
+      const contactLinks = Array.from(doc.querySelectorAll('a[href^="mailto:"], a[href^="tel:"]'))
+        .map((anchor: any) => String(anchor.getAttribute("href") || "").slice(0, 200))
+        .slice(0, 20).join(" ");
+      const text = (bodyText.slice(0, 1200) + " " + contactLinks).replace(/\s+/g, " ").trim();
       return { title, text };
     });
     const finalUrl = page.url();
