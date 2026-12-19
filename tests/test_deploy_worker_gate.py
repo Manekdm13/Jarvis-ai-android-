@@ -31,6 +31,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             "build",
             "emulator-smoke-test",
             "live-self-improvement-integration",
+            "live-browser-run",
             "firecracker-unit-tests",
             "guest-image-build",
             "firecracker-kvm-vsock-smoke",
