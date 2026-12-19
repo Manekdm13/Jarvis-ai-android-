@@ -886,19 +886,19 @@ async function shortTokenFingerprint(value: string): Promise<string> {
 /** Compare bearer tokens without returning early on the first differing byte. */
 /** Accept both the documented JARVIS name and the standard Gemini secret name. */
 function geminiApiKey(env: Env): string {
-  return cleanSecret(env.JARVIS_AI_KEY || env.GEMINI_API_KEY || env.GEMINI_API_KEY_2);
+  return cleanSecret(env.GEMINI_API_KEY_2 || env.JARVIS_AI_KEY || env.GEMINI_API_KEY);
 }
 
 function openRouterApiKey(env: Env): string {
-  return cleanSecret(env.OPENROUTER_API_KEY || env.OPENROUTER_API_KEY_2);
+  return cleanSecret(env.OPENROUTER_API_KEY_2 || env.OPENROUTER_API_KEY);
 }
 
 function groqApiKey(env: Env): string {
-  return cleanSecret(env.GROQ_API_KEY || env.GROQ_API_KEY_2);
+  return cleanSecret(env.GROQ_API_KEY_2 || env.GROQ_API_KEY);
 }
 
 function grokApiKey(env: Env): string {
-  return cleanSecret(env.GROK_API_KEY || env.GROK_API_KEY_2);
+  return cleanSecret(env.GROK_API_KEY_2 || env.GROK_API_KEY);
 }
 
 function constantTimeTextMatches(provided: string, expected: string): boolean {
