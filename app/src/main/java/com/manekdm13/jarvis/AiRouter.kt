@@ -6,22 +6,30 @@ internal enum class AiMode { AUTO, ONLINE_ONLY, OFFLINE_ONLY }
 internal enum class LocalModelStatus { NOT_DOWNLOADED, DOWNLOADING, READY, LOADING, BUSY, FAILED }
 internal enum class AiResponseSource { ONLINE, LOCAL }
 
-internal data class RoutedAiResponse(val text: String, val source: AiResponseSource) {
+internal data class AiProviderResult(
+    val text: String,
+    val capabilityAssessmentJson: String? = null
+)
+
+internal data class RoutedAiResponse(
+    val text: String,
+    val source: AiResponseSource,
+    val capabilityAssessmentJson: String? = null
+) {
     init { require(text.isNotBlank()) { "AI response must not be blank." } }
 }
 
-internal interface OnlineAiProvider { suspend fun generate(prompt: String): String }
+internal interface OnlineAiProvider {
+    suspend fun generate(prompt: String): String
+    suspend fun generateStructured(prompt: String): AiProviderResult =
+        AiProviderResult(generate(prompt))
+}
 internal interface LocalAiProvider {
     val status: LocalModelStatus
     suspend fun generate(prompt: String): String
 }
 
-/**
- * Provider-independent JARVIS routing.
- *
- * AUTO uses the device model whenever it is ready. The owned gateway is a
- * fallback, not the default brain. OFFLINE_ONLY is a hard network boundary.
- */
+/** One policy boundary for ordinary chat and JARVIS specialist reasoning. */
 internal class AiRouter(
     private val online: OnlineAiProvider,
     private val local: LocalAiProvider
@@ -29,24 +37,26 @@ internal class AiRouter(
     suspend fun generate(prompt: String, mode: AiMode): RoutedAiResponse {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         return when (mode) {
-            AiMode.ONLINE_ONLY ->
-                RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
+            AiMode.ONLINE_ONLY -> onlineResult(prompt)
             AiMode.OFFLINE_ONLY -> generateLocal(prompt)
             AiMode.AUTO -> generateLocalFirst(prompt)
         }
     }
 
+    private suspend fun onlineResult(prompt: String): RoutedAiResponse {
+        val result = online.generateStructured(prompt)
+        return RoutedAiResponse(result.text.requireResponse(), AiResponseSource.ONLINE, result.capabilityAssessmentJson)
+    }
+
     private suspend fun generateLocalFirst(prompt: String): RoutedAiResponse {
-        if (local.status != LocalModelStatus.READY) {
-            return RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
-        }
+        if (local.status != LocalModelStatus.READY) return onlineResult(prompt)
         try {
             return RoutedAiResponse(local.generate(prompt).requireResponse(), AiResponseSource.LOCAL)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // A corrupt/unusable local runtime must not strand an online-capable user.
-            return RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
+            // A damaged/unusable local runtime must not strand an online-capable user.
+            return onlineResult(prompt)
         }
     }
 
