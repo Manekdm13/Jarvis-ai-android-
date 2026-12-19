@@ -1,5 +1,6 @@
 import base64
 import json
+import hashlib
 import os
 import shutil
 import subprocess
@@ -36,7 +37,7 @@ class PinnedP256OwnerVerifierTests(unittest.TestCase):
         if len(point) != 65 or point[0] != 0x04:
             raise RuntimeError("OpenSSL returned an unexpected P-256 public point.")
         cls.owner_id = "jarvis-owner-primary"
-        cls.key_id = "jarvis-owner-p256-test-0123456789abcdef"
+        cls.key_id = "jarvis-owner-p256-" + hashlib.sha256(public_der).hexdigest()[:24]
         cls.jwk = {
             "kty": "EC",
             "crv": "P-256",
@@ -107,6 +108,17 @@ class PinnedP256OwnerVerifierTests(unittest.TestCase):
             PinnedP256OwnerVerifier(
                 owner_id=self.owner_id, signing_key_id=self.key_id,
                 public_key_jwk=unknown_field, openssl_binary=self.openssl,
+            )
+
+    def test_rejects_key_id_not_derived_from_pinned_public_key(self):
+        fake_key_id = "jarvis-owner-p256-" + "0" * 24
+        fake_jwk = dict(self.jwk, kid=fake_key_id)
+        with self.assertRaises(OwnerSignatureError):
+            PinnedP256OwnerVerifier(
+                owner_id=self.owner_id,
+                signing_key_id=fake_key_id,
+                public_key_jwk=fake_jwk,
+                openssl_binary=self.openssl,
             )
 
     def test_rejects_wrong_kid_and_malformed_coordinates(self):
