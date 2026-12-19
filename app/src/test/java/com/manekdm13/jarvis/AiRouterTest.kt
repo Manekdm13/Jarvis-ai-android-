@@ -17,7 +17,7 @@ class AiRouterTest {
         val local = FakeLocal("local answer")
         AiRouter(FakeOnline("cloud answer"), local).generate("what next?", AiMode.AUTO, "Earlier turn: build JARVIS")
         assertTrue(local.lastPrompt.orEmpty().contains("Earlier turn: build JARVIS"))
-        assertTrue(local.lastPrompt.orEmpty().contains("USER REQUEST:\\nwhat next?"))
+        assertTrue(local.lastPrompt.orEmpty().contains("USER REQUEST:\nwhat next?"))
     }
 
     @Test fun autoFallsBackToOnlineWhenLocalModelIsNotReady() = runBlocking {
