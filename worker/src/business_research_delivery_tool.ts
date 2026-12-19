@@ -70,12 +70,24 @@ function validInput(value: unknown): value is BusinessResearchInput {
     Number.isInteger(v.maxLeads) && (v.maxLeads as number) >= 1 && (v.maxLeads as number) <= 6;
 }
 
-function hostOf(value: string): string | null {
+function safePublicUrl(value: string): string | null {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return null;
-    return url.hostname.toLowerCase().replace(/^www\./, "");
+    if ([...url.searchParams.keys()].some((key) =>
+      /token|secret|password|auth|session|credential|signature|(^|_)key($|_)/i.test(key))) return null;
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^utm_/i.test(key) || /^(gclid|fbclid|mc_cid|mc_eid)$/i.test(key)) url.searchParams.delete(key);
+    }
+    url.hash = "";
+    return url.href;
   } catch { return null; }
+}
+
+function hostOf(value: string): string | null {
+  const safeUrl = safePublicUrl(value);
+  if (!safeUrl) return null;
+  return new URL(safeUrl).hostname.toLowerCase().replace(/^www\./, "");
 }
 
 function rootWebsite(value: string): string {
@@ -221,14 +233,16 @@ export function registerBusinessResearchDeliveryTool(
         const host = hostOf(candidate.url);
         if (!host || BLOCKED_HOSTS.has(host) ||
             [...BLOCKED_HOSTS].some((blocked) => host.endsWith("." + blocked))) continue;
+        const sourceUrl = safePublicUrl(candidate.url);
+        if (!sourceUrl) continue;
         let website: string;
-        try { website = rootWebsite(candidate.url); } catch { continue; }
+        try { website = rootWebsite(sourceUrl); } catch { continue; }
         if (seen.has(host)) {
           duplicateWebsitesRemoved++;
           continue;
         }
         seen.add(host);
-        validCandidates.push({ candidate, host, website });
+        validCandidates.push({ candidate: { ...candidate, url: sourceUrl }, host, website });
       }
 
       const attempted: BusinessLead[] = [];
@@ -245,7 +259,8 @@ export function registerBusinessResearchDeliveryTool(
         const batchResults = await Promise.all(batch.map(async ({ candidate, host, website }): Promise<BusinessLead> => {
           try {
             const page = await readPage(candidate.url, context.signal);
-            const finalHost = hostOf(page.finalUrl);
+            const finalUrl = safePublicUrl(page.finalUrl);
+            const finalHost = finalUrl ? hostOf(finalUrl) : null;
             const sameSite = finalHost === host || (finalHost !== null && finalHost.endsWith("." + host));
             const readable = sameSite && page.httpStatus !== null &&
               page.httpStatus >= 200 && page.httpStatus < 300 && page.text.trim().length >= 80;
@@ -273,7 +288,7 @@ export function registerBusinessResearchDeliveryTool(
             return {
               company: title,
               website,
-              sourceUrl: page.finalUrl,
+              sourceUrl: finalUrl!,
               sourceTitle,
               evidenceExcerpt: text.slice(0, 1000),
               publicBusinessEmails: extractRoleEmails(text),
