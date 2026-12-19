@@ -1595,7 +1595,7 @@ export default {
     registerIncomeOperatorReadinessTool(coreToolRegistry);
     registerIncomeDelegationPolicyTool(coreToolRegistry);
     if (env.BROWSER && publicSearch) {
-      const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048);
+      const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || url.origin;
       registerBusinessResearchDeliveryTool(
         coreToolRegistry,
         publicSearch,
