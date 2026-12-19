@@ -117,7 +117,7 @@ test("business research is not ready for a Google Sheets client brief without Sh
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status, "qualified");
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "missing");
 });
-\ntest("Brain can request an honest live readiness inventory", async () => {
+test("Brain can request an honest live readiness inventory", async () => {
   const registry = new ToolRegistry();
   registry.register({
     name: "income.opportunities.discover",
