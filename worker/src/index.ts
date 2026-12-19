@@ -712,7 +712,7 @@ async function authenticatePairedGatewayRequest(request: Request, env: Env): Pro
   const timestamp = request.headers.get("X-Jarvis-Timestamp") || "";
   const nonce = request.headers.get("X-Jarvis-Nonce") || "";
   const signatureText = request.headers.get("X-Jarvis-Signature") || "";
-  if (!validDeviceId(deviceId) || !/^\\d{13}$/.test(timestamp) ||
+  if (!validDeviceId(deviceId) || !/^\d{13}$/.test(timestamp) ||
       Math.abs(Date.now() - Number(timestamp)) > 60_000 ||
       !/^[A-Za-z0-9_-]{24,96}$/.test(nonce) || signatureText.length > 200) {
     return { ok: false, status: 401, error: "A fresh paired-device signature is required." };
