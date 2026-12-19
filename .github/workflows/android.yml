@@ -1,11 +1,14 @@
 name: Android debug APK, signed installable APK, and emulator tests
 
 on:
+  # Feature branches are validated by pull_request; running both push and PR
+  # events for the same commit duplicated the entire Android/emulator matrix.
+  # Keep push CI for the integration branch only.
   push:
-    branches: [ "main", "feat/**", "!feat/android-firecracker-signed-dispatch-20261219", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-persist-approved-standing-scope", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "test/*" ]
+    branches: [ "main" ]
   pull_request:
     # PR filters match the target/base branch, including stacked self-improvement PRs.
-    branches: [ "main", "feat/firecracker-outbound-host-broker-20261218", "feat/android-firecracker-signed-dispatch-20261219", "feat/three-engine-ci-resilience-20261219", "feat/firecracker-node-specialist-profile-20261218", "feat/capability-growth-engine-foundation", "feat/three-engine-execution-loop", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
+    branches: [ "feat/three-engine-ci-resilience-20261219", "main", "feat/firecracker-outbound-host-broker-20261218", "feat/android-firecracker-signed-dispatch-20261219", "feat/firecracker-node-specialist-profile-20261218", "feat/capability-growth-engine-foundation", "feat/three-engine-execution-loop", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
@@ -261,14 +264,6 @@ jobs:
           const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
           if (data.ok !== true || data.publicAccess !== true) throw new Error('Gateway did not advertise tokenless app access.');
           NODE
-          CHAT_STATUS="$(curl --silent --show-error --max-time 75 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"Reply with the exact text JARVIS_TOKENLESS_CHAT_OK","history":"","specialistId":null}')"
-          test "$CHAT_STATUS" = "200" || { echo "::error::Tokenless chat returned HTTP $CHAT_STATUS."; cat "$CHAT"; exit 1; }
-          node - "$CHAT" <<'NODE'
-          const fs = require('node:fs');
-          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Tokenless chat returned no AI reply.');
-          console.log('Tokenless chat completed via provider:', data.provider);
-          NODE
           BROWSER_STATUS="$(curl --silent --show-error --max-time 60 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
           test "$BROWSER_STATUS" = "200" || { echo "::error::Tokenless Browser Run returned HTTP $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
           node - "$BROWSER" <<'NODE'
@@ -280,6 +275,14 @@ jobs:
             throw new Error('Tokenless Browser Run did not meet the read-only success contract.');
           }
           console.log('Tokenless Cloudflare Browser Run passed:', data.result.title);
+          NODE
+          CHAT_STATUS="$(curl --silent --show-error --max-time 75 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"Reply with the exact text JARVIS_TOKENLESS_CHAT_OK","history":"","specialistId":null}')"
+          test "$CHAT_STATUS" = "200" || { echo "::error::Tokenless chat returned HTTP $CHAT_STATUS."; cat "$CHAT"; exit 1; }
+          node - "$CHAT" <<'NODE'
+          const fs = require('node:fs');
+          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Tokenless chat returned no AI reply.');
+          console.log('Tokenless chat completed via provider:', data.provider);
           NODE
 
   signed-installable-apk:

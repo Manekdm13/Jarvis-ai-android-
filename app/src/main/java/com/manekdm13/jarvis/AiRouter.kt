@@ -16,6 +16,11 @@ internal interface LocalAiProvider {
     suspend fun generate(prompt: String): String
 }
 
+/**
+ * JARVIS-owned provider policy. AUTO prefers a ready local model and only
+ * falls back to the online adapter when local inference is unavailable or fails.
+ * OFFLINE_ONLY is a hard network boundary.
+ */
 internal class AiRouter(
     private val online: OnlineAiProvider,
     private val local: LocalAiProvider
@@ -23,20 +28,28 @@ internal class AiRouter(
     suspend fun generate(prompt: String, mode: AiMode): RoutedAiResponse {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         return when (mode) {
-            AiMode.ONLINE_ONLY -> RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
-            AiMode.OFFLINE_ONLY -> generateLocal(prompt)
-            AiMode.AUTO -> try {
-                RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (onlineFailure: Exception) {
-                if (local.status != LocalModelStatus.READY) throw onlineFailure
-                generateLocal(prompt)
+            AiMode.ONLINE_ONLY -> onlineResponse(prompt)
+            AiMode.OFFLINE_ONLY -> localResponse(prompt)
+            AiMode.AUTO -> {
+                if (local.status != LocalModelStatus.READY) {
+                    onlineResponse(prompt)
+                } else {
+                    try {
+                        localResponse(prompt)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        onlineResponse(prompt)
+                    }
+                }
             }
         }
     }
 
-    private suspend fun generateLocal(prompt: String): RoutedAiResponse {
+    private suspend fun onlineResponse(prompt: String) =
+        RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
+
+    private suspend fun localResponse(prompt: String): RoutedAiResponse {
         check(local.status == LocalModelStatus.READY) {
             "Offline AI model is not ready (status: ${local.status}). Download or load a model first."
         }
