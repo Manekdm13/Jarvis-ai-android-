@@ -65,6 +65,7 @@ def execute_evaluated_cycle(
         result["ok"] = False
         result["status"] = "blocked"
         result["error"] = "Executor reported completion without a verified supervisor receipt and workspace digest."
+        result["evidence"] = "Fail-closed: the self-reported completion was rejected; no verified improvement or capability growth was recorded."
         status = "blocked"
 
     candidate = result.get("capability_candidate")
