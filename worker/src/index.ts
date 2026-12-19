@@ -1400,7 +1400,7 @@ async function handleMissionCreate(request: Request, env: Env, ownerDeviceId: st
   try {
     const mission = await createCanonicalMission(env.DEVICE_DB as any, input, ownerDeviceId);
     try {
-      await env.MISSION_WORKFLOW.create({ id: missionId, params: { missionId } });
+      await env.MISSION_WORKFLOW.create({ id: missionId, params: { missionId, ownerDeviceId } });
     } catch {
       // A duplicate or uncertain create is reconciled against the stable identity.
       await env.MISSION_WORKFLOW.get(missionId);
