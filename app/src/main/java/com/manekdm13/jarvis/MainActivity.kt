@@ -663,6 +663,43 @@ private fun JarvisApp(
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
         when {
+            normalizedCommand in setOf("show owner signing key", "export owner signing key") -> {
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { JarvisOwnerApprovalSigner().registration() }
+                    }
+                    record(question, result.fold(
+                        onSuccess = { registration ->
+                            "Owner public key registration (public key only; private key never leaves Android Keystore): " +
+                                "owner_id=${registration.ownerId}; signing_key_id=${registration.signingKeyId}; " +
+                                "fingerprint_sha256=${registration.fingerprintSha256}; " +
+                                "hardware_backed=${registration.hardwareBacked}; jwk=${registration.publicKeyJwk}. " +
+                                "The dedicated host administrator must pin these exact values before any owner-signed execution can be accepted. " +
+                                "This does not provision or qualify a host."
+                        },
+                        onFailure = { error ->
+                            "Owner signing key could not be prepared: ${error.message ?: "unknown error"}. No key registration was exported."
+                        }
+                    ))
+                }
+                return
+            }
+            normalizedCommand.startsWith("pair dedicated host ") -> {
+                val parts = question.trim().split(Regex("\\s+"), limit = 5)
+                if (parts.size != 5) {
+                    record(question, "Use: pair dedicated host <host device ID> <one-time pairing code>. Generate the code on the separately provisioned host device. Pairing does not qualify or enable execution.")
+                } else {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                JarvisDevicePairingClient(context).pairDedicatedHost(gatewayUrl, parts[3], parts[4])
+                            }
+                        }
+                        record(question, result.getOrElse { "Dedicated-host pairing failed: ${it.message ?: "unknown error"}. No host was paired." })
+                    }
+                }
+                return
+            }
             normalizedCommand.startsWith("pair device ") -> {
                 val parts = question.trim().split(Regex("\\s+"), limit = 4)
                 if (parts.size != 4) {
