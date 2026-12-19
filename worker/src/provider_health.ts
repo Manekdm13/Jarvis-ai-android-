@@ -110,11 +110,10 @@ export async function providerCanAttempt(
   const state = await readState(db, provider, fingerprint);
   if (!state) return { allowed: true };
   if (state.configFingerprint !== fingerprint) {
-    await writeState(db, provider, {
-      configFingerprint: fingerprint, status: "healthy", failureCount: 0,
-      cooldownUntilMs: null, lastErrorClass: null, lastLatencyMs: null,
-      lastSuccessAtMs: null,
-    }, now);
+    // A changed credential/model is eligible for a fresh attempt, but is not
+    // proven healthy until inference succeeds. Keep the old row untouched;
+    // diagnostics compare fingerprints and therefore report the new config
+    // as unknown until recordProviderSuccess records a real success.
     return { allowed: true };
   }
   if (state.status === "disabled") return { allowed: false, reason: "provider credentials or configuration need attention" };
