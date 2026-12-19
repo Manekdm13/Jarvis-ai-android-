@@ -303,7 +303,7 @@ test("Gemini-only configuration works without a broker key", async () => {
     const res = await worker.fetch(
       request({ message: "hello" }),
       env({ JARVIS_AI_KEY: "  \"test-gemini-\r\nkey\"  " }),
-    );
+  );
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.reply, "Gemini only");
@@ -321,7 +321,7 @@ test("Groq provider is called through its OpenAI-compatible chat endpoint", asyn
     return response({ model: "openai/gpt-oss-20b", choices: [{ message: { content: "Groq reply" } }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "debug this code" }), env({ JARVIS_AI_KEY: undefined, OPENROUTER_API_KEY: undefined }));
+    const res = await worker.fetch(request({ message: "debug this code" }), env({ JARVIS_AI_KEY: undefined,  }));
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.provider, "groq");
@@ -371,7 +371,7 @@ test("health reports Grok configuration without exposing its key", async () => {
 
 test("Cloudflare Workers AI is available as a provider fallback", async () => {
   const res = await worker.fetch(request({ message: "hello" }), env({
-    JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
+    JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, 
     AI: { run: async () => ({ response: "Cloudflare reply" }) },
   }));
   const data = await res.json();
@@ -387,7 +387,7 @@ test("actual oversized request bodies are rejected", async () => {
 
 test("chat fails clearly when no provider is configured", async () => {
   const res = await worker.fetch(request({ message: "hello" }), env({
-    JARVIS_AI_KEY: undefined, OPENROUTER_API_KEY: undefined, GROQ_API_KEY: undefined, AI: undefined,
+    JARVIS_AI_KEY: undefined,  GROQ_API_KEY: undefined, AI: undefined,
   }));
   assert.equal(res.status, 503);
 });
@@ -462,7 +462,7 @@ test("TinyFish web-agent route accepts tokenless requests, forwards the task, an
         body: JSON.stringify({ url: "https://example.com/pricing", goal: "Summarize the public plans. Do not purchase anything." }),
       }),
       env({ TINYFISH_API_KEY: secret }),
-    );
+  );
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.provider, "tinyfish");
@@ -492,7 +492,7 @@ test("TinyFish fallback blocks consequential website actions but allows explicit
         body: JSON.stringify({ url: "https://example.com", goal: "Submit this application form." }),
       }),
       env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
-    );
+  );
     assert.equal(blocked.status, 403);
     assert.match((await blocked.json()).error, /read-only research/);
     assert.equal(calls, 0);
@@ -504,7 +504,7 @@ test("TinyFish fallback blocks consequential website actions but allows explicit
         body: JSON.stringify({ url: "https://example.com", goal: "Summarize the public plans. Do not purchase anything." }),
       }),
       env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
-    );
+  );
     assert.equal(safe.status, 200);
     assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
@@ -654,7 +654,7 @@ test("complex requests fall back to one model when fewer than three providers ar
   };
   try {
     const onlyGemini = env({
-      OPENROUTER_API_KEY: undefined,
+      
       GROQ_API_KEY: undefined,
       AI: undefined,
       GROK_API_KEY: undefined,
