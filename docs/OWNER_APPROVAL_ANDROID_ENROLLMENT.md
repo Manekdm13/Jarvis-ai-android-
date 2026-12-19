@@ -71,6 +71,6 @@ The helper is implemented and unit-tested, but the runtime factory must still be
 
 ## Still required before execution
 
-The host workspace-preview flow must provide the exact workspace digest and scope that the user is approving. The current mission store does not yet persist the complete task/approval envelope, and the Android owner-signing primitive is not yet wired into the three-engine execution coordinator. The dedicated host runtime factory, production owner verifier, production host, observer and receipt keys, and independent host qualification also remain external prerequisites.
+The host workspace-preview flow must provide the exact workspace digest and scope that the user is approving. The current mission store does not yet persist the complete task/approval envelope, and the Android owner-signing primitive is not yet wired into the three-engine execution coordinator. The dedicated host runtime factory and its root-owned owner-key pin configuration, production host, observer and receipt keys, and independent host qualification also remain external prerequisites.
 
 Until those pieces are implemented and qualified, missions remain waiting/blocked. Do not paste private keys, host tokens, or other credentials into ChatGPT or the repository.
