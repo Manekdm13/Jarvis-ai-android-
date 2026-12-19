@@ -111,7 +111,7 @@ internal class JarvisOwnerApprovalSigner {
                             val authenticatedSignature = result.cryptoObject?.signature
                                 ?: error("Android did not return the authenticated signing operation.")
                             val signed = JSONObject(unsigned.toString())
-                                .put("signature", base64Url(authenticatedSignature.sign()))
+                                .put("signature", JarvisOwnerApprovalSignatureEncoding.encodeDerEcdsa(authenticatedSignature.sign()))
                             onSigned(signed)
                         } catch (error: Exception) {
                             onError("Owner approval could not be signed: ${error.message ?: "unknown error"}")
