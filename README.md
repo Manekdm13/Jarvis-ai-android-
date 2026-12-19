@@ -9,11 +9,11 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Android speech-recognition intent and Text-to-Speech replies (press-to-talk; no wake-word service yet).
 - HTTPS chat client for the Cloudflare Worker AI gateway.
 - Task-aware direct-provider routing in the Worker: Gemini, Groq, Cloudflare Workers AI, and optional xAI Grok. Only configured providers are attempted.
-- Direct-provider model routing keeps provider credentials exclusively in Cloudflare Worker secrets. Chat and read-only browser endpoints are currently public and IP-rate-limited; per-device authentication is not yet implemented.
+- Direct-provider model routing keeps provider credentials exclusively in Cloudflare Worker secrets. Chat, browser, TTS and food-calculation POST routes require replay-protected Android Keystore signatures from a paired enrolled device.
 - Gateway connection test in the app. It checks HTTPS reachability and provider/browser binding availability; this is not an authentication test.
 - Device-local conversation history encrypted with Android Keystore, with a searchable **Remember** screen.
 - Opt-in encrypted personal profile. The suggested profile is display-only until the owner explicitly saves it; only the saved profile is included in online chat context. It can be edited or cleared.
-- User-directed, read-only web research through the Cloudflare Browser Run binding. The endpoint is currently public and IP-rate-limited; per-device authentication is still a production-readiness blocker.
+- User-directed, read-only web research through the Cloudflare Browser Run binding. The endpoint requires a replay-protected signature from the paired Android device.
 - User-enabled Android Accessibility Service for explicit screen-text inspection, scrolling, Back/Home navigation, and text-matched taps gated by a one-time in-app approval. This is a limited UI-control bridge, not unrestricted device administration.
 - User-enabled Notification Listener Service that keeps up to 30 recent notification summaries in process memory only; notification contents are surfaced only when the user asks JARVIS to check notifications.
 - Scoped gallery index for images/videos (names, sizes and dates only), plus user-selected folder access through Android's Storage Access Framework. JARVIS can list top-level shared-folder files and read plain-text/JSON files; other document types are opened with their associated Android app.
@@ -48,7 +48,7 @@ See [worker/README.md](worker/README.md) for Cloudflare deployment, provider sec
 
 ## Privacy and security
 
-Conversation history and the optional personal profile are stored locally using Android Keystore-backed encryption. The current public gateway does not use an app bearer token; per-device authentication remains a production blocker. Provider API keys must never be placed in Android source code, APK assets, logs, or GitHub files; store them as Cloudflare Worker secrets. Online chat sends the message and recent conversation context, including a saved profile if enabled, to the configured provider. Do not send passwords, OTPs, or other secrets.
+Conversation history and the optional personal profile are stored locally using Android Keystore-backed encryption. The gateway uses a paired-device P-256 signing key protected by Android Keystore; the private key never leaves the device. Provider API keys must never be placed in Android source code, APK assets, logs, or GitHub files; store them as Cloudflare Worker secrets. Online chat sends the message and recent conversation context, including a saved profile if enabled, to the configured provider. Do not send passwords, OTPs, or other secrets.
 
 ## Build and release
 
