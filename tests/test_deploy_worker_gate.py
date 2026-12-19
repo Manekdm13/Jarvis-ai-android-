@@ -48,6 +48,13 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
 
+    def test_optional_provider_fallbacks_are_cost_gated_by_default(self):
+        wrangler = (WORKFLOW.parents[2] / "worker" / "wrangler.toml").read_text(encoding="utf-8")
+        self.assertIn('GROK_ENABLED = "false"', wrangler)
+        self.assertIn('WORKERS_AI_ENABLED = "false"', wrangler)
+        self.assertIn('WORKERS_AI_MODEL = "@cf/zai-org/glm-4.7-flash"', wrangler)
+        self.assertNotIn("@cf/meta/llama-3.1-8b-instruct", wrangler)
+
     def test_deployment_source_contains_and_qualifies_the_host_broker(self):
         root = WORKFLOW.parents[2]
         broker = root / "sandbox" / "firecracker_host" / "host_broker.py"
