@@ -33,6 +33,7 @@ export interface Env {
   OPENROUTER_MODEL?: string;
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
+  WORKERS_AI_ENABLED?: string;
   AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<any> };
   JARVIS_APP_TOKEN?: string;
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
@@ -1088,6 +1089,10 @@ async function askGrok(env: Env, system: string, prompt: string): Promise<{ repl
   return { reply, model: data?.model || model };
 }
 
+function workersAiEnabled(env: Env): boolean {
+  return workersAiEnabled(env) && (env.WORKERS_AI_ENABLED || "").trim().toLowerCase() === "true";
+}
+
 function workersAiModel(env: Env): string {
   const configured = (env.WORKERS_AI_MODEL || "").trim();
   // Ignore retired model overrides instead of allowing stale dashboard variables
@@ -1302,7 +1307,7 @@ export default {
         ok: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(env.OPENROUTER_API_KEY), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
+        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(env.OPENROUTER_API_KEY), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: workersAiEnabled(env), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
         authenticationConfigured: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32,
         appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
           ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
@@ -1320,7 +1325,7 @@ export default {
           openrouter: Boolean(cleanSecret(env.OPENROUTER_API_KEY)),
           groq: Boolean(cleanSecret(env.GROQ_API_KEY)),
           grok: Boolean(cleanSecret(env.GROK_API_KEY)),
-          workers_ai: Boolean(env.AI),
+          workers_ai: workersAiEnabled(env),
           cloudflare_browser: Boolean(env.BROWSER),
           tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)),
         },
@@ -1441,7 +1446,7 @@ export default {
             openrouter: Boolean(env.OPENROUTER_API_KEY),
             groq: Boolean(env.GROQ_API_KEY),
             grok: Boolean(cleanSecret(env.GROK_API_KEY)),
-            workers_ai: Boolean(env.AI),
+            workers_ai: workersAiEnabled(env),
           };
           let answer = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
           let model = "raw-page-extraction";
@@ -1591,7 +1596,7 @@ export default {
       gemini: Boolean(geminiApiKey(env)),
       openrouter: Boolean(env.OPENROUTER_API_KEY),
       groq: Boolean(env.GROQ_API_KEY),
-      workers_ai: Boolean(env.AI),
+      workers_ai: workersAiEnabled(env),
       grok: Boolean(cleanSecret(env.GROK_API_KEY)),
     };
     const order = providerOrder(message).filter((provider) => available[provider]);
