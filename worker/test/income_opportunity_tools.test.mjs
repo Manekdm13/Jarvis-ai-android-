@@ -12,8 +12,6 @@ function createRouter(search) {
 
 const input = {
   country: "Pakistan",
-  skills: ["Microsoft Excel", "food safety"],
-  workSummary: "Entry-level research, documentation and data work",
   channels: ["freelance", "remote_employment", "microtasks", "google_programs"],
 };
 
@@ -37,6 +35,9 @@ test("Income Operator searches multiple earning channels and marks every lead un
   assert.match(query, /cross-border freelance work/i);
   assert.match(query, /countries served|residency restrictions/i);
   assert.match(query, /Google Opinion Rewards/);
+  assert.match(query, /Execution operator: JARVIS/);
+  assert.match(query, /not the account owner.s education, CV, employment history or personal skill list/i);
+  assert.doesNotMatch(query, /Microsoft Excel|food safety|Entry-level research/);
   assert.match(query, /withdrawal|payment methods/i);
   assert.equal(result.result.data.verification, "candidate_unverified");
   assert.deepEqual(result.result.data.results.map((lead) => lead.channel), [
@@ -51,7 +52,8 @@ test("Income Operator rejects malformed inputs before searching", async () => {
   const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
   const invalid = [
     { ...input, country: " " },
-    { ...input, skills: [] },
+    { ...input, ownerSkills: ["Excel"] },
+    { ...input, extra: true },
     { ...input, channels: ["unknown"] },
     { ...input, channels: ["freelance", "freelance"] },
     { ...input, extra: true },
