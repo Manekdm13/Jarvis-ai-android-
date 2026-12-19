@@ -176,3 +176,14 @@ export async function providerHealthSummary(
   }
   return result;
 }
+
+
+export async function providerHealthStorageMode(db: ProviderHealthDb | undefined): Promise<string> {
+  if (!db) return "isolate-memory-only";
+  try {
+    await db.prepare("SELECT provider FROM gateway_provider_health LIMIT 1").first();
+    return "d1";
+  } catch {
+    return "isolate-memory-fallback";
+  }
+}
