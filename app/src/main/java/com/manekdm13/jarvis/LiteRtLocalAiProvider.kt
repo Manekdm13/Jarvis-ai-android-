@@ -43,7 +43,8 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider, AutoCl
         withContext(dispatcher) {
             check(!closed.get()) { "Local AI provider is closed." }
             if (currentStatus == LocalModelStatus.READY || currentStatus == LocalModelStatus.BUSY) return@withContext
-            if (!modelFile.isFile || modelFile.length() <= 0L) {
+            val modelStore = LiteRtModelStore(appContext)
+            if (modelFile != modelStore.modelFile || !modelStore.isReady()) {
                 currentStatus = LocalModelStatus.NOT_DOWNLOADED
                 return@withContext
             }
