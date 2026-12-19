@@ -51,6 +51,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   ]);
 
   assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.businessResearchReady, false);
   assert.equal(result.appInstallationReady, false);
   assert.equal(result.endToEndOperatorReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "opportunity_discovery")?.status,
@@ -72,6 +73,7 @@ test("tool names without independent production qualification never enable readi
   const result = assessIncomeOperatorReadiness(allRequiredTools);
 
   assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.businessResearchReady, false);
   assert.equal(result.appInstallationReady, false);
   assert.equal(result.endToEndOperatorReady, false);
   assert.ok(result.capabilities.every((item) => item.status === "wired_unqualified"));
@@ -81,6 +83,7 @@ test("all required capabilities qualify only when tools and independent evidence
   const result = assessIncomeOperatorReadiness(allRequiredTools, allQualifications);
 
   assert.equal(result.incomeWorkflowReady, true);
+  assert.equal(result.businessResearchReady, true);
   assert.equal(result.appInstallationReady, true);
   assert.equal(result.endToEndOperatorReady, true);
   assert.ok(result.capabilities.every((item) => item.status === "qualified"));
