@@ -1,4 +1,6 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { createCanonicalMission, loadCanonicalMission, MissionContractError, type MissionCreateInput } from "./mission_lifecycle.ts";
+export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
@@ -24,6 +26,7 @@ import {
 
 export interface Env {
   DEVICE_DB?: D1Like;
+  MISSION_WORKFLOW?: { create(options: { id: string; params: { missionId: string; ownerDeviceId: string } }): Promise<{ id: string }>; get(id: string): Promise<unknown> };
   JARVIS_DEVICE_TOKEN?: string;
   BROWSER?: any;
   JARVIS_AI_KEY?: string;
@@ -1388,6 +1391,46 @@ async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): 
   }
 }
 
+async function handleMissionCreate(request: Request, env: Env, ownerDeviceId: string): Promise<Response> {
+  if (!env.DEVICE_DB || !env.MISSION_WORKFLOW) return json({ error: "Durable mission ledger or Workflow binding is unavailable; mission creation is disabled." }, 503);
+  const body = await readSmallJson(request, 24_000);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Provide a valid canonical mission object." }, 400);
+  const missionId = typeof body.mission_id === "string" ? body.mission_id : crypto.randomUUID();
+  const input = { ...body, mission_id: missionId } as MissionCreateInput;
+  try {
+    const mission = await createCanonicalMission(env.DEVICE_DB as any, input, ownerDeviceId);
+    try {
+      await env.MISSION_WORKFLOW.create({ id: missionId, params: { missionId, ownerDeviceId } });
+    } catch {
+      // A duplicate or uncertain create is reconciled against the stable identity.
+      await env.MISSION_WORKFLOW.get(missionId);
+    }
+    return json({
+      ok: true, missionId, workflowInstanceId: missionId,
+      state: String(mission.state), revision: Number(mission.revision),
+      executionEnabled: false,
+      message: "Mission persisted. Planning and approval remain gated; no source execution was dispatched."
+    }, 202);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Mission could not be created.";
+    return json({ error: message }, error instanceof MissionContractError ? 400 : 503);
+  }
+}
+
+async function handleMissionStatus(request: Request, env: Env, ownerDeviceId: string): Promise<Response> {
+  if (!env.DEVICE_DB) return json({ error: "Canonical mission ledger is unavailable." }, 503);
+  const body = await readSmallJson(request, 4_000);
+  const missionId = body && typeof body === "object" ? (body as Record<string, unknown>).mission_id : null;
+  if (typeof missionId !== "string" || !missionId) return json({ error: "A mission_id is required." }, 400);
+  try {
+    const mission = await loadCanonicalMission(env.DEVICE_DB as any, missionId, ownerDeviceId);
+    if (!mission) return json({ error: "Mission not found." }, 404);
+    return json({ ok: true, mission, executionEnabled: false });
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "Mission status unavailable." }, 400);
+  }
+}
+
 async function handleFoodCalculation(request: Request, env: Env): Promise<Response> {
   const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
   const rate = await env.CHAT_LIMITER.limit({ key: "food-calculate:" + clientIp });
@@ -1447,7 +1490,7 @@ export default {
       });
     }
     const protectedPost = request.method === "POST" &&
-      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate"].includes(url.pathname);
+      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/create", "/v1/missions/status"].includes(url.pathname);
     if (!protectedPost) return json({ error: "Not found" }, 404);
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const edgeRate = await env.CHAT_LIMITER.limit({ key: "auth-ip:" + clientIp });
@@ -1456,6 +1499,8 @@ export default {
     if (!authentication.ok) return json({ error: authentication.error }, authentication.status);
     const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
     if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
+    if (url.pathname === "/v1/missions/create") return handleMissionCreate(request, env, authentication.deviceId);
+    if (url.pathname === "/v1/missions/status") return handleMissionStatus(request, env, authentication.deviceId);
     if (url.pathname === "/v1/tts") return handleTts(request, env);
     if (url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
     if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);

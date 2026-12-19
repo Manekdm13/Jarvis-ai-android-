@@ -59,9 +59,12 @@ jobs:
       - name: Install Worker dependencies
         working-directory: worker
         run: npm install --no-package-lock
-      - name: Test Cloudflare Worker authentication and provider fallback
+      - name: Test Cloudflare Worker authentication, provider fallback, and canonical missions
         working-directory: worker
         run: npm test
+      - name: Validate every D1 migration against a fresh local database
+        working-directory: worker
+        run: npx wrangler d1 migrations apply jarvis-device-bridge --local --config wrangler.toml
       - name: Type-check Cloudflare Worker
         working-directory: worker
         run: npm run typecheck

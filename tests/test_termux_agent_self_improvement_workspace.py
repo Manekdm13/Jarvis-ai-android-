@@ -189,7 +189,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         replies = [
             {"ok": True, "status": "no_change", "revision": revisions[0], "changed_files": []},
             {"ok": True, "status": "completed", "revision": revisions[1],
-             "changed_files": ["worker/src/verified_improvement.ts"]},
+             "changed_files": ["worker/src/verified_improvement.ts"],
+             "validation_attempt_id": "attempt-test-cycle-002",
+             "validation_receipt_sha256": "c" * 64,
+             "validation_workspace_digest": "d" * 64},
         ]
         with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
@@ -700,7 +703,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
-             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}) as validate_mock:
+             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"check": "python_tests", "exit_code": 0}, {"check": "worker_tests", "exit_code": 0}], "attempt_id": "attempt-validation-002", "receipt_sha256": "c" * 64, "workspace_digest": "d" * 64}) as validate_mock:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertEqual(
             ["python_tests", "worker_tests"],
@@ -770,14 +773,26 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                           return_value={"ok": True, "results": [
                               {"exit_code": 0, "check": "python_tests"},
                               {"exit_code": 0, "check": "worker_tests"},
-                          ]}):
+                          ], "attempt_id": "attempt-validation-001",
+                          "receipt_sha256": "a" * 64, "workspace_digest": "b" * 64}):
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertTrue(result["ok"], result)
         report = __import__("json").loads(workspace.validation_report_path(mission).read_text())
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
         self.assertEqual(["python_tests", "worker_tests"], report["checks"])
+        self.assertEqual(0o600, workspace.validation_report_path(mission).stat().st_mode & 0o777)
+        self.assertEqual("attempt-validation-001", report["supervisor_evidence"]["attempt_id"])
 
+
+    def test_validation_report_refuses_to_persist_without_supervisor_receipt(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.record_validation_evidence(
+                self.root, mission, "Missing receipt",
+                ["python_tests"], [{"check": "python_tests", "exit_code": 0}],
+                self.base, self.base,
+            )
 
     def test_worker_validation_targets_the_actual_worker_package(self):
         self.assertEqual(
@@ -821,7 +836,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             {"ok": True, "results": [
                 {"check": "python_tests", "exit_code": 0},
                 {"check": "worker_tests", "exit_code": 0},
-            ]},
+            ], "attempt_id": "attempt-validation-003",
+             "receipt_sha256": "e" * 64, "workspace_digest": "f" * 64},
         ]
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", side_effect=validations) as validator:

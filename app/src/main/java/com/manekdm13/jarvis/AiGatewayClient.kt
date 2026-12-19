@@ -1,6 +1,7 @@
 package com.manekdm13.jarvis
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -141,6 +142,119 @@ internal object AiGatewayClient {
         }
     }
 
+
+
+    /** Creates the same owner-scoped mission in the canonical D1 ledger and durable Workflow. */
+    fun createCanonicalMission(baseUrl: String, mission: JarvisSelfImprovementMission): JSONObject {
+        require(mission.approvedByUser) { "An explicitly approved mission is required." }
+        require(mission.expiresAtMillis > System.currentTimeMillis()) { "Mission approval has expired." }
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val tasks = JSONArray()
+        fun addTask(
+            id: String, specialist: String, dependencies: List<String>,
+            postcondition: String, risk: String
+        ) {
+            tasks.put(JSONObject()
+                .put("id", id)
+                .put("specialist_id", specialist)
+                .put("depends_on", JSONArray(dependencies))
+                .put("input_schema", JSONObject().put("type", "object").put("additionalProperties", false))
+                .put("postcondition", postcondition)
+                .put("risk", risk))
+        }
+        addTask("evaluate", "improvement.evaluator", emptyList(),
+            "Persist a measurable weakness supported by actual system or test evidence.", "low")
+        addTask("research", "research.specialist", listOf("evaluate"),
+            "Persist traceable research references and a bounded implementation proposal.", "low")
+        addTask("implement", "self_improvement.executor", listOf("research"),
+            "Produce a scoped candidate patch that passes the independent pre-test review.", "high")
+        addTask("capability", "capability.growth", listOf("implement"),
+            "Persist a digest-pinned capability artifact and its isolated validation evidence.", "high")
+        addTask("specialists", "specialist.coordinator", listOf("capability"),
+            "Complete dependent specialist tasks with validated handoffs and postconditions.", "high")
+        addTask("acceptance", "validation.specialist", listOf("specialists"),
+            "Verify the final artifact, recovery evidence, and reusable capability record.", "high")
+        val payload = JSONObject()
+            .put("mission_id", mission.id)
+            .put("objective", mission.goal)
+            .put("plan", tasks)
+            .put("capability_requirements", JSONArray(listOf(
+                "self_improvement.evidence_evaluator",
+                "capability_growth.verified_artifacts",
+                "specialist_execution.typed_handoffs",
+                "execution.firecracker_qualified_host"
+            )))
+            .put("resource_limits", JSONObject()
+                .put("max_attempts", 3)
+                .put("max_wall_seconds", mission.maxBuildMinutes.coerceAtMost(60) * 60)
+                .put("max_parallel_tasks", 2)
+                .put("max_output_bytes", 5_000_000))
+            .put("allowed_paths", JSONArray(mission.allowedPaths.sorted()))
+            .put("retry_budget", 2)
+        val connection = (URL("$cleanBase/v1/missions/create").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/missions/create", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val response = runCatching { JSONObject(body) }.getOrNull()
+            if (status !in 200..299) {
+                throw AiGatewayHttpException(status, response?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "Canonical mission creation returned HTTP $status.")
+            }
+            val confirmedResponse = response
+                ?: throw IllegalStateException("Gateway returned an unreadable canonical mission response.")
+            require(confirmedResponse.optBoolean("ok", false) &&
+                confirmedResponse.optString("missionId") == mission.id &&
+                !confirmedResponse.optBoolean("executionEnabled", true)) {
+                "Gateway did not confirm the expected persisted, execution-disabled mission."
+            }
+            return confirmedResponse
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Reads canonical progress; the Worker scopes the result to this paired Android device. */
+    fun getCanonicalMissionStatus(baseUrl: String, missionId: String): JSONObject {
+        require(missionId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,99}"))) { "Mission ID is invalid." }
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val payload = JSONObject().put("mission_id", missionId)
+        val connection = (URL("$cleanBase/v1/missions/status").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/missions/status", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val response = runCatching { JSONObject(body) }.getOrNull()
+            if (status !in 200..299) {
+                throw AiGatewayHttpException(status, response?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "Canonical mission status returned HTTP $status.")
+            }
+            val confirmedResponse = response
+                ?: throw IllegalStateException("Gateway returned an unreadable mission status response.")
+            require(confirmedResponse.optBoolean("ok", false)) { "Gateway returned an invalid mission status response." }
+            return confirmedResponse
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     /** Returns model-generated PCM audio while keeping the Gemini key on the Worker. */
     fun synthesizeSpeech(baseUrl: String, text: String, voice: String = "Kore"): Pair<ByteArray, Int> {
