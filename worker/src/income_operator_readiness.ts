@@ -4,6 +4,7 @@ export type IncomeOperatorQualificationKey =
   | "incomeSearchProviderHealth"
   | "incomeSourceReaderQualified"
   | "marketplaceOAuthScopesQualified"
+  | "serviceListingPublishingQualified"
   | "ownerDelegationPolicyQualified"
   | "dedicatedHostAttested"
   | "artifactDeliveryQualified"
@@ -63,6 +64,13 @@ const REQUIREMENTS: Array<{
       "marketplace.upwork.contracts.accept",
     ],
     qualification: "marketplaceOAuthScopesQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "owner_profile_service_listings",
+    label: "Publish verified JARVIS service offers under the owner-owned profile where platform rules permit",
+    requiredTools: ["marketplace.services.listings.publish"],
+    qualification: "serviceListingPublishingQualified",
     incomeCritical: true,
   },
   {
@@ -148,6 +156,7 @@ export function assessIncomeOperatorReadiness(
     limitations: [
       "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
       "The official-source reader extracts bounded public-page text from known provider domains, but content remains unverified until independently checked for authority, freshness, country eligibility, fees, payout methods and terms.",
+      "Service offers are drafts only until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
@@ -181,6 +190,6 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 7,
+      output.limitations.length === 8,
   });
 }
