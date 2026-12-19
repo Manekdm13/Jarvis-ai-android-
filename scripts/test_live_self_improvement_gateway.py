@@ -22,7 +22,39 @@ def git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
 
+def require_paired_staging_gateway() -> None:
+    base = workspace.os.environ.get("JARVIS_AI_GATEWAY_URL", "").strip().rstrip("/")
+    if not base.startswith("https://"):
+        raise RuntimeError("A configured HTTPS staging gateway is required; production fallback is disabled.")
+    endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
+    body = json.dumps({"message": "anonymous staging authentication probe"}).encode("utf-8")
+    request = workspace.urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with workspace.urllib.request.urlopen(request, timeout=20) as response:
+            raise RuntimeError(
+                "Staging gateway accepted an unsigned chat request (HTTP "
+                + str(response.status) + "); paired-device authentication is not enforced."
+            )
+    except workspace.urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read(1000).decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        if exc.code != 401 or "paired-device signature" not in detail.lower():
+            raise RuntimeError(
+                "Staging gateway did not prove the paired-device authentication boundary: HTTP "
+                + str(exc.code) + " " + detail[:300]
+            ) from exc
+
+
 def main() -> int:
+    require_paired_staging_gateway()
     with tempfile.TemporaryDirectory(prefix="jarvis-live-gateway-") as temporary:
         temp = Path(temporary)
         root = temp / "fixture"
