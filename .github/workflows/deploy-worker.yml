@@ -44,10 +44,11 @@ jobs:
             echo "::error::The selected source commit is not merged into main."
             exit 1
           fi
-          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
           node - checks.json <<'NODE'
           const fs = require("node:fs");
-          const data = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
           const required = [
             "worker-validation",
             "worker-typecheck",
@@ -59,7 +60,7 @@ jobs:
             "firecracker-kvm-vsock-smoke"
           ];
           for (const name of required) {
-            const runs = data.check_runs.filter((check) => check.name === name)
+            const runs = checks.filter((check) => check.name === name)
               .sort((a, b) => Date.parse(b.completed_at || b.started_at || 0) - Date.parse(a.completed_at || a.started_at || 0));
             const latest = runs[0];
             if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
