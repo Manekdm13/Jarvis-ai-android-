@@ -193,7 +193,7 @@ internal object AiGatewayClient {
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 val message = response?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: "TinyFish web agent returned HTTP $status."
+                    ?: "Cloudflare Browser Run returned HTTP $status."
                 val details = response?.optString("details")?.takeIf { it.isNotBlank() }
                 throw AiGatewayHttpException(status, if (details != null) "$message $details" else message)
             }
