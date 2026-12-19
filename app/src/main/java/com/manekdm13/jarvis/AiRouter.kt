@@ -68,7 +68,7 @@ internal class AiRouter(
     }
 
     private fun withLocalContext(prompt: String, context: String): String =
-        if (context.isBlank()) prompt else "JARVIS CONTEXT:\\n$context\\n\\nUSER REQUEST:\\n$prompt"
+        if (context.isBlank()) prompt else "JARVIS CONTEXT:\n$context\n\nUSER REQUEST:\n$prompt"
 
     private fun String.requireResponse(): String {
         val normalized = trim()
