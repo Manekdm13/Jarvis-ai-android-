@@ -1504,18 +1504,42 @@ def model_context(target, mission, extra=""):
 
 
 def ask_model(prompt, context):
-    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
-    if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
+    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "").strip().rstrip("/")
+    if not base.startswith("https://"): raise WorkspaceError("A configured HTTPS staging AI gateway is required.")
+    device_id = os.environ.get("JARVIS_CI_DEVICE_ID", "").strip()
+    private_pem = os.environ.get("JARVIS_CI_PRIVATE_KEY_PEM", "")
+    if not device_id or not private_pem:
+        raise WorkspaceError("A paired CI device ID and P-256 private key are required for signed gateway access.")
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        private_key = serialization.load_pem_private_key(private_pem.encode("utf-8"), password=None)
+        if not isinstance(private_key, ec.EllipticCurvePrivateKey) or private_key.curve.name != "secp256r1":
+            raise ValueError("CI gateway key must be a P-256 EC private key")
+    except Exception as exc:
+        raise WorkspaceError("CI gateway signing key is invalid: " + str(exc)[:200]) from exc
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
-    body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
+    path = "/v1/chat"
+    body = json.dumps({
+        "message": prompt[:5800],
+        "history": context[:11800],
+        "outputFormat": "jarvis_patch_v1",
+    }, separators=(",", ":")).encode()
+    timestamp = str(int(time.time() * 1000))
+    nonce = base64.urlsafe_b64encode(os.urandom(24)).rstrip(b"=").decode("ascii")
+    body_hash = hashlib.sha256(body).hexdigest()
+    canonical = ".".join((timestamp, nonce, "POST", path, body_hash)).encode("utf-8")
+    signature = private_key.sign(canonical, ec.ECDSA(hashes.SHA256()))
     req = urllib.request.Request(
         endpoint, data=body,
         headers={
             "Content-Type": "application/json",
             "Accept": "application/json",
-            # Use an explicit product client identifier rather than urllib's
-            # default Python-urllib signature, which edge bot rules may reject.
             "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
+            "X-Jarvis-Device-Id": device_id,
+            "X-Jarvis-Timestamp": timestamp,
+            "X-Jarvis-Nonce": nonce,
+            "X-Jarvis-Signature": base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii"),
         },
         method="POST",
     )
