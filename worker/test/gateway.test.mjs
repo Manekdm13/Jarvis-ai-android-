@@ -33,6 +33,7 @@ const env = (extra = {}) => ({
   DEVICE_DB: authDb,
   JARVIS_AI_KEY: "test-gemini-key",
   GROQ_API_KEY: "test-groq-key",
+  WORKERS_AI_ENABLED: "true",
   AI: { run: async () => ({ response: "Workers AI test" }) },
   CHAT_LIMITER: limiter,
   ...extra
@@ -452,6 +453,7 @@ test("Grok Responses API is used as a final provider fallback when configured", 
   try {
     const res = await gatewayFetch(request({ message: "hello" }), env({
       GROK_API_KEY: "test-grok-secret",
+      GROK_ENABLED: "true",
       GROQ_API_KEY: undefined,
       AI: undefined
     }));
@@ -470,10 +472,35 @@ test("Grok Responses API is used as a final provider fallback when configured", 
 
 test("health reports Grok configuration without exposing its key", async () => {
   const secret = "private-grok-secret";
-  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({ GROK_API_KEY: secret }));
+  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({ GROK_API_KEY: secret, GROK_ENABLED: "true" }));
   const data = await res.json();
   assert.equal(data.providers.grok, true);
   assert.equal(JSON.stringify(data).includes(secret), false);
+});
+
+test("potentially billable Grok and Workers AI fallbacks remain disabled without explicit opt-in", async () => {
+  const original = globalThis.fetch;
+  let providerCalls = 0;
+  let aiCalls = 0;
+  globalThis.fetch = async () => {
+    providerCalls++;
+    throw new Error("No direct provider should be called");
+  };
+  try {
+    const res = await gatewayFetch(request({ message: "hello" }), env({
+      JARVIS_AI_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      GROK_API_KEY: "configured-but-disabled",
+      GROK_ENABLED: "false",
+      WORKERS_AI_ENABLED: "false",
+      AI: { run: async () => { aiCalls++; return { response: "should not run" }; } }
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 503);
+    assert.match(data.error, /No AI provider is configured/);
+    assert.equal(providerCalls, 0);
+    assert.equal(aiCalls, 0);
+  } finally { globalThis.fetch = original; }
 });
 
 test("Cloudflare Workers AI is available as a provider fallback", async () => {
@@ -485,6 +512,7 @@ test("Cloudflare Workers AI is available as a provider fallback", async () => {
   assert.equal(res.status, 200);
   assert.equal(data.provider, "workers_ai");
   assert.equal(data.reply, "Cloudflare reply");
+  assert.equal(data.model, "@cf/zai-org/glm-4.7-flash");
 });
 
 test("actual oversized request bodies are rejected", async () => {
