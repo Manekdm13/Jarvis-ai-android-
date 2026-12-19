@@ -50,13 +50,13 @@ internal object AiGatewayClient {
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(body) }.getOrNull()
-            if (status == 401) return "Gateway rejected this request. Check that the Worker has the tokenless app routes deployed."
+            if (status == 401) return "Gateway rejected this request. Pair this Android installation with an enrolled JARVIS device."
             if (status !in 200..299) {
                 val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
                 return detail ?: "Gateway health check returned HTTP $status."
             }
-            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("publicAccess", false)) {
-                return "Gateway responded, but did not confirm tokenless public access."
+            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("authenticationRequired", false)) {
+                return "Gateway responded, but did not confirm paired-device authentication."
             }
             val providers = json.optJSONObject("providers")
             val configured = listOf("gemini", "groq", "workers_ai", "grok")
