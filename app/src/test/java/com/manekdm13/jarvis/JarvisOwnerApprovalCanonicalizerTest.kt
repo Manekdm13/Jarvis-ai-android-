@@ -2,6 +2,10 @@ package com.manekdm13.jarvis
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JarvisOwnerApprovalCanonicalizerTest {
@@ -37,6 +41,23 @@ class JarvisOwnerApprovalCanonicalizerTest {
             """{"text":"café\nline\t1"}""",
             JarvisOwnerApprovalCanonicalizer.canonical(value)
         )
+    }
+
+    @Test
+    fun ownerApprovalSignatureOperationSignsBytesAfterAuthenticationCallback() {
+        val generator = KeyPairGenerator.getInstance("EC")
+        generator.initialize(ECGenParameterSpec("secp256r1"))
+        val keyPair = generator.generateKeyPair()
+        val bytes = """{"mission_id":"mission-1","task_id":"task-1"}""".toByteArray(Charsets.UTF_8)
+
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(keyPair.private)
+        val signed = JarvisOwnerApprovalSignatureOperation.signAfterAuthentication(signer, bytes)
+
+        val verifier = Signature.getInstance("SHA256withECDSA")
+        verifier.initVerify(keyPair.public)
+        verifier.update(bytes)
+        assertTrue(verifier.verify(signed))
     }
 
     @Test
