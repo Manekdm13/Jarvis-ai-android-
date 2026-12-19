@@ -547,7 +547,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         import json
         import socket
         import urllib.error
-        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import ec
 
         private_key = ec.generate_private_key(ec.SECP256R1())
@@ -589,8 +589,18 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertNotEqual(nonces[0], nonces[1], "Each retry must use a fresh replay-protected nonce.")
         for req in captured:
             self.assertEqual("ci-device-test", req.get_header("X-jarvis-device-id"))
-            self.assertTrue(req.get_header("X-jarvis-signature"))
             self.assertEqual("POST", req.get_method())
+            timestamp = req.get_header("X-jarvis-timestamp")
+            nonce = req.get_header("X-jarvis-nonce")
+            signature_text = req.get_header("X-jarvis-signature")
+            self.assertTrue(signature_text)
+            body = req.data
+            body_hash = __import__("hashlib").sha256(body).hexdigest()
+            canonical = ".".join((timestamp, nonce, "POST", "/v1/chat", body_hash)).encode("utf-8")
+            signature = __import__("base64").urlsafe_b64decode(
+                signature_text + "=" * (-len(signature_text) % 4)
+            )
+            private_key.public_key().verify(signature, canonical, ec.ECDSA(hashes.SHA256()))
 
     def test_ai_empty_patch_is_reported_as_no_change(self):
         import json
