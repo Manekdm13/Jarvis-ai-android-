@@ -46,6 +46,19 @@ const SERVICE_BLUEPRINTS: Array<{
     approvals: ["Approve comparison criteria and sources.", "Review claims before delivery."],
   },
   {
+    id: "business-lead-generation",
+    title: "Source-linked business lead research",
+    description: "Research target companies and publicly listed business contacts, capture explicitly published decision-maker names and roles, and produce a source-linked Google Sheet with a CSV export.",
+    requiredTools: [
+      "business.research.deliver", "google.sheets.create", "google.sheets.write", "google.sheets.share",
+      "owner.session.verify", "income.delegation.policy.read",
+      "artifacts.create", "artifacts.validate", "marketplace.deliverables.submit",
+    ],
+    keywords: ["lead generation", "business research", "prospecting", "companies", "contacts"],
+    boundary: "JARVIS gathers public-source candidates and can create a short-lived downloadable CSV. Relevance scores are term-overlap indicators, not proof of fit; all contacts and company identities remain unverified until reviewed. No outreach, scraping behind login, or personal contact inference.",
+    approvals: ["Confirm the client's exact lead criteria, permitted contact fields and deadline.", "Review the completed source-linked file and approve external delivery."],
+  },
+  {
     id: "food-calculation",
     title: "Food formulation and process calculations",
     description: "Perform supported food-science calculations with explicit inputs, units and checked results.",
@@ -91,6 +104,7 @@ export function discoverSellableServiceDrafts(
     ownerApprovalRequired: [...blueprint.approvals],
   }));
   const notYetSellable = [
+    "Business lead-generation jobs requiring a Google Sheet are not yet sellable: Google Sheets OAuth, an authenticated owner session and safe client-sharing approval are not connected.",
     "Website and app development: no complete build, deployment and client-delivery toolchain is registered yet.",
     "Automated marketplace publishing, client messaging, contract acceptance and paid-order management are not implemented.",
     "Payment collection, payout reconciliation and withdrawals are not implemented.",

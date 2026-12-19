@@ -8,6 +8,9 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
+import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
+import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
 import {
   providerCanAttempt,
   providerConfigFingerprint,
@@ -21,6 +24,7 @@ import {
 export interface Env {
   DEVICE_DB?: D1Like;
   JARVIS_DEVICE_TOKEN?: string;
+  JARVIS_PUBLIC_ORIGIN?: string;
   BROWSER?: any;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
@@ -1327,6 +1331,35 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
   return json({ audioBase64, mimeType, voice, model });
 }
 
+async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (!env.DEVICE_DB) return json({ error: "Artifact storage is not configured." }, 503);
+  const pathParts = url.pathname.split("/");
+  const artifactId = pathParts.length === 4 && pathParts[1] === "v1" && pathParts[2] === "artifacts"
+    ? pathParts[3] : "";
+  const token = url.searchParams.get("token") || "";
+  if (!artifactId || token.length < 40 || token.length > 48) return json({ error: "Artifact not found." }, 404);
+  const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + artifactId });
+  if (!rate.success) return json({ error: "Artifact download rate limit reached." }, 429);
+  try {
+    const artifact = await readCsvArtifact(env.DEVICE_DB, artifactId, token);
+    if (!artifact) return json({ error: "Artifact not found or expired." }, 404);
+    return new Response(artifact.content, {
+      status: 200,
+      headers: {
+        ...cors,
+        "Content-Type": artifact.contentType,
+        "Content-Disposition": "attachment; filename=\"" + artifact.filename + "\"",
+        "Cache-Control": "private, no-store, max-age=0",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  } catch {
+    return json({ error: "Artifact could not be retrieved." }, 503);
+  }
+}
+
 async function handleFoodCalculation(request: Request, env: Env): Promise<Response> {
   const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
   const rate = await env.CHAT_LIMITER.limit({ key: "food-calculate:" + clientIp });
@@ -1355,6 +1388,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (url.pathname.startsWith("/v1/artifacts/")) return handleCsvArtifactDownload(request, url, env);
     if (url.pathname.startsWith("/v1/device/")) return handleDeviceBridge(request, url, env);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({
@@ -1539,8 +1573,19 @@ export default {
     if (publicSearch) {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
       registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
+      const artifactOrigin = env.JARVIS_PUBLIC_ORIGIN || "";
+      registerBusinessResearchDeliveryTool(
+        coreToolRegistry,
+        publicSearch,
+        (url, signal) => readPublicOfficialPage(env, url, signal),
+        env.DEVICE_DB && artifactOrigin
+          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, artifactOrigin, filename, content)
+          : undefined,
+        artifactOrigin || undefined,
+      );
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
+    registerIncomeDelegationPolicyTool(coreToolRegistry);
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
     const brainToolRouter = new BrainToolRouter(
