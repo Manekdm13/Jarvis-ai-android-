@@ -19,7 +19,12 @@ import javax.crypto.spec.GCMParameterSpec
  * A mission is runnable only when its explicit user approval is persisted and its
  * expiry is still in the future. Corrupt data is preserved and mutations fail closed.
  */
-internal class JarvisSelfImprovementMissionStore(context: Context) {
+internal interface JarvisSelfImprovementMissionAuthorizationRepository {
+    fun findDedicatedHostQualifiedMissions(nowMillis: Long): List<JarvisSelfImprovementMission>
+}
+
+internal class JarvisSelfImprovementMissionStore(context: Context) :
+    JarvisSelfImprovementMissionAuthorizationRepository {
     private val preferences = context.applicationContext
         .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
@@ -38,7 +43,7 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
     }
 
     /** Only missions whose persisted state was advanced after dedicated-host qualification may execute. */
-    fun findDedicatedHostQualifiedMissions(nowMillis: Long): List<JarvisSelfImprovementMission> =
+    override fun findDedicatedHostQualifiedMissions(nowMillis: Long): List<JarvisSelfImprovementMission> =
         loadAll().filter {
             it.approvedByUser &&
                 it.expiresAtMillis > nowMillis &&
