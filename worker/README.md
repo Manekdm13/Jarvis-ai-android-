@@ -44,7 +44,7 @@ npx wrangler secret put GROQ_API_KEY
 npx wrangler secret put GROK_API_KEY
 ```
 
-The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, and `WORKERS_AI_MODEL`. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app.
+The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, `GROK_MODEL`, and `WORKERS_AI_MODEL`. The explicit enable flags `GROK_ENABLED` and `WORKERS_AI_ENABLED` default to `false`; setting either to `true` opts into that provider. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app. Cloudflare's Workers AI Free plan currently includes 10,000 neurons per day; usage beyond that on a Paid plan is billable. Keep Workers AI disabled unless that usage is explicitly approved. See [Cloudflare Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/).
 
 ## Cloudflare Browser Run web research (default)
 
