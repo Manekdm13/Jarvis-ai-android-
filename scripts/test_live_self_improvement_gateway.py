@@ -121,11 +121,11 @@ def main() -> int:
             result = workspace.autonomous_improve({"base_revision": base}, mission)
             target = workspace.workspace_for(mission)
 
-        # The live gateway must still produce the scoped source-and-test patch,
+        # The patch planner must produce the scoped source-and-test patch,
         # but execution must stop at the secure Firecracker gate. The sentinel
         # proves no configured local subprocess was launched.
         if result.get("ok") or result.get("status") != "blocked":
-            raise RuntimeError("Live gateway did not stop at the secure execution gate: " + repr(result))
+            raise RuntimeError("Patch planner did not stop at the secure execution gate: " + repr(result))
         if "Secure Firecracker execution is not provisioned" not in result.get("error", ""):
             raise RuntimeError("Blocked result did not identify the missing qualified executor.")
         if marker.exists():
@@ -139,14 +139,14 @@ def main() -> int:
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
         final_test = (target / "tests" / "test_answer.py").read_text(encoding="utf-8")
         if "42" not in final_source or "test_answer_is_42" not in final_test:
-            raise RuntimeError("Live gateway did not produce the expected source-and-test patch.")
+            raise RuntimeError("Patch planner did not produce the expected source-and-test patch.")
         if git(target, "status", "--porcelain") == "":
-            raise RuntimeError("The live gateway patch was not retained for later secure validation.")
+            raise RuntimeError("The scoped patch was not retained for later secure validation.")
         if not result.get("attempts"):
-            raise RuntimeError("Live gateway did not report its patch-generation attempt.")
+            raise RuntimeError("Patch planner did not report its patch-generation attempt.")
         attempt = result["attempts"][-1]
         if set(attempt.get("changed_files", [])) != {"tests/test_answer.py", "worker/src/answer.py"}:
-            raise RuntimeError("Live gateway patch paths do not match the source-and-test fixture.")
+            raise RuntimeError("Patch paths do not match the source-and-test fixture.")
         if attempt.get("validation_ok") or attempt.get("validation"):
             raise RuntimeError("A blocked live gateway attempt must not report validation evidence.")
 
@@ -157,7 +157,7 @@ def main() -> int:
             "changed_files": attempt["changed_files"],
             "attempts": len(result["attempts"]),
             "local_execution_marker_created": False,
-            "evidence": "Live gateway produced a scoped source-and-test patch in a temporary worktree; secure execution gate blocked local subprocess validation and no validation command ran.",
+            "evidence": "Patch planner produced a scoped source-and-test patch in a temporary worktree; secure execution gate blocked local subprocess validation and no validation command ran.",
         }, separators=(",", ":")))
         return 0
 
