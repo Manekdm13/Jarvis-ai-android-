@@ -42,6 +42,60 @@ The authority-bearing production dependencies remain absent and must be administ
 
 10. Install the observer and host-control systemd units only after provisioning their protected configuration. The observer environment file must set a non-placeholder, administrator-qualified observer ID that matches the signed host qualification manifest. Keep the root-only host service config mode 0400 and its digest-pinned runtime factory under `/opt/jarvis-host`. Verify service identities, Unix-socket peer UID allowlist, and qualification expiry/revalidation before allowing any caller to connect.
 
+
+## Outbound host broker (transport implementation; production disabled)
+
+The outbound broker is a separate, unprivileged systemd service. It polls the existing
+HTTPS device-task API using a host-specific device identity and bearer credential,
+renews the task lease while an attempt is running, and forwards only the
+`firecracker_execution` action to the root-owned host service over its private
+Unix socket. It rejects arbitrary shell commands, unknown payload fields,
+unsupported profile/check pairs, stale revisions, and unverified/mismatched
+host receipts. Guest stdout is not copied into the queue database; only a bounded
+receipt-bound summary is reported.
+
+### Broker provisioning prerequisites
+
+1. Provision a distinct Worker device identity for the dedicated host (do not reuse
+   the Redmi/Termux device identity). Enrol it through the existing administrator
+   bootstrap flow with a unique random device token. The Worker stores only its
+   token fingerprint. Keep the raw token in the host's protected broker config.
+2. Create `/etc/jarvis-host/broker.json` as root-owned, group-readable only by
+   `jarvis-host`, mode `0440`. It must contain exactly:
+   `schema_version`, `gateway_url` (HTTPS origin), `device_id`,
+   `device_token`, `socket_path`, and `poll_interval_seconds`.
+   Never commit real credentials or paste them into ChatGPT. The broker `device_id` must exactly equal the host service qualification `host_id`; the broker rejects any receipt from a different host identity.
+3. Create the `jarvis-broker` service account and add it only to the
+   `jarvis-host` socket group. Add its numeric UID to the root-owned
+   `allowed_peer_uids` list in the host service config. Keep the host service
+   socket group and broker identity separate from guest and observer identities.
+4. Install `jarvis-firecracker-broker.service` alongside the host and observer
+   units. It has outbound HTTPS plus Unix-socket access only; it has no guest
+   device access, KVM access, shell interface, or permission to modify the host
+   runtime configuration.
+5. Queue a `firecracker_execution` task to the dedicated host's device ID only
+   after a real owner-signed mission envelope has been prepared. The current
+   bootstrap-only queue route is an administrative provisioning/test path; the
+   Android signed-dispatch flow has not yet been extended to select a host target.
+   Do not use this as a production mission dispatch path.
+
+### Broker acceptance and remaining integration
+
+- Unit tests cover HTTPS-only gateway configuration, strict task/action/profile
+  validation, bounded result handling, no guest-output persistence, and rejection
+  of a receipt that does not bind the request, host, mission, and exact source SHA.
+- The existing Worker device-task claim/renew/result endpoints provide the
+  10-minute lease and stale-claim rejection. The broker renews every 120 seconds
+  during host execution and does not publish a result after losing its lease.
+- The broker forwards the owner's approval envelope unchanged. The independently
+  provisioned runtime factory must still verify the owner signature and exact
+  mission/task/profile binding before the supervisor launches a guest.
+- This transport code and its CI tests do not provision the dedicated host,
+  create production credentials, qualify the host, or enable execution. Android
+  mission approval → host-target selection → signed Worker dispatch remains the
+  next integration task. Until that is implemented and independently qualified,
+  missions must remain waiting/blocked.
+
 ## Safety gate
 
 Until every production dependency and dedicated-host acceptance test above is complete, the runtime must remain disabled. A green GitHub-hosted KVM run qualifies the immutable guest and mTLS test path only; fake backends qualify orchestration logic only. Neither qualifies a persistent production host.

@@ -1,18 +1,17 @@
 name: JARVIS Firecracker sandbox qualification
 
 on:
+  # Feature branches are qualified by pull_request; keep push qualification on main only.
   push:
     branches:
       - main
-      - feat/three-engine-integrated-acceptance-20261217
-      # Fixed-profile guest changes are qualified on their feature branch.
-      - feat/firecracker-fixed-python-compile-profile-20261218
-      - feat/firecracker-node-specialist-profile-20261218
   pull_request:
     branches:
       - main
       - feat/three-engine-integrated-acceptance-20261217
       - feat/firecracker-fixed-python-compile-profile-20261218
+      - feat/autonomous-income-voice-operator-20261218
+      - feat/firecracker-outbound-host-broker-20261218
     paths:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
@@ -25,10 +24,9 @@ permissions:
   contents: read
 
 concurrency:
+  # Run the latest candidate for each PR; avoid wasting KVM runners on superseded commits.
   group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
-  # Keep qualification runs alive: cancelling a guest-image build mid-build wastes
-  # the expensive immutable-image job and leaves the PR without a complete result.
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   firecracker-unit-tests:

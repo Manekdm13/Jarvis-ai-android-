@@ -529,3 +529,35 @@ test("task result endpoint rejects a result carrying a replaced claim token", as
   assert.ok(update.sql.includes("claim_token = ? AND claimed_at > ? RETURNING"));
   assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO task_events")), false);
 });
+
+
+test("Firecracker execution remains disabled until host enrollment and cryptographic owner-approval verification exist", async () => {
+  const db = mockDb();
+  const payload = {
+    mission: {
+      id: "mission-host-001", approved_by_user: true,
+      tasks: [{ id: "task-host-001" }],
+      execution_approval: {
+        mission_id: "mission-host-001",
+        task_id: "task-host-001",
+        command_profile: "worker-specialists",
+        signature: "syntactically-valid-but-unverified".padEnd(64, "s"),
+      },
+    },
+    checks: ["worker_specialist_tests"],
+    profiles: ["worker-specialists"],
+    base_revision: "a".repeat(40),
+  };
+  const deviceAttempt = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "jarvis-host-prod-01", action: "firecracker_execution", payload,
+  }, deviceToken), env({ DEVICE_DB: db }));
+  assert.equal(deviceAttempt.status, 401);
+
+  const bootstrapAttempt = await worker.fetch(req("/v1/device/tasks", {
+    device_id: "jarvis-host-prod-01", action: "firecracker_execution", payload,
+  }, masterToken), env({ DEVICE_DB: db }));
+  const body = await bootstrapAttempt.json();
+  assert.equal(bootstrapAttempt.status, 400);
+  assert.match(body.error, /allowlisted action/);
+  assert.equal(db.calls.some(call => call.sql.includes("INSERT INTO device_tasks")), false);
+});
