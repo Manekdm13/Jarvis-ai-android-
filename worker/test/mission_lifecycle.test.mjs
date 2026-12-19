@@ -124,6 +124,20 @@ test("attempt issuance enforces completed dependencies, bounded retries and atom
     /every dependency/
   );
   tasks[0].state = "completed";
+  tasks[1].attempts = 2;
+  await assert.rejects(
+    appendMissionAttempt(db, { missionId: valid.mission_id, ownerDeviceId: "redmi-owner", taskId: "implement",
+      attemptId: "attempt-exhausted", dispatchId: "dispatch-exhausted", fencingToken: "d".repeat(64),
+      leaseExpiresAtMs: Date.now() + 10_000 }),
+    /Attempt count or lease/
+  );
+  tasks[1].attempts = 0;
+  await assert.rejects(
+    appendMissionAttempt(db, { missionId: valid.mission_id, ownerDeviceId: "redmi-owner", taskId: "implement",
+      attemptId: "attempt-long-lease", dispatchId: "dispatch-long-lease", fencingToken: "e".repeat(64),
+      leaseExpiresAtMs: Date.now() + 61_000 }),
+    /Attempt count or lease/
+  );
   await appendMissionAttempt(db, { missionId: valid.mission_id, ownerDeviceId: "redmi-owner", taskId: "implement",
     attemptId: "attempt-1", dispatchId: "dispatch-1", fencingToken: "b".repeat(64),
     leaseExpiresAtMs: Date.now() + 10_000 });
