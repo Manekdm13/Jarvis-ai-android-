@@ -167,7 +167,7 @@ export async function providerHealthSummary(
   for (const provider of providers) {
     const fingerprint = fingerprints[provider];
     const state = fingerprint ? await readState(db, provider, fingerprint) : null;
-    const status = !state ? "unknown" : state.status === "cooldown" && state.cooldownUntilMs !== null && state.cooldownUntilMs <= now ? "ready" : state.status;
+    const status = !state || state.configFingerprint !== fingerprint ? "unknown" : state.status === "cooldown" && state.cooldownUntilMs !== null && state.cooldownUntilMs <= now ? "ready" : state.status;
     result.push({
       provider, status, lastErrorClass: state?.lastErrorClass ?? null,
       lastLatencyMs: state?.lastLatencyMs ?? null,
