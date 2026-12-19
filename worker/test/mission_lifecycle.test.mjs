@@ -107,10 +107,11 @@ test("attempt issuance enforces completed dependencies, bounded retries and atom
     async batch(items) {
       const update = items[0], insert = items[1];
       if (update.sql.startsWith("UPDATE jarvis_mission_tasks")) {
-        const row = tasks.find((item) => item.task_id === update.values[2]);
-        if (row && (row.state === "pending" || row.state === "ready") && row.attempts === update.values[3]) {
-          row.state = "assigned"; row.attempts += 1;
-          return [{ success: true, meta: { changes: 1 } }, { success: true, meta: { changes: 1 } }];
+        const row = tasks.find((item) => item.task_id === update.values[3]);
+        if (row && (row.state === "pending" || row.state === "ready") && row.attempts === update.values[4]) {
+          row.state = "assigned"; row.attempts += 1; row.checkpoint_json = update.values[0];
+          const markerMatches = insert.values[11] === row.checkpoint_json;
+          return [{ success: true, meta: { changes: 1 } }, { success: true, meta: { changes: markerMatches ? 1 : 0 } }];
         }
       }
       return [{ success: true, meta: { changes: 0 } }, { success: true, meta: { changes: 0 } }];
