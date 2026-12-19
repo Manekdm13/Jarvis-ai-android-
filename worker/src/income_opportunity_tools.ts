@@ -105,9 +105,9 @@ function safeResults(value: unknown): IncomeLead[] {
 function buildQuery(input: IncomeDiscoveryInput, registeredTools: Array<{ name: string; description: string }>): string {
   const channels = input.channels.map((channel) => CHANNEL_GUIDANCE[channel]).join("; ");
   const capabilityEvidence = registeredTools
-    .filter((tool) => /^(research|web|food|freelance|product|document|spreadsheet|file|code|browser|data|content|website|android|capability)\\./i.test(tool.name))
+    .filter((tool) => /^(research|web|food|freelance|product|document|spreadsheet|file|code|browser|data|content|website|android|capability)\./i.test(tool.name))
     .slice(0, 30)
-    .map((tool) => `${tool.name}: ${tool.description.replace(/\\s+/g, " ").slice(0, 220)}`)
+    .map((tool) => `${tool.name}: ${tool.description.replace(/\s+/g, " ").slice(0, 220)}`)
     .join("; ");
   return [
     `Account owner residence: ${input.country.trim()}. Search worldwide and internationally, including remote work and cross-border clients that accept residents of ${input.country.trim()}, global platforms and locally available services.`,
