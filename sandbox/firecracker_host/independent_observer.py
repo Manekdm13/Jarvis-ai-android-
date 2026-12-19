@@ -56,6 +56,33 @@ class IndependentTeardownObserver:
         # procfs mountinfo escapes space, tab, newline and backslash as octal.
         return re.sub(r"\\\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
 
+    def _namespace_holders(self, expected_inode: int) -> list[int]:
+        """Find every process still holding the exact attempt network namespace."""
+        if isinstance(expected_inode, bool) or not isinstance(expected_inode, int) or expected_inode <= 0:
+            raise ObservationError("Expected network namespace inode is invalid.")
+        holders = []
+        try:
+            entries = list(self.proc_root.iterdir())
+        except OSError as exc:
+            raise ObservationError("Cannot enumerate network namespace holders.") from exc
+        for entry in entries:
+            if not entry.name.isdecimal():
+                continue
+            namespace_link = entry / "ns" / "net"
+            try:
+                target = os.readlink(namespace_link)
+            except FileNotFoundError:
+                # Process exited between enumeration and inspection.
+                continue
+            except PermissionError as exc:
+                raise ObservationError("Cannot inspect a process network namespace identity.") from exc
+            except OSError as exc:
+                raise ObservationError("Cannot inspect a process network namespace identity.") from exc
+            match = re.fullmatch(r"net:\[(\d+)\]", target)
+            if match and int(match.group(1)) == expected_inode:
+                holders.append(int(entry.name))
+        return holders
+
     def _mounts_beneath(self, jail_root: str) -> list[tuple[int, str]]:
         """Find mounts pinned beneath the attempt jail in every visible mount namespace.
 
@@ -93,7 +120,7 @@ class IndependentTeardownObserver:
         return found
 
     def observe(self, *, attempt_id: str, netns_name: str, tap_name: str,
-                cgroup_path: str, jail_root: str) -> TeardownEvidence:
+                cgroup_path: str, jail_root: str, expected_netns_inode: int) -> TeardownEvidence:
         if not _ID.fullmatch(attempt_id):
             raise ObservationError("Invalid attempt identity.")
         expected_cgroup = self.cgroup_parent / attempt_id
@@ -109,7 +136,12 @@ class IndependentTeardownObserver:
                 cgroup_procs = (expected_cgroup / "cgroup.procs").read_text(encoding="ascii").strip()
             except OSError as exc:
                 raise ObservationError("Cannot read attempt cgroup process membership.") from exc
-        netns_exists = (self.netns_root / netns_name).exists()
+        netns_handle = self.netns_root / netns_name
+        if netns_handle.is_symlink():
+            raise ObservationError("Network namespace handle was replaced by a symlink.")
+        netns_exists = netns_handle.exists()
+        namespace_holders = self._namespace_holders(expected_netns_inode)
+        netns_removed = not netns_exists and not namespace_holders
         jail_exists = Path(jail_root).exists()
         mounted_paths = self._mounts_beneath(jail_root)
         # A TAP interface is global to its network namespace. Its absence must
@@ -122,7 +154,7 @@ class IndependentTeardownObserver:
         # together with the namespace. Once the namespace is gone, verify that
         # no same-name TAP leaked into the observer's default namespace.
         tap_absent = False
-        if not netns_exists:
+        if netns_removed:
             try:
                 result = self.run(["/usr/sbin/ip", "link", "show", "dev", tap_name],
                                   stdin=-3, stdout=-1, stderr=-1, text=True,
@@ -139,7 +171,7 @@ class IndependentTeardownObserver:
                 tap_absent = True
             else:
                 raise ObservationError("TAP absence could not be proven from the host network namespace.")
-        if processes or cgroup_procs or cgroup_exists or netns_exists or jail_exists or mounted_paths or not tap_absent:
+        if processes or namespace_holders or cgroup_procs or cgroup_exists or not netns_removed or jail_exists or mounted_paths or not tap_absent:
             return TeardownEvidence(False, False, False, False, False, False,
                                     "host-observer-unqualified", attempt_id)
         return TeardownEvidence(True, True, True, True, True, True,
