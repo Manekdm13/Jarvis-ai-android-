@@ -535,6 +535,27 @@ private fun JarvisApp(
     var rememberSearch by remember { mutableStateOf("") }
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
+    val localAiProvider: LocalAiProvider = remember(context, settings) {
+        val pinnedModelSha = settings.getString("local_model_sha256", null).orEmpty()
+        if (pinnedModelSha.matches(Regex("^[a-fA-F0-9]{64}$"))) {
+            LiteRtLmLocalAiProvider(context.applicationContext, pinnedModelSha)
+        } else {
+            UnavailableLocalAiProvider()
+        }
+    }
+    LaunchedEffect(localAiProvider) {
+        if (localAiProvider is LiteRtLmLocalAiProvider) {
+            runCatching { withContext(Dispatchers.IO) { localAiProvider.prepare() } }
+                .onFailure { android.util.Log.e("JARVIS", "Local model could not be prepared; online fallback remains available.", it) }
+        }
+    }
+    DisposableEffect(localAiProvider) {
+        onDispose {
+            if (localAiProvider is LiteRtLmLocalAiProvider) {
+                scope.launch(Dispatchers.IO) { localAiProvider.close() }
+            }
+        }
+    }
     val researchTools = remember {
         JarvisSpecialistToolset(browserResearch = { gateway, target, goal ->
             AiGatewayClient.runWebAgent(gateway, target, goal)
@@ -886,7 +907,7 @@ private fun JarvisApp(
                                     withContext(Dispatchers.IO) {
                                         AiRouter(
                                             GatewayOnlineAiProvider(gatewayUrl, history, "research"),
-                                            UnavailableLocalAiProvider()
+                                            localAiProvider
                                         ).generate(
                                             "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
                                             AiMode.AUTO
@@ -906,8 +927,8 @@ private fun JarvisApp(
                 }
             }
             else -> {
-                if (gatewayUrl.isBlank()) {
-                    record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
+                if (gatewayUrl.isBlank() && localAiProvider.status != LocalModelStatus.READY) {
+                    record(question, "No AI provider is ready. Configure the JARVIS gateway or install a verified local model.")
                 } else {
                     isThinking = true
                     val history = buildString {
@@ -925,7 +946,7 @@ private fun JarvisApp(
                                 run {
                                     val routed = AiRouter(
                                         GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
-                                        UnavailableLocalAiProvider()
+                                        localAiProvider
                                     ).generate(question, AiMode.AUTO)
                                     val assessment = routed.capabilityAssessmentJson?.let { org.json.JSONObject(it) }
                                     val gaps = assessment?.optJSONArray("capabilityGaps")
@@ -1155,7 +1176,7 @@ private fun JarvisApp(
                                 maxLines = 3
                             )
                             Button(
-                                enabled = planGoal.isNotBlank() && gatewayUrl.isNotBlank() && !isPlanning,
+                                enabled = planGoal.isNotBlank() && !isPlanning,
                                 onClick = {
                                     val goal = planGoal.trim()
                                     isPlanning = true
@@ -1163,11 +1184,17 @@ private fun JarvisApp(
                                     scope.launch {
                                         val result = withContext(Dispatchers.IO) {
                                             runCatching {
-                                                AiGatewayClient.reply(
-                                                    gatewayUrl,
+                                                AiRouter(
+                                                    GatewayOnlineAiProvider(
+                                                        gatewayUrl,
+                                                        "You are JARVIS's task planner. Plans must be realistic, testable, and safe. Do not invent completed work.",
+                                                        "planner"
+                                                    ),
+                                                    localAiProvider
+                                                ).generate(
                                                     "Create a practical execution plan for this goal: $goal. Return 4 to 8 concrete, ordered, independently trackable steps. Output ONLY a numbered list, one action per line. Do not claim to perform any action, access private accounts, send messages, spend money, or change data. Mark steps that will later require user approval in the wording.",
-                                                    "You are JARVIS's task planner. Plans must be realistic, testable, and safe. Do not invent completed work."
-                                                )
+                                                    AiMode.AUTO
+                                                ).text
                                             }
                                         }
                                         result.onSuccess { response ->
