@@ -4,17 +4,16 @@ This Cloudflare Worker keeps provider API keys and the app's shared gateway toke
 
 ## Current provider routing
 
-The provider order is task-aware. Unconfigured providers are skipped, and the Worker tries the remaining configured providers in order:
+The provider order is task-aware and direct-to-provider. JARVIS calls each provider official API directly; no model aggregator or broker is in the routing path. Unconfigured providers are skipped, and the Worker tries the remaining configured providers in order:
 
-- General chat: Gemini → Groq → Cloudflare Workers AI → OpenRouter → Grok.
-- Technical/coding prompts: Groq → OpenRouter → Gemini → Cloudflare Workers AI → Grok.
+- General chat: Gemini → Groq → Cloudflare Workers AI → Grok.
+- Technical/coding prompts: Groq → Gemini → Cloudflare Workers AI → Grok.
 - Grok is a final fallback only; it is attempted only when earlier configured providers fail and `GROK_API_KEY` is present.
 
 Current default model identifiers are configured in `wrangler.toml`:
 
 - Gemini: `gemini-3.1-flash-lite` (Worker secret: `JARVIS_AI_KEY`; `GEMINI_API_KEY` is also accepted as an alias).
 - Groq: `openai/gpt-oss-20b` (optional Worker secret: `GROQ_API_KEY`).
-- OpenRouter: `openrouter/free` (optional Worker secret: `OPENROUTER_API_KEY`).
 - Cloudflare Workers AI: `@cf/meta/llama-3.1-8b-instruct` using the `AI` binding.
 - xAI Grok: `grok-4.7` through the xAI Responses API (Worker secret: `GROK_API_KEY`; optional model override: `GROK_MODEL`). This provider may incur xAI API charges and is not a free-tier guarantee.
 
@@ -58,7 +57,6 @@ Only configure providers you intend to use:
 
 ```sh
 npx wrangler secret put GROQ_API_KEY
-npx wrangler secret put OPENROUTER_API_KEY
 npx wrangler secret put GROK_API_KEY
 ```
 
