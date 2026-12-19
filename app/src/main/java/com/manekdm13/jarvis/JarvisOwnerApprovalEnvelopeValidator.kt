@@ -1,0 +1,140 @@
+package com.manekdm13.jarvis
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * Local pre-signing validation for the exact approval contract enforced again
+ * by the dedicated host. This is defense in depth, not a replacement for the
+ * host's pinned-key ECDSA verification or attempt-ledger checks.
+ */
+internal object JarvisOwnerApprovalEnvelopeValidator {
+    private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+    private const val MAX_LIFETIME_MS = 10 * 60 * 1000L
+
+    private val requiredFields = setOf(
+        "schema_version", "owner_id", "mission_id", "attempt_id", "task_id",
+        "workspace_digest", "fencing_token", "command_profile", "allowed_paths",
+        "resource_limits", "network_policy", "issued_at_ms", "expires_at_ms",
+        "signing_key_id"
+    )
+
+    private val profileChecks = mapOf(
+        "python-tests" to "python_tests",
+        "python-compile" to "python_compile",
+        "worker-specialists" to "worker_specialist_tests"
+    )
+
+    private val resourceCaps = mapOf(
+        "cpu_millis" to 16_000L,
+        "memory_bytes" to 16L * 1024 * 1024 * 1024,
+        "disk_bytes" to 10L * 1024 * 1024 * 1024,
+        "pids" to 512L,
+        "wall_clock_ms" to 60L * 60 * 1000,
+        "output_bytes" to 64L * 1024 * 1024
+    )
+
+    private val forbiddenSegments = setOf(
+        ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+        ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential"
+    )
+    private val forbiddenNames = setOf(
+        ".env", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
+        "authorized_keys", "google-services.json", "local.properties", "gradle.properties"
+    )
+    private val forbiddenSuffixes = listOf(
+        ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".mobileprovision"
+    )
+
+    fun validate(
+        approval: JSONObject,
+        expectedOwnerId: String,
+        expectedSigningKeyId: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        require(approval.keys().asSequence().toSet() == requiredFields) {
+            "Approval has missing, unknown, or unsupported fields."
+        }
+        require(expectedOwnerId.isNotBlank() && expectedSigningKeyId.isNotBlank()) {
+            "Pinned owner and signing-key identities are required."
+        }
+        require(safeInteger(approval.opt("schema_version")) == 1L &&
+            approval.optString("owner_id") == expectedOwnerId &&
+            approval.optString("signing_key_id") == expectedSigningKeyId) {
+            "Approval schema, owner, or pinned signing-key identity is invalid."
+        }
+
+        require(approval.optString("mission_id").matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) &&
+            approval.optString("task_id").matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) &&
+            approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
+            approval.optString("workspace_digest").matches(Regex("[0-9a-f]{64}")) &&
+            approval.optString("fencing_token").matches(Regex("[0-9a-f]{64,128}")) &&
+            approval.optString("command_profile") in profileChecks.keys &&
+            approval.optString("network_policy") == "deny_all") {
+            "Approval mission, task, attempt, workspace, fencing, profile, or network scope is invalid."
+        }
+
+        val issued = safeInteger(approval.opt("issued_at_ms"))
+        val expires = safeInteger(approval.opt("expires_at_ms"))
+        require(issued != null && expires != null &&
+            issued >= 0L && expires > issued &&
+            nowMillis >= issued && nowMillis < expires &&
+            expires - issued <= MAX_LIFETIME_MS) {
+            "Approval is expired, not yet valid, or exceeds the ten-minute lifetime cap."
+        }
+
+        val paths = approval.opt("allowed_paths") as? JSONArray
+            ?: throw IllegalArgumentException("Owner-approved paths must be an array.")
+        require(paths.length() in 1..64) { "Owner-approved path list must contain 1–64 entries." }
+        val seen = mutableSetOf<String>()
+        for (index in 0 until paths.length()) {
+            val path = paths.opt(index) as? String
+                ?: throw IllegalArgumentException("Owner-approved paths must contain strings only.")
+            require(isSafePath(path)) {
+                "Owner approval contains a protected, malformed, or unsafe path."
+            }
+            require(seen.add(path.lowercase(Locale.ROOT))) {
+                "Owner approval contains duplicate or case-colliding paths."
+            }
+        }
+
+        val limits = approval.opt("resource_limits") as? JSONObject
+            ?: throw IllegalArgumentException("Owner approval resource limits must be an object.")
+        require(limits.keys().asSequence().toSet() == resourceCaps.keys) {
+            "Owner approval must specify every exact resource limit."
+        }
+        for ((name, cap) in resourceCaps) {
+            val value = safeInteger(limits.opt(name))
+            require(value != null && value in 1..cap) {
+                "Owner approval resource limit is missing, unsafe, or above the host cap: $name."
+            }
+        }
+    }
+
+    private fun safeInteger(value: Any?): Long? {
+        val number = value as? Number ?: return null
+        val doubleValue = number.toDouble()
+        if (!doubleValue.isFinite() || kotlin.math.abs(doubleValue) > MAX_SAFE_INTEGER.toDouble()) {
+            return null
+        }
+        val longValue = number.toLong()
+        return longValue.takeIf { doubleValue == it.toDouble() }
+    }
+
+    private fun isSafePath(path: String): Boolean {
+        if (path.isBlank() || path.length > 180 ||
+            path.startsWith("/") || path.startsWith("\\") ||
+            path.contains("\\") || path.contains('\u0000') ||
+            path.any { it.code < 0x20 } ||
+            Regex("^[A-Za-z]:").containsMatchIn(path)) return false
+
+        val parts = path.split("/")
+        if (parts.any { it.isBlank() || it == "." || it == ".." }) return false
+        val lowered = parts.map { it.lowercase(Locale.ROOT) }
+        val name = lowered.last()
+        if (lowered.any { it in forbiddenSegments } || name in forbiddenNames ||
+            name.startsWith(".env.") || forbiddenSuffixes.any { name.endsWith(it) }) return false
+        return true
+    }
+}
