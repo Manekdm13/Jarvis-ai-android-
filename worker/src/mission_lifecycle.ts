@@ -232,11 +232,45 @@ export async function appendMissionAttempt(
   }
   const mission = await loadCanonicalMission(db, input.missionId, input.ownerDeviceId);
   if (!mission || !["dispatching","running","recovering"].includes(String(mission.state))) throw new MissionContractError("Mission is not in an executable state.");
-  const task = (mission.tasks as Array<Record<string, unknown>>).find((row) => row.task_id === input.taskId);
+  const tasks = mission.tasks as Array<Record<string, unknown>>;
+  if (!Array.isArray(tasks)) throw new MissionContractError("Canonical mission task ledger is malformed.");
+  const task = tasks.find((row) => row.task_id === input.taskId);
   if (!task) throw new MissionContractError("Attempt task is not part of this mission.");
-  await db.prepare(
-    "INSERT INTO jarvis_mission_attempts (attempt_id, mission_id, task_id, dispatch_id, fencing_token, status, lease_expires_at_ms, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, 'issued', ?, ?, ?)"
-  ).bind(input.attemptId, input.missionId, input.taskId, input.dispatchId, input.fencingToken, input.leaseExpiresAtMs, Date.now(), Date.now()).run();
+  if (task.state !== "pending" && task.state !== "ready") throw new MissionContractError("Task is not claimable; duplicate or concurrent attempts are blocked.");
+  let dependencies: unknown;
+  try { dependencies = typeof task.depends_on_json === "string" ? JSON.parse(task.depends_on_json) : task.depends_on_json; }
+  catch { throw new MissionContractError("Task dependency record is malformed."); }
+  if (!Array.isArray(dependencies) || dependencies.some((value) => typeof value !== "string" || !ID.test(value))) {
+    throw new MissionContractError("Task dependency record is malformed.");
+  }
+  const completed = new Set(tasks.filter((row) => row.state === "completed").map((row) => row.task_id));
+  if (!dependencies.every((dependency) => completed.has(dependency))) {
+    throw new MissionContractError("Specialist task cannot be issued before every dependency is independently completed.");
+  }
+  let limits: unknown;
+  try { limits = typeof mission.resource_limits_json === "string" ? JSON.parse(mission.resource_limits_json) : mission.resource_limits_json; }
+  catch { throw new MissionContractError("Mission resource limits are malformed."); }
+  const maxAttempts = limits && typeof limits === "object" ? (limits as Record<string, unknown>).max_attempts : null;
+  const maxWallSeconds = limits && typeof limits === "object" ? (limits as Record<string, unknown>).max_wall_seconds : null;
+  const attempts = Number(task.attempts);
+  const now = Date.now();
+  if (!Number.isInteger(maxAttempts) || Number(maxAttempts) < 1 || Number(maxAttempts) > 5 ||
+      !Number.isInteger(maxWallSeconds) || Number(maxWallSeconds) < 1 || Number(maxWallSeconds) > 3600 ||
+      !Number.isInteger(attempts) || attempts < 0 || attempts >= Number(maxAttempts) ||
+      input.leaseExpiresAtMs > now + Number(maxWallSeconds) * 1000) {
+    throw new MissionContractError("Attempt count or lease exceeds the immutable mission resource budget.");
+  }
+  const update = db.prepare(
+    "UPDATE jarvis_mission_tasks SET state = 'assigned', attempts = attempts + 1, updated_at_ms = ? WHERE mission_id = ? AND task_id = ? AND state IN ('pending','ready') AND attempts = ?"
+  ).bind(now, input.missionId, input.taskId, attempts);
+  const insert = db.prepare(
+    "INSERT INTO jarvis_mission_attempts (attempt_id, mission_id, task_id, dispatch_id, fencing_token, status, lease_expires_at_ms, created_at_ms, updated_at_ms) SELECT ?, ?, ?, ?, ?, 'issued', ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_mission_tasks WHERE mission_id = ? AND task_id = ? AND state = 'assigned' AND attempts = ?)"
+  ).bind(input.attemptId, input.missionId, input.taskId, input.dispatchId, input.fencingToken,
+    input.leaseExpiresAtMs, now, now, input.missionId, input.taskId, attempts + 1);
+  const results = await db.batch([update, insert]);
+  if (!results[0]?.meta || results[0].meta.changes !== 1 || !results[1]?.meta || results[1].meta.changes !== 1) {
+    throw new MissionContractError("Attempt claim raced with another worker or could not be persisted atomically.");
+  }
 }
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
