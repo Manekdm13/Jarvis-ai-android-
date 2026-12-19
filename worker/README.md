@@ -22,8 +22,6 @@ Provider availability, rate limits, quotas, and pricing depend on the provider a
 **Important:** Cloudflare Workers AI is still an online service. It is not an offline/on-device fallback. JARVIS does not yet include a local language model.
 
 
-## First connection: Gemini
-
 ## Gemini provider setup
 
 Configure `JARVIS_AI_KEY` as a Cloudflare Worker secret through the authenticated Wrangler CLI session. Never paste provider keys into the Android app, GitHub, or ChatGPT. The app does not contain provider credentials.
@@ -69,7 +67,7 @@ Health reports `providers.cloudflare_browser` as a boolean binding-availability 
 **Production warning:** these public endpoints are not suitable for unrestricted production exposure until device authentication and stronger abuse controls are implemented.
 
 
-`GET /health` returns gateway status and boolean provider/authentication configuration flags.
+`GET /health` returns gateway status and boolean provider configuration flags.
 
 `POST /v1/chat` accepts a JSON body and currently does not require an Authorization header:
 
