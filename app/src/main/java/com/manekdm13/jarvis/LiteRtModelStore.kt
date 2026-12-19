@@ -22,7 +22,7 @@ internal class LiteRtModelStore(context: Context) {
     private val appContext = context.applicationContext
     val modelFile: File get() = File(appContext.filesDir, MODEL_FILE_NAME)
 
-    suspend fun download(onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit) {
+    suspend fun download(onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit) {
         withContext(Dispatchers.IO) {
             val connectivity = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val network = connectivity.activeNetwork
@@ -64,6 +64,7 @@ internal class LiteRtModelStore(context: Context) {
                 }
                 val total = MODEL_SIZE_BYTES
                 var downloaded = offset
+                var lastProgressUpdate = offset
                 connection.inputStream.use { input ->
                     FileOutputStream(temporary, append).use { output ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -74,7 +75,10 @@ internal class LiteRtModelStore(context: Context) {
                             output.write(buffer, 0, count)
                             downloaded += count
                             check(downloaded <= total) { "Downloaded model is larger than the trusted manifest." }
-                            onProgress(downloaded, total)
+                            if (downloaded - lastProgressUpdate >= PROGRESS_INTERVAL_BYTES || downloaded == total) {
+                                withContext(Dispatchers.Main) { onProgress(downloaded, total) }
+                                lastProgressUpdate = downloaded
+                            }
                         }
                         output.fd.sync()
                     }
@@ -126,5 +130,6 @@ internal class LiteRtModelStore(context: Context) {
         const val MODEL_URL =
             "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B.litertlm"
         private const val MIN_FREE_SPACE_BYTES = 64L * 1024L * 1024L
+        private const val PROGRESS_INTERVAL_BYTES = 1024L * 1024L
     }
 }
