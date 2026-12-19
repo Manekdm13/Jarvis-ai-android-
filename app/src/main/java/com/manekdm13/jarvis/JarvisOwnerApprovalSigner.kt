@@ -92,7 +92,9 @@ internal class JarvisOwnerApprovalSigner {
             val privateKey = getOrCreateKeyPair().private
             val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
             signature.initSign(privateKey)
-            signature.update(JarvisOwnerApprovalCanonicalizer.approvalBytes(unsigned))
+            // Android Keystore per-use authentication requires the data update
+            // after BiometricPrompt has authorized the CryptoObject.
+            val approvalBytes = JarvisOwnerApprovalCanonicalizer.approvalBytes(unsigned)
 
             val executor: Executor = activity.mainExecutor
             val prompt = BiometricPrompt.Builder(activity)
@@ -115,8 +117,12 @@ internal class JarvisOwnerApprovalSigner {
                         try {
                             val authenticatedSignature = result.cryptoObject?.signature
                                 ?: error("Android did not return the authenticated signing operation.")
+                            val signedBytes = JarvisOwnerApprovalSignatureOperation.signAfterAuthentication(
+                                authenticatedSignature,
+                                approvalBytes
+                            )
                             val signed = JSONObject(unsigned.toString())
-                                .put("signature", JarvisOwnerApprovalSignatureEncoding.encodeDerEcdsa(authenticatedSignature.sign()))
+                                .put("signature", JarvisOwnerApprovalSignatureEncoding.encodeDerEcdsa(signedBytes))
                             onSigned(signed)
                         } catch (error: Exception) {
                             onError("Owner approval could not be signed: ${error.message ?: "unknown error"}")
@@ -266,5 +272,14 @@ internal object JarvisOwnerApprovalCanonicalizer {
             index++
         }
         append('"')
+    }
+}
+
+
+/** Update and finalize an Android Keystore Signature only after biometric authorization. */
+internal object JarvisOwnerApprovalSignatureOperation {
+    fun signAfterAuthentication(signature: Signature, approvalBytes: ByteArray): ByteArray {
+        signature.update(approvalBytes)
+        return signature.sign()
     }
 }
