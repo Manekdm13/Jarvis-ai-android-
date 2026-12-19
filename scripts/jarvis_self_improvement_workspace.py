@@ -2277,6 +2277,7 @@ def run_mission(request, mission):
         progress.append({
             "task_id": result.get("task_id"),
             "status": result.get("status"),
+            "next_task": result.get("next_task"),
             "revision": result.get("revision"),
             "changed_files": result.get("changed_files", []),
             "attempts": result.get("attempts", []),
@@ -2315,7 +2316,7 @@ def run_mission(request, mission):
         "ok": True, "operation": "run_mission", "mission_id": mission["id"],
         "status": "paused", "base_revision": base,
         "completed_in_batch": sum(item["status"] == "completed" for item in progress),
-        "progress": progress, "next_task": progress[-1].get("task_id") if progress else None,
+        "progress": progress, "next_task": progress[-1].get("next_task") if progress else None,
         "engine_handoffs": engine_handoffs,
         "evidence": "The configured per-invocation task budget was reached. The mission remains resumable; each task hand-off is durably recorded.",
     }
