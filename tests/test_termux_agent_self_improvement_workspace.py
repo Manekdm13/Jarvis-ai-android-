@@ -376,6 +376,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch(fenced + "\nextra prose")
 
+    def test_ai_patch_parser_accepts_short_preamble_but_rejects_trailing_content(self):
+        import json
+        payload = json.dumps({"summary": "Fix sample", "patch": ""})
+        summary, patch_text = workspace.parse_ai_patch("Here is the requested JSON:\n" + payload)
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual("", patch_text)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(payload + "\nextra prose")
+
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
         (self.root / "worker" / "src" / "config.ts").write_text('const API_TOKEN = "' + secret + '";\n')
