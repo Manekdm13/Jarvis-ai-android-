@@ -60,8 +60,10 @@ test("income source verification rejects unsafe or malformed candidate input bef
   const invalid = [
     { ...input, country: " " },
     { ...input, candidates: [] },
+    { ...input, candidates: [...input.candidates, input.candidates[0], input.candidates[1]] },
     { ...input, candidates: [{ title: "Unsafe", url: "http://upwork.com" }] },
     { ...input, candidates: [{ title: "Credential URL", url: "https://user:pass@upwork.com" }] },
+    { ...input, candidates: [{ title: "Lookalike provider", url: "https://upwork.com.fake.example/jobs" }] },
     { ...input, extra: true },
   ];
   for (const value of invalid) {
