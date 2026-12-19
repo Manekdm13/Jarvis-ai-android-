@@ -30,7 +30,7 @@ function validCandidate(candidate: unknown): candidate is VerificationCandidate 
       typeof item.url !== "string" || item.url.length > 2048) return false;
   try {
     const url = new URL(item.url);
-    return url.protocol === "https:" && !url.username && !url.password && !!url.hostname;
+    return url.protocol === "https:" && !url.username && !url.password && isKnownProviderDomain(url.href);
   } catch { return false; }
 }
 
