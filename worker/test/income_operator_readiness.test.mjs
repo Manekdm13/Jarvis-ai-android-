@@ -145,9 +145,9 @@ test("Fiverr API access requires all documented scope adapters and independent l
     "marketplace.fiverr.gigs.read",
   ];
   const wired = assessIncomeOperatorReadiness(tools);
-  assert.equal(wired.capabilities.find((item) => item.id === "fiverr_seller_inbox")?.status, "wired_unqualified");
-  const qualified = assessIncomeOperatorReadiness(tools, { fiverrSellerInboxQualified: true });
-  assert.equal(qualified.capabilities.find((item) => item.id === "fiverr_seller_inbox")?.status, "qualified");
-  const incomplete = assessIncomeOperatorReadiness(tools.filter((name) => name !== "marketplace.fiverr.inbox.message.send"), { fiverrSellerInboxQualified: true });
-  assert.equal(incomplete.capabilities.find((item) => item.id === "fiverr_seller_inbox")?.status, "missing");
+  assert.equal(wired.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "wired_unqualified");
+  const qualified = assessIncomeOperatorReadiness(tools, { fiverrApiScopesQualified: true });
+  assert.equal(qualified.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "qualified");
+  const incomplete = assessIncomeOperatorReadiness(tools.filter((name) => name !== "marketplace.fiverr.inbox.message.send"), { fiverrApiScopesQualified: true });
+  assert.equal(incomplete.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "missing");
 });
