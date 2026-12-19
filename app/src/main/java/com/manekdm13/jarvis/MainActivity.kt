@@ -473,6 +473,15 @@ private fun JarvisApp(
     onTaskEventConsumerChanged: (((TaskConversationEventStore.Event) -> Unit)?) -> Unit
 ) {
     val context = LocalContext.current
+    val localAiProvider = remember(context) { LiteRtLocalAiProvider(context.applicationContext) }
+    LaunchedEffect(localAiProvider) {
+        runCatching { localAiProvider.loadIfPresent() }.onFailure { error ->
+            android.util.Log.w("JARVIS", "Local model is not ready; online fallback remains available.", error)
+        }
+    }
+    DisposableEffect(localAiProvider) {
+        onDispose { localAiProvider.close() }
+    }
     val clipboardManager = LocalClipboardManager.current
     val memory = remember(context) { ConversationMemory(context.applicationContext) }
     val profileMemory = remember(context) { UserProfileMemory(context.applicationContext) }
@@ -905,8 +914,8 @@ private fun JarvisApp(
                 }
             }
             else -> {
-                if (gatewayUrl.isBlank()) {
-                    record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
+                if (gatewayUrl.isBlank() && localAiProvider.status != LocalModelStatus.READY) {
+                    record(question, "JARVIS local model is not installed yet, and the online AI gateway is not configured.")
                 } else {
                     isThinking = true
                     val history = buildString {
@@ -918,21 +927,30 @@ private fun JarvisApp(
                         append("RECENT CONVERSATION:\n")
                         append(messages.takeLast(20).joinToString("\n"))
                     }
+                    val localPrompt = buildString {
+                        append("You are JARVIS, the user's autonomous assistant. Use the provided conversation context. ")
+                        append("Do not claim an action was executed unless a trusted tool confirms it. ")
+                        append("Respect approval and security boundaries.\n\n")
+                        if (!activeSectionId.isNullOrBlank()) append("ACTIVE SPECIALIST: ").append(activeSectionId).append("\n\n")
+                        append(history)
+                        append("\n\nUSER REQUEST:\n")
+                        append(question)
+                    }
+                    val onlineProvider = GatewayOnlineAiProvider(gatewayUrl, question, history, activeSectionId)
+                    val router = AiRouter(onlineProvider, localAiProvider)
                     scope.launch {
                         val answer: Result<String> = try {
-                            Result.success(withContext(Dispatchers.IO) {
-                                run {
-                                    val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
-                                    val assessment = response.capabilityAssessment
-                                    val gaps = assessment?.optJSONArray("capabilityGaps")
-                                    if (gaps != null && gaps.length() > 0) {
-                                        val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
-                                        "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
-                                    } else {
-                                        response.reply
-                                    }
-                                }
-                            })
+                            val routed = router.generate(localPrompt, AiMode.AUTO)
+                            val structured = onlineProvider.lastResponse
+                            val assessment = structured?.capabilityAssessment
+                            val gaps = assessment?.optJSONArray("capabilityGaps")
+                            val reply = if (gaps != null && gaps.length() > 0) {
+                                val goal = assessment.optString("goal").takeIf { it.isNotBlank() } ?: question
+                                "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${structured.reply}"
+                            } else {
+                                routed.text
+                            }
+                            Result.success(reply)
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
@@ -941,7 +959,7 @@ private fun JarvisApp(
                             isThinking = false
                         }
                         record(question, answer.getOrElse { error ->
-                            "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
+                            "I couldn't get an AI response: ${error.message ?: "unknown provider error"}"
                         })
                     }
                 }
