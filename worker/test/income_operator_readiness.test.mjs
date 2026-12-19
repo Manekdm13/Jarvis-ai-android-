@@ -74,6 +74,8 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status,
     "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status,
+    "missing");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "dedicated_work_executor")?.status,
