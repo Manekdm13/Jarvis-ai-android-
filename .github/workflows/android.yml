@@ -120,6 +120,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
       - name: Test Firecracker host protocol and read-only preflight
         run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
+      - name: Test separately credentialed observer IPC and Ed25519 attestations
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_service.py' -v
+      - name: Test independent observer mount and TAP teardown evidence
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_mounts.py' -v
       - name: Test confined Firecracker guest service runtime
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_*.py' -v
       - name: Test Firecracker vsock API and transport
@@ -127,7 +131,7 @@ jobs:
       - name: Validate pinned Firecracker guest image builder syntax
         run: bash -n sandbox/firecracker_host/build_guest_image.sh
       - name: Compile Firecracker guest service and autonomous scripts
-        run: python3 -m py_compile sandbox/firecracker_host/protocol.py sandbox/firecracker_host/preflight.py sandbox/firecracker_host/guest_init.py sandbox/firecracker_host/guest_runtime.py sandbox/firecracker_host/guest_daemon.py sandbox/firecracker_host/guest_artifacts.py sandbox/firecracker_host/guest_disks.py sandbox/firecracker_host/firecracker_api.py sandbox/firecracker_host/host_backend.py sandbox/firecracker_host/jailer.py sandbox/firecracker_host/staging.py sandbox/firecracker_host/supervisor.py sandbox/firecracker_host/ledger.py sandbox/firecracker_host/approval.py sandbox/firecracker_host/linux_resources.py scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
+        run: python3 -m py_compile sandbox/firecracker_host/protocol.py sandbox/firecracker_host/preflight.py sandbox/firecracker_host/guest_init.py sandbox/firecracker_host/guest_runtime.py sandbox/firecracker_host/guest_daemon.py sandbox/firecracker_host/guest_artifacts.py sandbox/firecracker_host/guest_disks.py sandbox/firecracker_host/firecracker_api.py sandbox/firecracker_host/host_backend.py sandbox/firecracker_host/jailer.py sandbox/firecracker_host/staging.py sandbox/firecracker_host/supervisor.py sandbox/firecracker_host/ledger.py sandbox/firecracker_host/approval.py sandbox/firecracker_host/linux_resources.py sandbox/firecracker_host/observer_service.py sandbox/firecracker_host/independent_observer.py scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
