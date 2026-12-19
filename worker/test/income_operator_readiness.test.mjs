@@ -10,6 +10,11 @@ import { BrainToolRouter } from "../src/tool_router.ts";
 const allRequiredTools = [
   "income.opportunities.discover",
   "income.opportunities.verify.sources",
+  "business.research.deliver",
+  "google.sheets.create",
+  "google.sheets.write",
+  "google.sheets.share",
+  "owner.session.verify",
   "marketplace.fiverr.oauth.status",
   "marketplace.fiverr.seller.profile.read",
   "marketplace.fiverr.inbox.read",
@@ -37,6 +42,9 @@ const allRequiredTools = [
 const allQualifications = {
   incomeSearchProviderHealth: true,
   incomeSourceReaderQualified: true,
+  businessResearchDeliveryQualified: true,
+  googleSheetsIntegrationQualified: true,
+  ownerAuthenticationQualified: true,
   marketplaceOAuthScopesQualified: true,
   fiverrApiScopesQualified: true,
   serviceListingPublishingQualified: true,
@@ -57,12 +65,19 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   ]);
 
   assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.businessResearchReady, false);
   assert.equal(result.appInstallationReady, false);
   assert.equal(result.endToEndOperatorReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "opportunity_discovery")?.status,
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "official_source_verification")?.status,
     "wired_unqualified");
+  assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status,
+    "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status,
+    "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status,
+    "missing");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "fiverr_official_api")?.status,
@@ -91,6 +106,7 @@ test("all required capabilities qualify only when tools and independent evidence
   const result = assessIncomeOperatorReadiness(allRequiredTools, allQualifications);
 
   assert.equal(result.incomeWorkflowReady, true);
+  assert.equal(result.businessResearchReady, true);
   assert.equal(result.appInstallationReady, true);
   assert.equal(result.endToEndOperatorReady, true);
   assert.ok(result.capabilities.every((item) => item.status === "qualified"));
@@ -103,6 +119,7 @@ test("a missing tool or missing qualification blocks the whole income workflow",
   );
 
   assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.businessResearchReady, true);
   assert.equal(result.capabilities.find((item) => item.id === "artifact_quality_and_delivery")?.status,
     "missing");
 });
