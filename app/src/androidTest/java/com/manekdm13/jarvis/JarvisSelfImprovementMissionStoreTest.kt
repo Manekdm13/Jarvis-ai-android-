@@ -35,6 +35,35 @@ class JarvisSelfImprovementMissionStoreTest {
         )
     )
 
+    private fun seedPersistedStates(vararg missions: JarvisSelfImprovementMission) {
+        val payload = org.json.JSONArray()
+        missions.forEach { mission ->
+            payload.put(org.json.JSONObject().apply {
+                put("id", mission.id)
+                put("goal", mission.goal)
+                put("approvedByUser", mission.approvedByUser)
+                put("createdAtMillis", mission.createdAtMillis)
+                put("expiresAtMillis", mission.expiresAtMillis)
+                put("maxChangedFiles", mission.maxChangedFiles)
+                put("maxBuildMinutes", mission.maxBuildMinutes)
+                put("maxNetworkMegabytes", mission.maxNetworkMegabytes)
+                put("allowedDomains", org.json.JSONArray().apply {
+                    mission.allowedDomains.forEach { put(it.name) }
+                })
+                put("allowedPaths", org.json.JSONArray().apply {
+                    mission.allowedPaths.forEach { put(it) }
+                })
+                put("executionState", mission.executionState.name)
+            })
+        }
+        val store = JarvisSelfImprovementMissionStore(context)
+        val encrypt = store.javaClass.getDeclaredMethod("encrypt", String::class.java).apply {
+            isAccessible = true
+        }
+        val ciphertext = encrypt.invoke(store, payload.toString()) as String
+        preferences.edit().putString("missions_ciphertext_v1", ciphertext).commit()
+    }
+
     @Test
     fun approvedMissionSurvivesFreshStoreInstanceAndWaitsForDedicatedHost() {
         JarvisSelfImprovementMissionStore(context).save(mission())
@@ -101,6 +130,21 @@ class JarvisSelfImprovementMissionStoreTest {
         assertEquals(listOf("waiting"), recovered.loadAll().map { it.id })
         assertTrue(recovered.findDedicatedHostQualifiedMissions(9_999L).isEmpty())
         assertTrue(recovered.findLegacyTermuxMissionsToPause(9_999L).isEmpty())
+
+        // Simulate records written by the separate trusted qualification flow or
+        // retained from the pre-gate legacy dispatcher. Generic save cannot create them.
+        seedPersistedStates(
+            mission(id = "waiting"),
+            mission(id = "legacy").copy(
+                executionState = JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
+            ),
+            mission(id = "qualified").copy(
+                executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+            )
+        )
+        val persisted = JarvisSelfImprovementMissionStore(context)
+        assertEquals(listOf("legacy"), persisted.findLegacyTermuxMissionsToPause(9_999L).map { it.id })
+        assertEquals(listOf("qualified"), persisted.findDedicatedHostQualifiedMissions(9_999L).map { it.id })
     }
 
     @Test
