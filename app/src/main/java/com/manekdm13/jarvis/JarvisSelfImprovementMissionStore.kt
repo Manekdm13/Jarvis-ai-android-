@@ -54,6 +54,9 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         }
 
     fun save(mission: JarvisSelfImprovementMission) = synchronized(LOCK) {
+        require(mission.executionState == JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST) {
+            "Generic mission persistence cannot advance execution state; dedicated-host qualification requires the verified host-qualification flow."
+        }
         val existing = loadForMutation()
         val updated = existing.filterNot { it.id == mission.id } + mission
         require(updated.size <= MAX_MISSIONS) { "The mission ledger is full; archive an old mission first." }
