@@ -90,3 +90,11 @@ Successful responses include `reply`, `provider`, `model`, and the routing strat
 ## Device bridge rollout
 
 The dedicated-host task broker is implemented and tested, but a production host, root-owned host service, immutable guest image, observer identity, host-specific device credential, and independent host qualification are still required. Keep execution disabled until the [dedicated-host runbook](../sandbox/firecracker_host/DEDICATED_HOST_RUNBOOK.md) is completed and the production host passes its acceptance suite. Do not fall back to Termux or a GitHub-hosted runner for source-code execution.
+
+
+## Business research delivery
+
+The `business.research.deliver` tool searches public business websites, reads bounded official-page excerpts, and returns source-linked lead candidates plus an import-ready CSV. Its status is `research_candidates_unverified`: a person must review business identity, relevance, contact details, and outreach permissions before use. If D1 artifact storage is available, the CSV is stored with a short-lived high-entropy bearer download link under `GET /v1/artifacts/{id}?token=...`.
+
+This is a read-only research workflow. It does not contact leads, send messages, publish service listings, create marketplace accounts, submit proposals, accept orders, deliver work, or move money. The income readiness report remains false until the separate Google Sheets integration, authenticated owner principal, independent source/artifact qualification, and other required marketplace capabilities are actually qualified.
+
