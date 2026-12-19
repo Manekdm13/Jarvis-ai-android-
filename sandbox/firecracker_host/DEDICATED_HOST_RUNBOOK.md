@@ -103,7 +103,7 @@ The manual Worker deployment workflow is fail-closed until the dedicated host is
 
 - Set the repository Actions variable `JARVIS_FIRECRACKER_HOST_DEVICE_ID` to the dedicated host's exact enrolled device ID.
 - Set `JARVIS_FIRECRACKER_HOST_QUALIFIED=true` only after the host, runtime factory, observer, immutable image, owner-key pinning, teardown, and receipt-binding acceptance tests have all passed on the actual production host.
-- The workflow checks that the configured host ID has an active Worker device record, a non-empty device-token hash, and an active paired P-256 app key before applying D1 migrations or deploying the Worker.
+- The workflow checks that the configured host ID has an active Worker device record, a non-empty device-token hash, an active paired P-256 app key, and a broker heartbeat within the last five minutes before applying D1 migrations or deploying the Worker.
 - The GitHub-hosted KVM smoke test is necessary but does not qualify a production host. Never set the qualification variable based only on CI.
 
 ## Safety gate
