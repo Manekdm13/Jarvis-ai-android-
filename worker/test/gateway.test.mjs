@@ -6,20 +6,18 @@ const token = "a".repeat(64);
 const limiterCalls = [];
 const limiter = { limit: async ({ key }) => { limiterCalls.push(key); return { success: true }; } };
 const env = (extra = {}) => ({
-  JARVIS_APP_TOKEN: token,
   JARVIS_AI_KEY: "test-gemini-key",
   GROQ_API_KEY: "test-groq-key",
   AI: { run: async () => ({ response: "Workers AI test" }) },
   CHAT_LIMITER: limiter,
-  ...extra,
-});
+  ...extra
+    });
 const request = (body, bearer = null) => new Request("https://jarvis.example/v1/chat", {
   method: "POST",
   headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), "CF-Connecting-IP": "203.0.113.10" },
-  body: JSON.stringify(body),
-});
+  body: JSON.stringify(body)
+    });
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
-
 
 test("natural TTS endpoint keeps Gemini credentials server-side and returns audio", async () => {
   const original = globalThis.fetch;
@@ -37,7 +35,7 @@ test("natural TTS endpoint keeps Gemini credentials server-side and returns audi
     const res = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
-      body: JSON.stringify({ text: "Hello, I'm JARVIS.", voice: "Achird" }),
+      body: JSON.stringify({ text: "Hello, I'm JARVIS.", voice: "Achird" })
     }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
@@ -55,13 +53,13 @@ test("natural TTS endpoint keeps Gemini credentials server-side and returns audi
 test("natural TTS rejects unsupported voice names and missing text", async () => {
   const invalidVoice = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: "hello", voice: "untrusted-voice" }),
-  }), env());
+    body: JSON.stringify({ text: "hello", voice: "untrusted-voice" })
+    }), env());
   assert.equal(invalidVoice.status, 400);
   const missingText = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ voice: "Aoede" }),
-  }), env());
+    body: JSON.stringify({ voice: "Aoede" })
+    }), env());
   assert.equal(missingText.status, 400);
 });
 
@@ -124,8 +122,8 @@ test("browser research endpoint accepts no user-managed gateway token", async ()
   const res = await worker.fetch(new Request("https://jarvis.example/v1/web-agent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
-    body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this" }),
-  }), env());
+    body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this" })
+    }), env());
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /public HTTP or HTTPS/);
 });
@@ -275,9 +273,9 @@ test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async 
     const onlyGemini = env({
       JARVIS_AI_KEY: undefined,
       GEMINI_API_KEY: "standard-gemini-secret",
-      
+
       GROQ_API_KEY: undefined,
-      AI: undefined,
+      AI: undefined
     });
     const health = await worker.fetch(new Request("https://jarvis.example/health"), onlyGemini);
     assert.equal((await health.json()).providers.gemini, true);
@@ -302,8 +300,7 @@ test("Gemini-only configuration works without a broker key", async () => {
   try {
     const res = await worker.fetch(
       request({ message: "hello" }),
-      env({ JARVIS_AI_KEY: "  \"test-gemini-\r\nkey\"  " }),
-  );
+      env({ JARVIS_AI_KEY: "  \"test-gemini-\r\nkey\"  " }));
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.reply, "Gemini only");
@@ -321,7 +318,8 @@ test("Groq provider is called through its OpenAI-compatible chat endpoint", asyn
     return response({ model: "openai/gpt-oss-20b", choices: [{ message: { content: "Groq reply" } }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "debug this code" }), env({ JARVIS_AI_KEY: undefined,  }));
+    const res = await worker.fetch(request({ message: "debug this code" }), env({ JARVIS_AI_KEY: undefined
+    }));
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.provider, "groq");
@@ -329,7 +327,6 @@ test("Groq provider is called through its OpenAI-compatible chat endpoint", asyn
     assert.equal(calledUrl, "https://api.groq.com/openai/v1/chat/completions");
   } finally { globalThis.fetch = original; }
 });
-
 
 test("Grok Responses API is used as a final provider fallback when configured", async () => {
   const original = globalThis.fetch;
@@ -346,7 +343,7 @@ test("Grok Responses API is used as a final provider fallback when configured", 
     const res = await worker.fetch(request({ message: "hello" }), env({
       GROK_API_KEY: "test-grok-secret",
       GROQ_API_KEY: undefined,
-      AI: undefined,
+      AI: undefined
     }));
     const data = await res.json();
     assert.equal(res.status, 200);
@@ -372,8 +369,8 @@ test("health reports Grok configuration without exposing its key", async () => {
 test("Cloudflare Workers AI is available as a provider fallback", async () => {
   const res = await worker.fetch(request({ message: "hello" }), env({
     JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, 
-    AI: { run: async () => ({ response: "Cloudflare reply" }) },
-  }));
+    AI: { run: async () => ({ response: "Cloudflare reply" }) }
+    }));
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.provider, "workers_ai");
@@ -387,8 +384,8 @@ test("actual oversized request bodies are rejected", async () => {
 
 test("chat fails clearly when no provider is configured", async () => {
   const res = await worker.fetch(request({ message: "hello" }), env({
-    JARVIS_AI_KEY: undefined,  GROQ_API_KEY: undefined, AI: undefined,
-  }));
+    JARVIS_AI_KEY: undefined,  GROQ_API_KEY: undefined, AI: undefined
+    }));
   assert.equal(res.status, 503);
 });
 
@@ -402,12 +399,10 @@ test("Cloudflare rate-limit binding receives the documented key object", async (
   let received;
   const res = await worker.fetch(
     request({ message: "hello" }),
-    env({ CHAT_LIMITER: { limit: async (options) => { received = options; return { success: false }; } } }),
-  );
+    env({ CHAT_LIMITER: { limit: async (options) => { received = options; return { success: false }; } } }));
   assert.deepEqual(received, { key: "ip:203.0.113.10" });
   assert.equal(res.status, 429);
 });
-
 
 test("health reports Cloudflare Browser Run binding without exposing credentials", async () => {
   const res = await worker.fetch(new Request("https://jarvis.example/health"), env({ BROWSER: {} }));
@@ -421,10 +416,9 @@ test("web-agent rejects literal public IPs before launching a browser", async ()
     new Request("https://jarvis.example/v1/web-agent", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ url: "https://8.8.8.8/", goal: "Read this page." }),
+      body: JSON.stringify({ url: "https://8.8.8.8/", goal: "Read this page." })
     }),
-    env({ BROWSER: {} }),
-  );
+    env({ BROWSER: {} }));
   assert.equal(res.status, 400);
 });
 
@@ -433,10 +427,9 @@ test("web-agent reports missing Cloudflare Browser configuration clearly", async
     new Request("https://jarvis.example/v1/web-agent", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ url: "https://example.com/", goal: "Read this page." }),
+      body: JSON.stringify({ url: "https://example.com/", goal: "Read this page." })
     }),
-    env({ BROWSER: undefined }),
-  );
+    env({ BROWSER: undefined }));
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /Cloudflare Browser Run binding/);
 });
@@ -446,7 +439,6 @@ test("gateway token accepts harmless surrounding whitespace from secret paste", 
   const res = await worker.fetch(request({ message: "hello" }), env({ JARVIS_APP_TOKEN: wrappedToken }));
   assert.equal(res.status, 200);
 });
-
 
 test("provider timeout remains active while reading the response body and allows fallback", async () => {
   const originalFetch = globalThis.fetch;
@@ -461,8 +453,8 @@ test("provider timeout remains active while reading the response body and allows
       return new Response(new ReadableStream({
         start(controller) {
           init.signal.addEventListener("abort", () => controller.error(new Error("simulated stalled response body")), { once: true });
-        },
-      }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (target.includes("api.groq.com")) {
       return response({ model: "groq-timeout-fallback", choices: [{ message: { content: "Fallback completed after the first provider stalled." } }] });
@@ -481,7 +473,6 @@ test("provider timeout remains active while reading the response body and allows
     globalThis.setTimeout = originalSetTimeout;
   }
 });
-
 
 test("complex requests use two independent providers and a distinct council chair", async () => {
   const original = globalThis.fetch;
@@ -505,10 +496,10 @@ test("complex requests use two independent providers and a distinct council chai
       AI: { run: async (_model, input) => {
         chairInput = input;
         return { response: "Council reviewed both analyses and produced a balanced recommendation." };
-      } },
+      } }
     });
     const res = await worker.fetch(request({
-      message: "Compare and design a robust approach for a community scholarship search, including trade-offs, risks, and a practical implementation plan.",
+      message: "Compare and design a robust approach for a community scholarship search, including trade-offs, risks, and a practical implementation plan."
     }), councilEnv);
     const data = await res.json();
     assert.equal(res.status, 200);
@@ -533,13 +524,13 @@ test("complex requests fall back to one model when fewer than three providers ar
   };
   try {
     const onlyGemini = env({
-      
+
       GROQ_API_KEY: undefined,
       AI: undefined,
-      GROK_API_KEY: undefined,
+      GROK_API_KEY: undefined
     });
     const res = await worker.fetch(request({
-      message: "Evaluate the risks and compare implementation alternatives for a durable task recovery architecture.",
+      message: "Evaluate the risks and compare implementation alternatives for a durable task recovery architecture."
     }), onlyGemini);
     const data = await res.json();
     assert.equal(res.status, 200);
