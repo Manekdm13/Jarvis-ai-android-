@@ -2271,8 +2271,12 @@ def record_validation_evidence(target, mission, summary, checks, results, revisi
             or len(set(checks)) != len(checks)
             or any(not isinstance(item, str) or item not in CHECKS for item in checks)
             or not isinstance(results, list) or not results
-            or any(not isinstance(item, dict) or item.get("exit_code") != 0
-                   or item.get("check") not in checks for item in results)):
+            or any(not isinstance(item, dict)
+                   or isinstance(item.get("exit_code"), bool)
+                   or not isinstance(item.get("exit_code"), int)
+                   or item.get("exit_code") != 0
+                   or (item.get("check") not in checks and item.get("check") != "worker_install")
+                   for item in results)):
         raise WorkspaceError("Validation evidence must contain only passing results for the requested checks.")
     if not isinstance(supervisor_evidence, dict):
         raise WorkspaceError("A verified supervisor receipt is required before validation evidence can be persisted.")
