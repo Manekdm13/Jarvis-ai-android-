@@ -154,6 +154,10 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
           assessment.title === candidate.title.trim().slice(0, 240) &&
           ["official_pages_read_unverified", "official_source_candidates_found", "no_official_source_found", "search_unavailable"].includes(assessment.status) &&
           assessment.sources.length <= 3 &&
+          assessment.status === (assessment.sources.some((source) => source.pageRead === "read" && source.evidenceExcerpt.length >= 80)
+            ? "official_pages_read_unverified"
+            : assessment.sources.length > 0 ? "official_source_candidates_found"
+            : assessment.status === "search_unavailable" ? "search_unavailable" : "no_official_source_found") &&
           (assessment.status === "official_pages_read_unverified" || assessment.status === "official_source_candidates_found" ? assessment.sources.length > 0 : assessment.sources.length === 0) &&
           assessment.sources.every((source) => {
             try {
@@ -164,7 +168,7 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
                 ["read", "unavailable", "rejected_redirect"].includes(source.pageRead) &&
                 (source.httpStatus === null || (Number.isInteger(source.httpStatus) && source.httpStatus >= 100 && source.httpStatus <= 599)) &&
                 source.pageTitle.length <= 240 && source.evidenceExcerpt.length <= 1800 &&
-                (source.pageRead === "read" ? source.evidenceExcerpt.length > 0 : source.evidenceExcerpt.length === 0);
+                (source.pageRead === "read" ? source.httpStatus !== null && source.httpStatus >= 200 && source.httpStatus < 300 && source.evidenceExcerpt.length > 0 : source.evidenceExcerpt.length === 0);
             } catch { return false; }
           });
       }) &&
