@@ -108,6 +108,46 @@ test("business research rejects redirects to unrelated hosts and marks unreadabl
   assert.ok(!result.result.data.csv.includes("Unreadable Company"));
 });
 
+
+test("business research continues past unreadable sites to fill the requested readable lead count", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [
+        { title: "Bad One", url: "https://bad-one.example/contact", snippet: "Food packaging" },
+        { title: "Bad Two", url: "https://bad-two.example/contact", snippet: "Food packaging" },
+        { title: "Good One", url: "https://good-one.example/contact", snippet: "Food packaging" },
+        { title: "Good Two", url: "https://good-two.example/contact", snippet: "Food packaging" },
+      ],
+    }),
+    async (url) => url.includes("bad-")
+      ? { finalUrl: url, httpStatus: 503, title: "Unavailable", text: "" }
+      : { finalUrl: url, httpStatus: 200, title: url.includes("good-one") ? "Good One" : "Good Two", text: pageText },
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging",
+      targetMarket: "Faisalabad manufacturers",
+      country: "Pakistan",
+      maxLeads: 2,
+    } },
+    { grantedScopes: [], requestId: "business-research-retry-unreadable" },
+  );
+
+  assert.equal(result.result.ok, true);
+  assert.deepEqual(result.result.data.leads.map((lead) => lead.company), ["Good One", "Good Two"]);
+  assert.equal(result.result.data.failedCandidates.length, 2);
+  assert.equal(result.result.data.quality.discovered, 2);
+  assert.equal(result.result.data.quality.pagesAttempted, 4);
+  assert.equal(result.result.data.quality.pagesRead, 2);
+  assert.equal(result.result.data.quality.unreadable, 2);
+  assert.ok(result.result.data.csv.includes("Good One"));
+  assert.ok(!result.result.data.csv.includes("Bad One"));
+});
+
 test("business research input rejects unsafe or excessive requests", async () => {
   const registry = new ToolRegistry();
   registerBusinessResearchDeliveryTool(registry, async (query) => ({ query, results: [] }),
