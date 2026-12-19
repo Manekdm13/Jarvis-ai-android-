@@ -163,7 +163,8 @@ class MainActivity : ComponentActivity() {
         Thread {
             try {
                 val client = JarvisDevicePairingClient(applicationContext)
-                val updates = client.reconcilePendingDispatches(gateway)
+                val updates = client.reconcilePendingDispatches(gateway) +
+                    client.reconcilePendingDedicatedHostDispatches(gateway)
                 val outbox = TaskConversationEventStore(applicationContext)
                 updates.forEach { update ->
                     val taskId = update.optString("task_id")
