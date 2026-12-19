@@ -166,7 +166,7 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
     timeoutMs: 500,
     idempotent: true,
     maxAttempts: 1,
-    validate: (value) => Boolean(value && typeof value === "object" &&
+    validate: (value: unknown): value is Record<string, never> => Boolean(value && typeof value === "object" &&
       !Array.isArray(value) && Object.keys(value).length === 0),
     execute: async (_input) => assessIncomeOperatorReadiness(registry.list().map((tool) => tool.name)),
     verify: (_input, output) =>
