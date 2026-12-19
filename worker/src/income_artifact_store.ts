@@ -54,7 +54,7 @@ export async function createCsvArtifact(
     throw new Error("CSV deliverable exceeds the 50 KB artifact limit.");
   }
   const parsedOrigin = new URL(origin);
-  if (!["https:", "http:"].includes(parsedOrigin.protocol) ||
+  if (parsedOrigin.protocol !== "https:" ||
       parsedOrigin.username || parsedOrigin.password || parsedOrigin.pathname !== "/" ||
       parsedOrigin.search || parsedOrigin.hash) {
     throw new Error("Artifact origin is invalid.");
