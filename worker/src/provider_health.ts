@@ -120,11 +120,9 @@ export async function providerCanAttempt(
   if (state.cooldownUntilMs !== null && state.cooldownUntilMs > now) {
     return { allowed: false, reason: "provider cooldown is active" };
   }
-  if (state.status === "cooldown") {
-    state.status = "healthy";
-    state.cooldownUntilMs = null;
-    await writeState(db, provider, state, now);
-  }
+  // Expiry makes the provider eligible for another attempt; it does not
+  // prove recovery. Keep the cooldown result visible as "ready" until inference
+  // succeeds and recordProviderSuccess writes a healthy state.
   return { allowed: true };
 }
 
