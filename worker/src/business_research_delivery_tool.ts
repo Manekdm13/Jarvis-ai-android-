@@ -290,7 +290,7 @@ export function registerBusinessResearchDeliveryTool(
       const csv = makeCsv(outputLeads);
       const filename = [input.industry, input.targetMarket, input.country].join(" ");
       let artifact: CsvArtifact | null = null;
-      if (createArtifact) {
+      if (createArtifact && outputLeads.length > 0) {
         try {
           artifact = await createArtifact(filename, csv);
         } catch {
@@ -327,7 +327,9 @@ export function registerBusinessResearchDeliveryTool(
           "Decision-maker names are included only when the public source explicitly labels a name with a role; the tool does not infer identities.",
           "The tool does not send messages, submit forms, sign in, bypass access controls, accept contracts or claim that a paid deliverable has been accepted.",
           "A human must review the CSV, validate each lead and confirm the client's exact acceptance criteria before delivery.",
-          ...(artifact ? [] : ["A durable downloadable CSV artifact was not created because the artifact store is not configured or its write check failed; the CSV content is still included below."]),
+          ...(artifact ? [] : [outputLeads.length === 0
+            ? "No readable leads were found, so no downloadable CSV artifact was created."
+            : "A durable downloadable CSV artifact was not created because the artifact store is not configured or its write check failed; the CSV content is still included below."]),
         ],
       };
     },
