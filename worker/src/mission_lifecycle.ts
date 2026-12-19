@@ -130,20 +130,19 @@ export async function createCanonicalMission(db: D1DatabaseLike, input: MissionC
   const taskRows = await db.prepare("SELECT task_id, specialist_id, depends_on_json, state, attempts FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id").bind(input.mission_id).all();
   return { ...existing, tasks: taskRows.results };
 }
-export async function loadCanonicalMission(db: D1DatabaseLike, missionId: string, ownerDeviceId?: string): Promise<Record<string, unknown> | null> {
+export async function loadCanonicalMission(db: D1DatabaseLike, missionId: string, ownerDeviceId: string): Promise<Record<string, unknown> | null> {
   if (!ID.test(missionId)) throw new MissionContractError("Mission ID is invalid.");
-  if (ownerDeviceId !== undefined && (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId))) throw new MissionContractError("Authenticated owner device identity is invalid.");
-  const mission = ownerDeviceId === undefined
-    ? await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ?").bind(missionId).first<Record<string, unknown>>()
-    : await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?").bind(missionId, ownerDeviceId).first<Record<string, unknown>>();
+  if (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId)) throw new MissionContractError("Authenticated owner device identity is invalid.");
+  const mission = await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?").bind(missionId, ownerDeviceId).first<Record<string, unknown>>();
   if (!mission) return null;
   const tasks = await db.prepare("SELECT * FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id").bind(missionId).all();
   return { ...mission, tasks: tasks.results };
 }
 export async function transitionCanonicalMission(
-  db: D1DatabaseLike, missionId: string, expectedState: MissionState, expectedRevision: number,
+  db: D1DatabaseLike, missionId: string, ownerDeviceId: string, expectedState: MissionState, expectedRevision: number,
   nextState: MissionState, eventType: string, payload: Record<string, unknown>
 ): Promise<void> {
+  if (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId)) throw new MissionContractError("Authenticated owner device identity is invalid.");
   if (!STATES.has(expectedState) || !STATES.has(nextState) || !TRANSITIONS[expectedState].includes(nextState)) throw new MissionContractError("Mission state transition is not permitted.");
   if (!Number.isInteger(expectedRevision) || expectedRevision < 1 || !/^[a-z][a-z0-9_.-]{1,95}$/.test(eventType)) throw new MissionContractError("Mission transition metadata is invalid.");
   const encodedPayload = json(payload);
@@ -155,26 +154,26 @@ export async function transitionCanonicalMission(
   }
   const now = Date.now();
   const update = db.prepare(
-    "UPDATE jarvis_missions SET state = ?, revision = revision + 1, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND state = ? AND revision = ?"
-  ).bind(nextState, json(payload), now, missionId, expectedState, expectedRevision);
+    "UPDATE jarvis_missions SET state = ?, revision = revision + 1, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND owner_device_id = ? AND state = ? AND revision = ?"
+  ).bind(nextState, json(payload), now, missionId, ownerDeviceId, expectedState, expectedRevision);
   const event = db.prepare(
-    "INSERT INTO jarvis_mission_events (mission_id, sequence, event_type, from_state, to_state, payload_json, created_at_ms) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_missions WHERE mission_id = ? AND state = ? AND revision = ?)"
+    "INSERT INTO jarvis_mission_events (mission_id, sequence, event_type, from_state, to_state, payload_json, created_at_ms) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ? AND state = ? AND revision = ?)"
   ).bind(missionId, expectedRevision + 1, eventType, expectedState, nextState, json(payload), now,
-    missionId, nextState, expectedRevision + 1);
+    missionId, ownerDeviceId, nextState, expectedRevision + 1);
   const results = await db.batch([update, event]);
   if (!results[0]?.meta || results[0].meta.changes !== 1 || !results[1]?.meta || results[1].meta.changes !== 1) {
     throw new MissionContractError("Mission revision conflict; reload the canonical ledger before retrying.");
   }
 }
 export async function appendMissionAttempt(
-  db: D1DatabaseLike, input: { missionId: string; taskId: string; attemptId: string; dispatchId: string; fencingToken: string; leaseExpiresAtMs: number }
+  db: D1DatabaseLike, input: { missionId: string; ownerDeviceId: string; taskId: string; attemptId: string; dispatchId: string; fencingToken: string; leaseExpiresAtMs: number }
 ): Promise<void> {
   if (!ID.test(input.missionId) || !ID.test(input.taskId) || !ID.test(input.attemptId) ||
       !ID.test(input.dispatchId) || !/^[a-f0-9]{64}$/.test(input.fencingToken) ||
       !Number.isSafeInteger(input.leaseExpiresAtMs) || input.leaseExpiresAtMs <= Date.now()) {
     throw new MissionContractError("Attempt identity, fencing token, or lease is invalid.");
   }
-  const mission = await loadCanonicalMission(db, input.missionId);
+  const mission = await loadCanonicalMission(db, input.missionId, input.ownerDeviceId);
   if (!mission || !["dispatching","running","recovering"].includes(String(mission.state))) throw new MissionContractError("Mission is not in an executable state.");
   const task = (mission.tasks as Array<Record<string, unknown>>).find((row) => row.task_id === input.taskId);
   if (!task) throw new MissionContractError("Attempt task is not part of this mission.");

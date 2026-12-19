@@ -22,7 +22,7 @@ export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, Miss
     });
     if (loaded.state === "created") {
       await step.do("mission.enter-planning.v1", async () => {
-        await transitionCanonicalMission(this.env.DEVICE_DB, missionId, "created", loaded.revision, "planning", "workflow.planning.started", { coordinator: "cloudflare-workflows" });
+        await transitionCanonicalMission(this.env.DEVICE_DB, missionId, ownerDeviceId, "created", loaded.revision, "planning", "workflow.planning.started", { coordinator: "cloudflare-workflows" });
         return { state: "planning" };
       });
     }
@@ -33,7 +33,7 @@ export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, Miss
     });
     const approvalCheckpoint = current.state === "planning"
       ? await step.do("mission.wait-for-owner-approval.v1", async () => {
-          await transitionCanonicalMission(this.env.DEVICE_DB, missionId, "planning", current.revision, "awaiting_approval", "workflow.approval.required", {
+          await transitionCanonicalMission(this.env.DEVICE_DB, missionId, ownerDeviceId, "planning", current.revision, "awaiting_approval", "workflow.approval.required", {
             reason: "Planning is persisted; hardware-backed owner approval and independent host qualification are mandatory before dispatch.",
             execution_enabled: false
           });

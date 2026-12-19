@@ -37,14 +37,14 @@ test("mission rejects path traversal and excessive resource budgets", () => {
 test("completion cannot be declared without independently verified receipt and artifact evidence", async () => {
   const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
   await assert.rejects(
-    transitionCanonicalMission(db, valid.mission_id, "validating", 3, "completed", "mission.completed", { verified: true }),
+    transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "validating", 3, "completed", "mission.completed", { verified: true }),
     MissionContractError
   );
 });
 test("terminal states cannot be reopened and transitions are guarded", async () => {
   const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
   await assert.rejects(
-    transitionCanonicalMission(db, valid.mission_id, "completed", 3, "running", "mission.reopen", {}),
+    transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "completed", 3, "running", "mission.reopen", {}),
     MissionContractError
   );
 });
@@ -91,7 +91,7 @@ test("mission status query scopes the read to the authenticated owner", async ()
 test("host qualification cannot be asserted without independent attestation and fresh approval", async () => {
   const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
   await assert.rejects(
-    transitionCanonicalMission(db, valid.mission_id, "awaiting_approval", 4, "host_qualification", "host.qualified", { host_qualified: true }),
+    transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "awaiting_approval", 4, "host_qualification", "host.qualified", { host_qualified: true }),
     MissionContractError
   );
 });
@@ -99,7 +99,7 @@ test("host qualification cannot be asserted without independent attestation and 
 test("syntactically complete receipt claims cannot promote a mission without a trusted verifier", async () => {
   const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
   await assert.rejects(
-    transitionCanonicalMission(db, valid.mission_id, "validating", 9, "completed", "mission.completed", {
+    transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "validating", 9, "completed", "mission.completed", {
       verified: true,
       attempt_id: "attempt-1",
       receipt_sha256: "a".repeat(64),
@@ -118,8 +118,27 @@ test("host and execution states remain fail-closed until trusted adapters exist"
     ["running", "validating"]
   ]) {
     await assert.rejects(
-      transitionCanonicalMission(db, valid.mission_id, from, 10, to, "mission.gated", {}),
+      transitionCanonicalMission(db, valid.mission_id, "redmi-owner", from, 10, to, "mission.gated", {}),
       /adapters are connected/
     );
   }
+});
+
+test("mission transitions are scoped to the authenticated owner in both ledger writes", async () => {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) { statements.push({ sql, values }); return this; }
+      };
+    },
+    async batch(items) {
+      return items.map(() => ({ success: true, meta: { changes: 1 } }));
+    }
+  };
+  await transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "planning", 2, "awaiting_approval", "workflow.approval.required", { execution_enabled: false });
+  assert.match(statements[0].sql, /mission_id = \? AND owner_device_id = \? AND state = \? AND revision = \?/);
+  assert.deepEqual(statements[0].values.slice(-4), [valid.mission_id, "redmi-owner", "planning", 2]);
+  assert.match(statements[1].sql, /owner_device_id = \?/);
+  assert.deepEqual(statements[1].values.slice(-4), [valid.mission_id, "redmi-owner", "awaiting_approval", 3]);
 });
