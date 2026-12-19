@@ -370,38 +370,35 @@ test("capability assessment rejects malformed goals", async () => {
 });
 
 
-test("Freelance Marketplace discovers only public Upwork and Freelancer leads and marks them unverified", async () => {
+test("Freelance Marketplace discovers public leads from JARVIS capabilities, not owner qualifications", async () => {
   let observedQuery = "";
   const router = createRouter(async (query) => {
     observedQuery = query;
     return { query, results: [
-      { title: "Food labeling project", url: "https://www.upwork.com/freelance-jobs/apply/food-labeling", snippet: "Prepare product labels." },
+      { title: "Research project", url: "https://www.upwork.com/freelance-jobs/apply/research", snippet: "Prepare a source-backed report." },
       { title: "Data project", url: "https://www.freelancer.com/projects/data-entry/sample", snippet: "Public project listing." },
-      { title: "Unrelated job board", url: "https://example.org/jobs/food", snippet: "Must be filtered." },
+      { title: "Unrelated job board", url: "https://example.org/jobs/research", snippet: "Must be filtered." },
       { title: "Insecure listing", url: "http://www.upwork.com/jobs/unsafe", snippet: "Must be filtered." },
     ] };
   });
-  const result = await router.route({ tool: "freelance.discover",
-    input: { skills: ["Food Science", "Excel", "Quality Assurance"], workSummary: "Food labeling, quality checks and technical documentation" },
-  }, { grantedScopes: [], requestId: "freelance-discover-1" });
+  const result = await router.route({ tool: "freelance.discover", input: { country: "Pakistan" } },
+    { grantedScopes: [], requestId: "freelance-discover-1" });
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.match(observedQuery, /site:upwork.com.*site:freelancer.com/s);
+  assert.match(observedQuery, /Execution operator is JARVIS/);
+  assert.match(observedQuery, /not the account owner's CV/);
+  assert.match(observedQuery, /bounded self-improvement/);
   assert.equal(result.result.data.verification, "candidate_unverified");
-  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Food labeling project", "Data project"]);
-  assert.match(result.result.data.limitation, /has not signed in, contacted anyone/i);
+  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Research project", "Data project"]);
+  assert.match(result.result.data.limitation, /not the owner's CV/);
   assert.equal(result.result.provenance.requestId, "freelance-discover-1");
 });
 
-test("Freelance Marketplace rejects incomplete, oversized, duplicate and undeclared profile input before browsing", async () => {
+test("Freelance Marketplace rejects malformed country input before browsing", async () => {
   let calls = 0;
   const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
-  for (const input of [
-    { skills: [], workSummary: "A sufficiently long work summary" },
-    { skills: ["Food Science"], workSummary: "short" },
-    { skills: ["Food Science", "food science"], workSummary: "A sufficiently long work summary" },
-    { skills: ["Food Science"], workSummary: "A sufficiently long work summary", submit: true },
-  ]) {
+  for (const input of [{ country: "" }, { country: "x" }, { country: "Pakistan", skills: ["Excel"] }, {}]) {
     const result = await router.route({ tool: "freelance.discover", input }, { grantedScopes: [] });
     assert.equal(result.routed, true);
     assert.equal(result.result.ok, false);
@@ -409,74 +406,82 @@ test("Freelance Marketplace rejects incomplete, oversized, duplicate and undecla
   assert.equal(calls, 0);
 });
 
-test("Freelance fit screening returns transparent text overlap and explicit listing requirements", async () => {
-  const router = createRouter();
+test("Freelance fit screening compares listing requirements with JARVIS tools, not owner skills", async () => {
+  const router = createRouter(async (query) => ({ query, results: [] }));
   const result = await router.route({ tool: "freelance.evaluate", input: {
-    jobTitle: "Food labeling and QA assistant",
-    jobDescription: "Must have experience with food labeling, HACCP and Excel. Required experience with supplier documentation.",
-    profileSkills: ["Food labeling", "HACCP", "Excel", "Python"],
-    profileSummary: "Food Science and Technology undergraduate with coursework in food safety and food analysis.",
-    relevantExperience: "",
+    jobTitle: "Product research and comparison assistant",
+    jobDescription: "Must provide web research, compare competing products and cite reliable sources.",
   } }, { grantedScopes: [], requestId: "freelance-fit-1" });
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.equal(result.result.data.status, "screened_not_verified");
-  assert.equal(result.result.data.textMatchScore, 75);
-  assert.deepEqual(result.result.data.matchedSkills, ["Food labeling", "HACCP", "Excel"]);
-  assert.deepEqual(result.result.data.unmatchedProfileSkills, ["Python"]);
+  assert.equal(result.result.data.executionOperator, "JARVIS");
+  assert.deepEqual(result.result.data.matchedCapabilities.sort(), ["research.compare", "research.run", "web.search"]);
+  assert.equal(result.result.data.recommendation, "ready_for_practical_task_test");
+  assert.equal(result.result.data.selfImprovementPotential, true);
   assert.ok(result.result.data.explicitRequirements.length >= 1);
-  assert.match(result.result.data.reviewWarnings.join(" "), /not proof of competence/i);
+  assert.match(result.result.data.reviewWarnings.join(" "), /not proven end-to-end delivery/i);
   assert.equal(result.result.provenance.requestId, "freelance-fit-1");
 });
 
-test("Freelance fit screening does not count partial-word substring matches", async () => {
-  const router = createRouter();
+test("Freelance fit screening sends unmatched tasks to self-improvement instead of excluding the owner", async () => {
+  const router = createRouter(async (query) => ({ query, results: [] }));
   const result = await router.route({ tool: "freelance.evaluate", input: {
-    jobTitle: "Content assistant",
-    jobDescription: "The role values excellent communication and careful attention to detail.",
-    profileSkills: ["Excel", "communication"],
-    profileSummary: "A profile summary with enough detail.",
-    relevantExperience: "",
-  } }, { grantedScopes: [], requestId: "freelance-fit-boundaries-1" });
-  assert.equal(result.routed, true);
+    jobTitle: "Data entry assistant",
+    jobDescription: "Enter records into the supplied spreadsheet and check for duplicate rows.",
+  } }, { grantedScopes: [] });
   assert.equal(result.result.ok, true);
-  assert.deepEqual(result.result.data.matchedSkills, ["communication"]);
-  assert.deepEqual(result.result.data.unmatchedProfileSkills, ["Excel"]);
+  assert.deepEqual(result.result.data.matchedCapabilities, []);
+  assert.equal(result.result.data.selfImprovementPotential, true);
+  assert.equal(result.result.data.recommendation, "self_improvement_candidate");
 });
 
-test("Freelance fit screening rejects malformed and duplicate profile skills before execution", async () => {
+test("Freelance fit screening identifies genuine human credential requirements", async () => {
   const router = createRouter();
-  const input = { jobTitle: "A suitable job", jobDescription: "A description that is long enough for validation.", profileSkills: ["Excel", " excel "], profileSummary: "A profile summary with enough detail.", relevantExperience: "" };
-  const result = await router.route({ tool: "freelance.evaluate", input }, { grantedScopes: [] });
+  const result = await router.route({ tool: "freelance.evaluate", input: {
+    jobTitle: "Licensed food safety auditor",
+    jobDescription: "Must have a current professional certification and be available for on-site inspections.",
+  } }, { grantedScopes: [] });
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.selfImprovementPotential, false);
+  assert.equal(result.result.data.recommendation, "owner_or_human_requirement");
+  assert.ok(result.result.data.ownerFactsRequired.length > 0);
+});
+
+test("Freelance fit screening rejects malformed listing inputs", async () => {
+  const router = createRouter();
+  const result = await router.route({ tool: "freelance.evaluate", input: {
+    jobTitle: "x",
+    jobDescription: "Too short",
+    profileSkills: ["Excel"],
+  } }, { grantedScopes: [] });
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, false);
 });
 
-test("Freelance proposal drafting uses only supplied facts and requires review", async () => {
+test("Freelance proposal drafting uses JARVIS execution without inventing owner credentials", async () => {
   const router = createRouter();
   const result = await router.route({ tool: "freelance.proposal.draft", input: {
-    jobTitle: "Food label review and formatting",
-    jobDescription: "Review ingredient declarations and format product labels to supplied requirements.",
-    profileSummary: "Food Science and Technology undergraduate with coursework in food safety, HACCP and food analysis.",
-    relevantExperience: "",
+    jobTitle: "Product research and comparison",
+    jobDescription: "Research three products, compare features and prices, and prepare a source-linked report.",
   } }, { grantedScopes: [], requestId: "proposal-draft-1" });
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.equal(result.result.data.status, "draft_for_user_review");
-  assert.match(result.result.data.proposal, /Food Science and Technology undergraduate/);
-  assert.match(result.result.data.proposal, /Review ingredient declarations/);
-  assert.match(result.result.data.proposal, /\[Add a real example/);
-  assert.doesNotMatch(result.result.data.proposal, /10 years|certified expert|completed 100 projects/i);
+  assert.equal(result.result.data.executionOperator, "JARVIS");
+  assert.match(result.result.data.proposal, /JARVIS research and specialist tools/);
+  assert.match(result.result.data.proposal, /disclose JARVIS assistance wherever required/);
+  assert.doesNotMatch(result.result.data.proposal, /Food Science and Technology undergraduate|10 years|certified expert|completed 100 projects/i);
   assert.match(result.result.data.safety, /Nothing has been sent/);
   assert.equal(result.result.provenance.requestId, "proposal-draft-1");
 });
 
-test("Freelance proposal drafting rejects missing listing or profile facts", async () => {
+test("Freelance proposal drafting rejects missing listing details", async () => {
   const router = createRouter();
   const invalid = [
-    { jobTitle: "A valid job", jobDescription: "This description is long enough to pass validation.", profileSummary: "A profile summary long enough.", relevantExperience: "", extra: true },
-    { jobTitle: "x", jobDescription: "This description is long enough to pass validation.", profileSummary: "A profile summary long enough.", relevantExperience: "" },
-    { jobTitle: "A valid job", jobDescription: "This description is long enough to pass validation.", profileSummary: " ", relevantExperience: "" },
+    { jobTitle: "A valid job", jobDescription: "This description is long enough to pass validation.", extra: true },
+    { jobTitle: "x", jobDescription: "This description is long enough to pass validation." },
+    { jobTitle: "A valid job", jobDescription: " " },
   ];
   for (const input of invalid) {
     const result = await router.route({ tool: "freelance.proposal.draft", input }, { grantedScopes: [] });
