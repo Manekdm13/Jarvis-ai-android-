@@ -46,8 +46,12 @@ class FakeHost:
         self.commands.append(list(argv))
         if argv[:4] == ["/usr/sbin/ip", "netns", "add", argv[3]]:
             self.netns.add(argv[3])
+            # iproute2 exposes the created namespace as a regular bind-mount
+            # handle under /run/netns. Model that observable handle explicitly.
+            Path(self.netns_root, argv[3]).touch()
         elif argv[:4] == ["/usr/sbin/ip", "netns", "del", argv[3]]:
             self.netns.discard(argv[3])
+            Path(self.netns_root, argv[3]).unlink(missing_ok=True)
         if argv[-4:] == ["list", "table", "inet", argv[-1]]:
             output = "chain input { policy accept; }" if self.fail_readback else self.ruleset
             return subprocess.CompletedProcess(argv, 0, output, "")
