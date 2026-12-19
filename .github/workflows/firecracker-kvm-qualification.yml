@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - feat/jarvis-direct-provider-routing-20261219
   pull_request:
     branches:
       - main
