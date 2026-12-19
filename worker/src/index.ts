@@ -1088,7 +1088,7 @@ async function askGrok(env: Env, system: string, prompt: string): Promise<{ repl
   return { reply, model: data?.model || model };
 }
 
-async function workersAiModel(env: Env): string {
+function workersAiModel(env: Env): string {
   const configured = (env.WORKERS_AI_MODEL || "").trim();
   // Ignore retired model overrides instead of allowing stale dashboard variables
   // to disable the only provider that needs no separate API credential.
