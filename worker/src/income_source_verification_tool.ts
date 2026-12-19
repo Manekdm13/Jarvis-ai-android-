@@ -3,7 +3,6 @@ import { ToolRegistry } from "./tool_registry.ts";
 type VerificationCandidate = { title: string; url: string };
 type VerificationInput = { country: string; candidates: VerificationCandidate[] };
 type VerificationSource = { title: string; url: string; snippet: string; pageRead: "read" | "unavailable" | "rejected_redirect"; httpStatus: number | null; pageTitle: string; evidenceExcerpt: string };
-type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
 type CandidateAssessment = {
   title: string;
   url: string;
@@ -31,7 +30,7 @@ function validCandidate(candidate: unknown): candidate is VerificationCandidate 
       typeof item.url !== "string" || item.url.length > 2048) return false;
   try {
     const url = new URL(item.url);
-    return url.protocol === "https:" && !url.username && !url.password && !!url.hostname && isKnownProviderDomain(url.href);
+    return url.protocol === "https:" && !url.username && !url.password && isKnownProviderDomain(url.href);
   } catch { return false; }
 }
 
@@ -72,6 +71,8 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
       candidateHost.endsWith("." + sourceHost);
   } catch { return false; }
 }
+
+type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
 
 function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSourceCandidate[] {
   if (!value || typeof value !== "object" ||

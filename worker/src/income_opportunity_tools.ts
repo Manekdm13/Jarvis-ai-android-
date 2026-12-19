@@ -110,7 +110,7 @@ function buildQuery(input: IncomeDiscoveryInput, registeredTools: Array<{ name: 
     .map((tool) => `${tool.name}: ${tool.description.replace(/\s+/g, " ").slice(0, 220)}`)
     .join("; ");
   return [
-    `Account owner residence: ${input.country.trim()}. Search worldwide and internationally, including remote roles, cross-border freelance work and international clients that accept residents of ${input.country.trim()}, global platforms and locally available services.`,
+    `Account owner residence: ${input.country.trim()}. Search worldwide and internationally, including remote roles, remote work, cross-border freelance work and international clients that accept residents of ${input.country.trim()}, global platforms and locally available services.`,
     "Execution operator: JARVIS. Evaluate opportunities against JARVIS's own registered tools and demonstrated execution capabilities, not the account owner's education, CV, employment history or personal skill list.",
     "For opportunities with a capability gap, include work that JARVIS could safely become capable of through bounded self-improvement, tool development, testing and independent verification before accepting or promising delivery.",
     capabilityEvidence ? `Current registered JARVIS capability evidence: ${capabilityEvidence}` : "No specialist capability evidence was supplied to this search; do not invent existing skills. Search for tasks that can be learned and validated before commitment.",

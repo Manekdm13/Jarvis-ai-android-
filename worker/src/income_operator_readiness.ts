@@ -3,8 +3,11 @@ import { ToolRegistry } from "./tool_registry.ts";
 export type IncomeOperatorQualificationKey =
   | "incomeSearchProviderHealth"
   | "incomeSourceReaderQualified"
-  | "marketplaceOAuthScopesQualified"
+  | "businessResearchDeliveryQualified"
+  | "googleSheetsIntegrationQualified"
+  | "ownerAuthenticationQualified"
   | "serviceListingPublishingQualified"
+  | "marketplaceOAuthScopesQualified"
   | "ownerDelegationPolicyQualified"
   | "dedicatedHostAttested"
   | "artifactDeliveryQualified"
@@ -26,6 +29,7 @@ export type IncomeOperatorCapability = {
 export type IncomeOperatorReadiness = {
   checkedAt: string;
   incomeWorkflowReady: boolean;
+  businessResearchReady: boolean;
   appInstallationReady: boolean;
   endToEndOperatorReady: boolean;
   capabilities: IncomeOperatorCapability[];
@@ -48,9 +52,30 @@ const REQUIREMENTS: Array<{
   },
   {
     id: "official_source_verification",
-    label: "Read and verify official eligibility, fees, terms and payout pages",
+    label: "Read official eligibility, fees, terms and payout pages; retain human verification gate",
     requiredTools: ["income.opportunities.verify.sources"],
     qualification: "incomeSourceReaderQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "business_research_delivery",
+    label: "Research business websites, extract public business contacts and create a source-linked CSV deliverable",
+    requiredTools: ["business.research.deliver"],
+    qualification: "businessResearchDeliveryQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "google_sheets_delivery",
+    label: "Create and populate the client-required Google Sheet, then provide a shareable deliverable",
+    requiredTools: ["google.sheets.create", "google.sheets.write", "google.sheets.share"],
+    qualification: "googleSheetsIntegrationQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "owner_authenticated_session",
+    label: "Verify an authenticated owner principal before any account connection or privileged external action",
+    requiredTools: ["owner.session.verify"],
+    qualification: "ownerAuthenticationQualified",
     incomeCritical: true,
   },
   {
@@ -145,18 +170,27 @@ export function assessIncomeOperatorReadiness(
   const incomeWorkflowReady = capabilities
     .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
     .every((capability) => capability.status === "qualified");
+  const businessResearchReady =
+    capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "artifact_quality_and_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "owner_delegation_policy")?.status === "qualified";
   const appInstallationReady = capabilities.find((capability) =>
     capability.id === "android_app_installation")?.status === "qualified";
   return {
     checkedAt: new Date().toISOString(),
     incomeWorkflowReady,
+    businessResearchReady,
     appInstallationReady,
     endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
     capabilities,
     limitations: [
       "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
-      "The official-source reader extracts bounded public-page text from known provider domains, but content remains unverified until independently checked for authority, freshness, country eligibility, fees, payout methods and terms.",
+      "The official-source reader extracts bounded public-page text from known provider domains and returns excerpts as evidence candidates only; content remains unverified until independently checked for legal authority, completeness, freshness, country eligibility, fees, payout methods and terms.",
       "Service offers are drafts only until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
+      "Business research outputs are source-linked candidates, not independently verified businesses or permission to contact them; a human must review the data and applicable outreach rules. The current Worker produces an import-ready CSV, not a Google Sheet, until an authorized Sheets integration is connected.",
+      "The current chat endpoint is rate-limited but does not establish an authenticated owner principal; account linking, external sharing and privileged marketplace actions must remain disabled until owner authentication and per-action approvals are qualified.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
@@ -184,12 +218,19 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.incomeWorkflowReady === output.capabilities
         .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
         .every((capability) => capability.status === "qualified") &&
+      output.businessResearchReady === (
+        output.capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "artifact_quality_and_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "owner_delegation_policy")?.status === "qualified"
+      ) &&
       output.appInstallationReady === (output.capabilities.find((capability) =>
         capability.id === "android_app_installation")?.status === "qualified") &&
       output.endToEndOperatorReady === (output.incomeWorkflowReady && output.appInstallationReady) &&
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 8,
+      output.limitations.length === 10,
   });
 }
