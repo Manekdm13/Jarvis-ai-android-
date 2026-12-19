@@ -8,7 +8,6 @@ const limiter = { limit: async ({ key }) => { limiterCalls.push(key); return { s
 const env = (extra = {}) => ({
   JARVIS_APP_TOKEN: token,
   JARVIS_AI_KEY: "test-gemini-key",
-  OPENROUTER_API_KEY: "test-openrouter-key",
   GROQ_API_KEY: "test-groq-key",
   AI: { run: async () => ({ response: "Workers AI test" }) },
   CHAT_LIMITER: limiter,
@@ -276,7 +275,7 @@ test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async 
     const onlyGemini = env({
       JARVIS_AI_KEY: undefined,
       GEMINI_API_KEY: "standard-gemini-secret",
-      OPENROUTER_API_KEY: undefined,
+      
       GROQ_API_KEY: undefined,
       AI: undefined,
     });
@@ -291,7 +290,7 @@ test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async 
   } finally { globalThis.fetch = original; }
 });
 
-test("Gemini-only configuration works without an OpenRouter key", async () => {
+test("Gemini-only configuration works without a broker key", async () => {
   const original = globalThis.fetch;
   let calledUrl = "";
   let calledHeaders;
@@ -303,7 +302,7 @@ test("Gemini-only configuration works without an OpenRouter key", async () => {
   try {
     const res = await worker.fetch(
       request({ message: "hello" }),
-      env({ OPENROUTER_API_KEY: undefined, JARVIS_AI_KEY: "  \"test-gemini-\r\nkey\"  " }),
+      env({ JARVIS_AI_KEY: "  \"test-gemini-\r\nkey\"  " }),
     );
     const data = await res.json();
     assert.equal(res.status, 200);
@@ -313,23 +312,6 @@ test("Gemini-only configuration works without an OpenRouter key", async () => {
     assert.equal(calledHeaders.get("x-goog-api-key"), "test-gemini-key");
   } finally { globalThis.fetch = original; }
 });
-
-test("OpenRouter is tried when Gemini fails", async () => {
-  const original = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async () => ++calls === 1
-    ? response({ error: "temporary" }, 503)
-    : response({ model: "free-test", choices: [{ message: { content: "Fallback" } }] });
-  try {
-    const res = await worker.fetch(request({ message: "hello" }), env({ GROQ_API_KEY: undefined, AI: undefined }));
-    const data = await res.json();
-    assert.equal(res.status, 200);
-    assert.equal(data.reply, "Fallback");
-    assert.equal(data.provider, "openrouter");
-    assert.equal(calls, 2);
-  } finally { globalThis.fetch = original; }
-});
-
 
 test("Groq provider is called through its OpenAI-compatible chat endpoint", async () => {
   const original = globalThis.fetch;
@@ -356,7 +338,6 @@ test("Grok Responses API is used as a final provider fallback when configured", 
     calls.push({ url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body || "{}")) });
     if (String(url).includes("generativelanguage.googleapis.com")) return response({ error: "Gemini unavailable" }, 503);
     if (String(url).includes("api.groq.com")) return response({ error: "Groq unavailable" }, 503);
-    if (String(url).includes("openrouter.ai")) return response({ error: "OpenRouter unavailable" }, 503);
     return response({ id: "resp_test", model: "grok-4.7", status: "completed", output: [
       { type: "message", role: "assistant", content: [{ type: "output_text", text: "Grok fallback reply" }] }
     ] });
@@ -365,7 +346,6 @@ test("Grok Responses API is used as a final provider fallback when configured", 
     const res = await worker.fetch(request({ message: "hello" }), env({
       GROK_API_KEY: "test-grok-secret",
       GROQ_API_KEY: undefined,
-      OPENROUTER_API_KEY: "test-openrouter-key",
       AI: undefined,
     }));
     const data = await res.json();
