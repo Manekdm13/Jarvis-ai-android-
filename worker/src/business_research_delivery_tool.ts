@@ -73,7 +73,12 @@ function validInput(value: unknown): value is BusinessResearchInput {
 function safePublicUrl(value: string): string | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return null;
+    const hostname = url.hostname.toLowerCase().replace(/^www\./, "");
+    const isIpLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) || hostname.includes(":");
+    if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") ||
+        !hostname.includes(".") || hostname === "localhost" || hostname.endsWith(".localhost") ||
+        hostname.endsWith(".local") || hostname.endsWith(".internal") || hostname.endsWith(".test") ||
+        isIpLiteral) return null;
     if ([...url.searchParams.keys()].some((key) =>
       /token|secret|password|auth|session|credential|signature|api[_-]?key|access[_-]?key|(^|_)key($|_)|(^|[_-])sig($|[_-])|(^|[_-])code($|[_-])/i.test(key))) return null;
     for (const key of [...url.searchParams.keys()]) {
