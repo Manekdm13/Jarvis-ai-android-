@@ -1889,7 +1889,25 @@ def execute_next_task(request, mission):
             checkpoint={"resume_reason": "executor restarted; retained workspace and evidence"},
             root=MISSION_LEDGER_ROOT,
         )
-    task = _LEDGER.next_ready_task(record)
+    requested_task_id = request.get("task_id")
+    if requested_task_id is None:
+        task = _LEDGER.next_ready_task(record)
+    else:
+        if not isinstance(requested_task_id, str) or not MISSION_ID.fullmatch(requested_task_id):
+            raise WorkspaceError("Requested specialist task ID is invalid.")
+        candidate = next(
+            (item for item in record["tasks"] if item.get("id") == requested_task_id),
+            None,
+        )
+        completed_dependencies = {
+            item["id"] for item in record["tasks"] if item.get("status") == "completed"
+        }
+        if (candidate is None or candidate.get("status") != "pending"
+                or not set(candidate.get("depends_on", [])).issubset(completed_dependencies)):
+            raise WorkspaceError(
+                "Evaluator-selected task is no longer pending and dependency-ready; reload the durable mission."
+            )
+        task = dict(candidate)
     if task is None:
         completed = all(item["status"] == "completed" for item in record["tasks"])
         return {
