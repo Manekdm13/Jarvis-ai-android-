@@ -240,6 +240,40 @@ test("business research fails clearly when source-page rate limits are reached",
   assert.match(result.result.error, /rate limit/i);
 });
 
+
+test("business research strips tracking URLs and rejects credential-bearing search links", async () => {
+  const registry = new ToolRegistry();
+  const readUrls = [];
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [
+        { title: "Credential URL", url: "https://private.example/contact?access_token=secret", snippet: "Business contact" },
+        { title: "Acme Foods", url: "https://acmefoods.example/contact?utm_source=search#contact", snippet: "Food packaging supplier" },
+      ],
+    }),
+    async (url) => {
+      readUrls.push(url);
+      return { finalUrl: url, httpStatus: 200, title: "Acme Foods", text: pageText };
+    },
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging",
+      targetMarket: "Faisalabad manufacturers",
+      country: "Pakistan",
+      maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-url-hygiene" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.equal(readUrls.length, 1);
+  assert.equal(readUrls[0], "https://acmefoods.example/contact");
+  assert.equal(result.result.data.leads[0].sourceUrl, "https://acmefoods.example/contact");
+});
+
 test("business research input rejects unsafe or excessive requests", async () => {
   const registry = new ToolRegistry();
   registerBusinessResearchDeliveryTool(registry, async (query) => ({ query, results: [] }),
