@@ -48,6 +48,12 @@ export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, Miss
     // This durable wait is the only supported continuation point. The authenticated
     // host broker/approval verifier is not yet wired in this Worker, so no event
     // sender exists and no source execution can start.
+    if (current.state === "host_qualification") {
+      return { missionId, state: current.state, blocked: true, reason: "Dedicated-host dispatch adapter is not yet connected to this workflow." };
+    }
+    if (current.state !== "awaiting_approval") {
+      return { missionId, state: current.state, blocked: true, reason: "Mission is not at an approval checkpoint; no dispatch was attempted." };
+    }
     await step.waitForEvent("mission.wait-for-host-qualified-approval.v1", {
       type: "host-qualified-owner-approval",
       timeout: "30 days"
