@@ -1,38 +1,38 @@
-# Fiverr seller MCP integration boundary
+# Fiverr official API integration boundary
 
-Checked against Fiverr's official freelancer guidance on 19 December 2026.
+Checked against Fiverr's public API documentation on 19 December 2026.
 
-## Supported documented seller actions
+## Access and authentication
 
-The official Fiverr MCP seller guidance documents:
+Fiverr's Public REST API is a confidential-client OAuth 2.0 API with mandatory PKCE for user authorization. Fiverr must approve/register the application and issue its client ID and secret; there is no self-service or dynamic registration. User access requires explicit consent. Access tokens last one hour; refresh tokens last 30 days and rotate on every use, so the replacement token must be persisted atomically.
 
-- Reading the seller's Fiverr inbox and pending conversations.
-- Drafting and sending replies through the connected agent, with the seller reviewing each message before it is sent.
-- Using the owner's Fiverr sign-in and explicit consent; no Fiverr password or API key is collected by JARVIS.
+Official documentation:
+- API overview: https://www.fiverr.com/docs
+- OAuth and scopes: https://www.fiverr.com/docs/authentication
+- Inbox endpoints: https://www.fiverr.com/docs/inbox
+- Seller endpoints: https://www.fiverr.com/docs/sellers
 
-Official guidance: https://help.fiverr.com/hc/en-us/articles/53902507852561-Using-Fiverr-MCP-as-a-freelancer
-Official endpoint: https://mcp.fiverr.com/mcp
+## Currently documented seller capabilities
 
-## Explicitly not implied by this connection
+The API documentation identifies seller profile reads (seller_read), inbox reads and messages (inbox_read, inbox_write), seller order reads (order_read), order requirements actions (order_write), and Gig reads (gig_read). Each route must be separately implemented, permission-scoped, rate-limited and live-qualified.
 
-Inbox access does not prove that JARVIS can create or publish Gigs, search private buyer requests, accept orders, agree to custom offers, submit deliveries, approve revisions, read earnings, or inspect payout status. Each requires a separately documented official API/MCP capability, granted scope, live provider test and independent qualification evidence.
+## Important write boundary
 
-Fiverr's API integration requires an approved application and OAuth 2.0 token: https://www.fiverr.com/docs/build-with-ai. No application approval, token, account session or live seller connection is assumed by this code.
+The currently documented seller Gig endpoints are GET-only. Do not claim JARVIS can create or publish a Fiverr Gig through this API. The documented seller order write route in the current endpoint index is skipping order requirements; it does not imply authority to accept an order, submit a delivery or complete a contract. Earnings and payout endpoints are not established by the seller endpoint index. Keep these functions blocked until Fiverr documents and grants the required route and scopes.
+
+## Production requirements
+
+- Fiverr app approval and registered redirect URI.
+- OAuth authorization-code flow with PKCE, cryptographically random state and strict redirect validation.
+- Keep client secret and token encryption key in Worker secrets, never source code or client app.
+- Encrypt refresh tokens at rest, rotate on every refresh, serialize refresh operations, and revoke/clear credentials on disconnect.
+- Request least-privilege scopes only; user must consent.
+- Validate all provider responses, enforce timeouts, bounded pagination and 429 backoff.
+- Human approval before outbound messages; never move conversation or payment off Fiverr.
+- Live sandbox/production qualification evidence before any capability is marked qualified.
 
 ## Readiness contract
 
-The Worker readiness inventory exposes fiverr_seller_inbox only when all three registered tool names exist:
+The readiness inventory lists separate expected adapters for OAuth status, seller profile, inbox read/write, seller orders and Gig reads. All six are required, along with independent qualification evidence, before the Fiverr API capability is considered qualified. This capability is not itself sufficient to mark the income operator production-ready.
 
-- marketplace.fiverr.mcp.status
-- marketplace.fiverr.inbox.read
-- marketplace.fiverr.message.reply
-
-It reports wired_unqualified until fiverrSellerInboxQualified is independently supplied. The production Worker currently supplies no qualification evidence. The new requirement is non-income-critical: it does not falsely claim that inbox access completes the income workflow.
-
-## Safety boundary
-
-- Owner signs in through Fiverr's official authorization flow.
-- No password, one-time code, or payment credential is requested in chat.
-- Every outbound message requires the owner's review and confirmation.
-- No off-platform payment or contact diversion.
-- No contract acceptance, pricing commitment, order delivery, payout changes or money movement through this inbox capability.
+No OAuth client credentials, user token, account login or marketplace action is assumed by this branch.
