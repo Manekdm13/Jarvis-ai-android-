@@ -115,6 +115,38 @@ test("chat succeeds without Authorization, sends helpful answer guidance, and ap
   } finally { globalThis.fetch = original; }
 });
 
+test("machine-readable patch mode bypasses Brain tool planning and requests JSON from Groq", async () => {
+  const original = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://api.groq.com/openai/v1/chat/completions");
+    captured = JSON.parse(String(init?.body || "{}"));
+    return response({ model: "groq-json-test", choices: [{ message: { content: JSON.stringify({
+      summary: "Update the fixture",
+      patch: "diff --git a/worker/src/answer.py b/worker/src/answer.py\\n--- a/worker/src/answer.py\\n+++ b/worker/src/answer.py\\n@@ -1 +1 @@\\n-answer = 1\\n+answer = 42\\n"
+    }) } }] });
+  };
+  try {
+    const res = await worker.fetch(request({
+      message: "Improve this code by changing answer = 1 to answer = 42 and return the patch.",
+      history: "Temporary repository fixture.",
+      outputFormat: "jarvis_patch_v1",
+    }), env());
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "groq");
+    assert.equal(data.reply.includes('"summary"'), true);
+    assert.deepEqual(captured.response_format, { type: "json_object" });
+    assert.match(captured.messages[0].content, /machine-readable autonomous patch proposal engine/i);
+    assert.doesNotMatch(captured.messages[0].content, /plain, natural language/i);
+  } finally { globalThis.fetch = original; }
+});
+
+test("chat rejects unsupported machine-readable output formats", async () => {
+  const res = await worker.fetch(request({ message: "hello", outputFormat: "unknown-format" }), env());
+  assert.equal(res.status, 400);
+});
+
 test("chat is throttled by the edge-observed client IP", async () => {
   const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "ip:203.0.113.10" ? false : true }) } });
   const res = await worker.fetch(request({ message: "hello" }), limitedEnv);
