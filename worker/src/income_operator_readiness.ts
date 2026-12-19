@@ -165,7 +165,8 @@ export function assessIncomeOperatorReadiness(
   const businessResearchReady =
     capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
     capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
-    capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified";
+    capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "artifact_quality_and_delivery")?.status === "qualified";
   const appInstallationReady = capabilities.find((capability) =>
     capability.id === "android_app_installation")?.status === "qualified";
   return {
@@ -210,7 +211,8 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.businessResearchReady === (
         output.capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
         output.capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
-        output.capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified"
+        output.capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "artifact_quality_and_delivery")?.status === "qualified"
       ) &&
       output.appInstallationReady === (output.capabilities.find((capability) =>
         capability.id === "android_app_installation")?.status === "qualified") &&
