@@ -1525,26 +1525,29 @@ def ask_model(prompt, context):
         "history": context[:11800],
         "outputFormat": "jarvis_patch_v1",
     }, separators=(",", ":")).encode()
-    timestamp = str(int(time.time() * 1000))
-    nonce = base64.urlsafe_b64encode(os.urandom(24)).rstrip(b"=").decode("ascii")
     body_hash = hashlib.sha256(body).hexdigest()
-    canonical = ".".join((timestamp, nonce, "POST", path, body_hash)).encode("utf-8")
-    signature = private_key.sign(canonical, ec.ECDSA(hashes.SHA256()))
-    req = urllib.request.Request(
-        endpoint, data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
-            "X-Jarvis-Device-Id": device_id,
-            "X-Jarvis-Timestamp": timestamp,
-            "X-Jarvis-Nonce": nonce,
-            "X-Jarvis-Signature": base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii"),
-        },
-        method="POST",
-    )
     data = None
     for attempt in range(5):
+        # Every attempt gets a fresh nonce and signature. A previous request may
+        # have reached the Worker even when its response was lost; replaying the
+        # same signed nonce would then be correctly rejected by the gateway.
+        timestamp = str(int(time.time() * 1000))
+        nonce = base64.urlsafe_b64encode(os.urandom(24)).rstrip(b"=").decode("ascii")
+        canonical = ".".join((timestamp, nonce, "POST", path, body_hash)).encode("utf-8")
+        signature = private_key.sign(canonical, ec.ECDSA(hashes.SHA256()))
+        req = urllib.request.Request(
+            endpoint, data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
+                "X-Jarvis-Device-Id": device_id,
+                "X-Jarvis-Timestamp": timestamp,
+                "X-Jarvis-Nonce": nonce,
+                "X-Jarvis-Signature": base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii"),
+            },
+            method="POST",
+        )
         try:
             with urllib.request.urlopen(req, timeout=150) as response:
                 data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
