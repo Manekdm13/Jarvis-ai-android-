@@ -34,6 +34,7 @@ internal class JarvisTaskWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        AiGatewayClient.configure(applicationContext)
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
         val engine = JarvisTaskEngine(applicationContext)
         val tasks = engine.load()
