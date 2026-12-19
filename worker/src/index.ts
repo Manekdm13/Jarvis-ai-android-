@@ -8,6 +8,15 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { searchTinyFish } from "./tinyfish_search.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
+import {
+  providerCanAttempt,
+  providerConfigFingerprint,
+  providerHealthSummary,
+  providerHealthStorageMode,
+  recordProviderFailure,
+  recordProviderSuccess,
+  type ProviderHealthName,
+} from "./provider_health.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -15,15 +24,20 @@ export interface Env {
   BROWSER?: any;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
+  GEMINI_API_KEY_2?: string;
   OPENROUTER_API_KEY?: string;
+  OPENROUTER_API_KEY_2?: string;
   GROQ_API_KEY?: string;
+  GROQ_API_KEY_2?: string;
   GROK_API_KEY?: string;
+  GROK_API_KEY_2?: string;
   GROK_MODEL?: string;
   TINYFISH_API_KEY?: string;
   GEMINI_MODEL?: string;
   OPENROUTER_MODEL?: string;
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
+  WORKERS_AI_ENABLED?: string;
   AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<any> };
   JARVIS_APP_TOKEN?: string;
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
@@ -872,7 +886,19 @@ async function shortTokenFingerprint(value: string): Promise<string> {
 /** Compare bearer tokens without returning early on the first differing byte. */
 /** Accept both the documented JARVIS name and the standard Gemini secret name. */
 function geminiApiKey(env: Env): string {
-  return cleanSecret(env.JARVIS_AI_KEY || env.GEMINI_API_KEY);
+  return cleanSecret(env.GEMINI_API_KEY_2 || env.JARVIS_AI_KEY || env.GEMINI_API_KEY);
+}
+
+function openRouterApiKey(env: Env): string {
+  return cleanSecret(env.OPENROUTER_API_KEY_2 || env.OPENROUTER_API_KEY);
+}
+
+function groqApiKey(env: Env): string {
+  return cleanSecret(env.GROQ_API_KEY_2 || env.GROQ_API_KEY);
+}
+
+function grokApiKey(env: Env): string {
+  return cleanSecret(env.GROK_API_KEY_2 || env.GROK_API_KEY);
 }
 
 function constantTimeTextMatches(provided: string, expected: string): boolean {
@@ -1017,7 +1043,7 @@ async function askGroq(env: Env, system: string, prompt: string): Promise<{ repl
   const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
-      "Authorization": `Bearer ${cleanSecret(env.GROQ_API_KEY)}`,
+      "Authorization": `Bearer ${groqApiKey(env)}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -1038,7 +1064,7 @@ async function askGroq(env: Env, system: string, prompt: string): Promise<{ repl
 }
 
 async function askGrok(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
-  const apiKey = cleanSecret(env.GROK_API_KEY);
+  const apiKey = grokApiKey(env);
   if (!apiKey) throw new Error("Grok API key is not configured");
   const model = env.GROK_MODEL || "grok-4.7";
   const response = await fetchWithTimeout("https://api.x.ai/v1/responses", {
@@ -1079,15 +1105,41 @@ async function askGrok(env: Env, system: string, prompt: string): Promise<{ repl
   return { reply, model: data?.model || model };
 }
 
+function workersAiEnabled(env: Env): boolean {
+  return Boolean(env.AI) && (env.WORKERS_AI_ENABLED || "").trim().toLowerCase() === "true";
+}
+
+function workersAiModel(env: Env): string {
+  const configured = (env.WORKERS_AI_MODEL || "").trim();
+  // Ignore retired model overrides instead of allowing stale dashboard variables
+  // to disable the only provider that needs no separate API credential.
+  if (/infire-llama|@cf\/(?:meta|meta-llama)\/llama-3\.1-8b-instruct(?:-awq)?$/i.test(configured)) {
+    return "@cf/zai-org/glm-4.7-flash";
+  }
+  return configured || "@cf/zai-org/glm-4.7-flash";
+}
+
 async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   if (!env.AI) throw new Error("Cloudflare Workers AI binding is unavailable");
-  const model = env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash";
+  const model = workersAiModel(env);
   const result = await env.AI.run(model, {
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,
   });
-  const reply = typeof result?.response === "string" ? result.response.trim() : "";
-  if (!reply) throw new Error("Cloudflare Workers AI returned an empty response");
+  // Workers AI model outputs are not uniform: legacy text-generation models
+  // return { response }, while GLM-4.7-Flash documents the OpenAI-compatible
+  // { choices: [{ message: { content } }] } shape.
+  const rawReply = typeof result?.response === "string" ? result.response
+    : typeof result?.choices?.[0]?.message?.content === "string" ? result.choices[0].message.content
+    : Array.isArray(result?.choices?.[0]?.message?.content)
+      ? result.choices[0].message.content.map((part: any) => typeof part?.text === "string" ? part.text : "").join("")
+      : typeof result?.output_text === "string" ? result.output_text
+      : "";
+  const reply = rawReply.trim();
+  if (!reply) {
+    const finishReason = result?.choices?.[0]?.finish_reason;
+    throw new Error(`Cloudflare Workers AI returned no text output${finishReason ? ` (finish reason: ${String(finishReason).slice(0, 80)})` : ""}`);
+  }
   return { reply, model };
 }
 
@@ -1096,7 +1148,7 @@ async function askOpenRouter(env: Env, system: string, prompt: string): Promise<
   const response = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
-      "Authorization": `Bearer ${cleanSecret(env.OPENROUTER_API_KEY)}`,
+      "Authorization": `Bearer ${openRouterApiKey(env)}`,
       "Content-Type": "application/json",
       "HTTP-Referer": "https://jarvis-android.app",
       "X-Title": "JARVIS Android",
@@ -1129,17 +1181,68 @@ function shouldUseCouncil(message: string): boolean {
   return message.trim().length >= 70 && complexTask.test(message);
 }
 
+function providerHealthConfig(env: Env, provider: Provider): { model: string; credential: string } {
+  if (provider === "gemini") return { model: env.GEMINI_MODEL || "gemini-3.1-flash-lite", credential: geminiApiKey(env) };
+  if (provider === "openrouter") return { model: env.OPENROUTER_MODEL || "openrouter/free", credential: openRouterApiKey(env) };
+  if (provider === "groq") return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: groqApiKey(env) };
+  if (provider === "grok") return { model: env.GROK_MODEL || "grok-4.7", credential: grokApiKey(env) };
+  return { model: workersAiModel(env), credential: "cloudflare-ai-binding" };
+}
+
+async function providerFingerprint(env: Env, provider: Provider): Promise<string> {
+  const config = providerHealthConfig(env, provider);
+  return providerConfigFingerprint(provider, config.model, config.credential);
+}
+
 async function askProvider(
   env: Env,
   provider: Provider,
   system: string,
   prompt: string,
 ): Promise<{ reply: string; model: string }> {
-  if (provider === "gemini") return askGemini(env, system, prompt);
-  if (provider === "openrouter") return askOpenRouter(env, system, prompt);
-  if (provider === "groq") return askGroq(env, system, prompt);
-  if (provider === "grok") return askGrok(env, system, prompt);
-  return askWorkersAI(env, system, prompt);
+  const fingerprint = await providerFingerprint(env, provider);
+  const gate = await providerCanAttempt(env.DEVICE_DB, provider, fingerprint);
+  if (!gate.allowed) throw new Error("Provider " + provider + " skipped: " + gate.reason);
+  const startedAt = Date.now();
+  try {
+    const result = provider === "gemini" ? await askGemini(env, system, prompt)
+      : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
+      : provider === "groq" ? await askGroq(env, system, prompt)
+      : provider === "grok" ? await askGrok(env, system, prompt)
+      : await askWorkersAI(env, system, prompt);
+    await recordProviderSuccess(env.DEVICE_DB, provider, fingerprint, Date.now() - startedAt);
+    return result;
+  } catch (error) {
+    await recordProviderFailure(env.DEVICE_DB, provider, fingerprint, error);
+    throw error;
+  }
+}
+
+/**
+ * Summarize extracted page content through the same provider health, cooldown,
+ * and credential policy used by chat. Raw extraction remains the fail-safe.
+ */
+export async function summarizeWebPageWithProviders(
+  env: Env,
+  goal: string,
+  system: string,
+  prompt: string,
+  fallback: string,
+): Promise<{ answer: string; model: string; provider: Provider | "raw-page-extraction" }> {
+  const available: Record<Provider, boolean> = {
+    gemini: Boolean(geminiApiKey(env)),
+    openrouter: Boolean(openRouterApiKey(env)),
+    groq: Boolean(groqApiKey(env)),
+    grok: Boolean(grokApiKey(env)),
+    workers_ai: workersAiEnabled(env),
+  };
+  for (const provider of providerOrder(goal).filter((item) => available[item])) {
+    try {
+      const result = await askProvider(env, provider, system, prompt);
+      return { answer: result.reply, model: result.model, provider };
+    } catch { /* Continue through health-gated fallback providers. */ }
+  }
+  return { answer: fallback, model: "raw-page-extraction", provider: "raw-page-extraction" };
 }
 
 /** Two independent drafts and a distinct chair; null preserves the existing fallback path. */
@@ -1148,13 +1251,17 @@ async function runLlmCouncil(
   order: Provider[],
   system: string,
   prompt: string,
+  attemptedProviders: Set<Provider>,
 ): Promise<{ reply: string; provider: Provider; model: string; peers: Provider[] } | null> {
   if (order.length < 3) return null;
   const peerProviders = order.slice(0, 2);
   const chairProvider = order[2];
   const peerSystem = system + "\n\nCOUNCIL ROLE: You are an independent first-pass council member. Solve the user's task directly. Do not assume another model agrees with you. State important assumptions and uncertainty.";
   const peerResults = await Promise.allSettled(
-    peerProviders.map((provider) => askProvider(env, provider, peerSystem, prompt)),
+    peerProviders.map((provider) => {
+      attemptedProviders.add(provider);
+      return askProvider(env, provider, peerSystem, prompt);
+    }),
   );
   const candidates = peerResults.flatMap((result, index) =>
     result.status === "fulfilled"
@@ -1169,6 +1276,7 @@ async function runLlmCouncil(
       "Candidate " + (index + 1) + " (" + candidate.provider + ", " + candidate.model + "):\n" + candidate.answer,
     ).join("\n\n");
   try {
+    attemptedProviders.add(chairProvider);
     const chaired = await askProvider(env, chairProvider, chairSystem, chairPrompt);
     return { reply: chaired.reply, provider: chairProvider, model: chaired.model, peers: candidates.map((candidate) => candidate.provider) };
   } catch {
@@ -1254,7 +1362,7 @@ export default {
         ok: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(env.OPENROUTER_API_KEY), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
+        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(openRouterApiKey(env)), groq: Boolean(groqApiKey(env)), grok: Boolean(grokApiKey(env)), workers_ai: workersAiEnabled(env), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
         authenticationConfigured: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32,
         appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
           ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
@@ -1269,10 +1377,10 @@ export default {
         strategy: "task-aware free-first fallback",
         providers: {
           gemini: Boolean(geminiApiKey(env)),
-          openrouter: Boolean(cleanSecret(env.OPENROUTER_API_KEY)),
-          groq: Boolean(cleanSecret(env.GROQ_API_KEY)),
-          grok: Boolean(cleanSecret(env.GROK_API_KEY)),
-          workers_ai: Boolean(env.AI),
+          openrouter: Boolean(openRouterApiKey(env)),
+          groq: Boolean(groqApiKey(env)),
+          grok: Boolean(grokApiKey(env)),
+          workers_ai: workersAiEnabled(env),
           cloudflare_browser: Boolean(env.BROWSER),
           tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)),
         },
@@ -1280,7 +1388,8 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);
     if (request.method === "POST" && url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
-    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
+    const isProviderHealth = url.pathname === "/v1/provider-health";
+    if ((isProviderHealth ? request.method !== "GET" : request.method !== "POST") || !["/v1/chat", "/v1/web-agent", "/v1/provider-health"].includes(url.pathname)) {
       return json({ error: "Not found" }, 404);
     }
 
@@ -1288,6 +1397,23 @@ export default {
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const rate = await env.CHAT_LIMITER.limit({ key: "ip:" + clientIp });
     if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);
+
+    if (isProviderHealth) {
+      const authorization = request.headers.get("Authorization") || "";
+      const providedToken = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
+      if (!tokenMatches(providedToken, cleanSecret(env.JARVIS_APP_TOKEN))) {
+        return json({ error: "Valid JARVIS bearer authorization is required." }, 401);
+      }
+      const providers: Provider[] = ["gemini", "groq", "workers_ai", "openrouter", "grok"];
+      const fingerprints: Partial<Record<ProviderHealthName, string>> = {};
+      await Promise.all(providers.map(async (provider) => {
+        fingerprints[provider] = await providerFingerprint(env, provider);
+      }));
+      return json({
+        providers: await providerHealthSummary(env.DEVICE_DB, providers, fingerprints),
+        persistence: await providerHealthStorageMode(env.DEVICE_DB),
+      });
+    }
 
     if (url.pathname === "/v1/web-agent") {
       let webBody: any;
@@ -1370,27 +1496,10 @@ export default {
           ].join(" ");
           const prompt = "User goal:\n" + goal + "\n\nWebpage URL: " + finalUrl +
             "\nTitle: " + pageData.title + "\n\nUntrusted webpage text:\n" + pageData.text;
-          const available: Record<Provider, boolean> = {
-            gemini: Boolean(geminiApiKey(env)),
-            openrouter: Boolean(env.OPENROUTER_API_KEY),
-            groq: Boolean(env.GROQ_API_KEY),
-            grok: Boolean(cleanSecret(env.GROK_API_KEY)),
-            workers_ai: Boolean(env.AI),
-          };
-          let answer = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
-          let model = "raw-page-extraction";
-          for (const provider of providerOrder(goal).filter((item) => available[item])) {
-            try {
-              const result = provider === "gemini" ? await askGemini(env, system, prompt)
-                : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
-                : provider === "groq" ? await askGroq(env, system, prompt)
-                : provider === "grok" ? await askGrok(env, system, prompt)
-                : await askWorkersAI(env, system, prompt);
-              answer = result.reply;
-              model = result.model;
-              break;
-            } catch { /* Keep extracted page text as a usable fallback. */ }
-          }
+          const fallback = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
+          const summary = await summarizeWebPageWithProviders(env, goal, system, prompt, fallback);
+          const answer = summary.answer;
+          const model = summary.model;
           return json({
             result: { url: finalUrl, title: pageData.title, answer, pageText: pageData.text, links: pageData.links },
             provider: "cloudflare_browser",
@@ -1523,14 +1632,14 @@ export default {
 
     const available: Record<Provider, boolean> = {
       gemini: Boolean(geminiApiKey(env)),
-      openrouter: Boolean(env.OPENROUTER_API_KEY),
-      groq: Boolean(env.GROQ_API_KEY),
-      workers_ai: Boolean(env.AI),
-      grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+      openrouter: Boolean(openRouterApiKey(env)),
+      groq: Boolean(groqApiKey(env)),
+      workers_ai: workersAiEnabled(env),
+      grok: Boolean(grokApiKey(env)),
     };
     const order = providerOrder(message).filter((provider) => available[provider]);
     if (order.length === 0) {
-      return json({ error: "No AI provider is configured. Add a Gemini, Groq, Grok, or OpenRouter Worker secret, or enable the Cloudflare Workers AI binding." }, 503);
+      return json({ error: "No AI provider is configured. Add a Gemini, Groq, Grok, or OpenRouter Worker secret, or explicitly opt in to Cloudflare Workers AI with WORKERS_AI_ENABLED=true after reviewing billing." }, 503);
     }
 
     // Brain plans at most four sequential registered-tool steps. The router
@@ -1762,8 +1871,11 @@ export default {
       }
     }
     const failures: string[] = [];
+    // Track attempts across council and ordinary fallback so a provider that
+    // already failed is not charged/requested a second time in the same turn.
+    const attemptedProviders = new Set<Provider>();
     if (shouldUseCouncil(message)) {
-      const council = await runLlmCouncil(env, order, system, prompt);
+      const council = await runLlmCouncil(env, order, system, prompt, attemptedProviders);
       if (council) {
         return json({
           reply: council.reply,
@@ -1776,6 +1888,8 @@ export default {
       }
     }
     for (const provider of order) {
+      if (attemptedProviders.has(provider)) continue;
+      attemptedProviders.add(provider);
       try {
         const result = await askProvider(env, provider, system, prompt);
         return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", council: { used: false }, specialistId: specialistId || null });

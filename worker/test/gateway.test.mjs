@@ -1,16 +1,43 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.ts";
+import worker, { summarizeWebPageWithProviders } from "../src/index.ts";
 
 const token = "a".repeat(64);
 const limiterCalls = [];
 const limiter = { limit: async ({ key }) => { limiterCalls.push(key); return { success: true }; } };
+const createHealthDb = () => {
+  const rows = new Map();
+  return {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          if (!sql.startsWith("SELECT")) return null;
+          if (sql.includes("LIMIT 1")) return rows.size ? { provider: rows.keys().next().value } : null;
+          return rows.get(values[0]) || null;
+        },
+        async run() {
+          if (sql.startsWith("INSERT")) rows.set(values[0], {
+            config_fingerprint: values[1], status: values[2], failure_count: values[3],
+            cooldown_until_ms: values[4], last_error_class: values[5],
+            last_latency_ms: values[6], last_success_at_ms: values[7],
+          });
+          return {};
+        },
+      };
+      return statement;
+    },
+  };
+};
 const env = (extra = {}) => ({
   JARVIS_APP_TOKEN: token,
   JARVIS_AI_KEY: "test-gemini-key",
   OPENROUTER_API_KEY: "test-openrouter-key",
   GROQ_API_KEY: "test-groq-key",
   AI: { run: async () => ({ response: "Workers AI test" }) },
+  WORKERS_AI_ENABLED: "true",
+  DEVICE_DB: createHealthDb(),
   CHAT_LIMITER: limiter,
   ...extra,
 });
@@ -119,6 +146,39 @@ test("chat is throttled by the edge-observed client IP", async () => {
   const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "ip:203.0.113.10" ? false : true }) } });
   const res = await worker.fetch(request({ message: "hello" }), limitedEnv);
   assert.equal(res.status, 429);
+});
+
+test("browser summarization honors provider health gates and falls back without retrying disabled providers", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return response({ error: { message: "invalid API key" } }, 401);
+    }
+    if (target.includes("api.groq.com")) {
+      return response({ model: "groq-test", choices: [{ message: { content: "Groq summary" } }] });
+    }
+    throw new Error("Unexpected provider request: " + target);
+  };
+  try {
+    const testEnv = env({ JARVIS_AI_KEY: "browser-invalid-gemini-key", GROQ_API_KEY: "browser-groq-key" });
+    const first = await summarizeWebPageWithProviders(
+      testEnv, "Summarize this page", "Read-only research", "Page content", "Raw page text",
+    );
+    assert.deepEqual(first, { answer: "Groq summary", model: "groq-test", provider: "groq" });
+    assert.equal(calls.filter((url) => url.includes("generativelanguage.googleapis.com")).length, 1);
+    assert.equal(calls.filter((url) => url.includes("api.groq.com")).length, 1);
+
+    const second = await summarizeWebPageWithProviders(
+      testEnv, "Summarize this page", "Read-only research", "Page content", "Raw page text",
+    );
+    assert.deepEqual(second, { answer: "Groq summary", model: "groq-test", provider: "groq" });
+    assert.equal(calls.filter((url) => url.includes("generativelanguage.googleapis.com")).length, 1,
+      "the disabled Gemini provider must be skipped after its authentication failure");
+    assert.equal(calls.filter((url) => url.includes("api.groq.com")).length, 2);
+  } finally { globalThis.fetch = original; }
 });
 
 test("browser research endpoint accepts no user-managed gateway token", async () => {
@@ -291,6 +351,40 @@ test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async 
   } finally { globalThis.fetch = original; }
 });
 
+test("replacement _2 provider secrets are used when primary secret names are absent", async () => {
+  const original = globalThis.fetch;
+  const cases = [
+    { provider: "gemini", alias: "GEMINI_API_KEY_2", url: "generativelanguage.googleapis.com", reply: { model: "gemini-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Gemini alias 2" }] }] }, header: "x-goog-api-key" },
+    { provider: "groq", alias: "GROQ_API_KEY_2", url: "api.groq.com", reply: { model: "groq-test", choices: [{ message: { content: "Groq alias 2" } }] }, header: "authorization" },
+    { provider: "openrouter", alias: "OPENROUTER_API_KEY_2", url: "openrouter.ai", reply: { model: "openrouter-test", choices: [{ message: { content: "OpenRouter alias 2" } }] }, header: "authorization" },
+    { provider: "grok", alias: "GROK_API_KEY_2", url: "api.x.ai", reply: { model: "grok-test", output_text: "Grok alias 2" }, header: "authorization" },
+  ];
+  try {
+    for (const item of cases) {
+      let capturedHeader = "";
+      globalThis.fetch = async (url, init) => {
+        assert.match(String(url), new RegExp(item.url));
+        capturedHeader = new Headers(init?.headers).get(item.header) || "";
+        return response(item.reply);
+      };
+      const secrets = {
+        JARVIS_AI_KEY: undefined, GEMINI_API_KEY: undefined, GEMINI_API_KEY_2: undefined,
+        OPENROUTER_API_KEY: undefined, OPENROUTER_API_KEY_2: undefined,
+        GROQ_API_KEY: undefined, GROQ_API_KEY_2: undefined,
+        GROK_API_KEY: undefined, GROK_API_KEY_2: undefined,
+        AI: undefined,
+      };
+      secrets[item.alias] = "replacement-secret-for-test";
+      const res = await worker.fetch(request({ message: "hello" }), env(secrets));
+      const data = await res.json();
+      assert.equal(res.status, 200, item.provider + " should accept its replacement secret");
+      assert.equal(data.provider, item.provider);
+      assert.equal(capturedHeader, item.header === "authorization"
+        ? "Bearer replacement-secret-for-test" : "replacement-secret-for-test");
+    }
+  } finally { globalThis.fetch = original; }
+});
+
 test("Gemini-only configuration works without an OpenRouter key", async () => {
   const original = globalThis.fetch;
   let calledUrl = "";
@@ -389,10 +483,12 @@ test("health reports Grok configuration without exposing its key", async () => {
   assert.equal(JSON.stringify(data).includes(secret), false);
 });
 
-test("Cloudflare Workers AI uses the current free-tier model as a provider fallback", async () => {
+test("opted-in Cloudflare Workers AI uses the current Free-plan-compatible model as fallback", async () => {
   let selectedModel = "";
   const res = await worker.fetch(request({ message: "hello" }), env({
     JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
+    // Simulate the stale dashboard override seen in the failed live run.
+    WORKERS_AI_MODEL: "@cf/meta/infire-llama-3.1-8b-instruct",
     AI: { run: async (model) => {
       selectedModel = model;
       return { response: "Cloudflare reply" };
@@ -403,6 +499,31 @@ test("Cloudflare Workers AI uses the current free-tier model as a provider fallb
   assert.equal(data.provider, "workers_ai");
   assert.equal(data.reply, "Cloudflare reply");
   assert.equal(selectedModel, "@cf/zai-org/glm-4.7-flash");
+});
+
+test("GLM Workers AI OpenAI-compatible choices response is parsed into chat text", async () => {
+  const res = await worker.fetch(request({ message: "hello" }), env({
+    JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
+    AI: { run: async () => ({
+      model: "@cf/zai-org/glm-4.7-flash",
+      choices: [{ message: { role: "assistant", content: "GLM compatible reply" }, finish_reason: "stop" }],
+    }) },
+  }));
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.provider, "workers_ai");
+  assert.equal(data.reply, "GLM compatible reply");
+});
+
+test("Workers AI is not used unless explicitly enabled", async () => {
+  let calls = 0;
+  const res = await worker.fetch(request({ message: "hello" }), env({
+    JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
+    WORKERS_AI_ENABLED: "false",
+    AI: { run: async () => { calls++; return { response: "must not run" }; } },
+  }));
+  assert.equal(res.status, 503);
+  assert.equal(calls, 0);
 });
 
 test("actual oversized request bodies are rejected", async () => {
@@ -629,6 +750,39 @@ test("provider timeout remains active while reading the response body and allows
 });
 
 
+
+test("council failures are not retried during sequential provider fallback", async () => {
+  const original = globalThis.fetch;
+  const providerCalls = [];
+  let workersAiCalls = 0;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    providerCalls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) return response({ error: { message: "invalid key" } }, 401);
+    if (target.includes("api.groq.com")) return response({ error: { message: "quota exhausted" } }, 429);
+    if (target.includes("openrouter.ai")) return response({ error: { message: "provider unavailable" } }, 503);
+    throw new Error("Unexpected provider request: " + target);
+  };
+  try {
+    const res = await worker.fetch(request({
+      message: "Compare and design a robust approach for a durable task recovery architecture, including risks and implementation trade-offs.",
+    }), env({
+      AI: { run: async () => {
+        workersAiCalls++;
+        return { response: "Workers AI recovered the request." };
+      } },
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "workers_ai");
+    assert.equal(data.reply, "Workers AI recovered the request.");
+    assert.equal(providerCalls.filter(url => url.includes("generativelanguage.googleapis.com")).length, 1);
+    assert.equal(providerCalls.filter(url => url.includes("api.groq.com")).length, 1);
+    assert.equal(providerCalls.filter(url => url.includes("openrouter.ai")).length, 1);
+    assert.equal(workersAiCalls, 1);
+  } finally { globalThis.fetch = original; }
+});
+
 test("complex requests use two independent providers and a distinct council chair", async () => {
   const original = globalThis.fetch;
   const providerCalls = [];
@@ -693,4 +847,28 @@ test("complex requests fall back to one model when fewer than three providers ar
     assert.deepEqual(data.council, { used: false });
     assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
+});
+
+
+test("provider health diagnostics require bearer auth and expose only operational state", async () => {
+  const url = "https://jarvis.example/v1/provider-health";
+  const unauthorized = await worker.fetch(new Request(url, { method: "GET" }), env());
+  assert.equal(unauthorized.status, 401);
+
+  const authorized = await worker.fetch(new Request(url, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": "203.0.113.10" },
+  }), env({ DEVICE_DB: undefined }));
+  const data = await authorized.json();
+  assert.equal(authorized.status, 200);
+  assert.equal(data.persistence, "isolate-memory-only");
+  assert.equal(Array.isArray(data.providers), true);
+  assert.equal(JSON.stringify(data).includes("test-gemini-key"), false);
+  assert.equal(JSON.stringify(data).includes(token), false);
+
+  const wrongMethod = await worker.fetch(new Request(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  }), env());
+  assert.equal(wrongMethod.status, 404);
 });

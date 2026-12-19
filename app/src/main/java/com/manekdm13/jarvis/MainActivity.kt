@@ -63,6 +63,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -535,6 +536,41 @@ private fun JarvisApp(
     var rememberSearch by remember { mutableStateOf("") }
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
+    var showLocalModelInstallDialog by remember { mutableStateOf(false) }
+    var isInstallingLocalModel by remember { mutableStateOf(false) }
+    var localModelInstallProgress by remember { mutableStateOf(0f) }
+    var localModelInstallStatus by remember { mutableStateOf("On-device model not installed.") }
+    var localModelRefresh by remember { mutableStateOf(0) }
+    val localAiProvider: LocalAiProvider = remember(context, settings, localModelRefresh) {
+        val pinnedModelSha = settings.getString("local_model_sha256", null).orEmpty()
+        if (pinnedModelSha.equals(GemmaModelCatalog.SHA256, ignoreCase = true)) {
+            LiteRtLmLocalAiProvider(context.applicationContext, pinnedModelSha)
+        } else {
+            UnavailableLocalAiProvider()
+        }
+    }
+    LaunchedEffect(localAiProvider) {
+        if (localAiProvider is LiteRtLmLocalAiProvider) {
+            val result = runCatching { withContext(Dispatchers.IO) { localAiProvider.prepare() } }
+            result.onSuccess {
+                localModelInstallStatus = if (localAiProvider.status == LocalModelStatus.READY) {
+                    "Gemma 3 1B is loaded. JARVIS will prefer on-device inference."
+                } else {
+                    "Verified model file is not present. Install it below."
+                }
+            }.onFailure {
+                localModelInstallStatus = "Local model could not be loaded: ${it.message ?: "unknown error"}"
+                android.util.Log.e("JARVIS", "Local model could not be prepared; online fallback remains available.", it)
+            }
+        }
+    }
+    DisposableEffect(localAiProvider) {
+        onDispose {
+            if (localAiProvider is LiteRtLmLocalAiProvider) {
+                CoroutineScope(Dispatchers.IO).launch { localAiProvider.close() }
+            }
+        }
+    }
     val researchTools = remember {
         JarvisSpecialistToolset(browserResearch = { gateway, target, goal ->
             AiGatewayClient.runWebAgent(gateway, target, goal)
@@ -884,12 +920,14 @@ private fun JarvisApp(
                                 val evidence = result.output?.optString("research").orEmpty()
                                 try {
                                     withContext(Dispatchers.IO) {
-                                        AiGatewayClient.reply(
-                                            gatewayUrl,
+                                        AiRouter(
+                                            GatewayOnlineAiProvider(gatewayUrl, history, "research"),
+                                            localAiProvider
+                                        ).generate(
                                             "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
-                                            history,
-                                            "research"
-                                        )
+                                            AiMode.AUTO,
+                                            history
+                                        ).text
                                     }
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
@@ -905,8 +943,8 @@ private fun JarvisApp(
                 }
             }
             else -> {
-                if (gatewayUrl.isBlank()) {
-                    record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
+                if (gatewayUrl.isBlank() && localAiProvider.status != LocalModelStatus.READY) {
+                    record(question, "No AI provider is ready. Configure the JARVIS gateway or install a verified local model.")
                 } else {
                     isThinking = true
                     val history = buildString {
@@ -922,14 +960,17 @@ private fun JarvisApp(
                         val answer: Result<String> = try {
                             Result.success(withContext(Dispatchers.IO) {
                                 run {
-                                    val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
-                                    val assessment = response.capabilityAssessment
+                                    val routed = AiRouter(
+                                        GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
+                                        localAiProvider
+                                    ).generate(question, AiMode.AUTO, history)
+                                    val assessment = routed.capabilityAssessmentJson?.let { org.json.JSONObject(it) }
                                     val gaps = assessment?.optJSONArray("capabilityGaps")
                                     if (gaps != null && gaps.length() > 0) {
                                         val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
-                                        "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
+                                        "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${routed.text}"
                                     } else {
-                                        response.reply
+                                        routed.text
                                     }
                                 }
                             })
@@ -1151,7 +1192,7 @@ private fun JarvisApp(
                                 maxLines = 3
                             )
                             Button(
-                                enabled = planGoal.isNotBlank() && gatewayUrl.isNotBlank() && !isPlanning,
+                                enabled = planGoal.isNotBlank() && (gatewayUrl.isNotBlank() || localAiProvider.status == LocalModelStatus.READY) && !isPlanning,
                                 onClick = {
                                     val goal = planGoal.trim()
                                     isPlanning = true
@@ -1159,11 +1200,17 @@ private fun JarvisApp(
                                     scope.launch {
                                         val result = withContext(Dispatchers.IO) {
                                             runCatching {
-                                                AiGatewayClient.reply(
-                                                    gatewayUrl,
+                                                AiRouter(
+                                                    GatewayOnlineAiProvider(
+                                                        gatewayUrl,
+                                                        "You are JARVIS's task planner. Plans must be realistic, testable, and safe. Do not invent completed work.",
+                                                        "planner"
+                                                    ),
+                                                    localAiProvider
+                                                ).generate(
                                                     "Create a practical execution plan for this goal: $goal. Return 4 to 8 concrete, ordered, independently trackable steps. Output ONLY a numbered list, one action per line. Do not claim to perform any action, access private accounts, send messages, spend money, or change data. Mark steps that will later require user approval in the wording.",
-                                                    "You are JARVIS's task planner. Plans must be realistic, testable, and safe. Do not invent completed work."
-                                                )
+                                                    AiMode.AUTO
+                                                ).text
                                             }
                                         }
                                         result.onSuccess { response ->
@@ -1345,6 +1392,25 @@ private fun JarvisApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text("Preview voice") }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("ON-DEVICE AI", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "A private CPU-first Gemma 3 1B model. Download is manual (about 584 MB), stored inside JARVIS's app-private storage, and SHA-256 verified before activation. The model is separate from the APK.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(localModelInstallStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            if (isInstallingLocalModel) {
+                                Text("Download progress: ${(localModelInstallProgress * 100).toInt()}%", color = Color(0xFFC0C0C0))
+                            }
+                            Button(
+                                enabled = !isInstallingLocalModel && localAiProvider.status != LocalModelStatus.READY,
+                                onClick = { showLocalModelInstallDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(if (localAiProvider.status == LocalModelStatus.READY) "On-device AI ready ✓" else "Install on-device AI model (~584 MB)")
+                            }
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             OutlinedTextField(
                                 value = gatewayUrl,
@@ -1677,6 +1743,62 @@ private fun JarvisApp(
 
             }
         }
+    }
+
+    if (showLocalModelInstallDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isInstallingLocalModel) showLocalModelInstallDialog = false },
+            title = { Text("Install JARVIS on-device AI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This downloads a pinned Gemma 3 1B INT4 model (584,417,280 bytes). It is stored privately on this phone, never bundled into the APK, and its SHA-256 is checked before JARVIS can use it.")
+                    Text("The model is a public mirror of the LiteRT Community artifact. Gemma Terms of Use and the Prohibited Use Policy apply.")
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GemmaModelCatalog.TERMS_URL))) }
+                    }) { Text("Read Gemma Terms of Use") }
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GemmaModelCatalog.PROHIBITED_USE_URL))) }
+                    }) { Text("Read Prohibited Use Policy") }
+                    Text("By choosing “I agree and download”, you confirm that you have reviewed and agree to those terms. No download starts before that action.")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isInstallingLocalModel,
+                    onClick = {
+                        showLocalModelInstallDialog = false
+                        isInstallingLocalModel = true
+                        localModelInstallProgress = 0f
+                        localModelInstallStatus = "Downloading the pinned model… keep JARVIS open until verification completes."
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    GemmaModelCatalog.install(context.applicationContext) { downloaded, total ->
+                                        val fraction = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                        Handler(Looper.getMainLooper()).post {
+                                            localModelInstallProgress = fraction
+                                        }
+                                    }
+                                }
+                                settings.edit().putString("local_model_sha256", GemmaModelCatalog.SHA256).apply()
+                                localModelInstallStatus = "Download and SHA-256 verification passed. Loading the local model…"
+                                localModelRefresh += 1
+                            } catch (error: Exception) {
+                                localModelInstallStatus = "Model installation failed: ${error.message ?: "unknown error"}"
+                            } finally {
+                                isInstallingLocalModel = false
+                            }
+                        }
+                    }
+                ) { Text("I agree and download") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isInstallingLocalModel,
+                    onClick = { showLocalModelInstallDialog = false }
+                ) { Text("Cancel") }
+            }
+        )
     }
 
     if (showWebAgentDialog) {
