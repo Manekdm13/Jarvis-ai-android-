@@ -64,7 +64,7 @@ The model names can be overridden using the corresponding non-secret variables i
 
 ## Cloudflare Browser Run web research (default)
 
-The authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run when the Worker has its `BROWSER` binding. This avoids a separate TinyFish API key and keeps browser execution inside the Cloudflare account. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
+The authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
 
 The binding is configured in `wrangler.toml`:
 
@@ -76,31 +76,6 @@ binding = "BROWSER"
 The Worker uses `@cloudflare/puppeteer` to connect to Browser Run. Cloudflare documents Browser Run's free included usage and paid overage; check the [current Browser Run pricing](https://developers.cloudflare.com/browser-run/pricing/) before increasing usage. See the [Cloudflare Browser Run integration guide](https://developers.cloudflare.com/browser-run/) for limits and setup.
 
 Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. The endpoint continues to require the same JARVIS bearer token and rate limiter as chat.
-
-## Optional TinyFish browser automation (legacy fallback)
-
-JARVIS exposes an authenticated browser-agent endpoint through the same Cloudflare Worker. The Android app sends a starting URL and a user-written task; the Worker forwards it to TinyFish. The TinyFish API key is never included in the APK or returned to the app.
-
-1. Create or copy a TinyFish API key from the TinyFish API keys page.
-2. Add it to the Cloudflare Worker as a secret (from the `worker` directory):
-   ```sh
-   npx wrangler secret put TINYFISH_API_KEY
-   ```
-3. Deploy the Worker after adding the secret:
-   ```sh
-   npx wrangler deploy
-   ```
-4. Open JARVIS → **TinyFish Web Agent**, enter a starting website URL and a clear task, then run it. The result is added to the conversation.
-
-API: `POST /v1/web-agent`, authenticated with the same `Authorization: Bearer YOUR_JARVIS_APP_TOKEN` header as chat. JSON body:
-
-```json
-{ "url": "https://example.com", "goal": "Summarize the public pricing plans. Do not purchase anything." }
-```
-
-The Worker calls TinyFish's synchronous automation endpoint and returns the provider result. Browser-agent steps are metered against the TinyFish wallet (current account rates are shown in the TinyFish dashboard; the connected account currently reports $0.016 per step). Search/fetch may have different rates. Use specific, read-only goals when possible. Do not ask the agent to submit payments, purchase items, send messages, delete data, or change account/security settings without reviewing the exact action and obtaining fresh user confirmation.
-
-The Worker health endpoint reports only whether the TinyFish secret is configured; it never exposes the key. If the secret is missing, `/v1/web-agent` returns HTTP 503 with setup guidance.
 
 ## Security and limits
 
