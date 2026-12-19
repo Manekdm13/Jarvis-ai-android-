@@ -6,30 +6,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiRouterTest {
-    @Test fun autoUsesOnlineWhenAvailable() = runBlocking {
+    @Test fun autoPrefersReadyLocalModelWithoutCallingOnlineProvider() = runBlocking {
         val online = FakeOnline("cloud answer"); val local = FakeLocal("local answer")
+        val response = AiRouter(online, local).generate("hello", AiMode.AUTO)
+        assertEquals("local answer", response.text); assertEquals(AiResponseSource.LOCAL, response.source)
+        assertEquals(0, online.calls); assertEquals(1, local.calls)
+    }
+
+    @Test fun autoFallsBackToOnlineWhenLocalModelIsNotReady() = runBlocking {
+        val online = FakeOnline("cloud answer"); val local = FakeLocal("unused", LocalModelStatus.NOT_DOWNLOADED)
         val response = AiRouter(online, local).generate("hello", AiMode.AUTO)
         assertEquals("cloud answer", response.text); assertEquals(AiResponseSource.ONLINE, response.source)
         assertEquals(1, online.calls); assertEquals(0, local.calls)
     }
 
-    @Test fun autoFallsBackToReadyLocalModelWhenOnlineFails() = runBlocking {
-        val online = FakeOnline(failure = IllegalStateException("network down")); val local = FakeLocal("offline answer")
+    @Test fun autoFallsBackToOnlineWhenReadyLocalInferenceFails() = runBlocking {
+        val online = FakeOnline("cloud recovery"); val local = FakeLocal(failure = IllegalStateException("local runtime failed"))
         val response = AiRouter(online, local).generate("hello", AiMode.AUTO)
-        assertEquals("offline answer", response.text); assertEquals(AiResponseSource.LOCAL, response.source)
-        assertEquals(1, local.calls)
+        assertEquals("cloud recovery", response.text); assertEquals(AiResponseSource.ONLINE, response.source)
+        assertEquals(1, local.calls); assertEquals(1, online.calls)
     }
 
     @Test fun offlineOnlyNeverCallsOnlineProvider() = runBlocking {
         val online = FakeOnline("cloud answer"); val local = FakeLocal("local answer")
         val response = AiRouter(online, local).generate("hello", AiMode.OFFLINE_ONLY)
         assertEquals(AiResponseSource.LOCAL, response.source); assertEquals(0, online.calls); assertEquals(1, local.calls)
-    }
-
-    @Test fun autoDoesNotFallbackWhenModelIsNotReady() = runBlocking {
-        val online = FakeOnline(failure = IllegalStateException("network down")); val local = FakeLocal("unused", LocalModelStatus.NOT_DOWNLOADED)
-        val error = runCatching { AiRouter(online, local).generate("hello", AiMode.AUTO) }.exceptionOrNull()
-        assertTrue(error is IllegalStateException); assertEquals("network down", error?.message); assertEquals(0, local.calls)
     }
 
     @Test fun offlineOnlyFailsClearlyWhenModelIsUnavailable() = runBlocking {
@@ -39,9 +40,9 @@ class AiRouterTest {
         assertEquals(0, online.calls); assertEquals(0, local.calls)
     }
 
-    @Test fun cancellationIsNotConvertedIntoOfflineFallback() = runBlocking {
-        val online = FakeOnline(failure = kotlinx.coroutines.CancellationException("cancel")); val local = FakeLocal("should not run")
-        val error = runCatching { AiRouter(online, local).generate("hello", AiMode.AUTO) }.exceptionOrNull()
+    @Test fun cancellationIsNotConvertedIntoOnlineFallback() = runBlocking {
+        val online = FakeOnline(failure = kotlinx.coroutines.CancellationException("cancel")); val local = FakeLocal("local answer")
+        val error = runCatching { AiRouter(online, local).generate("hello", AiMode.ONLINE_ONLY) }.exceptionOrNull()
         assertTrue(error is kotlinx.coroutines.CancellationException); assertEquals(0, local.calls)
     }
 
@@ -51,18 +52,22 @@ class AiRouterTest {
         assertTrue(error is IllegalArgumentException); assertEquals(0, online.calls); assertEquals(0, local.calls)
     }
 
-    @Test fun emptyOnlineResponseFallsBackToReadyLocal() = runBlocking {
-        val online = FakeOnline(" "); val local = FakeLocal("offline answer")
+    @Test fun blankLocalResponseFallsBackToOnline() = runBlocking {
+        val online = FakeOnline("cloud answer"); val local = FakeLocal(" ")
         val response = AiRouter(online, local).generate("hello", AiMode.AUTO)
-        assertEquals("offline answer", response.text); assertEquals(AiResponseSource.LOCAL, response.source)
+        assertEquals("cloud answer", response.text); assertEquals(AiResponseSource.ONLINE, response.source)
     }
 
     private class FakeOnline(private val response: String = "", private val failure: Exception? = null) : OnlineAiProvider {
         var calls = 0
         override suspend fun generate(prompt: String): String { calls++; failure?.let { throw it }; return response }
     }
-    private class FakeLocal(private val response: String, override val status: LocalModelStatus = LocalModelStatus.READY) : LocalAiProvider {
+    private class FakeLocal(
+        private val response: String,
+        override val status: LocalModelStatus = LocalModelStatus.READY,
+        private val failure: Exception? = null
+    ) : LocalAiProvider {
         var calls = 0
-        override suspend fun generate(prompt: String): String { calls++; return response }
+        override suspend fun generate(prompt: String): String { calls++; failure?.let { throw it }; return response }
     }
 }
