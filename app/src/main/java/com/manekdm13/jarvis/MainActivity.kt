@@ -535,9 +535,14 @@ private fun JarvisApp(
     var rememberSearch by remember { mutableStateOf("") }
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
-    val localAiProvider: LocalAiProvider = remember(context, settings) {
+    var showLocalModelInstallDialog by remember { mutableStateOf(false) }
+    var isInstallingLocalModel by remember { mutableStateOf(false) }
+    var localModelInstallProgress by remember { mutableStateOf(0f) }
+    var localModelInstallStatus by remember { mutableStateOf("On-device model not installed.") }
+    var localModelRefresh by remember { mutableStateOf(0) }
+    val localAiProvider: LocalAiProvider = remember(context, settings, localModelRefresh) {
         val pinnedModelSha = settings.getString("local_model_sha256", null).orEmpty()
-        if (pinnedModelSha.matches(Regex("^[a-fA-F0-9]{64}$"))) {
+        if (pinnedModelSha.equals(GemmaModelCatalog.SHA256, ignoreCase = true)) {
             LiteRtLmLocalAiProvider(context.applicationContext, pinnedModelSha)
         } else {
             UnavailableLocalAiProvider()
@@ -545,8 +550,17 @@ private fun JarvisApp(
     }
     LaunchedEffect(localAiProvider) {
         if (localAiProvider is LiteRtLmLocalAiProvider) {
-            runCatching { withContext(Dispatchers.IO) { localAiProvider.prepare() } }
-                .onFailure { android.util.Log.e("JARVIS", "Local model could not be prepared; online fallback remains available.", it) }
+            val result = runCatching { withContext(Dispatchers.IO) { localAiProvider.prepare() } }
+            result.onSuccess {
+                localModelInstallStatus = if (localAiProvider.status == LocalModelStatus.READY) {
+                    "Gemma 3 1B is loaded. JARVIS will prefer on-device inference."
+                } else {
+                    "Verified model file is not present. Install it below."
+                }
+            }.onFailure {
+                localModelInstallStatus = "Local model could not be loaded: ${it.message ?: "unknown error"}"
+                android.util.Log.e("JARVIS", "Local model could not be prepared; online fallback remains available.", it)
+            }
         }
     }
     DisposableEffect(localAiProvider) {
@@ -1378,6 +1392,25 @@ private fun JarvisApp(
                                 shape = RoundedCornerShape(12.dp)
                             ) { Text("Preview voice") }
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("ON-DEVICE AI", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "A private CPU-first Gemma 3 1B model. Download is manual (about 584 MB), stored inside JARVIS's app-private storage, and SHA-256 verified before activation. The model is separate from the APK.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(localModelInstallStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            if (isInstallingLocalModel) {
+                                Text("Download progress: ${(localModelInstallProgress * 100).toInt()}%", color = Color(0xFFC0C0C0))
+                            }
+                            Button(
+                                enabled = !isInstallingLocalModel && localAiProvider.status != LocalModelStatus.READY,
+                                onClick = { showLocalModelInstallDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(if (localAiProvider.status == LocalModelStatus.READY) "On-device AI ready ✓" else "Install on-device AI model (~584 MB)")
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             OutlinedTextField(
                                 value = gatewayUrl,
                                 onValueChange = {
@@ -1709,6 +1742,62 @@ private fun JarvisApp(
 
             }
         }
+    }
+
+    if (showLocalModelInstallDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isInstallingLocalModel) showLocalModelInstallDialog = false },
+            title = { Text("Install JARVIS on-device AI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This downloads a pinned Gemma 3 1B INT4 model (584,417,280 bytes). It is stored privately on this phone, never bundled into the APK, and its SHA-256 is checked before JARVIS can use it.")
+                    Text("The model is a public mirror of the LiteRT Community artifact. Gemma Terms of Use and the Prohibited Use Policy apply.")
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GemmaModelCatalog.TERMS_URL))) }
+                    }) { Text("Read Gemma Terms of Use") }
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GemmaModelCatalog.PROHIBITED_USE_URL))) }
+                    }) { Text("Read Prohibited Use Policy") }
+                    Text("By choosing “I agree and download”, you confirm that you have reviewed and agree to those terms. No download starts before that action.")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isInstallingLocalModel,
+                    onClick = {
+                        showLocalModelInstallDialog = false
+                        isInstallingLocalModel = true
+                        localModelInstallProgress = 0f
+                        localModelInstallStatus = "Downloading the pinned model… keep JARVIS open until verification completes."
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    GemmaModelCatalog.install(context.applicationContext) { downloaded, total ->
+                                        val fraction = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                        Handler(Looper.getMainLooper()).post {
+                                            localModelInstallProgress = fraction
+                                        }
+                                    }
+                                }
+                                settings.edit().putString("local_model_sha256", GemmaModelCatalog.SHA256).apply()
+                                localModelInstallStatus = "Download and SHA-256 verification passed. Loading the local model…"
+                                localModelRefresh += 1
+                            } catch (error: Exception) {
+                                localModelInstallStatus = "Model installation failed: ${error.message ?: "unknown error"}"
+                            } finally {
+                                isInstallingLocalModel = false
+                            }
+                        }
+                    }
+                ) { Text("I agree and download") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isInstallingLocalModel,
+                    onClick = { showLocalModelInstallDialog = false }
+                ) { Text("Cancel") }
+            }
+        )
     }
 
     if (showWebAgentDialog) {
