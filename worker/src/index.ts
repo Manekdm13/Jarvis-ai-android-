@@ -26,7 +26,7 @@ import {
 
 export interface Env {
   DEVICE_DB?: D1Like;
-  MISSION_WORKFLOW?: { create(options: { id: string; params: { missionId: string } }): Promise<{ id: string }>; get(id: string): Promise<unknown> };
+  MISSION_WORKFLOW?: { create(options: { id: string; params: { missionId: string; ownerDeviceId: string } }): Promise<{ id: string }>; get(id: string): Promise<unknown> };
   JARVIS_DEVICE_TOKEN?: string;
   BROWSER?: any;
   JARVIS_AI_KEY?: string;

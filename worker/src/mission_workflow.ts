@@ -2,7 +2,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { loadCanonicalMission, transitionCanonicalMission, type D1DatabaseLike, type MissionState } from "./mission_lifecycle.ts";
 
 interface MissionWorkflowEnv { DEVICE_DB: D1DatabaseLike; }
-interface MissionWorkflowParams { missionId: string; ownerDeviceId: string; }
+interface MissionWorkflowParams { missionId: string; }
 
 /**
  * Durable coordinator skeleton. It deliberately stops at the approval/host boundary:
@@ -11,12 +11,11 @@ interface MissionWorkflowParams { missionId: string; ownerDeviceId: string; }
 export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, MissionWorkflowParams> {
   async run(event: WorkflowEvent<MissionWorkflowParams>, step: WorkflowStep): Promise<Record<string, unknown>> {
     const missionId = event.payload?.missionId;
-    const ownerDeviceId = event.payload?.ownerDeviceId;
-    if (typeof missionId !== "string" || !missionId || typeof ownerDeviceId !== "string" || !ownerDeviceId) throw new Error("Workflow mission or owner identity is missing.");
+    if (typeof missionId !== "string" || !missionId) throw new Error("Workflow mission identity is missing.");
     const loaded = await step.do("mission.load-canonical-ledger.v1", {
       retries: { limit: 2, delay: "2 seconds", backoff: "exponential" }, timeout: "10 seconds"
     }, async () => {
-      const mission = await loadCanonicalMission(this.env.DEVICE_DB, missionId, ownerDeviceId);
+      const mission = await loadCanonicalMission(this.env.DEVICE_DB, missionId);
       if (!mission) throw new Error("Canonical mission does not exist.");
       return { state: String(mission.state), revision: Number(mission.revision) };
     });
@@ -27,7 +26,7 @@ export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, Miss
       });
     }
     const current = await step.do("mission.read-planning-checkpoint.v1", async () => {
-      const mission = await loadCanonicalMission(this.env.DEVICE_DB, missionId, ownerDeviceId);
+      const mission = await loadCanonicalMission(this.env.DEVICE_DB, missionId);
       if (!mission) throw new Error("Canonical mission disappeared.");
       return { state: String(mission.state) as MissionState, revision: Number(mission.revision), plan: mission.plan_json };
     });
@@ -46,13 +45,21 @@ export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, Miss
     if (approvalCheckpoint.state !== "awaiting_approval") {
       return { missionId, state: approvalCheckpoint.state, blocked: true, reason: "Mission is not at an approval checkpoint; no dispatch was attempted." };
     }
-    // Durable wait follows the canonical approval checkpoint; no host event sender exists yet.
+    // This durable wait is the only supported continuation point. The authenticated
+    // host broker/approval verifier is not yet wired in this Worker, so no event
+    // sender exists and no source execution can start.
+    if (current.state === "host_qualification") {
+      return { missionId, state: current.state, blocked: true, reason: "Dedicated-host dispatch adapter is not yet connected to this workflow." };
+    }
+    if (current.state !== "awaiting_approval") {
+      return { missionId, state: current.state, blocked: true, reason: "Mission is not at an approval checkpoint; no dispatch was attempted." };
+    }
     await step.waitForEvent("mission.wait-for-host-qualified-approval.v1", {
       type: "host-qualified-owner-approval",
       timeout: "30 days"
     });
     const afterEvent = await step.do("mission.recheck-host-qualification.v1", async () => {
-      const mission = await loadCanonicalMission(this.env.DEVICE_DB, missionId, ownerDeviceId);
+      const mission = await loadCanonicalMission(this.env.DEVICE_DB, missionId);
       if (!mission) throw new Error("Canonical mission disappeared after approval event.");
       return { state: String(mission.state), revision: Number(mission.revision) };
     });
