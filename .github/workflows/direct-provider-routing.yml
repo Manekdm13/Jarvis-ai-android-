@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: jarvis-direct-provider-routing-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
+  cancel-in-progress: false
 
 jobs:
   worker-validation:
