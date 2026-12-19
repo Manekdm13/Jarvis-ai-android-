@@ -119,3 +119,30 @@ test("D1 cache misses still read isolate fallback after a failed health write", 
     allowed: false, reason: "provider credentials or configuration need attention",
   });
 });
+
+
+test("isolate fallback wins over a stale readable D1 row after a failed write", async () => {
+  const staleFingerprint = await providerConfigFingerprint("gemini", "stale-model", "stale-key");
+  const fingerprint = await providerConfigFingerprint("gemini", "current-model", "current-key");
+  const db = {
+    prepare(sql) {
+      const statement = {
+        bind() { return statement; },
+        async first() {
+          if (!sql.startsWith("SELECT")) return null;
+          return {
+            config_fingerprint: staleFingerprint, status: "healthy", failure_count: 0,
+            cooldown_until_ms: null, last_error_class: null,
+            last_latency_ms: null, last_success_at_ms: null,
+          };
+        },
+        async run() { throw new Error("temporary D1 write failure"); },
+      };
+      return statement;
+    },
+  };
+  await recordProviderFailure(db, "gemini", fingerprint, new Error("Gemini HTTP 401: invalid key"), 20_000);
+  assert.deepEqual(await providerCanAttempt(db, "gemini", fingerprint, 20_001), {
+    allowed: false, reason: "provider credentials or configuration need attention",
+  });
+});
