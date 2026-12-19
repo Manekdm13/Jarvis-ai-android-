@@ -108,7 +108,16 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                         "executionState",
                         JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST.name
                     )
-                )
+                ).let { persistedState ->
+                    // A locally persisted enum is not host attestation. Older app
+                    // versions could store this flag without a signed qualification
+                    // receipt, so never trust it during recovery.
+                    if (persistedState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED) {
+                        JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST
+                    } else {
+                        persistedState
+                    }
+                }
             )
         }
         require(missions.map { it.id }.distinct().size == missions.size) { "Mission ledger contains duplicate IDs." }
