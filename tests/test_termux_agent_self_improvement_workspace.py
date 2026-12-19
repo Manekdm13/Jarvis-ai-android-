@@ -413,17 +413,21 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
             "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
             "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
-            " diff --git a/tests/test_sample.py b/tests/test_sample.py\n"
-            "--- /dev/null\n+++ b/tests/test_sample.py\n"
-            "@@ -0,0 +1,2 @@\n"
-            "+from pathlib import Path\n"
-            "+assert '42' in Path('worker/src/sample.ts').read_text()"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\\n"
+            "--- a/tests/test_existing.py\\n"
+            "+++ b/tests/test_existing.py\\n"
+            "+from pathlib import Path\\n"
+            " def test_existing():\\n"
+            "-    assert True\\n"
+            "+    assert \"answer = 2\" in Path(\"worker/src/sample.ts\").read_text()\\n"
         )
         result = workspace.apply_patch({"patch": patch_text}, mission)
         self.assertTrue(result["ok"], result)
-        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["paths"])
+        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["paths"])
         target = workspace.workspace_for(mission)
         self.assertIn("42", (target / "worker/src/sample.ts").read_text())
+        self.assertEqual("def test_existing():\n    assert True\n",
+                         (target / "tests/test_existing.py").read_text())
         self.assertTrue((target / "tests/test_sample.py").is_file())
 
     def test_patch_outside_scope_is_rejected(self):
@@ -630,7 +634,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         # normalize exactly the same patch that apply_patch will later consume.
         result = workspace.review_patch_before_apply(patch_text, mission)
         self.assertTrue(result["ok"], result)
-        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["changed_files"])
         target = workspace.workspace_for(mission)
         self.assertEqual("export const answer = 1;\\n",
                          (target / "worker/src/sample.ts").read_text())
@@ -657,7 +661,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             validate_mock.call_args.args[0]["checks"],
         )
         self.assertTrue(result["ok"], result)
-        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
         self.assertIn("not pushed", result["evidence"])
         self.assertNotEqual(self.base, result["revision"])
