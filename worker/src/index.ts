@@ -212,7 +212,7 @@ function validateSelfImprovementPayload(value: unknown): string | null {
 }
 
 
-/** Validate a fixed-profile request before it is placed in the dedicated host queue. */
+/** Validate the complete bounded approval envelope before queueing; host still verifies its signature. */
 function validateFirecrackerExecutionPayload(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "A host execution payload object is required.";
   const payload = value as Record<string, unknown>;
@@ -243,17 +243,96 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
       envelope.tasks.length < 1 || envelope.tasks.length > 32) {
     return "Host execution requires a bounded explicitly approved mission and task list.";
   }
+  const taskIds = envelope.tasks.map(task =>
+    task && typeof task === "object" && !Array.isArray(task)
+      ? (task as Record<string, unknown>).id : null
+  );
+  if (taskIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) ||
+      new Set(taskIds).size !== taskIds.length) {
+    return "Mission task identities must be unique, bounded identifiers.";
+  }
   const approval = envelope.execution_approval;
-  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return "A direct owner execution approval is required.";
+  if (!approval || typeof approval !== "object" || Array.isArray(approval)) {
+    return "A direct owner execution approval is required.";
+  }
   const signed = approval as Record<string, unknown>;
-  if (signed.mission_id !== envelope.id ||
-      typeof signed.task_id !== "string" ||
-      !envelope.tasks.some(task => !!task && typeof task === "object" &&
-        !Array.isArray(task) && (task as Record<string, unknown>).id === signed.task_id) ||
+  const requiredApprovalFields = [
+    "allowed_paths", "attempt_id", "command_profile", "expires_at_ms", "fencing_token",
+    "issued_at_ms", "mission_id", "network_policy", "owner_id", "resource_limits",
+    "schema_version", "signature", "signing_key_id", "task_id", "workspace_digest",
+  ].sort();
+  if (Object.keys(signed).sort().join(",") !== requiredApprovalFields.join(",") ||
+      signed.schema_version !== 1 || typeof signed.schema_version !== "number" ||
+      signed.mission_id !== envelope.id ||
+      typeof signed.task_id !== "string" || !taskIds.includes(signed.task_id) ||
       signed.command_profile !== profiles[0] ||
-      typeof signed.signature !== "string" || signed.signature.length < 32 ||
-      signed.signature.length > 4096) {
-    return "Owner approval must bind this mission, one task, and the exact fixed command profile.";
+      typeof signed.owner_id !== "string" || !signed.owner_id ||
+      typeof signed.attempt_id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(signed.attempt_id) ||
+      typeof signed.signing_key_id !== "string" || !signed.signing_key_id ||
+      !isCanonicalBase64UrlDerEcdsa(signed.signature) ||
+      typeof signed.workspace_digest !== "string" || !/^[0-9a-f]{64}$/.test(signed.workspace_digest) ||
+      typeof signed.fencing_token !== "string" || !/^[0-9a-f]{64,128}$/.test(signed.fencing_token) ||
+      signed.network_policy !== "deny_all") {
+    return "Owner approval must match the exact pinned-host approval schema and mission/task/profile scope.";
+  }
+  const issued = signed.issued_at_ms;
+  const expires = signed.expires_at_ms;
+  const now = Date.now();
+  if (typeof issued !== "number" || !Number.isSafeInteger(issued) ||
+      typeof expires !== "number" || !Number.isSafeInteger(expires) ||
+      issued < 0 || expires <= issued ||
+      now < issued || now >= expires ||
+      expires - issued > 10 * 60 * 1000) {
+    return "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap.";
+  }
+  const allowedPaths = signed.allowed_paths;
+  const forbiddenSegments = new Set([
+    ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+    ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential",
+  ]);
+  const forbiddenNames = new Set([
+    ".env", ".env.local", ".npmrc", ".pypirc", ".netrc",
+    "id_rsa", "id_ed25519", "authorized_keys",
+    "google-services.json", "local.properties",
+  ]);
+  const seenPaths = new Set<string>();
+  const pathsAreSafe = Array.isArray(allowedPaths) && allowedPaths.length >= 1 &&
+    allowedPaths.length <= 64 && allowedPaths.every(path => {
+      if (typeof path !== "string" || path.length < 1 || path.length > 180 ||
+          path.startsWith("/") || path.includes("\\") || path.includes("\u0000")) return false;
+      const parts = path.split("/");
+      const lowered = parts.map(part => part.toLowerCase());
+      const name = lowered[lowered.length - 1];
+      const key = path.toLowerCase();
+      if (parts.some(part => part === "" || part === "." || part === "..") ||
+          lowered.some(part => forbiddenSegments.has(part)) ||
+          forbiddenNames.has(name) || name.startsWith(".env.") ||
+          /\.(pem|key|p12|pfx|keystore|jks)$/.test(name) || seenPaths.has(key)) return false;
+      seenPaths.add(key);
+      return true;
+    });
+  if (!pathsAreSafe) {
+    return "Owner approval contains an invalid, duplicate, protected, or unbounded path allowlist.";
+  }
+  const limits = signed.resource_limits;
+  const limitCaps: Record<string, number> = {
+    cpu_millis: 16_000,
+    memory_bytes: 16 * 1024 ** 3,
+    disk_bytes: 10 * 1024 ** 3,
+    pids: 512,
+    wall_clock_ms: 60 * 60 * 1000,
+    output_bytes: 64 * 1024 ** 2,
+  };
+  if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
+      Object.keys(limits).sort().join(",") !== Object.keys(limitCaps).sort().join(",")) {
+    return "Owner approval must specify the exact host resource-limit set.";
+  }
+  const resourceLimits = limits as Record<string, unknown>;
+  if (Object.entries(limitCaps).some(([name, cap]) => {
+    const limit = resourceLimits[name];
+    return typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0 || limit > cap;
+  })) {
+    return "Owner approval resource limits exceed the host hard caps.";
   }
   return null;
 }
@@ -268,6 +347,39 @@ function decodeBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
   return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+/** Accept only canonical base64url ASN.1 DER P-256 ECDSA signatures. */
+function isCanonicalBase64UrlDerEcdsa(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  let der: Uint8Array;
+  try {
+    der = decodeBase64Url(value);
+  } catch {
+    return false;
+  }
+  if (base64Url(der) !== value || der.length < 8 || der.length > 72 ||
+      der[0] !== 0x30 || der[1] !== der.length - 2) return false;
+
+  let offset = 2;
+  for (let index = 0; index < 2; index++) {
+    if (offset + 2 > der.length || der[offset] !== 0x02) return false;
+    const length = der[offset + 1];
+    offset += 2;
+    if (length < 1 || length > 33 || offset + length > der.length) return false;
+
+    const first = der[offset];
+    if ((first & 0x80) !== 0) return false;
+    if (length > 1 && first === 0 && (der[offset + 1] & 0x80) === 0) return false;
+    if (length === 33 && (first !== 0 || (der[offset + 1] & 0x80) === 0)) return false;
+    let nonZero = false;
+    for (let byte = 0; byte < length; byte++) {
+      if (der[offset + byte] !== 0) nonZero = true;
+    }
+    if (!nonZero) return false;
+    offset += length;
+  }
+  return offset === der.length;
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -412,8 +524,8 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   // Signed Android dispatch: no bootstrap or Termux credential is present in
   // the APK. Canonical bytes are timestamp.nonce.JSON({device_id,action,payload}).
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/signed") {
-    const body = await readSmallJson(request, 10000);
-    if (!body || !validDeviceId(body.device_id) || body.action !== "self_improvement_workspace" ||
+    const body = await readSmallJson(request, 128000);
+    if (!body || !validDeviceId(body.device_id) || !["self_improvement_workspace", "firecracker_execution"].includes(String(body.action)) ||
         typeof body.dispatch_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.dispatch_id) ||
         typeof body.timestamp !== "number" || !Number.isSafeInteger(body.timestamp) ||
         Math.abs(Date.now() - body.timestamp) > 60_000 ||
@@ -432,7 +544,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
       ? body.payload as Record<string, unknown> : null;
     if (!payload) return json({ error: "A mission payload is required." }, 400);
-    const validationError = validateSelfImprovementPayload(payload);
+    const validationError = body.action === "firecracker_execution"
+      ? validateFirecrackerExecutionPayload(payload)
+      : validateSelfImprovementPayload(payload);
     if (validationError) return json({ error: validationError }, 400);
     const signedObject = { device_id: body.device_id, action: body.action, dispatch_id: body.dispatch_id, payload };
     const canonical = String(body.timestamp) + "." + body.nonce + "." + JSON.stringify(signedObject);
@@ -967,7 +1081,7 @@ async function askGrok(env: Env, system: string, prompt: string): Promise<{ repl
 
 async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   if (!env.AI) throw new Error("Cloudflare Workers AI binding is unavailable");
-  const model = env.WORKERS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const model = env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash";
   const result = await env.AI.run(model, {
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,

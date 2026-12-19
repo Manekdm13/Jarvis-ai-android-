@@ -163,11 +163,17 @@ class MainActivity : ComponentActivity() {
         Thread {
             try {
                 val client = JarvisDevicePairingClient(applicationContext)
-                val updates = client.reconcilePendingDispatches(gateway)
+                val updates = client.reconcilePendingDispatches(gateway) +
+                    client.reconcilePendingDedicatedHostDispatches(gateway)
                 val outbox = TaskConversationEventStore(applicationContext)
                 updates.forEach { update ->
                     val taskId = update.optString("task_id")
                     val title = update.optString("title").ifBlank { "JARVIS self-improvement" }
+                    val executionActor = if (update.optString("execution_target") == "dedicated_host") {
+                        "The paired dedicated host"
+                    } else {
+                        "The paired Termux agent"
+                    }
                     val events = update.optJSONArray("events") ?: org.json.JSONArray()
                     for (index in 0 until events.length()) {
                         val remote = events.optJSONObject(index) ?: continue
@@ -183,11 +189,11 @@ class MainActivity : ComponentActivity() {
                         val details = remote.optJSONObject("details")?.toString().orEmpty()
                         val createdAt = remote.optString("created_at")
                         val message = when (type) {
-                            "task_started" -> "The paired Termux agent has started this mission."
-                            "task_finished", "self_improvement_completed" -> "The paired Termux agent completed the mission. Result: $details"
+                            "task_started" -> "$executionActor has started this mission."
+                            "task_finished", "self_improvement_completed" -> "$executionActor completed the mission. Result: $details"
                             "self_improvement_progress" -> "JARVIS self-improvement progress: $details"
                             "self_improvement_blocked" -> "JARVIS self-improvement is blocked and needs review: $details"
-                            else -> "The paired Termux agent reported a mission failure: $details"
+                            else -> "$executionActor reported a mission failure: $details"
                         }
                         val stableId = "$taskId|$type|$createdAt|$details"
                         outbox.appendOnce(stableId, taskId, title, kind, message)
@@ -203,9 +209,9 @@ class MainActivity : ComponentActivity() {
                             val kind = if (status == "completed") TaskConversationEventStore.Kind.COMPLETED
                                 else TaskConversationEventStore.Kind.FAILED
                             val message = if (status == "completed") {
-                                "The paired Termux mission completed. Result: $result"
+                                "$executionActor mission completed. Result: $result"
                             } else {
-                                "The paired Termux mission failed. Details: $result"
+                                "$executionActor mission failed. Details: $result"
                             }
                             outbox.appendOnce("$taskId|terminal|$status|$result", taskId, title, kind, message)
                         }
@@ -662,6 +668,43 @@ private fun JarvisApp(
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
         when {
+            normalizedCommand in setOf("show owner signing key", "export owner signing key") -> {
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { JarvisOwnerApprovalSigner().registration() }
+                    }
+                    record(question, result.fold(
+                        onSuccess = { registration ->
+                            "Owner public key registration (public key only; private key never leaves Android Keystore): " +
+                                "owner_id=${registration.ownerId}; signing_key_id=${registration.signingKeyId}; " +
+                                "fingerprint_sha256=${registration.fingerprintSha256}; " +
+                                "hardware_backed=${registration.hardwareBacked}; jwk=${registration.publicKeyJwk}. " +
+                                "The dedicated host administrator must pin these exact values before any owner-signed execution can be accepted. " +
+                                "This does not provision or qualify a host."
+                        },
+                        onFailure = { error ->
+                            "Owner signing key could not be prepared: ${error.message ?: "unknown error"}. No key registration was exported."
+                        }
+                    ))
+                }
+                return
+            }
+            normalizedCommand.startsWith("pair dedicated host ") -> {
+                val parts = question.trim().split(Regex("\\s+"), limit = 5)
+                if (parts.size != 5) {
+                    record(question, "Use: pair dedicated host <host device ID> <one-time pairing code>. Generate the code on the separately provisioned host device. Pairing does not qualify or enable execution.")
+                } else {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                JarvisDevicePairingClient(context).pairDedicatedHost(gatewayUrl, parts[3], parts[4])
+                            }
+                        }
+                        record(question, result.getOrElse { "Dedicated-host pairing failed: ${it.message ?: "unknown error"}. No host was paired." })
+                    }
+                }
+                return
+            }
             normalizedCommand.startsWith("pair device ") -> {
                 val parts = question.trim().split(Regex("\\s+"), limit = 4)
                 if (parts.size != 4) {

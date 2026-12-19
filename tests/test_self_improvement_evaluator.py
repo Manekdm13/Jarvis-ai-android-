@@ -167,3 +167,27 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
         result = evaluator.evaluate_and_decide(mission, {})
         self.assertEqual("brain", result["selected"]["target_id"])
         self.assertEqual([], result["dependency_waiting_task_ids"])
+
+    def test_pending_only_scheduler_does_not_select_failed_or_blocked_history(self):
+        mission = {"mission_id": "mission-pending-only", "tasks": [
+            {"id": "failed-specialist", "title": "Failed specialist", "status": "failed",
+             "depends_on": [], "evidence": [{"passed": False}]},
+            {"id": "blocked-specialist", "title": "Blocked specialist", "status": "blocked",
+             "depends_on": [], "evidence": []},
+            {"id": "ready-specialist", "title": "Ready specialist", "status": "pending",
+             "depends_on": [], "evidence": []},
+        ]}
+        decision = evaluator.evaluate_and_decide(mission, {}, pending_only=True)
+        self.assertEqual("ready-specialist", decision["selected"]["target_id"])
+        self.assertEqual(1, decision["candidate_count"])
+
+    def test_pending_only_scheduler_keeps_interrupted_pending_task_eligible(self):
+        mission = {"mission_id": "mission-recovery", "tasks": [
+            {"id": "interrupted", "title": "Interrupted task", "status": "pending",
+             "depends_on": [], "evidence": [{"passed": True, "attempt": 1}]},
+            {"id": "failed", "title": "Failed task", "status": "failed",
+             "depends_on": [], "evidence": [{"passed": False}]},
+        ]}
+        decision = evaluator.evaluate_and_decide(mission, {}, pending_only=True)
+        self.assertEqual("interrupted", decision["selected"]["target_id"])
+        self.assertGreater(decision["selected"]["score"], 0)

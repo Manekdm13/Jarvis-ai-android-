@@ -15,7 +15,7 @@ Current default model identifiers are configured in `wrangler.toml`:
 - Gemini: `gemini-3.1-flash-lite` (Worker secret: `JARVIS_AI_KEY`; `GEMINI_API_KEY` is also accepted as an alias).
 - Groq: `openai/gpt-oss-20b` (optional Worker secret: `GROQ_API_KEY`).
 - OpenRouter: `openrouter/free` (optional Worker secret: `OPENROUTER_API_KEY`).
-- Cloudflare Workers AI: `@cf/meta/llama-3.1-8b-instruct` using the `AI` binding.
+- Cloudflare Workers AI: `@cf/zai-org/glm-4.7-flash` using the `AI` binding (multilingual reasoning, coding and multi-turn tool calling).
 - xAI Grok: `grok-4.7` through the xAI Responses API (Worker secret: `GROK_API_KEY`; optional model override: `GROK_MODEL`). This provider may incur xAI API charges and is not a free-tier guarantee.
 
 Provider availability, rate limits, quotas, and pricing depend on the provider account and can change. Check each provider's current dashboard before relying on a free quota or enabling a provider that may incur charges.
