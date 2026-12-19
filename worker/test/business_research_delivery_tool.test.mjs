@@ -46,6 +46,10 @@ test("business research returns source-linked candidates and a validated CSV", a
   assert.equal(data.status, "research_candidates_unverified");
   assert.equal(data.leads.length, 2);
   assert.equal(data.quality.pagesRead, 2);
+  assert.equal(data.quality.discovered, 2);
+  assert.equal(data.quality.pagesAttempted, 2);
+  assert.equal(data.quality.unreadable, 0);
+  assert.equal(data.quality.rejectedRedirects, 0);
   assert.equal(data.quality.withPublicBusinessEmail, 2);
   assert.equal(searchCalls, 4);
   assert.equal(data.quality.duplicateWebsitesRemoved, 2);
@@ -94,7 +98,13 @@ test("business research rejects redirects to unrelated hosts and marks unreadabl
     "unreadable",
   ]);
   assert.equal(result.result.data.quality.pagesRead, 0);
+  assert.equal(result.result.data.quality.discovered, 0);
+  assert.equal(result.result.data.quality.pagesAttempted, 2);
+  assert.equal(result.result.data.quality.unreadable, 1);
+  assert.equal(result.result.data.quality.rejectedRedirects, 1);
   assert.ok(result.result.data.leads.every((lead) => lead.publicBusinessEmails.length === 0));
+  assert.ok(!result.result.data.csv.includes("Redirected Listing"));
+  assert.ok(!result.result.data.csv.includes("Unreadable Company"));
 });
 
 test("business research input rejects unsafe or excessive requests", async () => {
