@@ -1259,7 +1259,10 @@ export default {
       if (env.BROWSER) {
         let browser: any;
         try {
-          browser = await puppeteer.launch(env.BROWSER);
+          // Keep the read-only web agent inside the explicitly requested host.
+          browser = await puppeteer.launch(env.BROWSER, {
+            guardrails: { allowedDomains: [hostname, "*." + hostname] },
+          });
           const page = await browser.newPage();
           page.setDefaultNavigationTimeout(20_000);
           await page.goto(target, { waitUntil: "domcontentloaded", timeout: 20_000 });
