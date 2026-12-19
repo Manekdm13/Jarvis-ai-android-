@@ -174,9 +174,15 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Read durable queue state using the paired Android signing key, never a Termux token. */
     fun taskStatus(baseUrl: String, taskId: String): JSONObject {
-        require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
             ?: throw IllegalStateException("No Termux device is paired.")
+        return taskStatusForDevice(baseUrl, taskId, deviceId)
+    }
+
+    /** Read queue state for either the paired Termux identity or the separate host identity. */
+    private fun taskStatusForDevice(baseUrl: String, taskId: String, deviceId: String): JSONObject {
+        require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
+        require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid device ID." }
         val keyPair = getOrCreateKeyPair(deviceId)
         val timestamp = System.currentTimeMillis()
         val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
