@@ -706,10 +706,57 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   return json({ error: "Not found" }, 404);
 }
 
+async function authenticatePairedGatewayRequest(request: Request, env: Env): Promise<{ ok: true; deviceId: string } | { ok: false; status: number; error: string }> {
+  if (!env.DEVICE_DB) return { ok: false, status: 503, error: "Paired-device authentication is not configured." };
+  const deviceId = request.headers.get("X-Jarvis-Device-Id") || "";
+  const timestamp = request.headers.get("X-Jarvis-Timestamp") || "";
+  const nonce = request.headers.get("X-Jarvis-Nonce") || "";
+  const signatureText = request.headers.get("X-Jarvis-Signature") || "";
+  if (!validDeviceId(deviceId) || !/^\\d{13}$/.test(timestamp) ||
+      Math.abs(Date.now() - Number(timestamp)) > 60_000 ||
+      !/^[A-Za-z0-9_-]{24,96}$/.test(nonce) || signatureText.length > 200) {
+    return { ok: false, status: 401, error: "A fresh paired-device signature is required." };
+  }
+  const device = await env.DEVICE_DB.prepare(
+    "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
+  ).bind(deviceId).first();
+  if (!device || device.revoked_at) return { ok: false, status: 403, error: "This JARVIS device is not enrolled or has been revoked." };
+  const keyRow = await env.DEVICE_DB.prepare(
+    "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
+  ).bind(deviceId).first();
+  if (!keyRow) return { ok: false, status: 403, error: "Pair this Android installation with an enrolled device before using JARVIS." };
+  const rawBody = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text();
+  if (new TextEncoder().encode(rawBody).byteLength > 24_000) return { ok: false, status: 413, error: "Request too large." };
+  const bodyHash = await sha256Hex(rawBody);
+  const canonical = [timestamp, nonce, request.method.toUpperCase(), new URL(request.url).pathname + new URL(request.url).search, bodyHash].join(".");
+  try {
+    const jwk = JSON.parse(String(keyRow.public_key_jwk)) as JsonWebKey;
+    const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const signature = decodeBase64Url(signatureText);
+    const rawSignature = signature.length === 64 ? signature : derEcdsaToRaw(signature);
+    if (!rawSignature || !await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
+      new Uint8Array(rawSignature).buffer as ArrayBuffer,
+      new TextEncoder().encode(canonical).buffer as ArrayBuffer
+    )) return { ok: false, status: 401, error: "Paired-device signature was rejected." };
+  } catch {
+    return { ok: false, status: 401, error: "Paired-device signature was invalid." };
+  }
+  try {
+    await env.DEVICE_DB.prepare(
+      "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
+    ).bind(deviceId, nonce, new Date().toISOString()).run();
+  } catch {
+    return { ok: false, status: 409, error: "This signed request has already been used." };
+  }
+  return { ok: true, deviceId };
+}
+
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS, GET",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Jarvis-Device-Id, X-Jarvis-Timestamp, X-Jarvis-Nonce, X-Jarvis-Signature",
   "Access-Control-Max-Age": "86400",
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store",
@@ -1105,15 +1152,16 @@ export default {
         },
       });
     }
-    if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);
-    if (request.method === "POST" && url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
-    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
-      return json({ error: "Not found" }, 404);
-    }
-
-    // No shared secret is embedded in the Android app; Cloudflare rate-limits by client IP.
+    const protectedPost = request.method === "POST" &&
+      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate"].includes(url.pathname);
+    if (!protectedPost) return json({ error: "Not found" }, 404);
+    const authentication = await authenticatePairedGatewayRequest(request, env);
+    if (!authentication.ok) return json({ error: authentication.error }, authentication.status);
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
-    const rate = await env.CHAT_LIMITER.limit({ key: "ip:" + clientIp });
+    const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
+    if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
+    if (url.pathname === "/v1/tts") return handleTts(request, env);
+    if (url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
     if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);
 
     if (url.pathname === "/v1/web-agent") {
