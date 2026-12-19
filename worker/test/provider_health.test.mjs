@@ -100,3 +100,22 @@ test("provider diagnostics report unknown after a configuration fingerprint chan
   assert.equal(summary.status, "unknown");
   assert.equal(summary.lastErrorClass, null);
 });
+
+
+test("D1 cache misses still read isolate fallback after a failed health write", async () => {
+  const db = {
+    prepare(sql) {
+      const statement = {
+        bind() { return statement; },
+        async first() { return null; },
+        async run() { throw new Error("temporary D1 write failure"); },
+      };
+      return statement;
+    },
+  };
+  const fingerprint = await providerConfigFingerprint("grok", "fallback-test-model", "fallback-test-key");
+  await recordProviderFailure(db, "grok", fingerprint, new Error("Grok HTTP 401"), 10_000);
+  assert.deepEqual(await providerCanAttempt(db, "grok", fingerprint, 10_001), {
+    allowed: false, reason: "provider credentials or configuration need attention",
+  });
+});
