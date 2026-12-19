@@ -8,6 +8,15 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import {
+  providerCanAttempt,
+  providerConfigFingerprint,
+  providerHealthSummary,
+  providerHealthStorageMode,
+  recordProviderFailure,
+  recordProviderSuccess,
+  type ProviderHealthName,
+} from "./provider_health.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1025,6 +1034,36 @@ function shouldUseCouncil(message: string): boolean {
   return message.trim().length >= 70 && complexTask.test(message);
 }
 
+function providerHealthConfig(env: Env, provider: Provider): { model: string; credential: string } {
+  if (provider === "gemini") {
+    return { model: env.GEMINI_MODEL || "gemini-3.1-flash-lite", credential: geminiApiKey(env) };
+  }
+  if (provider === "groq") {
+    return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: cleanSecret(env.GROQ_API_KEY) };
+  }
+  if (provider === "grok") {
+    return { model: env.GROK_MODEL || "grok-4.7", credential: cleanSecret(env.GROK_API_KEY) };
+  }
+  return { model: env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash", credential: "cloudflare-ai-binding" };
+}
+
+async function providerHealthSnapshot(env: Env) {
+  const configured: Provider[] = [];
+  if (geminiApiKey(env)) configured.push("gemini");
+  if (cleanSecret(env.GROQ_API_KEY)) configured.push("groq");
+  if (cleanSecret(env.GROK_API_KEY)) configured.push("grok");
+  if (env.AI) configured.push("workers_ai");
+  const fingerprints: Partial<Record<ProviderHealthName, string>> = {};
+  for (const provider of configured) {
+    const config = providerHealthConfig(env, provider);
+    fingerprints[provider] = await providerConfigFingerprint(provider, config.model, config.credential);
+  }
+  return {
+    providers: await providerHealthSummary(env.DEVICE_DB, configured, fingerprints),
+    persistence: await providerHealthStorageMode(env.DEVICE_DB),
+  };
+}
+
 async function askProvider(
   env: Env,
   provider: Provider,
@@ -1032,10 +1071,24 @@ async function askProvider(
   prompt: string,
   jsonPatchMode = false,
 ): Promise<{ reply: string; model: string }> {
-  if (provider === "gemini") return askGemini(env, system, prompt, jsonPatchMode);
-  if (provider === "groq") return askGroq(env, system, prompt, jsonPatchMode);
-  if (provider === "grok") return askGrok(env, system, prompt, jsonPatchMode);
-  return askWorkersAI(env, system, prompt, jsonPatchMode);
+  const config = providerHealthConfig(env, provider);
+  const fingerprint = await providerConfigFingerprint(provider, config.model, config.credential);
+  const gate = await providerCanAttempt(env.DEVICE_DB, provider, fingerprint);
+  if (!gate.allowed) {
+    throw new Error("Provider " + provider + " skipped: " + (gate.reason || "health gate denied this attempt"));
+  }
+  const startedAt = Date.now();
+  try {
+    const result = provider === "gemini" ? await askGemini(env, system, prompt, jsonPatchMode)
+      : provider === "groq" ? await askGroq(env, system, prompt, jsonPatchMode)
+      : provider === "grok" ? await askGrok(env, system, prompt, jsonPatchMode)
+      : await askWorkersAI(env, system, prompt, jsonPatchMode);
+    await recordProviderSuccess(env.DEVICE_DB, provider, fingerprint, Date.now() - startedAt);
+    return result;
+  } catch (error) {
+    await recordProviderFailure(env.DEVICE_DB, provider, fingerprint, error);
+    throw error;
+  }
 }
 
 /** Two independent drafts and a distinct chair; null preserves the existing fallback path. */
@@ -1168,6 +1221,8 @@ export default {
           workers_ai: Boolean(env.AI),
           cloudflare_browser: Boolean(env.BROWSER),
         },
+        providerHealth: (await providerHealthSnapshot(env)).providers,
+        providerHealthPersistence: (await providerHealthSnapshot(env)).persistence,
       });
     }
     const protectedPost = request.method === "POST" &&
@@ -1261,10 +1316,7 @@ export default {
           let model = "raw-page-extraction";
           for (const provider of providerOrder(goal).filter((item) => available[item])) {
             try {
-              const result = provider === "gemini" ? await askGemini(env, system, prompt)
-                  : provider === "groq" ? await askGroq(env, system, prompt)
-                : provider === "grok" ? await askGrok(env, system, prompt)
-                : await askWorkersAI(env, system, prompt);
+              const result = await askProvider(env, provider, system, prompt);
               answer = result.reply;
               model = result.model;
               break;
