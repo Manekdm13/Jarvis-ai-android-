@@ -725,3 +725,27 @@ test("complex requests fall back to one model when fewer than three providers ar
     assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
 });
+
+
+test("provider health diagnostics require bearer auth and expose only operational state", async () => {
+  const url = "https://jarvis.example/v1/provider-health";
+  const unauthorized = await worker.fetch(new Request(url, { method: "GET" }), env());
+  assert.equal(unauthorized.status, 401);
+
+  const authorized = await worker.fetch(new Request(url, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": "203.0.113.10" },
+  }), env());
+  const data = await authorized.json();
+  assert.equal(authorized.status, 200);
+  assert.equal(data.persistence, "isolate-memory-only");
+  assert.equal(Array.isArray(data.providers), true);
+  assert.equal(JSON.stringify(data).includes("test-gemini-key"), false);
+  assert.equal(JSON.stringify(data).includes(token), false);
+
+  const wrongMethod = await worker.fetch(new Request(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  }), env());
+  assert.equal(wrongMethod.status, 404);
+});
