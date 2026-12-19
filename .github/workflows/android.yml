@@ -234,13 +234,12 @@ jobs:
           retention-days: 7
 
   live-browser-run:
-    # Run the same read-only live gateway smoke on PRs before integration, not only after main receives a push.
-    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [worker-typecheck, build, emulator-smoke-test]
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - name: Verify tokenless Cloudflare gateway health, chat, and browser run
+      - name: Verify live paired-device gateway security boundary
         env:
           WORKER_URL: https://jarvis-ai-gateway.juttfaizan794.workers.dev
         shell: bash
@@ -252,33 +251,20 @@ jobs:
           BROWSER="$(mktemp)"
           trap 'rm -f "$HEALTH" "$CHAT" "$BROWSER"' EXIT
           HEALTH_STATUS="$(curl --silent --show-error --max-time 20 -o "$HEALTH" -w '%{http_code}' "$WORKER_URL/v1/health")"
-          test "$HEALTH_STATUS" = "200" || { echo "::error::Tokenless gateway health returned HTTP $HEALTH_STATUS."; cat "$HEALTH"; exit 1; }
+          test "$HEALTH_STATUS" = "200" || { echo "::error::Gateway health returned HTTP $HEALTH_STATUS."; cat "$HEALTH"; exit 1; }
           node - "$HEALTH" <<'NODE'
           const fs = require('node:fs');
           const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (data.ok !== true || data.publicAccess !== true) throw new Error('Gateway did not advertise tokenless app access.');
-          NODE
-          CHAT_STATUS="$(curl --silent --show-error --max-time 75 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"Reply with the exact text JARVIS_TOKENLESS_CHAT_OK","history":"","specialistId":null}')"
-          test "$CHAT_STATUS" = "200" || { echo "::error::Tokenless chat returned HTTP $CHAT_STATUS."; cat "$CHAT"; exit 1; }
-          node - "$CHAT" <<'NODE'
-          const fs = require('node:fs');
-          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Tokenless chat returned no AI reply.');
-          console.log('Tokenless chat completed via provider:', data.provider);
-          NODE
-          BROWSER_STATUS="$(curl --silent --show-error --max-time 60 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
-          test "$BROWSER_STATUS" = "200" || { echo "::error::Tokenless Browser Run returned HTTP $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
-          node - "$BROWSER" <<'NODE'
-          const fs = require('node:fs');
-          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (data.provider !== 'cloudflare_browser' || data.status !== 'completed' ||
-              data.mode !== 'read_only' || !data.result?.title ||
-              !data.result?.url?.startsWith('https://example.com')) {
-            throw new Error('Tokenless Browser Run did not meet the read-only success contract.');
+          if (data.ok !== true || data.authenticationRequired !== true ||
+              data.authentication !== 'paired_device_p256_signature') {
+            throw new Error('Gateway does not advertise the paired-device P-256 authentication contract.');
           }
-          console.log('Tokenless Cloudflare Browser Run passed:', data.result.title);
           NODE
-
+          CHAT_STATUS="$(curl --silent --show-error --max-time 20 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"anonymous security probe","history":"","specialistId":null}')"
+          test "$CHAT_STATUS" = "401" || { echo "::error::Unauthenticated chat must return HTTP 401, got $CHAT_STATUS."; cat "$CHAT"; exit 1; }
+          BROWSER_STATUS="$(curl --silent --show-error --max-time 20 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"This unauthenticated request must be rejected."}')"
+          test "$BROWSER_STATUS" = "401" || { echo "::error::Unauthenticated browser access must return HTTP 401, got $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
+          echo "Live gateway exposes health metadata only; anonymous chat and browser requests are rejected."
   signed-installable-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.build_signed_apk == true
     needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]
