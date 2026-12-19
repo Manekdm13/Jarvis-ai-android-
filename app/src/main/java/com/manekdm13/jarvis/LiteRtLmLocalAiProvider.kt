@@ -85,7 +85,7 @@ internal class LiteRtLmLocalAiProvider(
         currentStatus = LocalModelStatus.BUSY
         try {
             val output = StringBuilder()
-            activeConversation.sendMessageAsync(prompt).collect { chunk ->
+            activeConversation.sendMessageStream(prompt).collect { chunk ->
                 output.append(chunk)
             }
             output.toString().trim().also {
