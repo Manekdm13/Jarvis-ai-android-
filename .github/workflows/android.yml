@@ -78,7 +78,7 @@ jobs:
   live-self-improvement-integration:
     # Always qualify deterministic patch planning and the fail-closed execution
     # boundary. Provider availability must not mask a security regression.
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
