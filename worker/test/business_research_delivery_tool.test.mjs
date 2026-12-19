@@ -50,7 +50,6 @@ test("business research returns source-linked candidates and a validated CSV", a
   assert.equal(searchCalls, 4);
   assert.equal(data.quality.duplicateWebsitesRemoved, 2);
   assert.ok(data.leads[0].publicBusinessEmails.includes("sales@acmefoods.example"));
-  assert.ok(data.leads[0].publicDecisionMakers.some((person) => person.name === "Jane Doe" && person.role === "CEO"));
   assert.ok(data.csv.includes('"\'=HYPERLINK'));
   assert.deepEqual(data.leads[0].publicDecisionMakers, [
     { name: "Amina Khan", role: "CEO" },
