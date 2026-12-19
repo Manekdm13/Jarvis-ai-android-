@@ -441,7 +441,7 @@ test("Android can signed-dispatch only fixed Firecracker execution envelopes to 
       ...payload.mission,
       execution_approval: {
         ...payload.mission.execution_approval,
-        signature: b64url(ownerApprovalRaw),
+        signature: b64url(new Uint8Array(64).fill(1)),
       },
     },
   };
