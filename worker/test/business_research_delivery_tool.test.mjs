@@ -1,0 +1,103 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ToolRegistry } from "../src/tool_registry.ts";
+import { BrainToolRouter } from "../src/tool_router.ts";
+import { registerBusinessResearchDeliveryTool } from "../src/business_research_delivery_tool.ts";
+
+const pageText = "Acme Foods is a food packaging supplier serving manufacturers in Faisalabad, Pakistan. Contact our sales team at sales@acmefoods.example or call +92 41 12345678 for business enquiries and product information.";
+
+test("business research returns source-linked candidates and a validated CSV", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [
+        { title: "Acme Foods", url: "https://acmefoods.example/contact", snippet: "Food packaging supplier" },
+        { title: "Acme Foods duplicate", url: "https://www.acmefoods.example/about", snippet: "Duplicate domain" },
+        { title: "Beta Packaging", url: "https://betapackaging.example/contact", snippet: "Packaging company" },
+      ],
+    }),
+    async (url) => ({
+      finalUrl: url,
+      httpStatus: 200,
+      title: url.includes("acmefoods") ? "Acme Foods | Contact" : "Beta Packaging",
+      text: pageText,
+    }),
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging",
+      targetMarket: "Faisalabad manufacturers",
+      country: "Pakistan",
+      maxLeads: 5,
+    } },
+    { grantedScopes: [], requestId: "business-research-test" },
+  );
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  const data = result.result.data;
+  assert.equal(data.status, "research_candidates_unverified");
+  assert.equal(data.leads.length, 2);
+  assert.equal(data.quality.pagesRead, 2);
+  assert.equal(data.quality.withPublicBusinessEmail, 2);
+  assert.equal(data.quality.duplicateWebsitesRemoved, 1);
+  assert.ok(data.leads[0].publicBusinessEmails.includes("sales@acmefoods.example"));
+  assert.ok(data.csv.includes('"Company","Website","Public business email"'));
+  assert.ok(data.csv.includes("https://acmefoods.example/contact"));
+  assert.ok(data.limitations.some((item) => /human must review/i.test(item)));
+});
+
+test("business research rejects redirects to unrelated hosts and marks unreadable pages", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [
+        { title: "Redirected Listing", url: "https://original.example/company", snippet: "" },
+        { title: "Unreadable Company", url: "https://unreadable.example/contact", snippet: "" },
+      ],
+    }),
+    async (url) => url.includes("original")
+      ? { finalUrl: "https://unrelated.example/landing", httpStatus: 200, title: "Redirect", text: pageText }
+      : { finalUrl: url, httpStatus: 503, title: "Unavailable", text: "" },
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "software",
+      targetMarket: "small businesses",
+      country: "Pakistan",
+      maxLeads: 2,
+    } },
+    { grantedScopes: [], requestId: "business-research-boundaries" },
+  );
+
+  assert.equal(result.result.ok, true);
+  assert.deepEqual(result.result.data.leads.map((lead) => lead.status), [
+    "rejected_redirect",
+    "unreadable",
+  ]);
+  assert.equal(result.result.data.quality.pagesRead, 0);
+  assert.ok(result.result.data.leads.every((lead) => lead.publicBusinessEmails.length === 0));
+});
+
+test("business research input rejects unsafe or excessive requests", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(registry, async (query) => ({ query, results: [] }),
+    async (url) => ({ finalUrl: url, httpStatus: 200, title: "x", text: pageText }));
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "x",
+      targetMarket: "x",
+      country: "Pakistan",
+      maxLeads: 50,
+    } },
+    { grantedScopes: [], requestId: "business-research-invalid" },
+  );
+  assert.equal(result.routed, false);
+});
