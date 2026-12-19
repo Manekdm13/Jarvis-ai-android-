@@ -1,0 +1,177 @@
+import { ToolRegistry } from "./tool_registry.ts";
+
+export type IncomeOperatorQualificationKey =
+  | "incomeSearchProviderHealth"
+  | "incomeSourceReaderQualified"
+  | "marketplaceOAuthScopesQualified"
+  | "dedicatedHostAttested"
+  | "artifactDeliveryQualified"
+  | "payoutAdapterQualified"
+  | "payoutDestinationVerified"
+  | "androidInstallerQualified";
+
+export type IncomeOperatorQualificationEvidence =
+  Partial<Record<IncomeOperatorQualificationKey, true>>;
+
+export type IncomeOperatorCapability = {
+  id: string;
+  label: string;
+  status: "missing" | "wired_unqualified" | "qualified";
+  missingTools: string[];
+  qualificationRequired: IncomeOperatorQualificationKey;
+};
+
+export type IncomeOperatorReadiness = {
+  checkedAt: string;
+  incomeWorkflowReady: boolean;
+  appInstallationReady: boolean;
+  endToEndOperatorReady: boolean;
+  capabilities: IncomeOperatorCapability[];
+  limitations: string[];
+};
+
+const REQUIREMENTS: Array<{
+  id: string;
+  label: string;
+  requiredTools: string[];
+  qualification: IncomeOperatorQualificationKey;
+  incomeCritical: boolean;
+}> = [
+  {
+    id: "opportunity_discovery",
+    label: "Global opportunity discovery",
+    requiredTools: ["income.opportunities.discover"],
+    qualification: "incomeSearchProviderHealth",
+    incomeCritical: true,
+  },
+  {
+    id: "official_source_verification",
+    label: "Read and verify official eligibility, fees, terms and payout pages",
+    requiredTools: ["income.opportunities.verify.content"],
+    qualification: "incomeSourceReaderQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "marketplace_access",
+    label: "Official marketplace authorization, job access and proposal/contract actions",
+    requiredTools: [
+      "marketplace.upwork.oauth.status",
+      "marketplace.upwork.jobs.search",
+      "marketplace.upwork.proposals.submit",
+      "marketplace.upwork.contracts.read",
+    ],
+    qualification: "marketplaceOAuthScopesQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "dedicated_work_executor",
+    label: "Attested isolated work execution",
+    requiredTools: ["firecracker.task.execute", "firecracker.task.attestation.read"],
+    qualification: "dedicatedHostAttested",
+    incomeCritical: true,
+  },
+  {
+    id: "artifact_quality_and_delivery",
+    label: "Create, quality-check and deliver contract artifacts",
+    requiredTools: [
+      "artifacts.create",
+      "artifacts.validate",
+      "marketplace.deliverables.submit",
+    ],
+    qualification: "artifactDeliveryQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "earnings_and_payout_tracking",
+    label: "Read contract earnings and payout status",
+    requiredTools: ["marketplace.earnings.read", "marketplace.payouts.read"],
+    qualification: "payoutAdapterQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "user_payout_destination",
+    label: "Verify a user-owned payout destination through a secure provider flow",
+    requiredTools: ["payout.destination.verify"],
+    qualification: "payoutDestinationVerified",
+    incomeCritical: true,
+  },
+  {
+    id: "android_app_installation",
+    label: "Install apps through Android's user-approved package installer",
+    requiredTools: ["android.apps.install"],
+    qualification: "androidInstallerQualified",
+    incomeCritical: false,
+  },
+];
+
+/**
+ * A tool name alone is not proof of a working integration. Production readiness
+ * also requires independently supplied qualification evidence. The live Worker
+ * currently supplies no such evidence, so it cannot claim production readiness.
+ */
+export function assessIncomeOperatorReadiness(
+  availableToolNames: string[],
+  evidence: IncomeOperatorQualificationEvidence = {},
+): IncomeOperatorReadiness {
+  const available = new Set(availableToolNames);
+  const capabilities = REQUIREMENTS.map((requirement): IncomeOperatorCapability => {
+    const missingTools = requirement.requiredTools.filter((name) => !available.has(name));
+    const qualified = missingTools.length === 0 && evidence[requirement.qualification] === true;
+    return {
+      id: requirement.id,
+      label: requirement.label,
+      status: missingTools.length > 0 ? "missing" : qualified ? "qualified" : "wired_unqualified",
+      missingTools,
+      qualificationRequired: requirement.qualification,
+    };
+  });
+  const incomeWorkflowReady = capabilities
+    .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
+    .every((capability) => capability.status === "qualified");
+  const appInstallationReady = capabilities.find((capability) =>
+    capability.id === "android_app_installation")?.status === "qualified";
+  return {
+    checkedAt: new Date().toISOString(),
+    incomeWorkflowReady,
+    appInstallationReady,
+    endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
+    capabilities,
+    limitations: [
+      "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
+      "The current official-source tool finds same-provider source candidates only. It does not read and validate the source-page contents.",
+      "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
+      "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
+      "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
+      "App installation must use Android's package installer and preserve OS confirmation and per-source install permission prompts.",
+      "No capability is considered production-qualified merely because a unit test, mock adapter or GitHub Actions run passed.",
+    ],
+  };
+}
+
+export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): void {
+  registry.register<Record<string, never>, IncomeOperatorReadiness>({
+    name: "income.operator.readiness",
+    version: "1.0.0",
+    description: "Report whether JARVIS is actually qualified to discover, verify, apply for, execute, deliver and receive earnings from work. Distinguishes registered tool wiring from independent production qualification; never claims readiness from mocks or CI alone.",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value) => Boolean(value && typeof value === "object" &&
+      !Array.isArray(value) && Object.keys(value).length === 0),
+    execute: async (_input) => assessIncomeOperatorReadiness(registry.list().map((tool) => tool.name)),
+    verify: (_input, output) =>
+      Number.isFinite(Date.parse(output.checkedAt)) &&
+      output.capabilities.length === REQUIREMENTS.length &&
+      output.incomeWorkflowReady === output.capabilities
+        .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
+        .every((capability) => capability.status === "qualified") &&
+      output.appInstallationReady === (output.capabilities.find((capability) =>
+        capability.id === "android_app_installation")?.status === "qualified") &&
+      output.endToEndOperatorReady === (output.incomeWorkflowReady && output.appInstallationReady) &&
+      output.capabilities.every((capability) =>
+        ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
+        (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
+      output.limitations.length === 7,
+  });
+}
