@@ -2160,7 +2160,6 @@ def execute_next_task(request, mission):
                 "attempt_id": result.get("attempt_id"),
                 "workspace_digest": result.get("workspace_digest"),
                 "receipt_sha256": result.get("receipt_sha256"),
-                "workspace_digest": result.get("workspace_digest"),
             }
             record_validation_evidence(
                 target, mission, summary, checks, result["results"], revision, base,
@@ -2265,20 +2264,61 @@ def validation_report_path(mission):
 
 def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision,
                                *, supervisor_evidence=None):
+    if (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision)
+            or not isinstance(base_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", base_revision)):
+        raise WorkspaceError("Validation evidence must be bound to full immutable source revisions.")
+    if (not isinstance(summary, str) or not isinstance(checks, list) or not checks
+            or len(set(checks)) != len(checks)
+            or any(not isinstance(item, str) or item not in CHECKS for item in checks)
+            or not isinstance(results, list) or not results
+            or any(not isinstance(item, dict) or item.get("exit_code") != 0
+                   or item.get("check") not in checks for item in results)):
+        raise WorkspaceError("Validation evidence must contain only passing results for the requested checks.")
+    if not isinstance(supervisor_evidence, dict):
+        raise WorkspaceError("A verified supervisor receipt is required before validation evidence can be persisted.")
+    attempt_id = supervisor_evidence.get("attempt_id")
+    workspace_digest = supervisor_evidence.get("workspace_digest")
+    receipt_sha256 = supervisor_evidence.get("receipt_sha256")
+    if (not isinstance(attempt_id, str) or not MISSION_ID.fullmatch(attempt_id)
+            or not isinstance(workspace_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
+            or not isinstance(receipt_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", receipt_sha256)):
+        raise WorkspaceError("Supervisor evidence must include a valid attempt ID, workspace digest, and signed receipt digest.")
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
         "checks": checks,
         "results": results,
-        "workspace_digest": (supervisor_evidence or {}).get("workspace_digest"),
-        "supervisor_evidence": supervisor_evidence or {},
+        "workspace_digest": workspace_digest,
+        "supervisor_evidence": {
+            "attempt_id": attempt_id,
+            "workspace_digest": workspace_digest,
+            "receipt_sha256": receipt_sha256,
+        },
         "validated_at_ms": int(time.time() * 1000),
     }
     path = validation_report_path(mission)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(report, separators=(",", ":")), encoding="utf-8")
-    temporary.replace(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise WorkspaceError("Validation evidence path cannot contain symbolic links.")
+    try:
+        path.parent.chmod(0o700)
+    except OSError as exc:
+        raise WorkspaceError("Validation evidence directory permissions could not be secured.") from exc
+    encoded = json.dumps(report, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\\n"
+    fd, temporary = tempfile.mkstemp(prefix=".validation-", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
     return path
 
 
