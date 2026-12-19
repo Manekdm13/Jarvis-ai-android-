@@ -173,15 +173,19 @@ function csvCell(value: string): string {
   return '"' + safe.replace(/"/g, '""') + '"';
 }
 
-function validArtifact(artifact: CsvArtifact): boolean {
+function validArtifact(artifact: CsvArtifact, expectedOrigin?: string): boolean {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(artifact.id) ||
       !/^[a-z0-9-]+\.csv$/.test(artifact.filename)) return false;
   try {
+    if (!expectedOrigin) return false;
+    const trustedOrigin = new URL(expectedOrigin);
+    if (trustedOrigin.protocol !== "https:" || trustedOrigin.username || trustedOrigin.password || trustedOrigin.pathname !== "/" || trustedOrigin.search || trustedOrigin.hash) return false;
     const url = new URL(artifact.downloadUrl);
     const token = url.searchParams.get("token") || "";
     const createdAt = Date.parse(artifact.createdAt);
     const expiresAt = Date.parse(artifact.expiresAt);
-    return url.protocol === "https:" && !url.username && !url.password &&
+    return url.protocol === "https:" && url.origin === trustedOrigin.origin &&
+      !url.username && !url.password &&
       url.pathname === "/v1/artifacts/" + artifact.id &&
       [...url.searchParams.keys()].length === 1 &&
       /^[A-Za-z0-9_-]{40,48}$/.test(token) &&
@@ -209,6 +213,7 @@ export function registerBusinessResearchDeliveryTool(
   search: SearchHandler,
   readPage: PageReader,
   createArtifact?: ArtifactCreator,
+  expectedArtifactOrigin?: string,
 ): void {
   registry.register<BusinessResearchInput, BusinessResearchOutput>({
     name: "business.research.deliver",
@@ -412,7 +417,7 @@ export function registerBusinessResearchDeliveryTool(
       output.quality.withPublicBusinessEmail === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessEmails.length > 0).length &&
       output.quality.withPublicBusinessPhone === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessPhones.length > 0).length &&
       output.csv === makeCsv(output.leads) &&
-      (output.artifact === null || validArtifact(output.artifact)) &&
+      (output.artifact === null || validArtifact(output.artifact, expectedArtifactOrigin)) &&
       output.leads.every((lead) => {
         const host = hostOf(lead.website);
         const sourceHost = hostOf(lead.sourceUrl);
