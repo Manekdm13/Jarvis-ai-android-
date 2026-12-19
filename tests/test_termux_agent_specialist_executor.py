@@ -148,10 +148,14 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         store = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementMissionStore.kt").read_text(
             encoding="utf-8"
         )
-        self.assertIn("JarvisSelfImprovementMissionStore(context).save(mission)", activity)
+        self.assertIn("store.save(mission)", activity)
+        self.assertIn("AiGatewayClient.createCanonicalMission(gatewayUrl, mission)", activity)
+        self.assertIn("executionEnabled", activity)
         self.assertIn("WAITING_FOR_DEDICATED_HOST", activity)
+        self.assertIn("getCanonicalMissionStatus(gatewayUrl, missionId)", activity)
         self.assertNotIn('.put("operation", "start_or_resume_mission")', activity)
         self.assertNotIn("pairingClient.dispatch(gatewayUrl, missionPayload)", activity)
+        self.assertNotIn("dispatchDedicatedHostMission(gatewayUrl, mission)", activity)
         self.assertIn("WAITING_FOR_DEDICATED_HOST", mission)
         self.assertIn("findLegacyTermuxMissionsToPause", store)
         self.assertNotIn('.put("operation", "autonomous")', activity)
