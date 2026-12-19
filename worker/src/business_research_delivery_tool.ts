@@ -268,7 +268,15 @@ export function registerBusinessResearchDeliveryTool(
       const outputLeads = leads.slice(0, input.maxLeads);
       const csv = makeCsv(outputLeads);
       const filename = [input.industry, input.targetMarket, input.country].join(" ");
-      const artifact = createArtifact ? await createArtifact(filename, csv) : null;
+      let artifact: CsvArtifact | null = null;
+      if (createArtifact) {
+        try {
+          artifact = await createArtifact(filename, csv);
+        } catch {
+          // Keep the research result usable if the optional durable artifact store is unavailable.
+          artifact = null;
+        }
+      }
       return {
         checkedAt: new Date().toISOString(),
         target: {
@@ -293,7 +301,7 @@ export function registerBusinessResearchDeliveryTool(
           "Only role-based business email patterns are extracted; personal email addresses and inferred contact details are intentionally excluded.",
           "The tool does not send messages, submit forms, sign in, bypass access controls, accept contracts or claim that a paid deliverable has been accepted.",
           "A human must review the CSV, validate each lead and confirm the client's exact acceptance criteria before delivery.",
-          ...(artifact ? [] : ["A durable downloadable CSV artifact was not created because the artifact store is not configured."]),
+          ...(artifact ? [] : ["A durable downloadable CSV artifact was not created because the artifact store is not configured or its write check failed; the CSV content is still included below."]),
         ],
       };
     },
