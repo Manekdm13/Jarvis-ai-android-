@@ -37,6 +37,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test autonomous pre-test patch review gate
         run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
+      - name: Test bounded live Browser smoke retries
+        run: python3 -m unittest discover -s tests -p 'test_live_browser_smoke_retry_gate.py' -v
       - name: Test self-improvement validation subprocess runner
         timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
