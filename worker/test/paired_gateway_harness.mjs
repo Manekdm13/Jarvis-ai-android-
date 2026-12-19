@@ -23,7 +23,7 @@ export async function createPairedGatewayHarness(worker) {
         },
       };
     },
-    async batch() { return []; },
+    async batch(statements) { const results = []; for (const statement of statements) results.push(await statement.run()); return results; },
   };
   const realFetch = worker.fetch.bind(worker);
   return {
