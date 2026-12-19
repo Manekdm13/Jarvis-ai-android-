@@ -139,10 +139,12 @@ test("mission transitions are scoped to the authenticated owner in both ledger w
     }
   };
   await transitionCanonicalMission(db, valid.mission_id, "redmi-owner", "planning", 2, "awaiting_approval", "workflow.approval.required", { execution_enabled: false });
-  assert.match(statements[0].sql, /mission_id = \? AND owner_device_id = \? AND state = \? AND revision = \?/);
-  assert.deepEqual(statements[0].values.slice(-4), [valid.mission_id, "redmi-owner", "planning", 2]);
-  assert.match(statements[1].sql, /owner_device_id = \?/);
-  assert.deepEqual(statements[1].values.slice(-4), [valid.mission_id, "redmi-owner", "awaiting_approval", 3]);
+  assert.match(statements[0].sql, /e\.mission_id = \? AND m\.owner_device_id = \? AND e\.sequence = \?/);
+  assert.deepEqual(statements[0].values, [valid.mission_id, "redmi-owner", 3]);
+  assert.match(statements[1].sql, /mission_id = \? AND owner_device_id = \? AND state = \? AND revision = \?/);
+  assert.deepEqual(statements[1].values.slice(-4), [valid.mission_id, "redmi-owner", "planning", 2]);
+  assert.match(statements[2].sql, /owner_device_id = \?/);
+  assert.deepEqual(statements[2].values.slice(-4), [valid.mission_id, "redmi-owner", "awaiting_approval", 3]);
 });
 
 test("Cloudflare approval event type uses only supported event-type characters", () => {
