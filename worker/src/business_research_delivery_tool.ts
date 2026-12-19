@@ -136,7 +136,9 @@ function relevance(text: string, input: BusinessResearchInput): { score: number;
 }
 
 function csvCell(value: string): string {
-  return '"' + value.replace(/"/g, '""') + '"';
+  // Spreadsheet applications may evaluate cells beginning with formula markers.
+  const safe = /^[\\s\\u0000-\\u001f]*[=+@-]/.test(value) ? "'" + value : value;
+  return '"' + safe.replace(/"/g, '""') + '"';
 }
 
 function makeCsv(leads: BusinessLead[]): string {
