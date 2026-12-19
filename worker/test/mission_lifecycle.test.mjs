@@ -83,6 +83,59 @@ test("specialist scheduler exposes only dependency-ready tasks after execution a
   await assert.rejects(listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), MissionContractError);
 });
 
+test("attempt issuance enforces completed dependencies, bounded retries and atomic task claim", async () => {
+  const tasks = [
+    { task_id: "research", state: "pending", attempts: 0, depends_on_json: "[]" },
+    { task_id: "implement", state: "pending", attempts: 0, depends_on_json: "[\\"research\\"]" }
+  ];
+  let missionState = "running";
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      return {
+        sql, values: [],
+        bind(...values) { this.values = values; statements.push(this); return this; },
+        async first() {
+          return this.sql.includes("SELECT * FROM jarvis_missions")
+            ? { mission_id: valid.mission_id, owner_device_id: "redmi-owner", state: missionState,
+                revision: 5, resource_limits_json: JSON.stringify({ max_attempts: 2, max_wall_seconds: 60 }) }
+            : null;
+        },
+        async all() { return { results: tasks }; }
+      };
+    },
+    async batch(items) {
+      const update = items[0], insert = items[1];
+      if (update.sql.startsWith("UPDATE jarvis_mission_tasks")) {
+        const row = tasks.find((item) => item.task_id === update.values[2]);
+        if (row && (row.state === "pending" || row.state === "ready") && row.attempts === update.values[3]) {
+          row.state = "assigned"; row.attempts += 1;
+          return [{ success: true, meta: { changes: 1 } }, { success: true, meta: { changes: 1 } }];
+        }
+      }
+      return [{ success: true, meta: { changes: 0 } }, { success: true, meta: { changes: 0 } }];
+    }
+  };
+  await assert.rejects(
+    appendMissionAttempt(db, { missionId: valid.mission_id, ownerDeviceId: "redmi-owner", taskId: "implement",
+      attemptId: "attempt-blocked", dispatchId: "dispatch-blocked", fencingToken: "a".repeat(64),
+      leaseExpiresAtMs: Date.now() + 10_000 }),
+    /every dependency/
+  );
+  tasks[0].state = "completed";
+  await appendMissionAttempt(db, { missionId: valid.mission_id, ownerDeviceId: "redmi-owner", taskId: "implement",
+    attemptId: "attempt-1", dispatchId: "dispatch-1", fencingToken: "b".repeat(64),
+    leaseExpiresAtMs: Date.now() + 10_000 });
+  assert.equal(tasks[1].state, "assigned");
+  assert.equal(tasks[1].attempts, 1);
+  await assert.rejects(
+    appendMissionAttempt(db, { missionId: valid.mission_id, ownerDeviceId: "redmi-owner", taskId: "implement",
+      attemptId: "attempt-2", dispatchId: "dispatch-2", fencingToken: "c".repeat(64),
+      leaseExpiresAtMs: Date.now() + 10_000 }),
+    /not claimable/
+  );
+});
+
 test("completion cannot be declared without independently verified receipt and artifact evidence", async () => {
   const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
   await assert.rejects(
