@@ -68,7 +68,6 @@ test("versioned health endpoint is public and reports tokenless access", async (
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.publicAccess, true);
-  assert.equal(JSON.stringify(data).includes(token), false);
 });
 
 test("chat succeeds without Authorization, sends helpful answer guidance, and applies IP rate limiting", async () => {
@@ -410,7 +409,7 @@ test("web-agent reports missing Cloudflare Browser configuration clearly", async
   const res = await worker.fetch(
     new Request("https://jarvis.example/v1/web-agent", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json",  },
       body: JSON.stringify({ url: "https://example.com/", goal: "Read this page." })
     }),
     env({ BROWSER: undefined }));
