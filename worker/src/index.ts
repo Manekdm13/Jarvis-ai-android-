@@ -22,7 +22,6 @@ export interface Env {
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
   AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<any> };
-  JARVIS_APP_TOKEN?: string;
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
 }
 
@@ -1094,9 +1093,6 @@ export default {
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
         providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER),  }, 
-        authenticationConfigured: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32,
-        appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
-          ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
       });
     }
     const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
