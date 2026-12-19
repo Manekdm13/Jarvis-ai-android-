@@ -467,6 +467,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
 
+    def test_ai_patch_parser_rejects_oversized_response_before_json_extraction(self):
+        oversized = json.dumps({"summary": "No change", "patch": ""}) + (" " * 24000)
+        with self.assertRaisesRegex(workspace.WorkspaceError, "24 KiB"):
+            workspace.parse_ai_patch(oversized)
+
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
         (self.root / "worker" / "src" / "config.ts").write_text('const API_TOKEN = "' + secret + '";\n')
