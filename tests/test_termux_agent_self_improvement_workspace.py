@@ -541,10 +541,19 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             self.assertNotIn(secret_name, captured["env"])
         self.assertFalse(marker.exists(), "Repository-configured hooks must not execute during autonomous commits.")
 
-    def test_ai_gateway_retries_transient_mobile_dns_failure(self):
+    def test_ai_gateway_retries_transient_mobile_dns_failure_with_fresh_signed_nonce(self):
         import json
         import socket
         import urllib.error
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        private_pem = private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode("ascii")
 
         class FakeResponse:
             def __enter__(self):
@@ -554,12 +563,34 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             def read(self, _limit):
                 return json.dumps({"reply": "patch proposal"}).encode()
 
-        with patch.object(workspace.urllib.request, "urlopen",
-                          side_effect=[urllib.error.URLError(socket.gaierror("temporary DNS failure")), FakeResponse()]) as mocked:
-            with patch.object(workspace.time, "sleep"):
-                reply = workspace.ask_model("make a safe improvement", "approved source context")
+        captured = []
+        def capture_request(req, timeout):
+            captured.append(req)
+            if len(captured) == 1:
+                raise urllib.error.URLError(socket.gaierror("temporary DNS failure"))
+            return FakeResponse()
+
+        with patch.dict(os.environ, {
+            "JARVIS_AI_GATEWAY_URL": "https://staging.example.invalid",
+            "JARVIS_CI_DEVICE_ID": "ci-device-test",
+            "JARVIS_CI_PRIVATE_KEY_PEM": private_pem,
+        }, clear=False):
+            with patch.object(workspace.urllib.request, "urlopen", side_effect=capture_request) as mocked:
+                with patch.object(workspace.time, "sleep"):
+                    reply = workspace.ask_model("make a safe improvement", "approved source context")
+
         self.assertEqual("patch proposal", reply)
         self.assertEqual(2, mocked.call_count)
+        self.assertEqual(2, len(captured))
+        nonces = [req.get_header("X-jarvis-nonce") for req in captured]
+        self.assertTrue(all(nonces))
+        self.assertNotEqual(nonces[0], nonces[1], "Each retry must use a fresh replay-protected nonce.")
+        for req in captured:
+            self.assertEqual("ci-device-test", req.get_header("X-jarvis-device-id"))
+            self.assertTrue(req.get_header("X-jarvis-signature"))
+            self.assertEqual("POST", req.get_method())
+            body = json.loads(req.data.decode("utf-8"))
+            self.assertEqual("jarvis_patch_v1", body["outputFormat"])
 
     def test_ai_empty_patch_is_reported_as_no_change(self):
         import json
