@@ -12,6 +12,7 @@ import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.t
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
 import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
 import {
+  classifyProviderFailure,
   providerCanAttempt,
   providerConfigFingerprint,
   providerHealthSummary,
@@ -1267,6 +1268,13 @@ async function askProvider(
     return result;
   } catch (error) {
     await recordProviderFailure(env.DEVICE_DB, provider, fingerprint, error);
+    // Emit bounded, structured diagnostics without prompts, credentials, or provider response bodies.
+    console.error(JSON.stringify({
+      event: "jarvis.provider.failure",
+      provider,
+      error_class: classifyProviderFailure(error),
+      latency_ms: Math.max(0, Date.now() - startedAt),
+    }));
     throw error;
   }
 }
