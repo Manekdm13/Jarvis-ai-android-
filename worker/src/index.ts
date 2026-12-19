@@ -1393,7 +1393,7 @@ export default {
     // Cloudflare Browser binding is present for this Worker request.
     const coreToolRegistry = new ToolRegistry();
     const publicSearch = (env.BROWSER || env.TINYFISH_API_KEY)
-      ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
+      ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal, clientIp)
       : undefined;
     registerCoreTools(coreToolRegistry, publicSearch);
     if (publicSearch) {
