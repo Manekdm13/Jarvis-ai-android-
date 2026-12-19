@@ -48,7 +48,7 @@ See [worker/README.md](worker/README.md) for Cloudflare deployment, provider sec
 
 ## Privacy and security
 
-Conversation history, the optional personal profile, and the app's gateway bearer token are stored locally using Android Keystore-backed encryption. Provider API keys must never be placed in Android source code, APK assets, logs, or GitHub files; store them as Cloudflare Worker secrets. Online chat sends the message and recent conversation context, including a saved profile if enabled, to the configured provider. Do not send passwords, OTPs, or other secrets.
+Conversation history and the optional personal profile are stored locally using Android Keystore-backed encryption. The current public gateway does not use an app bearer token; per-device authentication remains a production blocker. Provider API keys must never be placed in Android source code, APK assets, logs, or GitHub files; store them as Cloudflare Worker secrets. Online chat sends the message and recent conversation context, including a saved profile if enabled, to the configured provider. Do not send passwords, OTPs, or other secrets.
 
 ## Build and release
 
