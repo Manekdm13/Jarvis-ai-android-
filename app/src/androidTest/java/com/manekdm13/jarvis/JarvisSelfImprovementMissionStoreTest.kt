@@ -80,26 +80,27 @@ class JarvisSelfImprovementMissionStoreTest {
     }
 
     @Test
-    fun onlyExplicitlyLegacyDispatchedMissionsCanBePausedThroughTermux() {
+    fun genericSaveCannotSelfQualifyOrMarkAMissionAsLegacyDispatched() {
         val store = JarvisSelfImprovementMissionStore(context)
         store.save(mission(id = "waiting"))
-        store.save(mission(id = "legacy").copy(
-            executionState = JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
-        ))
-        store.save(mission(id = "qualified").copy(
-            executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
-        ))
+
+        listOf(
+            JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED,
+            JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
+        ).forEach { state ->
+            var blocked = false
+            try {
+                store.save(mission(id = state.name.lowercase()).copy(executionState = state))
+            } catch (_: IllegalArgumentException) {
+                blocked = true
+            }
+            assertTrue("Generic save must reject execution-state promotion to $state", blocked)
+        }
+
         val recovered = JarvisSelfImprovementMissionStore(context)
-        val pauseCandidates = recovered.findLegacyTermuxMissionsToPause(9_999L)
-        assertEquals(listOf("legacy"), pauseCandidates.map { it.id })
-        assertEquals(
-            listOf("qualified"),
-            recovered.findDedicatedHostQualifiedMissions(9_999L).map { it.id }
-        )
-        assertEquals(
-            JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
-            store.loadAll().first { it.id == "waiting" }.executionState
-        )
+        assertEquals(listOf("waiting"), recovered.loadAll().map { it.id })
+        assertTrue(recovered.findDedicatedHostQualifiedMissions(9_999L).isEmpty())
+        assertTrue(recovered.findLegacyTermuxMissionsToPause(9_999L).isEmpty())
     }
 
     @Test
