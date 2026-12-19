@@ -1556,7 +1556,10 @@ def ask_model(prompt, context):
         )
         try:
             with urllib.request.urlopen(req, timeout=150) as response:
-                data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
+                raw_response = response.read(24_001)
+                if len(raw_response) > 24_000:
+                    raise WorkspaceError("AI gateway response exceeds the 24 KiB response limit.")
+                data = json.loads(raw_response.decode("utf-8", errors="replace"))
             break
         except urllib.error.HTTPError as exc:
             if exc.code not in (408, 425, 429, 500, 502, 503, 504) or attempt == 4:
@@ -1592,6 +1595,12 @@ def _extract_ai_json_object(reply):
     """Accept strict JSON or one JSON object wrapped in a model markdown fence."""
     if not isinstance(reply, str):
         raise WorkspaceError("AI response must be text containing a JSON object.")
+    try:
+        response_size = len(reply.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise WorkspaceError("AI response is not valid UTF-8 text.") from exc
+    if response_size > 24_000:
+        raise WorkspaceError("AI response exceeds the 24 KiB response limit.")
     candidate = reply.strip()
     if candidate.startswith("```"):
         candidate = re.sub(r"^\`\`\`(?:json)?\s*", "", candidate, count=1, flags=re.IGNORECASE)
