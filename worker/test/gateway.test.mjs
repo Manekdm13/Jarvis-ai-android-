@@ -501,6 +501,20 @@ test("opted-in Cloudflare Workers AI uses the current Free-plan-compatible model
   assert.equal(selectedModel, "@cf/zai-org/glm-4.7-flash");
 });
 
+test("GLM Workers AI OpenAI-compatible choices response is parsed into chat text", async () => {
+  const res = await worker.fetch(request({ message: "hello" }), env({
+    JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
+    AI: { run: async () => ({
+      model: "@cf/zai-org/glm-4.7-flash",
+      choices: [{ message: { role: "assistant", content: "GLM compatible reply" }, finish_reason: "stop" }],
+    }) },
+  }));
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.provider, "workers_ai");
+  assert.equal(data.reply, "GLM compatible reply");
+});
+
 test("Workers AI is not used unless explicitly enabled", async () => {
   let calls = 0;
   const res = await worker.fetch(request({ message: "hello" }), env({
