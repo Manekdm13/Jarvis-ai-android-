@@ -4,7 +4,7 @@ import { ToolRegistry } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
 import { registerBusinessResearchDeliveryTool } from "../src/business_research_delivery_tool.ts";
 
-const pageText = "Acme Foods is a food packaging supplier serving manufacturers in Faisalabad, Pakistan. CEO: Amina Khan. Head of Sales: Bilal Ahmed. Contact our sales team at sales@acmefoods.example or call +92 41 12345678 for business enquiries and product information.";
+const pageText = "Acme Foods is a food packaging supplier serving manufacturers in Faisalabad, Pakistan. CEO: Amina Khan. Head of Sales: Bilal Ahmed. Contact our sales team at sales@acmefoods.example or call +92 41 12345678 for business enquiries and product information. mailto:info@acmefoods.example tel:+92 41 12345678";
 
 test("business research returns source-linked candidates and a validated CSV", async () => {
   const registry = new ToolRegistry();
@@ -56,6 +56,7 @@ test("business research returns source-linked candidates and a validated CSV", a
   assert.equal(searchCalls, 4);
   assert.equal(data.quality.duplicateWebsitesRemoved, 2);
   assert.ok(data.leads[0].publicBusinessEmails.includes("sales@acmefoods.example"));
+  assert.ok(data.leads[0].publicBusinessEmails.includes("info@acmefoods.example"));
   assert.ok(data.csv.includes('"\'=HYPERLINK'));
   assert.deepEqual(data.leads[0].publicDecisionMakers, [
     { name: "Amina Khan", role: "CEO" },
