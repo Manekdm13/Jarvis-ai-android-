@@ -88,9 +88,12 @@ class JarvisOwnerApprovalEnvelopeValidatorTest {
     }
 
     @Test
-    fun rejectsFractionalAndUnsafeTimestamps() {
+    fun rejectsFractionalIntegralLookingAndUnsafeTimestamps() {
         assertThrows(IllegalArgumentException::class.java) {
             validate(validApproval().put("issued_at_ms", now - 0.5))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validate(validApproval().put("issued_at_ms", (now - 1_000).toDouble()))
         }
         assertThrows(IllegalArgumentException::class.java) {
             validate(validApproval().put("expires_at_ms", 9_007_199_254_740_992L))
