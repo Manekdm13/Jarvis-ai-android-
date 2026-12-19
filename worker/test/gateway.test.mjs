@@ -95,27 +95,33 @@ test("natural TTS endpoint keeps Gemini credentials server-side and returns audi
 });
 
 test("natural TTS rejects unsupported voice names and missing text", async () => {
-  const invalidVoice = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
+  const invalidVoice = await gatewayFetch(new Request("https://jarvis.example/v1/tts", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: "hello", voice: "untrusted-voice" })
     }), env());
   assert.equal(invalidVoice.status, 400);
-  const missingText = await worker.fetch(new Request("https://jarvis.example/v1/tts", {
+  const missingText = await gatewayFetch(new Request("https://jarvis.example/v1/tts", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ voice: "Aoede" })
     }), env());
   assert.equal(missingText.status, 400);
 });
 
-test("versioned health endpoint is public and reports tokenless access", async () => {
-  const res = await worker.fetch(new Request("https://jarvis.example/v1/health"), env());
+test("gateway chat rejects missing paired-device signatures", async () => {
+  const res = await realWorkerFetch(request({ message: "unauthenticated request" }), env());
+  assert.equal(res.status, 401);
+  assert.match((await res.json()).error, /paired-device signature/i);
+});
+
+test("versioned health endpoint is public and reports configured providers", async () => {
+  const res = await gatewayFetch(new Request("https://jarvis.example/v1/health"), env());
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.ok, true);
   assert.equal(data.publicAccess, true);
 });
 
-test("chat succeeds without Authorization, sends helpful answer guidance, and applies IP rate limiting", async () => {
+test("paired-device chat sends helpful answer guidance and applies device rate limiting", async () => {
   const original = globalThis.fetch;
   let capturedBody;
   limiterCalls.length = 0;
@@ -124,7 +130,7 @@ test("chat succeeds without Authorization, sends helpful answer guidance, and ap
     return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Tokenless chat works" }] }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "hello", history: "YOU: previous question", specialistId: "knowledge" }), env());
+    const res = await gatewayFetch(request({ message: "hello", history: "YOU: previous question", specialistId: "knowledge" }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.reply, "Tokenless chat works");
@@ -140,14 +146,14 @@ test("chat succeeds without Authorization, sends helpful answer guidance, and ap
   } finally { globalThis.fetch = original; }
 });
 
-test("chat is throttled by the edge-observed client IP", async () => {
-  const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "ip:203.0.113.10" ? false : true }) } });
-  const res = await worker.fetch(request({ message: "hello" }), limitedEnv);
+test("chat is throttled by paired-device identity", async () => {
+  const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "device:android-ci-device" ? false : true }) } });
+  const res = await gatewayFetch(request({ message: "hello" }), limitedEnv);
   assert.equal(res.status, 429);
 });
 
-test("browser research endpoint accepts no user-managed gateway token", async () => {
-  const res = await worker.fetch(new Request("https://jarvis.example/v1/web-agent", {
+test("browser research endpoint authenticates the paired Android device", async () => {
+  const res = await gatewayFetch(new Request("https://jarvis.example/v1/web-agent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
     body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this" })
@@ -156,11 +162,11 @@ test("browser research endpoint accepts no user-managed gateway token", async ()
   assert.match((await res.json()).error, /public HTTP or HTTPS/);
 });
 
-test("tokenless chat returns a provider response without requiring Authorization", async () => {
+test("paired-device chat returns a provider response without a shared bearer token", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Hello" }] }] });
   try {
-    const res = await worker.fetch(request({ message: "hello" }), env());
+    const res = await gatewayFetch(request({ message: "hello" }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.reply, "Hello");
@@ -176,13 +182,13 @@ test("specialist identity is validated and enforced in the trusted provider syst
     return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Food safety answer" }] }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "Assess a HACCP hazard", specialistId: "food" }), env());
+    const res = await gatewayFetch(request({ message: "Assess a HACCP hazard", specialistId: "food" }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.specialistId, "food");
     assert.match(capturedBody.system_instruction, /ACTIVE SPECIALIST MODE \(food\)/);
     assert.match(capturedBody.system_instruction, /food science and technology/i);
-    const rejected = await worker.fetch(request({ message: "hello", specialistId: "made-up" }), env());
+    const rejected = await gatewayFetch(request({ message: "hello", specialistId: "made-up" }), env());
     assert.equal(rejected.status, 400);
     assert.match((await rejected.json()).error, /Unknown JARVIS specialist/);
   } finally { globalThis.fetch = original; }
@@ -196,7 +202,7 @@ test("brain specialist orchestrates goals with evidence, routing, and safe execu
     return response({ model: "gemini-brain-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I will break this into verified steps." }] }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "Plan a complex task", specialistId: "brain" }), env());
+    const res = await gatewayFetch(request({ message: "Plan a complex task", specialistId: "brain" }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.specialistId, "brain");
@@ -217,7 +223,7 @@ test("memory specialist enforces consent, minimization, provenance, and truthful
     return response({ model: "gemini-memory-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I can help review the memory item before saving it." }] }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "Remember this preference", specialistId: "memory" }), env());
+    const res = await gatewayFetch(request({ message: "Remember this preference", specialistId: "memory" }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.specialistId, "memory");
@@ -239,7 +245,7 @@ test("agent specialist defines bounded lifecycle, checkpoint recovery, cancellat
     return response({ model: "gemini-agent-test", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "I will plan the task with checkpoints." }] }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "Execute a multi-step task safely", specialistId: "agent" }), env());
+    const res = await gatewayFetch(request({ message: "Execute a multi-step task safely", specialistId: "agent" }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.specialistId, "agent");
@@ -268,7 +274,7 @@ test("all 21 specialist IDs have distinct non-empty server-owned instructions", 
   };
   try {
     for (const specialistId of expected) {
-      const res = await worker.fetch(request({ message: "Run a specialist task", specialistId }), env());
+      const res = await gatewayFetch(request({ message: "Run a specialist task", specialistId }), env());
       const data = await res.json();
       assert.equal(res.status, 200, "specialist rejected: " + specialistId);
       assert.equal(data.specialistId, specialistId);
@@ -305,9 +311,9 @@ test("standard GEMINI_API_KEY secret name is accepted as a Gemini alias", async 
       GROQ_API_KEY: undefined,
       AI: undefined
     });
-    const health = await worker.fetch(new Request("https://jarvis.example/health"), onlyGemini);
+    const health = await gatewayFetch(new Request("https://jarvis.example/health"), onlyGemini);
     assert.equal((await health.json()).providers.gemini, true);
-    const res = await worker.fetch(request({ message: "hello" }), onlyGemini);
+    const res = await gatewayFetch(request({ message: "hello" }), onlyGemini);
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.provider, "gemini");
@@ -326,7 +332,7 @@ test("Gemini-only configuration works without a broker key", async () => {
     return response({ model: "gemini-3.1-flash-lite", status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "Gemini only" }] }] });
   };
   try {
-    const res = await worker.fetch(
+    const res = await gatewayFetch(
       request({ message: "hello" }),
       env({ JARVIS_AI_KEY: "  \"test-gemini-\r\nkey\"  " }));
     const data = await res.json();
@@ -346,7 +352,7 @@ test("Groq provider is called through its OpenAI-compatible chat endpoint", asyn
     return response({ model: "openai/gpt-oss-20b", choices: [{ message: { content: "Groq reply" } }] });
   };
   try {
-    const res = await worker.fetch(request({ message: "debug this code" }), env({ JARVIS_AI_KEY: undefined
+    const res = await gatewayFetch(request({ message: "debug this code" }), env({ JARVIS_AI_KEY: undefined
     }));
     const data = await res.json();
     assert.equal(res.status, 200);
@@ -368,7 +374,7 @@ test("Grok Responses API is used as a final provider fallback when configured", 
     ] });
   };
   try {
-    const res = await worker.fetch(request({ message: "hello" }), env({
+    const res = await gatewayFetch(request({ message: "hello" }), env({
       GROK_API_KEY: "test-grok-secret",
       GROQ_API_KEY: undefined,
       AI: undefined
@@ -388,14 +394,14 @@ test("Grok Responses API is used as a final provider fallback when configured", 
 
 test("health reports Grok configuration without exposing its key", async () => {
   const secret = "private-grok-secret";
-  const res = await worker.fetch(new Request("https://jarvis.example/health"), env({ GROK_API_KEY: secret }));
+  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({ GROK_API_KEY: secret }));
   const data = await res.json();
   assert.equal(data.providers.grok, true);
   assert.equal(JSON.stringify(data).includes(secret), false);
 });
 
 test("Cloudflare Workers AI is available as a provider fallback", async () => {
-  const res = await worker.fetch(request({ message: "hello" }), env({
+  const res = await gatewayFetch(request({ message: "hello" }), env({
     JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, 
     AI: { run: async () => ({ response: "Cloudflare reply" }) }
     }));
@@ -406,41 +412,41 @@ test("Cloudflare Workers AI is available as a provider fallback", async () => {
 });
 
 test("actual oversized request bodies are rejected", async () => {
-  const res = await worker.fetch(request({ message: "x".repeat(24_100) }), env());
+  const res = await gatewayFetch(request({ message: "x".repeat(24_100) }), env());
   assert.equal(res.status, 413);
 });
 
 test("chat fails clearly when no provider is configured", async () => {
-  const res = await worker.fetch(request({ message: "hello" }), env({
+  const res = await gatewayFetch(request({ message: "hello" }), env({
     JARVIS_AI_KEY: undefined,  GROQ_API_KEY: undefined, AI: undefined
     }));
   assert.equal(res.status, 503);
 });
 
 test("preflight allows the Authorization header", async () => {
-  const res = await worker.fetch(new Request("https://jarvis.example/v1/chat", { method: "OPTIONS" }), env());
+  const res = await gatewayFetch(new Request("https://jarvis.example/v1/chat", { method: "OPTIONS" }), env());
   assert.equal(res.status, 204);
-  assert.equal(res.headers.get("Access-Control-Allow-Headers"), "Content-Type, Authorization");
+  assert.equal(res.headers.get("Access-Control-Allow-Headers"), "Content-Type, Authorization, X-Jarvis-Device-Id, X-Jarvis-Timestamp, X-Jarvis-Nonce, X-Jarvis-Signature");
 });
 
 test("Cloudflare rate-limit binding receives the documented key object", async () => {
   let received;
-  const res = await worker.fetch(
+  const res = await gatewayFetch(
     request({ message: "hello" }),
     env({ CHAT_LIMITER: { limit: async (options) => { received = options; return { success: false }; } } }));
-  assert.deepEqual(received, { key: "ip:203.0.113.10" });
+  assert.deepEqual(received, { key: "device:android-ci-device" });
   assert.equal(res.status, 429);
 });
 
 test("health reports Cloudflare Browser Run binding without exposing credentials", async () => {
-  const res = await worker.fetch(new Request("https://jarvis.example/health"), env({ BROWSER: {} }));
+  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({ BROWSER: {} }));
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.providers.cloudflare_browser, true);
 });
 
 test("web-agent rejects literal public IPs before launching a browser", async () => {
-  const res = await worker.fetch(
+  const res = await gatewayFetch(
     new Request("https://jarvis.example/v1/web-agent", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -451,7 +457,7 @@ test("web-agent rejects literal public IPs before launching a browser", async ()
 });
 
 test("web-agent reports missing Cloudflare Browser configuration clearly", async () => {
-  const res = await worker.fetch(
+  const res = await gatewayFetch(
     new Request("https://jarvis.example/v1/web-agent", {
       method: "POST",
       headers: { "Content-Type": "application/json",  },
@@ -484,7 +490,7 @@ test("provider timeout remains active while reading the response body and allows
     throw new Error("Unexpected provider request: " + target);
   };
   try {
-    const res = await worker.fetch(request({ message: "Give me a helpful answer about this question." }), env());
+    const res = await gatewayFetch(request({ message: "Give me a helpful answer about this question." }), env());
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.provider, "groq");
@@ -520,7 +526,7 @@ test("complex requests use two independent providers and a distinct council chai
         return { response: "Council reviewed both analyses and produced a balanced recommendation." };
       } }
     });
-    const res = await worker.fetch(request({
+    const res = await gatewayFetch(request({
       message: "Compare and design a robust approach for a community scholarship search, including trade-offs, risks, and a practical implementation plan."
     }), councilEnv);
     const data = await res.json();
@@ -551,7 +557,7 @@ test("complex requests fall back to one model when fewer than three providers ar
       AI: undefined,
       GROK_API_KEY: undefined
     });
-    const res = await worker.fetch(request({
+    const res = await gatewayFetch(request({
       message: "Evaluate the risks and compare implementation alternatives for a durable task recovery architecture."
     }), onlyGemini);
     const data = await res.json();
