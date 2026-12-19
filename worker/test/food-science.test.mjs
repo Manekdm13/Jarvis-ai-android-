@@ -80,6 +80,6 @@ test("food calculation endpoint rejects malformed or unsupported requests", asyn
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ operation: "shelf_life_days", days: 30 }),
   });
-  const response = await worker.fetch(request, env);
+  const response = await gateway.fetch(request, env);
   assert.equal(response.status, 400);
 });
