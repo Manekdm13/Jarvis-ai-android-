@@ -102,11 +102,17 @@ export async function readCsvArtifact(
   if (await sha256Hex(token) !== expectedTokenHash) return null;
   const expiresAt = String(row.expires_at || "");
   const expiry = Date.parse(expiresAt);
-  if (!Number.isFinite(expiry) || expiry <= nowMs) return null;
+  if (!Number.isFinite(expiry) || expiry <= nowMs) {
+    await db.prepare("DELETE FROM income_artifacts WHERE artifact_id = ?").bind(id).run();
+    return null;
+  }
   const content = String(row.content || "");
   if (new TextEncoder().encode(content).byteLength > MAX_CSV_BYTES ||
       await sha256Hex(content) !== String(row.content_sha256 || "") ||
-      row.content_type !== "text/csv; charset=utf-8") return null;
+      row.content_type !== "text/csv; charset=utf-8") {
+    await db.prepare("DELETE FROM income_artifacts WHERE artifact_id = ?").bind(id).run();
+    return null;
+  }
   const filename = safeFilename(String(row.filename || "business-leads"));
   return { filename, content, contentType: "text/csv; charset=utf-8", expiresAt };
 }
