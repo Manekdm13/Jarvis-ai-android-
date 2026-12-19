@@ -53,7 +53,7 @@ const REQUIREMENTS: Array<{
   },
   {
     id: "official_source_verification",
-    label: "Read and verify official eligibility, fees, terms and payout pages",
+    label: "Read official eligibility, fees, terms and payout pages; retain human verification gate",
     requiredTools: ["income.opportunities.verify.sources"],
     qualification: "incomeSourceReaderQualified",
     incomeCritical: true,
@@ -210,6 +210,7 @@ export function assessIncomeOperatorReadiness(
       "Fiverr API access requires an approved confidential OAuth client and user consent with PKCE; there is no self-service client registration. Current documented seller Gig endpoints are read-only, so publishing a Gig, accepting orders, submitting deliveries and reading payouts require separately verified supported routes.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
+      "App installation must use Android's package installer and preserve OS confirmation and per-source install permission prompts.",
       "No capability is considered production-qualified merely because a unit test, mock adapter or GitHub Actions run passed.",
     ],
   };
@@ -246,6 +247,6 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 10,
+      output.limitations.length === 11,
   });
 }
