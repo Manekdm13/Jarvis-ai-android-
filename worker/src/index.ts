@@ -744,9 +744,15 @@ async function authenticatePairedGatewayRequest(request: Request, env: Env): Pro
     return { ok: false, status: 401, error: "Paired-device signature was invalid." };
   }
   try {
-    await env.DEVICE_DB.prepare(
-      "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
-    ).bind(deviceId, nonce, new Date().toISOString()).run();
+    const createdAt = new Date().toISOString();
+    await env.DEVICE_DB.batch([
+      env.DEVICE_DB.prepare(
+        "DELETE FROM device_dispatch_nonces WHERE created_at < ?"
+      ).bind(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()),
+      env.DEVICE_DB.prepare(
+        "INSERT INTO device_dispatch_nonces (device_id, nonce, created_at) VALUES (?, ?, ?)"
+      ).bind(deviceId, nonce, createdAt),
+    ]);
   } catch {
     return { ok: false, status: 409, error: "This signed request has already been used." };
   }
@@ -1156,9 +1162,11 @@ export default {
     const protectedPost = request.method === "POST" &&
       ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate"].includes(url.pathname);
     if (!protectedPost) return json({ error: "Not found" }, 404);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const edgeRate = await env.CHAT_LIMITER.limit({ key: "auth-ip:" + clientIp });
+    if (!edgeRate.success) return json({ error: "Too many gateway requests from this network. Please wait and try again." }, 429);
     const authentication = await authenticatePairedGatewayRequest(request, env);
     if (!authentication.ok) return json({ error: authentication.error }, authentication.status);
-    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
     if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
     if (url.pathname === "/v1/tts") return handleTts(request, env);
