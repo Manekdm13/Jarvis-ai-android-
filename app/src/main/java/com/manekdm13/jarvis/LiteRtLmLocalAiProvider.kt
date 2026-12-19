@@ -39,6 +39,7 @@ internal class LiteRtLmLocalAiProvider(
 
     /** Load and verify a previously installed model without blocking the UI thread. */
     suspend fun prepare() = withContext(dispatcher) {
+        if (currentStatus == LocalModelStatus.READY) return@withContext
         if (!modelFile.isFile || modelFile.length() <= 0L) {
             currentStatus = LocalModelStatus.NOT_DOWNLOADED
             return@withContext
@@ -58,9 +59,9 @@ internal class LiteRtLmLocalAiProvider(
                     backend = Backend.CPU()
                 )
             )
+            engine = candidate
             candidate.initialize()
             val candidateConversation = candidate.createConversation()
-            engine = candidate
             conversation = candidateConversation
             currentStatus = LocalModelStatus.READY
         } catch (error: Exception) {
@@ -120,7 +121,7 @@ internal class LiteRtLmLocalAiProvider(
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
     }
 
     private companion object {
