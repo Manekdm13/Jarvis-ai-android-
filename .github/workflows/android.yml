@@ -5,7 +5,7 @@ on:
     branches: [ "main", "feat/**", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-persist-approved-standing-scope", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "test/*" ]
   pull_request:
     # PR filters match the target/base branch, including stacked self-improvement PRs.
-    branches: [ "main", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
+    branches: [ "main", "feat/brain-expanded-mission-execution", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
   workflow_dispatch:
     inputs:
       build_signed_apk:
@@ -25,6 +25,83 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  guest-image-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install pinned guest image build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes debootstrap e2fsprogs systemd
+      - name: Build pinned Firecracker guest kernel, initramfs and rootfs
+        run: sudo bash sandbox/firecracker_host/build_guest_image.sh /tmp/jarvis-firecracker-guest
+      - name: Verify emitted guest image manifest
+        run: |
+          cd /tmp/jarvis-firecracker-guest
+          sudo sha256sum --check SHA256SUMS
+          test -s vmlinux
+          test -s initrd.img
+          test -s rootfs.ext4
+          test -s kernel.config
+          test "$(grep '^kernel_config_sha256=' BUILD-METADATA | cut -d= -f2)" = "$(sha256sum kernel.config | cut -d' ' -f1)"
+      - name: Upload unqualified guest image build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-firecracker-guest-amd64
+          path: |
+            /tmp/jarvis-firecracker-guest/vmlinux
+            /tmp/jarvis-firecracker-guest/initrd.img
+            /tmp/jarvis-firecracker-guest/rootfs.ext4
+            /tmp/jarvis-firecracker-guest/SHA256SUMS
+            /tmp/jarvis-firecracker-guest/BUILD-METADATA
+            /tmp/jarvis-firecracker-guest/kernel.config
+          if-no-files-found: error
+          retention-days: 7
+
+
+  firecracker-kvm-vsock-smoke:
+    needs: [guest-image-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Download the unqualified guest image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: jarvis-firecracker-guest-amd64
+          path: ${{ runner.temp }}/jarvis-firecracker-guest
+      - name: Install Firecracker and guest disk tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes e2fsprogs curl tar
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          VERSION="v1.18.0"
+          BASE="https://github.com/firecracker-microvm/firecracker/releases/download/${VERSION}"
+          ARCHIVE="firecracker-${VERSION}-x86_64.tgz"
+          curl --fail --location --silent --show-error "${BASE}/${ARCHIVE}" -o "${RUNNER_TEMP}/${ARCHIVE}"
+          # Pin the digest published in the official Firecracker v1.18.0 release metadata.
+          EXPECTED_SHA256="1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd"
+          printf '%s  %s\n' "${EXPECTED_SHA256}" "${RUNNER_TEMP}/${ARCHIVE}" | sha256sum --check --status
+          mkdir -p "${RUNNER_TEMP}/firecracker-release"
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "${RUNNER_TEMP}/firecracker-release"
+          FIRECRACKER_BIN="$(find "${RUNNER_TEMP}/firecracker-release" -type f -name "firecracker-${VERSION}-x86_64" -print -quit)"
+          test -n "${FIRECRACKER_BIN}"
+          test -x "${FIRECRACKER_BIN}"
+          echo "FIRECRACKER_BIN=${FIRECRACKER_BIN}" >> "${GITHUB_ENV}"
+      - name: Boot the real guest and execute one bounded test over Firecracker vsock
+        run: |
+          sudo python3 scripts/firecracker_kvm_vsock_smoke.py \
+            --firecracker-bin "${FIRECRACKER_BIN}" \
+            --image-dir "${RUNNER_TEMP}/jarvis-firecracker-guest"
+
   worker-typecheck:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -35,13 +112,26 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test autonomous pre-test patch review gate
         run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
+      # This suite asserts host-side validation is blocked until a qualified remote sandbox exists.
       - name: Test self-improvement validation subprocess runner
         timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
       - name: Test self-improvement evaluator scoring and decisions
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_evaluator.py' -v
-      - name: Compile autonomous self-improvement scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
+      - name: Test Firecracker host protocol and read-only preflight
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
+      - name: Test separately credentialed observer IPC and Ed25519 attestations
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_service.py' -v
+      - name: Test independent observer mount and TAP teardown evidence
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_observer_mounts.py' -v
+      - name: Test confined Firecracker guest service runtime
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_*.py' -v
+      - name: Test Firecracker vsock API and transport
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_vsock_*.py' -v
+      - name: Validate pinned Firecracker guest image builder syntax
+        run: bash -n sandbox/firecracker_host/build_guest_image.sh
+      - name: Compile Firecracker guest service and autonomous scripts
+        run: python3 -m py_compile sandbox/firecracker_host/protocol.py sandbox/firecracker_host/preflight.py sandbox/firecracker_host/guest_init.py sandbox/firecracker_host/guest_runtime.py sandbox/firecracker_host/guest_daemon.py sandbox/firecracker_host/guest_artifacts.py sandbox/firecracker_host/guest_disks.py sandbox/firecracker_host/firecracker_api.py sandbox/firecracker_host/host_backend.py sandbox/firecracker_host/jailer.py sandbox/firecracker_host/staging.py sandbox/firecracker_host/supervisor.py sandbox/firecracker_host/ledger.py sandbox/firecracker_host/approval.py sandbox/firecracker_host/linux_resources.py sandbox/firecracker_host/observer_service.py sandbox/firecracker_host/independent_observer.py scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:

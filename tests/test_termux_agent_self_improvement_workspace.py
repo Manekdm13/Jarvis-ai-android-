@@ -362,6 +362,44 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
 
+    def test_ai_patch_parser_accepts_one_markdown_json_fence(self):
+        import json
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 42;\n"
+        )
+        fenced = "```json\n" + json.dumps({"summary": "Fix sample", "patch": patch_text}) + "\n```"
+        summary, parsed = workspace.parse_ai_patch(fenced)
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual(patch_text, parsed)
+        summary, parsed = workspace.parse_ai_patch(fenced + "\nThe patch is ready.")
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual(patch_text, parsed)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(fenced + "\n" + json.dumps({"summary": "second", "patch": ""}))
+
+    def test_ai_patch_parser_accepts_short_preamble_but_rejects_trailing_content(self):
+        import json
+        payload = json.dumps({"summary": "Fix sample", "patch": ""})
+        summary, patch_text = workspace.parse_ai_patch("Here is the requested JSON:\n" + payload)
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual("", patch_text)
+        summary, patch_text = workspace.parse_ai_patch(payload + "\nThis is the proposed no-op.")
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual("", patch_text)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(payload + "\n" + json.dumps({"summary": "second", "patch": ""}))
+
+    def test_ai_patch_parser_skips_braces_in_provider_preamble(self):
+        import json
+        payload = json.dumps({"summary": "Fix sample", "patch": ""})
+        summary, patch_text = workspace.parse_ai_patch(
+            "I considered the shape {not valid JSON} before producing this object:\\n" + payload
+        )
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual("", patch_text)
+
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
         (self.root / "worker" / "src" / "config.ts").write_text('const API_TOKEN = "' + secret + '";\n')

@@ -26,7 +26,7 @@ export interface Env {
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
 }
 
-type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown };
+type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown; executionMode?: unknown };
 type Provider = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
 
 // Keep task claiming, renewal, and result acceptance on the same 10-minute lease.
@@ -1272,6 +1272,10 @@ export default {
     const message = cleanText(body.message, 6000);
     const history = cleanText(body.history, 12000);
     const specialistId = cleanText(body.specialistId, 40);
+    const executionMode = cleanText(body.executionMode, 32);
+    if (executionMode && executionMode !== "direct_model") {
+      return json({ error: "Unsupported execution mode." }, 400);
+    }
     if (!message) return json({ error: "Message is required" }, 400);
     if (specialistId && !Object.hasOwn(SPECIALIST_INSTRUCTIONS, specialistId)) {
       return json({ error: "Unknown JARVIS specialist section." }, 400);
@@ -1291,7 +1295,7 @@ export default {
     );
     // The public chat endpoint has no authenticated permission principal yet.
     // Expose only this deterministic, no-scope calculator until that exists.
-    const mathExpression = extractExplicitMathExpression(message);
+    const mathExpression = executionMode === "direct_model" ? null : extractExplicitMathExpression(message);
     if (mathExpression) {
       const routed = await brainToolRouter.route(
         { tool: "math.calculate", input: { expression: mathExpression } },
@@ -1355,7 +1359,7 @@ export default {
     // Brain plans at most four sequential registered-tool steps. The router
     // preflights every tool name, resolves only prior-step output references,
     // and stops at the first failed step.
-    const maybeToolTask = !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|improv|capabilit|install|download|play store|account|register|freelance|client|upwork|fiverr|freelancer|project listing|apply for|application|proposal|contract|submit|deliver|upload|payment|payout|withdraw|bank)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
+    const maybeToolTask = executionMode !== "direct_model" && !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|improv|capabilit|install|download|play store|account|register|freelance|client|upwork|fiverr|freelancer|project listing|apply for|application|proposal|contract|submit|deliver|upload|payment|payout|withdraw|bank)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
     const toolCatalog = coreToolRegistry.list();
     if (maybeToolTask && toolCatalog.length > 0) {
       const selectionSystem = [
@@ -1565,7 +1569,7 @@ export default {
       }
     }
     const failures: string[] = [];
-    if (shouldUseCouncil(message)) {
+    if (executionMode !== "direct_model" && shouldUseCouncil(message)) {
       const council = await runLlmCouncil(env, order, system, prompt);
       if (council) {
         return json({
@@ -1581,7 +1585,7 @@ export default {
     for (const provider of order) {
       try {
         const result = await askProvider(env, provider, system, prompt);
-        return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", council: { used: false }, specialistId: specialistId || null });
+        return json({ reply: result.reply, provider, model: result.model, strategy: executionMode === "direct_model" ? "direct-model" : "task-aware-free-first", council: { used: false }, specialistId: specialistId || null, executionMode: executionMode || "task_aware" });
       } catch (error) {
         failures.push(error instanceof Error ? error.message : `${provider} request failed`);
       }
