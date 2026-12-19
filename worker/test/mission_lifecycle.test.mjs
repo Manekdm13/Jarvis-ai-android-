@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateMissionInput, MissionContractError, transitionCanonicalMission, createCanonicalMission, loadCanonicalMission } from "../src/mission_lifecycle.ts";
-import { HOST_APPROVAL_EVENT_TYPE } from "../src/mission_workflow.ts";
+import { HOST_APPROVAL_EVENT_TYPE, MissionWorkflow } from "../src/mission_workflow.ts";
 
 const valid = {
   mission_id: "mission-acceptance-001",
@@ -167,6 +167,76 @@ test("mission transitions are scoped to the authenticated owner in both ledger w
   assert.deepEqual(update.values.slice(-4), [valid.mission_id, "redmi-owner", "planning", 2]);
   assert.match(event.sql, /owner_device_id = \?/);
   assert.deepEqual(event.values.slice(-4), [valid.mission_id, "redmi-owner", "awaiting_approval", 3]);
+});
+
+
+test("durable workflow reaches owner approval and remains fail-closed without host attestation", async () => {
+  let state = "created";
+  let revision = 1;
+  const db = {
+    prepare(sql) {
+      return {
+        sql,
+        values: [],
+        bind(...values) { this.values = values; return this; },
+        async first() {
+          if (sql.includes("SELECT e.event_type")) return null;
+          if (sql.includes("SELECT * FROM jarvis_missions")) {
+            return {
+              mission_id: valid.mission_id,
+              owner_device_id: "redmi-owner",
+              state,
+              revision,
+              objective_sha256: "a".repeat(64),
+              contract_sha256: "b".repeat(64)
+            };
+          }
+          return null;
+        },
+        async all() { return { results: [] }; }
+      };
+    },
+    async batch(statements) {
+      const update = statements.find((statement) => statement.sql.startsWith("UPDATE jarvis_missions"));
+      assert.ok(update, "state transition must issue a canonical mission update");
+      state = update.values[0];
+      revision += 1;
+      return statements.map(() => ({ success: true, meta: { changes: 1 } }));
+    }
+  };
+  const stepNames = [];
+  const serializedCheckpoints = [];
+  const step = {
+    async do(name, optionsOrCallback, maybeCallback) {
+      const callback = typeof optionsOrCallback === "function" ? optionsOrCallback : maybeCallback;
+      stepNames.push(name);
+      const result = await callback({});
+      if (name === "mission.load-canonical-ledger.v1" ||
+          name === "mission.read-planning-checkpoint.v1" ||
+          name === "mission.recheck-host-qualification.v1") {
+        serializedCheckpoints.push(typeof result);
+      }
+      return result;
+    },
+    async waitForEvent(name, options) {
+      stepNames.push(name);
+      assert.equal(options.type, HOST_APPROVAL_EVENT_TYPE);
+      return { payload: { approval: "untrusted-event" } };
+    }
+  };
+  const workflow = new MissionWorkflow({ DEVICE_DB: db }, {});
+  const result = await workflow.run(
+    { payload: { missionId: valid.mission_id, ownerDeviceId: "redmi-owner" } },
+    step
+  );
+  assert.deepEqual(serializedCheckpoints, ["string", "string", "string"]);
+  assert.equal(state, "awaiting_approval");
+  assert.equal(revision, 3);
+  assert.equal(result.state, "awaiting_approval");
+  assert.equal(result.blocked, true);
+  assert.match(result.reason, /independent host verifier/);
+  assert.ok(stepNames.includes("mission.wait-for-host-qualified-approval.v1"));
+  assert.equal(stepNames.some((name) => name.includes("dispatch")), false);
 });
 
 test("Cloudflare approval event type uses only supported event-type characters", () => {
