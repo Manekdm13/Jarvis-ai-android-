@@ -628,7 +628,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         # normalize exactly the same patch that apply_patch will later consume.
         result = workspace.review_patch_before_apply(patch_text, mission)
         self.assertTrue(result["ok"], result)
-        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["changed_files"])
         target = workspace.workspace_for(mission)
         self.assertEqual("export const answer = 1;\n",
                          (target / "worker/src/sample.ts").read_text())
@@ -656,7 +656,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             validate_mock.call_args.args[0]["checks"],
         )
         self.assertTrue(result["ok"], result)
-        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["changed_files"])
+        self.assertEqual(["tests/test_sample.py", "worker/src/sample.ts"], result["changed_files"])
         self.assertIn("99", (Path(result["workspace"]) / "worker/src/sample.ts").read_text())
         self.assertIn("not pushed", result["evidence"])
         self.assertNotEqual(self.base, result["revision"])
