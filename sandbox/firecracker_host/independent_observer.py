@@ -26,10 +26,12 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 class IndependentTeardownObserver:
     def __init__(self, *, cgroup_parent: str = "/sys/fs/cgroup/jarvis.slice",
                  netns_root: str = "/run/netns", proc_root: str = "/proc",
+                 jailer_root: str = "/srv/jailer/firecracker",
                  run: Callable | None = None):
         self.cgroup_parent = Path(cgroup_parent)
         self.netns_root = Path(netns_root)
         self.proc_root = Path(proc_root)
+        self.jailer_root = Path(jailer_root)
         self.run = run
 
     def _matching_processes(self, attempt_id: str) -> list[int]:
@@ -126,6 +128,13 @@ class IndependentTeardownObserver:
         expected_cgroup = self.cgroup_parent / attempt_id
         if Path(cgroup_path) != expected_cgroup:
             raise ObservationError("Cgroup path does not match the observer's configured root.")
+        expected_jail_root = self.jailer_root / attempt_id / "root"
+        if Path(jail_root) != expected_jail_root:
+            raise ObservationError("Jail root does not match the observer's configured root.")
+        if (self.jailer_root.is_symlink()
+                or (self.jailer_root / attempt_id).is_symlink()
+                or expected_jail_root.is_symlink()):
+            raise ObservationError("Jail root path contains a symbolic link.")
         if not _ID.fullmatch(netns_name) or not tap_name or len(tap_name) > 15:
             raise ObservationError("Invalid network resource identity.")
         processes = self._matching_processes(attempt_id)
