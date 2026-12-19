@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.content.Context
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,6 +25,11 @@ internal class AiGatewayHttpException(
 }
 
 internal object AiGatewayClient {
+    @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
+    fun configure(context: Context) { pairedDeviceSigner = JarvisDevicePairingClient(context.applicationContext) }
+    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> =
+        (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized.")).signGatewayRequest(method, path, body)
+
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -85,6 +91,7 @@ internal object AiGatewayClient {
             readTimeout = 60_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/chat", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -148,6 +155,7 @@ internal object AiGatewayClient {
             readTimeout = 50_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/tts", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -184,6 +192,7 @@ internal object AiGatewayClient {
             readTimeout = 180_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/web-agent", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
