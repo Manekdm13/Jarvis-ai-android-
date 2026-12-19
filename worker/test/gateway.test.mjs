@@ -113,6 +113,22 @@ test("gateway chat rejects missing paired-device signatures", async () => {
   assert.match((await res.json()).error, /paired-device signature/i);
 });
 
+test("all non-chat gateway capabilities reject anonymous requests", async () => {
+  const routes = [
+    ["/v1/web-agent", { url: "https://example.com", goal: "anonymous probe" }],
+    ["/v1/tts", { text: "anonymous probe", voice: "Achird" }],
+    ["/v1/food/calculate", { ingredients: [] }],
+  ];
+  for (const [path, body] of routes) {
+    const res = await realWorkerFetch(new Request("https://jarvis.example" + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+      body: JSON.stringify(body),
+    }), env());
+    assert.equal(res.status, 401, path + " must require a paired-device signature");
+  }
+});
+
 test("gateway signed requests reject replayed nonces and bind signatures to exact bodies", async () => {
   const body = JSON.stringify({ message: "replay test" });
   const timestamp = String(Date.now());
