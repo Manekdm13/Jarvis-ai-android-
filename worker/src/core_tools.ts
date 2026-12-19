@@ -212,6 +212,10 @@ function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
     typeof r.jobDescription === "string" && r.jobDescription.trim().length >= 20 &&
     r.jobDescription.length <= 4000;
 }
+function normalizeSkillMatchText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+
 function evaluateFreelanceFit(input: FreelanceFitInput, registeredTools: Array<{ name: string; description: string }>): FreelanceFitOutput {
   const text = normalizeSkillMatchText(input.jobTitle + " " + input.jobDescription);
   const aliases: Record<string, string[]> = {
