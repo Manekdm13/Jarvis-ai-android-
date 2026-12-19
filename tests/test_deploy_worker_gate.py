@@ -95,6 +95,22 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("validateFirecrackerExecutionPayload", worker_source)
         self.assertIn("dispatchDedicatedHost", android_dispatch)
 
+    def test_self_improvement_fail_closed_gate_runs_without_staging_credentials(self):
+        android = WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml"
+        source = android.read_text(encoding="utf-8")
+        start = source.index("  live-self-improvement-integration:")
+        end = source.index("\\n  build:", start)
+        job = source[start:end]
+        self.assertIn(
+            "if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')",
+            job,
+        )
+        self.assertIn("run: python3 scripts/test_live_self_improvement_gateway.py", job)
+        self.assertIn("vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true'", job)
+        self.assertIn("vars.JARVIS_STAGING_GATEWAY_URL != ''", job)
+        self.assertIn("vars.JARVIS_CI_DEVICE_ID != ''", job)
+        self.assertIn('JARVIS_LIVE_GATEWAY_SMOKE: "1"', job)
+
 
 if __name__ == "__main__":
     unittest.main()
