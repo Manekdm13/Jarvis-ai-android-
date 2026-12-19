@@ -77,8 +77,18 @@ def _dependencies_ready(task: dict, tasks_by_id: dict[str, dict]) -> tuple[bool,
     return not waiting, waiting
 
 
-def evaluate_and_decide(mission: dict, state: dict) -> dict:
-    """Score persisted specialist evidence and choose one dependency-ready objective."""
+def evaluate_and_decide(
+    mission: dict, state: dict, *, pending_only: bool = False
+) -> dict:
+    """Score persisted specialist evidence and choose one dependency-ready objective.
+
+    pending_only is used by the initial specialist DAG scheduler: a failed
+    historical item must not divert the live batch away from an executable
+    pending task. The standing maintenance evaluator keeps the default behavior
+    and can select a failed/blocked task for a bounded repair cycle.
+    """
+    if not isinstance(pending_only, bool):
+        raise ValueError("pending_only must be a boolean.")
     if not isinstance(mission, dict) or not isinstance(mission.get("tasks"), list):
         raise ValueError("A mission record with a task list is required.")
     if not isinstance(state, dict):
@@ -94,6 +104,8 @@ def evaluate_and_decide(mission: dict, state: dict) -> dict:
     dependency_wait = []
     for task in tasks:
         task_id = str(task.get("id") or "unknown")
+        if pending_only and task.get("status") != "pending":
+            continue
         ready, waiting_for = _dependencies_ready(task, tasks_by_id)
         if not ready:
             dependency_wait.append({"target_id": task_id, "waiting_for": waiting_for})
