@@ -76,6 +76,9 @@ test("429 cooldown expires and successful inference resets health", async () => 
   await recordProviderFailure(db, "groq", fingerprint, new Error("Groq HTTP 429"), 5000);
   assert.equal((await providerCanAttempt(db, "groq", fingerprint, 5001)).allowed, false);
   assert.equal((await providerCanAttempt(db, "groq", fingerprint, 65001)).allowed, true);
+  const [ready] = await providerHealthSummary(db, ["groq"], { groq: fingerprint }, 65001);
+  assert.equal(ready.status, "ready", "cooldown expiry permits a retry but does not prove provider recovery");
+  assert.equal(ready.lastErrorClass, "rate_limit");
   await recordProviderSuccess(db, "groq", fingerprint, 123, 65002);
   const [summary] = await providerHealthSummary(db, ["groq"], { groq: fingerprint }, 65003);
   assert.equal(summary.status, "healthy");
