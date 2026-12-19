@@ -16,6 +16,12 @@ internal interface LocalAiProvider {
     suspend fun generate(prompt: String): String
 }
 
+/**
+ * Provider-independent JARVIS routing.
+ *
+ * AUTO uses the device model whenever it is ready. The owned gateway is a
+ * fallback, not the default brain. OFFLINE_ONLY is a hard network boundary.
+ */
 internal class AiRouter(
     private val online: OnlineAiProvider,
     private val local: LocalAiProvider
@@ -23,16 +29,24 @@ internal class AiRouter(
     suspend fun generate(prompt: String, mode: AiMode): RoutedAiResponse {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         return when (mode) {
-            AiMode.ONLINE_ONLY -> RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
-            AiMode.OFFLINE_ONLY -> generateLocal(prompt)
-            AiMode.AUTO -> try {
+            AiMode.ONLINE_ONLY ->
                 RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (onlineFailure: Exception) {
-                if (local.status != LocalModelStatus.READY) throw onlineFailure
-                generateLocal(prompt)
-            }
+            AiMode.OFFLINE_ONLY -> generateLocal(prompt)
+            AiMode.AUTO -> generateLocalFirst(prompt)
+        }
+    }
+
+    private suspend fun generateLocalFirst(prompt: String): RoutedAiResponse {
+        if (local.status != LocalModelStatus.READY) {
+            return RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
+        }
+        try {
+            return RoutedAiResponse(local.generate(prompt).requireResponse(), AiResponseSource.LOCAL)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A corrupt/unusable local runtime must not strand an online-capable user.
+            return RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
         }
     }
 
