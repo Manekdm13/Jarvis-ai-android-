@@ -1639,6 +1639,12 @@ def _extract_ai_json_object(reply):
 
 
 def parse_ai_patch(reply):
+    if not isinstance(reply, str):
+        raise WorkspaceError("AI response must be text.")
+    # Bound the complete provider response before scanning or extracting JSON;
+    # checking only the extracted patch would allow oversized wrapper/preamble data.
+    if len(reply.encode("utf-8")) > 24 * 1024:
+        raise WorkspaceError("AI response exceeded the 24 KiB response limit.")
     data = _extract_ai_json_object(reply)
     if not isinstance(data, dict):
         raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
