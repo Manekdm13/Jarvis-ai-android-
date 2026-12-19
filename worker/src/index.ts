@@ -127,7 +127,7 @@ async function readPublicOfficialPage(
   const target = new URL(sourceUrl);
   const host = target.hostname.toLowerCase().replace(/^www\./, "");
   if ([...target.searchParams.keys()].some((key) =>
-    /token|secret|password|auth|session|credential|signature|(^|_)key($|_)/i.test(key))) {
+    /token|secret|password|auth|session|credential|signature|api[_-]?key|access[_-]?key|(^|_)key($|_)|(^|[_-])sig($|[_-])|(^|[_-])code($|[_-])/i.test(key))) {
     throw new Error("Public source URL contains credential-like query parameters.");
   }
   for (const key of [...target.searchParams.keys()]) {
