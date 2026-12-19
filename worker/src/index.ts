@@ -26,10 +26,12 @@ export interface Env {
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
   GROK_API_KEY?: string;
+  GROK_ENABLED?: string;
   GROK_MODEL?: string;
   GEMINI_MODEL?: string;
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
+  WORKERS_AI_ENABLED?: string;
   AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<any> };
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
 }
@@ -1053,9 +1055,25 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
   });
 }
 
-function providerOrder(message: string): Provider[] {
+function grokEnabled(env: Env): boolean {
+  return cleanSecret(env.GROK_ENABLED).toLowerCase() === "true";
+}
+
+function workersAiEnabled(env: Env): boolean {
+  return cleanSecret(env.WORKERS_AI_ENABLED).toLowerCase() === "true";
+}
+
+function providerOrder(message: string, env: Env): Provider[] {
+  const enabled = new Set<Provider>();
+  if (geminiApiKey(env)) enabled.add("gemini");
+  if (cleanSecret(env.GROQ_API_KEY)) enabled.add("groq");
+  if (grokEnabled(env) && cleanSecret(env.GROK_API_KEY)) enabled.add("grok");
+  if (workersAiEnabled(env) && env.AI) enabled.add("workers_ai");
   const technical = /\b(code|coding|program|debug|compile|typescript|kotlin|java|python|sql|api|algorithm|github|script|error|stack trace|architecture)\b/i.test(message);
-  return technical ? ["groq", "gemini", "workers_ai", "grok"] : ["gemini", "groq", "workers_ai", "grok"];
+  const preferred: Provider[] = technical
+    ? ["groq", "gemini", "workers_ai", "grok"]
+    : ["gemini", "groq", "workers_ai", "grok"];
+  return preferred.filter((provider) => enabled.has(provider));
 }
 
 const JARVIS_PATCH_RESPONSE_SCHEMA = {
@@ -1175,8 +1193,8 @@ async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode =
 }
 
 async function askWorkersAI(env: Env, system: string, prompt: string, _jsonPatchMode = false): Promise<{ reply: string; model: string }> {
-  if (!env.AI) throw new Error("Cloudflare Workers AI binding is unavailable");
-  const model = env.WORKERS_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  if (!workersAiEnabled(env) || !env.AI) throw new Error("Cloudflare Workers AI fallback is disabled or unavailable");
+  const model = env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash";
   const result = await env.AI.run(model, {
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,
@@ -1209,8 +1227,8 @@ async function providerHealthSnapshot(env: Env) {
   const configured: Provider[] = [];
   if (geminiApiKey(env)) configured.push("gemini");
   if (cleanSecret(env.GROQ_API_KEY)) configured.push("groq");
-  if (cleanSecret(env.GROK_API_KEY)) configured.push("grok");
-  if (env.AI) configured.push("workers_ai");
+  if (grokEnabled(env) && cleanSecret(env.GROK_API_KEY)) configured.push("grok");
+  if (workersAiEnabled(env) && env.AI) configured.push("workers_ai");
   const fingerprints: Partial<Record<ProviderHealthName, string>> = {};
   for (const provider of configured) {
     const config = providerHealthConfig(env, provider);
@@ -1361,7 +1379,7 @@ export default {
         ok: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER),  }, 
+        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: workersAiEnabled(env) && Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER),  }, 
       });
     }
     const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
@@ -1376,8 +1394,8 @@ export default {
         providers: {
           gemini: Boolean(geminiApiKey(env)),
           groq: Boolean(cleanSecret(env.GROQ_API_KEY)),
-          grok: Boolean(cleanSecret(env.GROK_API_KEY)),
-          workers_ai: Boolean(env.AI),
+          grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)),
+          workers_ai: workersAiEnabled(env) && Boolean(env.AI),
           cloudflare_browser: Boolean(env.BROWSER),
         },
         providerHealth: providerHealth.providers,
@@ -1468,12 +1486,12 @@ export default {
           const available: Record<Provider, boolean> = {
             gemini: Boolean(geminiApiKey(env)),
             groq: Boolean(env.GROQ_API_KEY),
-            grok: Boolean(cleanSecret(env.GROK_API_KEY)),
-            workers_ai: Boolean(env.AI),
+            grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)),
+            workers_ai: workersAiEnabled(env) && Boolean(env.AI),
           };
           let answer = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
           let model = "raw-page-extraction";
-          for (const provider of providerOrder(goal).filter((item) => available[item])) {
+          for (const provider of providerOrder(goal, env).filter((item) => available[item])) {
             try {
               const result = await askProvider(env, provider, system, prompt);
               answer = result.reply;
@@ -1607,12 +1625,12 @@ export default {
     const available: Record<Provider, boolean> = {
       gemini: Boolean(geminiApiKey(env)),
       groq: Boolean(env.GROQ_API_KEY),
-      workers_ai: Boolean(env.AI),
-      grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+      workers_ai: workersAiEnabled(env) && Boolean(env.AI),
+      grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)),
     };
-    const order = providerOrder(message).filter((provider) => available[provider]);
+    const order = providerOrder(message, env).filter((provider) => available[provider]);
     if (order.length === 0) {
-      return json({ error: "No AI provider is configured. Configure a direct Gemini, Groq, or Grok API, or enable the Cloudflare Workers AI binding." }, 503);
+      return json({ error: "No AI provider is configured. Configure a direct Gemini or Groq API, or explicitly enable an optional fallback provider." }, 503);
     }
 
     // Brain plans at most four sequential registered-tool steps. The router
