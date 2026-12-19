@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Live, bounded integration check for JARVIS's real AI gateway repair path.
+"""Deterministic patch-planning and fail-closed execution-gate acceptance test.
 
-This test creates a temporary Git repository, asks the configured live gateway
-for one scoped patch, runs real subprocess validation, and commits only inside
-a temporary worktree. It never accesses or modifies the checked-out repository.
+The default test uses a fixed scoped patch so provider outages cannot mask
+security-boundary regressions. An optional live-provider smoke is enabled only
+when JARVIS_LIVE_GATEWAY_SMOKE=1. All work stays in a temporary repository.
 """
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import jarvis_self_improvement_workspace as workspace
@@ -83,7 +85,32 @@ def main() -> int:
                 )
                 raise
 
+        # Keep security-boundary qualification deterministic. Provider quotas and
+        # credentials are validated separately and must not mask this test.
+        scoped_patch = (
+            "diff --git a/worker/src/answer.py b/worker/src/answer.py\n"
+            "--- a/worker/src/answer.py\n"
+            "+++ b/worker/src/answer.py\n"
+            "@@ -1 +1 @@\n"
+            "-answer = 1\n"
+            "+answer = 42\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- a/tests/test_answer.py\n"
+            "+++ b/tests/test_answer.py\n"
+            "@@ -3,4 +3,4 @@\n"
+            " class AnswerTests(unittest.TestCase):\n"
+            "     def test_answer_is_42(self):\n"
+            "-        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n"
+            "+        self.assertIn('answer = 42', Path('worker/src/answer.py').read_text())\n"
+        )
+        model_reply = json.dumps({"summary": "Update answer and its regression test.", "patch": scoped_patch})
+        gateway_model = (
+            nullcontext()
+            if os.environ.get("JARVIS_LIVE_GATEWAY_SMOKE") == "1"
+            else patch.object(workspace, "ask_model", return_value=model_reply)
+        )
         with (
+            gateway_model,
             patch.object(workspace, "apply_patch", side_effect=capture_apply_patch),
             patch.object(workspace, "ROOT", root),
             patch.object(workspace, "WORKSPACES", temp / "workspaces"),
@@ -93,11 +120,11 @@ def main() -> int:
             result = workspace.autonomous_improve({"base_revision": base}, mission)
             target = workspace.workspace_for(mission)
 
-        # The live gateway must still produce the scoped source-and-test patch,
+        # The patch planner must produce the scoped source-and-test patch,
         # but execution must stop at the secure Firecracker gate. The sentinel
         # proves no configured local subprocess was launched.
         if result.get("ok") or result.get("status") != "blocked":
-            raise RuntimeError("Live gateway did not stop at the secure execution gate: " + repr(result))
+            raise RuntimeError("Patch planner did not stop at the secure execution gate: " + repr(result))
         if "Secure Firecracker execution is not provisioned" not in result.get("error", ""):
             raise RuntimeError("Blocked result did not identify the missing qualified executor.")
         if marker.exists():
@@ -111,25 +138,25 @@ def main() -> int:
         final_source = (target / "worker" / "src" / "answer.py").read_text(encoding="utf-8")
         final_test = (target / "tests" / "test_answer.py").read_text(encoding="utf-8")
         if "42" not in final_source or "test_answer_is_42" not in final_test:
-            raise RuntimeError("Live gateway did not produce the expected source-and-test patch.")
+            raise RuntimeError("Patch planner did not produce the expected source-and-test patch.")
         if git(target, "status", "--porcelain") == "":
             raise RuntimeError("The live gateway patch was not retained for later secure validation.")
         if not result.get("attempts"):
-            raise RuntimeError("Live gateway did not report its patch-generation attempt.")
+            raise RuntimeError("Patch planner did not report its patch-generation attempt.")
         attempt = result["attempts"][-1]
         if set(attempt.get("changed_files", [])) != {"tests/test_answer.py", "worker/src/answer.py"}:
-            raise RuntimeError("Live gateway patch paths do not match the source-and-test fixture.")
+            raise RuntimeError("Patch paths do not match the source-and-test fixture.")
         if attempt.get("validation_ok") or attempt.get("validation"):
             raise RuntimeError("A blocked live gateway attempt must not report validation evidence.")
 
         print(json.dumps({
             "ok": True,
-            "stage": "live_gateway_patch_planning_fail_closed",
+            "stage": "scoped_gateway_patch_planning_fail_closed",
             "execution_blocked": True,
             "changed_files": attempt["changed_files"],
             "attempts": len(result["attempts"]),
             "local_execution_marker_created": False,
-            "evidence": "Live gateway produced a scoped source-and-test patch in a temporary worktree; secure execution gate blocked local subprocess validation and no validation command ran.",
+            "evidence": "Patch planner produced a scoped source-and-test patch in a temporary worktree; secure execution gate blocked local subprocess validation and no validation command ran.",
         }, separators=(",", ":")))
         return 0
 
