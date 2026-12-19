@@ -1148,13 +1148,17 @@ async function runLlmCouncil(
   order: Provider[],
   system: string,
   prompt: string,
+  attemptedProviders: Set<Provider>,
 ): Promise<{ reply: string; provider: Provider; model: string; peers: Provider[] } | null> {
   if (order.length < 3) return null;
   const peerProviders = order.slice(0, 2);
   const chairProvider = order[2];
   const peerSystem = system + "\n\nCOUNCIL ROLE: You are an independent first-pass council member. Solve the user's task directly. Do not assume another model agrees with you. State important assumptions and uncertainty.";
   const peerResults = await Promise.allSettled(
-    peerProviders.map((provider) => askProvider(env, provider, peerSystem, prompt)),
+    peerProviders.map((provider) => {
+      attemptedProviders.add(provider);
+      return askProvider(env, provider, peerSystem, prompt);
+    }),
   );
   const candidates = peerResults.flatMap((result, index) =>
     result.status === "fulfilled"
@@ -1169,6 +1173,7 @@ async function runLlmCouncil(
       "Candidate " + (index + 1) + " (" + candidate.provider + ", " + candidate.model + "):\n" + candidate.answer,
     ).join("\n\n");
   try {
+    attemptedProviders.add(chairProvider);
     const chaired = await askProvider(env, chairProvider, chairSystem, chairPrompt);
     return { reply: chaired.reply, provider: chairProvider, model: chaired.model, peers: candidates.map((candidate) => candidate.provider) };
   } catch {
@@ -1762,8 +1767,11 @@ export default {
       }
     }
     const failures: string[] = [];
+    // Track attempts across council and ordinary fallback so a provider that
+    // already failed is not charged/requested a second time in the same turn.
+    const attemptedProviders = new Set<Provider>();
     if (shouldUseCouncil(message)) {
-      const council = await runLlmCouncil(env, order, system, prompt);
+      const council = await runLlmCouncil(env, order, system, prompt, attemptedProviders);
       if (council) {
         return json({
           reply: council.reply,
@@ -1776,6 +1784,8 @@ export default {
       }
     }
     for (const provider of order) {
+      if (attemptedProviders.has(provider)) continue;
+      attemptedProviders.add(provider);
       try {
         const result = await askProvider(env, provider, system, prompt);
         return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", council: { used: false }, specialistId: specialistId || null });
