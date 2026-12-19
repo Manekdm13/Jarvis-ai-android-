@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateMissionInput, MissionContractError, transitionCanonicalMission, createCanonicalMission, loadCanonicalMission, listReadyMissionTasks } from "../src/mission_lifecycle.ts";
+import { validateMissionInput, MissionContractError, transitionCanonicalMission, createCanonicalMission, loadCanonicalMission, listReadyMissionTasks, appendMissionAttempt } from "../src/mission_lifecycle.ts";
 import { HOST_APPROVAL_EVENT_TYPE, MissionWorkflow } from "../src/mission_workflow.ts";
 
 const valid = {
