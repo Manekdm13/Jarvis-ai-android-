@@ -37,3 +37,7 @@ jobs:
         run: npm run typecheck
       - name: Validate Worker deployment bundle without deploying
         run: npx wrangler deploy --dry-run --outdir dist
+
+      - name: Verify production Worker deployment safeguards
+        working-directory: .
+        run: python3 -m unittest discover -s ../tests -p 'test_deploy_worker_gate.py' -v
