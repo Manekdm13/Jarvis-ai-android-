@@ -1269,9 +1269,9 @@ def autonomous_improve(request, mission):
             extra += "\nTest failure evidence:\n" + failure[:2500]
         context = model_context(target, mission, extra)
         prompt = (
-            "You are JARVIS's autonomous software engineering core. The user explicitly approved this internal improvement.\n"
+            "You are JARVIS's autonomous software engineering core. The user explicitly approved this bounded repository change.\n"
             "Goal: " + goal + "\n"
-            "Analyse the supplied real repository files and implement one concrete, evidence-backed improvement. Return a minimal production-quality unified Git patch. "
+            "Inspect the supplied real repository files and implement one concrete, evidence-backed change. Return a minimal production-quality unified Git patch. "
             "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
             "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct every reported patch-format or validation error. "
@@ -1285,7 +1285,7 @@ def autonomous_improve(request, mission):
             "'diff --git a/worker/src/answer.py b/worker/src/answer.py\n--- a/worker/src/answer.py\n+++ b/worker/src/answer.py\n@@ -1 +1 @@\n-answer = 1\n+answer = 42\n'. "
             "Return ONLY valid JSON with string summary and string patch keys. An intentional no-op must be valid JSON with patch set to an empty string. "
             "Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
-            + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
+            + str(mission["max_changed_files"]) + " files. If no safe change exists, return an empty patch."
         )
         try:
             summary, patch = parse_ai_patch(ask_model(prompt, context))
