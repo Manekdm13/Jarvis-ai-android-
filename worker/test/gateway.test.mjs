@@ -219,6 +219,7 @@ test("paired-device chat sends helpful answer guidance and applies device rate l
     assert.match(capturedBody.input, /previous question/);
     assert.match(capturedBody.input, /User message:\nhello/);
     assert.equal(capturedBody.generation_config.max_output_tokens, 3200);
+    assert.equal(capturedBody.store, false, "Gemini Interactions must not persist stateless prompts or outputs");
     assert.deepEqual(limiterCalls, ["auth-ip:203.0.113.10", "device:android-ci-device"]);
   } finally { globalThis.fetch = original; }
 });
@@ -465,6 +466,7 @@ test("Grok Responses API is used as a final provider fallback when configured", 
     assert.equal(grokCall.url, "https://api.x.ai/v1/responses");
     assert.equal(grokCall.headers.get("Authorization"), "Bearer test-grok-secret");
     assert.equal(grokCall.body.model, "grok-4.7");
+    assert.equal(grokCall.body.store, false, "Grok Responses must not persist stateless prompts or outputs");
     assert.equal(grokCall.body.input[0].role, "system");
     assert.equal(JSON.stringify(data).includes("test-grok-secret"), false);
   } finally { globalThis.fetch = original; }
