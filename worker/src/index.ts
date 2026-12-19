@@ -1550,12 +1550,14 @@ export default {
                   if (!lead || typeof lead.company !== "string") return;
                   lines.push((index + 1) + ". " + lead.company + " [" + String(lead.status || "unverified") + "]");
                   lines.push("Website: " + String(lead.website || ""));
+                  lines.push("Relevance evidence score (term overlap only): " + String(lead.relevanceScore ?? 0) + "%");
+                  if (Array.isArray(lead.matchedTerms) && lead.matchedTerms.length) lines.push("Matched target terms: " + lead.matchedTerms.join(", "));
                   if (Array.isArray(lead.publicBusinessEmails) && lead.publicBusinessEmails.length) lines.push("Public business email candidates: " + lead.publicBusinessEmails.join(", "));
                   if (Array.isArray(lead.publicBusinessPhones) && lead.publicBusinessPhones.length) lines.push("Public business phone candidates: " + lead.publicBusinessPhones.join(", "));
                   if (typeof lead.evidenceExcerpt === "string" && lead.evidenceExcerpt) lines.push("Page evidence: " + lead.evidenceExcerpt.slice(0, 420));
                   lines.push("Source: " + String(lead.sourceUrl || ""));
                 });
-                if (typeof report.csv === "string") lines.push("CSV deliverable (copy into a .csv file):\\n" + report.csv.slice(0, 12000));
+                if (typeof report.csv === "string") lines.push("CSV deliverable (copy into a .csv file):\\n" + report.csv.slice(0, 30000));
                 if (Array.isArray(report.limitations)) report.limitations.forEach((item: unknown) => { if (typeof item === "string") lines.push("- " + item); });
               } else if (step.tool === "freelance.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const discovery = data as { query?: unknown; checkedAt?: unknown; results?: unknown; limitation?: unknown };
