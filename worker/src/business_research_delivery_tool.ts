@@ -173,6 +173,23 @@ function csvCell(value: string): string {
   return '"' + safe.replace(/"/g, '""') + '"';
 }
 
+function validArtifact(artifact: CsvArtifact): boolean {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(artifact.id) ||
+      !/^[a-z0-9-]+\\.csv$/.test(artifact.filename)) return false;
+  try {
+    const url = new URL(artifact.downloadUrl);
+    const token = url.searchParams.get("token") || "";
+    const createdAt = Date.parse(artifact.createdAt);
+    const expiresAt = Date.parse(artifact.expiresAt);
+    return url.protocol === "https:" && !url.username && !url.password &&
+      url.pathname === "/v1/artifacts/" + artifact.id &&
+      [...url.searchParams.keys()].length === 1 &&
+      /^[A-Za-z0-9_-]{40,48}$/.test(token) &&
+      !url.hash && Number.isFinite(createdAt) && Number.isFinite(expiresAt) &&
+      expiresAt > createdAt && expiresAt - createdAt <= 7 * 24 * 60 * 60 * 1000;
+  } catch { return false; }
+}
+
 function makeCsv(leads: BusinessLead[]): string {
   const rows = [
     ["Company", "Website", "Public business email", "Public business phone", "Public decision-maker names", "Decision-maker roles", "Relevance score", "Matched search terms", "Evidence excerpt", "Source title", "Source URL", "Research status"],
@@ -395,15 +412,7 @@ export function registerBusinessResearchDeliveryTool(
       output.quality.withPublicBusinessEmail === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessEmails.length > 0).length &&
       output.quality.withPublicBusinessPhone === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessPhones.length > 0).length &&
       output.csv === makeCsv(output.leads) &&
-      (output.artifact === null || (
-        typeof output.artifact.id === "string" &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(output.artifact.id) &&
-        typeof output.artifact.filename === "string" && /^[a-z0-9-]+\.csv$/.test(output.artifact.filename) &&
-        typeof output.artifact.downloadUrl === "string" && /^https:\/\//.test(output.artifact.downloadUrl) &&
-        Number.isFinite(Date.parse(output.artifact.createdAt)) &&
-        Number.isFinite(Date.parse(output.artifact.expiresAt)) &&
-        Date.parse(output.artifact.expiresAt) > Date.parse(output.artifact.createdAt)
-      )) &&
+      (output.artifact === null || validArtifact(output.artifact)) &&
       output.leads.every((lead) => {
         const host = hostOf(lead.website);
         const sourceHost = hostOf(lead.sourceUrl);
