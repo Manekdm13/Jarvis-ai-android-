@@ -67,17 +67,19 @@ function fromRow(row: HealthRow): HealthState {
 }
 
 async function readState(db: ProviderHealthDb | undefined, provider: ProviderHealthName, fingerprint: string): Promise<HealthState | null> {
+  // A failed D1 write can leave an older row readable. Prefer the matching
+  // isolate state so a stale D1 row cannot erase a newer failure/cooldown.
+  const fallback = processFallback.get(provider + ":" + fingerprint);
+  if (fallback) return fallback;
   if (db) {
     try {
       const row = await db.prepare(
         "SELECT config_fingerprint, status, failure_count, cooldown_until_ms, last_error_class, last_latency_ms, last_success_at_ms FROM gateway_provider_health WHERE provider = ?",
       ).bind(provider).first<HealthRow>();
       if (row) return fromRow(row);
-      // D1 may be readable while an insert/update is failing. Consult the
-      // isolate fallback on a cache miss as well as on a D1 exception.
     } catch { /* A not-yet-applied migration must not break chat; isolate memory remains a fallback. */ }
   }
-  return processFallback.get(provider + ":" + fingerprint) || null;
+  return null;
 }
 
 async function writeState(db: ProviderHealthDb | undefined, provider: ProviderHealthName, state: HealthState, now: number): Promise<void> {
