@@ -1,13 +1,14 @@
 package com.manekdm13.jarvis
 
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.Locale
 
 /**
  * Local pre-signing validation for the exact approval contract enforced again
  * by the dedicated host. This is defense in depth, not a replacement for the
  * host's pinned-key ECDSA verification or attempt-ledger checks.
+ *
+ * Plain Kotlin data keeps the policy independently unit-testable without
+ * depending on Android's stubbed org.json implementation.
  */
 internal object JarvisOwnerApprovalEnvelopeValidator {
     private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
@@ -48,35 +49,35 @@ internal object JarvisOwnerApprovalEnvelopeValidator {
     )
 
     fun validate(
-        approval: JSONObject,
+        approval: Map<String, Any?>,
         expectedOwnerId: String,
         expectedSigningKeyId: String,
         nowMillis: Long = System.currentTimeMillis()
     ) {
-        require(approval.keys().asSequence().toSet() == requiredFields) {
+        require(approval.keys == requiredFields) {
             "Approval has missing, unknown, or unsupported fields."
         }
         require(expectedOwnerId.isNotBlank() && expectedSigningKeyId.isNotBlank()) {
             "Pinned owner and signing-key identities are required."
         }
-        require(safeInteger(approval.opt("schema_version")) == 1L &&
-            approval.optString("owner_id") == expectedOwnerId &&
-            approval.optString("signing_key_id") == expectedSigningKeyId) {
+        require(safeInteger(approval["schema_version"]) == 1L &&
+            approval["owner_id"] == expectedOwnerId &&
+            approval["signing_key_id"] == expectedSigningKeyId) {
             "Approval schema, owner, or pinned signing-key identity is invalid."
         }
 
-        require(approval.optString("mission_id").matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) &&
-            approval.optString("task_id").matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) &&
-            approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
-            approval.optString("workspace_digest").matches(Regex("[0-9a-f]{64}")) &&
-            approval.optString("fencing_token").matches(Regex("[0-9a-f]{64,128}")) &&
-            approval.optString("command_profile") in profileChecks.keys &&
-            approval.optString("network_policy") == "deny_all") {
+        require((approval["mission_id"] as? String)?.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) == true &&
+            (approval["task_id"] as? String)?.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) == true &&
+            (approval["attempt_id"] as? String)?.matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) == true &&
+            (approval["workspace_digest"] as? String)?.matches(Regex("[0-9a-f]{64}")) == true &&
+            (approval["fencing_token"] as? String)?.matches(Regex("[0-9a-f]{64,128}")) == true &&
+            approval["command_profile"] in profileChecks.keys &&
+            approval["network_policy"] == "deny_all") {
             "Approval mission, task, attempt, workspace, fencing, profile, or network scope is invalid."
         }
 
-        val issued = safeInteger(approval.opt("issued_at_ms"))
-        val expires = safeInteger(approval.opt("expires_at_ms"))
+        val issued = safeInteger(approval["issued_at_ms"])
+        val expires = safeInteger(approval["expires_at_ms"])
         require(issued != null && expires != null &&
             issued >= 0L && expires > issued &&
             nowMillis >= issued && nowMillis < expires &&
@@ -84,12 +85,12 @@ internal object JarvisOwnerApprovalEnvelopeValidator {
             "Approval is expired, not yet valid, or exceeds the ten-minute lifetime cap."
         }
 
-        val paths = approval.opt("allowed_paths") as? JSONArray
+        val paths = approval["allowed_paths"] as? List<*>
             ?: throw IllegalArgumentException("Owner-approved paths must be an array.")
-        require(paths.length() in 1..64) { "Owner-approved path list must contain 1–64 entries." }
+        require(paths.size in 1..64) { "Owner-approved path list must contain 1–64 entries." }
         val seen = mutableSetOf<String>()
-        for (index in 0 until paths.length()) {
-            val path = paths.opt(index) as? String
+        for (pathValue in paths) {
+            val path = pathValue as? String
                 ?: throw IllegalArgumentException("Owner-approved paths must contain strings only.")
             require(isSafePath(path)) {
                 "Owner approval contains a protected, malformed, or unsafe path."
@@ -99,13 +100,14 @@ internal object JarvisOwnerApprovalEnvelopeValidator {
             }
         }
 
-        val limits = approval.opt("resource_limits") as? JSONObject
+        val limits = approval["resource_limits"] as? Map<*, *>
             ?: throw IllegalArgumentException("Owner approval resource limits must be an object.")
-        require(limits.keys().asSequence().toSet() == resourceCaps.keys) {
+        val limitKeys = limits.keys.filterIsInstance<String>().toSet()
+        require(limitKeys.size == limits.size && limitKeys == resourceCaps.keys) {
             "Owner approval must specify every exact resource limit."
         }
         for ((name, cap) in resourceCaps) {
-            val value = safeInteger(limits.opt(name))
+            val value = safeInteger(limits[name])
             require(value != null && value in 1..cap) {
                 "Owner approval resource limit is missing, unsafe, or above the host cap: $name."
             }
