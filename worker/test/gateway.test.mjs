@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.ts";
+import worker, { summarizeWebPageWithProviders } from "../src/index.ts";
 
 const token = "a".repeat(64);
 const limiterCalls = [];
@@ -146,6 +146,39 @@ test("chat is throttled by the edge-observed client IP", async () => {
   const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "ip:203.0.113.10" ? false : true }) } });
   const res = await worker.fetch(request({ message: "hello" }), limitedEnv);
   assert.equal(res.status, 429);
+});
+
+test("browser summarization honors provider health gates and falls back without retrying disabled providers", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return response({ error: { message: "invalid API key" } }, 401);
+    }
+    if (target.includes("api.groq.com")) {
+      return response({ model: "groq-test", choices: [{ message: { content: "Groq summary" } }] });
+    }
+    throw new Error("Unexpected provider request: " + target);
+  };
+  try {
+    const testEnv = env({ JARVIS_AI_KEY: "browser-invalid-gemini-key", GROQ_API_KEY: "browser-groq-key" });
+    const first = await summarizeWebPageWithProviders(
+      testEnv, "Summarize this page", "Read-only research", "Page content", "Raw page text",
+    );
+    assert.deepEqual(first, { answer: "Groq summary", model: "groq-test", provider: "groq" });
+    assert.equal(calls.filter((url) => url.includes("generativelanguage.googleapis.com")).length, 1);
+    assert.equal(calls.filter((url) => url.includes("api.groq.com")).length, 1);
+
+    const second = await summarizeWebPageWithProviders(
+      testEnv, "Summarize this page", "Read-only research", "Page content", "Raw page text",
+    );
+    assert.deepEqual(second, { answer: "Groq summary", model: "groq-test", provider: "groq" });
+    assert.equal(calls.filter((url) => url.includes("generativelanguage.googleapis.com")).length, 1,
+      "the disabled Gemini provider must be skipped after its authentication failure");
+    assert.equal(calls.filter((url) => url.includes("api.groq.com")).length, 2);
+  } finally { globalThis.fetch = original; }
 });
 
 test("browser research endpoint accepts no user-managed gateway token", async () => {
