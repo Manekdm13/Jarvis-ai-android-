@@ -9,6 +9,7 @@ from sandbox.firecracker_host.guest_runtime import (
 
 STATUS = """Name: python3
 Uid: 1001 1001 1001 1001
+Gid: 1001 1001 1001 1001
 NoNewPrivs: 1
 Seccomp: 2
 CapEff: 0000000000000000
@@ -19,6 +20,18 @@ MOUNTS = """36 25 0:32 / /workspace ro,nosuid,nodev,noexec,relatime - ext4 /dev/
 
 
 class GuestRuntimeTests(unittest.TestCase):
+    def test_reads_all_four_uid_and_gid_values_from_proc_status(self):
+        verify_guest_confinement(status_text=STATUS, mountinfo_text=MOUNTS)
+
+    def test_rejects_root_filesystem_uid_or_gid_from_proc_status(self):
+        for bad_status in (
+            STATUS.replace("Uid: 1001 1001 1001 1001", "Uid: 1001 1001 1001 0"),
+            STATUS.replace("Gid: 1001 1001 1001 1001", "Gid: 1001 1001 1001 0"),
+        ):
+            with self.subTest(status=bad_status):
+                with self.assertRaises(GuestInitError):
+                    verify_guest_confinement(status_text=bad_status, mountinfo_text=MOUNTS)
+
     def test_accepts_only_fully_confined_non_root_service(self):
         verify_guest_confinement(
             status_text=STATUS, mountinfo_text=MOUNTS,
@@ -52,13 +65,26 @@ class GuestRuntimeTests(unittest.TestCase):
                 uid_values=(1001, 1001, 1001, 1001),
             )
 
-    def test_rejects_duplicate_mountpoints_in_mountinfo(self):
-        with self.assertRaises(GuestInitError):
-            verify_guest_confinement(
-                status_text=STATUS,
-                mountinfo_text=MOUNTS + "38 25 0:35 / /workspace rw,relatime - ext4 /dev/vdd rw\\n",
-                uid_values=(1001, 1001, 1001, 1001),
-            )
+    def test_ignores_duplicate_unrelated_mountpoints_but_rejects_ambiguous_boundary_mounts(self):
+        unrelated_duplicate = (
+            MOUNTS
+            + "38 25 0:35 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw\n"
+            + "39 25 0:36 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw\n"
+        )
+        verify_guest_confinement(
+            status_text=STATUS, mountinfo_text=unrelated_duplicate,
+            uid_values=(1001, 1001, 1001, 1001),
+        )
+        for duplicate in (
+            "38 25 0:35 / /workspace rw,nosuid,nodev,noexec - ext4 /dev/vdd rw\n",
+            "38 25 0:35 / /output ro,nosuid,nodev,noexec - ext4 /dev/vdd ro\n",
+        ):
+            with self.subTest(duplicate=duplicate):
+                with self.assertRaisesRegex(GuestInitError, "ambiguous"):
+                    verify_guest_confinement(
+                        status_text=STATUS, mountinfo_text=MOUNTS + duplicate,
+                        uid_values=(1001, 1001, 1001, 1001),
+                    )
 
     def test_rejects_root_group_even_when_uid_is_unprivileged(self):
         with self.assertRaises(GuestInitError):

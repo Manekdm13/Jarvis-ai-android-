@@ -8,11 +8,11 @@ function environment() {
   };
 }
 
-async function postChat(message, env = environment()) {
+async function postChat(message, env = environment(), executionMode = null) {
   const request = new Request("https://gateway.test/v1/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.10" },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, ...(executionMode ? { executionMode } : {}) }),
   });
   return worker.fetch(request, env);
 }
@@ -51,6 +51,30 @@ test("calculator command failures are reported without evaluating arbitrary code
   const body = await response.json();
   assert.match(body.reply, /Division by zero/);
   assert.equal(body.provider, "jarvis-tool");
+});
+
+test("direct-model execution mode bypasses registered-tool planning for strict patch generation", async () => {
+  const rawPatchReply = JSON.stringify({ summary: "Add a tested improvement", patch: "" });
+  const providerReply = { choices: [{ message: { content: rawPatchReply } }], model: "fixture-direct-model" };
+  await withMockFetch([providerReply], async (calls) => {
+    const env = { ...environment(), GROQ_API_KEY: "fixture-key", GROQ_MODEL: "fixture-model" };
+    const response = await postChat(
+      "Implement one bounded code change and return only JSON with summary and patch fields. Include a unified diff hunk like @@ -1 +1 @@ in the patch.",
+      env,
+      "direct_model",
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.reply, rawPatchReply);
+    assert.equal(body.strategy, "direct-model");
+    assert.equal(body.executionMode, "direct_model");
+    assert.equal(calls(), 1, "direct mode must not call the Brain tool-planning pass");
+  });
+});
+
+test("unsupported execution modes are rejected", async () => {
+  const response = await postChat("Hello", environment(), "execute_anything");
+  assert.equal(response.status, 400);
 });
 
 test("ordinary chat messages remain on the AI-provider path", async () => {

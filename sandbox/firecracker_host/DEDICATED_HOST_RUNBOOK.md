@@ -41,6 +41,28 @@ A dedicated Linux host must be provisioned by an administrator with:
    booleans or a launcher-generated receipt.
 8. A pinned asymmetric signing key held outside the guest and unavailable to tasks.
 
+## Observer service installation checklist
+
+The observer service is a separate process, not an in-process callback. On a dedicated
+host, an administrator must:
+
+1. Create the dedicated \`jarvis-observer\` user and \`jarvis-supervisor\` group. Run the
+   supervisor as UID 0 only on the isolated host; the observer accepts only that peer UID.
+2. Generate an Ed25519 keypair on the host. Keep the private key readable only by
+   \`jarvis-observer\` (mode 0400 or 0600); pin the public key in the supervisor's
+   root-owned configuration. Never copy the private key into the guest or Worker.
+3. Install \`jarvis-observer.service\`, the Python package, and OpenSSL. Confirm the
+   runtime socket is owned by \`jarvis-observer:jarvis-supervisor\` and mode 0660.
+4. Configure the supervisor's \`ObserverAttestationClient\` with the socket path,
+   expected observer UID, stable observer ID, and pinned public key. Wire its
+   \`observe\` and \`verify_attestation\` methods into \`FirecrackerHostBackend\`.
+5. Test wrong-peer rejection, key rotation, stale/replayed nonce rejection, missing
+   procfs/cgroup visibility, observer crash, socket replacement, and failed signature
+   verification. Every uncertainty must quarantine the attempt.
+
+The service code and unit tests do not provision these operating-system identities,
+keys, permissions, or production host configuration.
+
 ## Still required before execution can be enabled
 
 - Complete and provision a production HostBackend: durable attempt claim/fencing,

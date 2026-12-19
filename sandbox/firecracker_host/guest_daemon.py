@@ -34,7 +34,7 @@ def main() -> int:
     try:
         with open("/proc/cmdline", encoding="ascii") as stream:
             attempt_id, workspace_digest = _identity_from_kernel_cmdline(stream.read())
-        listener = create_vsock_listener(port=52, backlog=1)
+        listener = create_vsock_listener(port=1052, backlog=1)
         try:
             conn, _ = listener.accept()
             try:

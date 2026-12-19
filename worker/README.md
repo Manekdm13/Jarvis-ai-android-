@@ -22,6 +22,12 @@ Provider availability, rate limits, quotas, and pricing depend on the provider a
 
 **Important:** Cloudflare Workers AI is still an online service. It is not an offline/on-device fallback. JARVIS does not yet include a local language model.
 
+## Direct model response mode
+
+The chat API accepts an optional `executionMode: "direct_model"` field for callers that need an unmodified model response, such as the self-improvement patch generator. This bypasses Brain's registered-tool planning pass and returns the provider's text response. It does **not** grant tool permissions, execute code, validate a patch, or approve a change. The caller must treat the response as untrusted input and run the separate scope, review, sandbox, and validation gates before accepting it.
+
+Normal chat requests omit `executionMode` and retain task-aware tool routing.
+
 
 ## First connection: Gemini
 

@@ -1132,7 +1132,7 @@ def ask_model(prompt, context):
     base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
     if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
-    body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
+    body = json.dumps({"message": prompt[:5800], "history": context[:11800], "specialistId": "developer", "executionMode": "direct_model"}).encode()
     req = urllib.request.Request(
         endpoint, data=body,
         headers={
@@ -1181,19 +1181,39 @@ def ask_model(prompt, context):
 
 
 def parse_ai_patch(reply):
-    try:
-        data = json.loads(reply)
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
-    if not isinstance(data, dict):
-        raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
+    # Provider replies may contain prose, Markdown fences, or braces in the
+    # explanation. Find exactly one complete JSON object with the required
+    # schema; never salvage a partial diff or accept multiple patch objects.
+    if not isinstance(reply, str) or not reply.strip():
+        raise WorkspaceError("AI response was empty or not text.")
+    decoder = json.JSONDecoder()
+    matches = []
+    for index, character in enumerate(reply):
+        if character != "{":
+            continue
+        try:
+            data, _consumed = decoder.raw_decode(reply[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and "summary" in data and "patch" in data:
+            matches.append(data)
+            if len(matches) > 1:
+                raise WorkspaceError("AI response contains more than one patch object.")
+    if len(matches) != 1:
+        # Keep a short, credential-redacted diagnostic so a live gateway
+        # contract mismatch is actionable without logging repository context.
+        preview = redact_model_context(reply[:180]).replace("\\n", " ")[:180]
+        raise WorkspaceError(
+            "AI response did not contain exactly one complete JSON patch object; "
+            "expected valid JSON with summary and patch fields. Response prefix: " + repr(preview)
+        )
+    data = matches[0]
     summary_value = data.get("summary")
     patch = data.get("patch")
     if not isinstance(summary_value, str) or not isinstance(patch, str):
         raise WorkspaceError("AI response must contain string summary and patch fields.")
     summary = summary_value.strip()[:500] or "AI-generated improvement"
     if not patch.strip():
-        # An intentional no-op is distinct from malformed or incomplete model output.
         return summary, ""
     if "diff --git " in patch and not patch.startswith("diff --git "):
         patch = patch[patch.index("diff --git "):].strip()
@@ -1249,9 +1269,9 @@ def autonomous_improve(request, mission):
             extra += "\nTest failure evidence:\n" + failure[:2500]
         context = model_context(target, mission, extra)
         prompt = (
-            "You are JARVIS's autonomous software engineering core. The user explicitly approved this internal improvement.\n"
+            "You are JARVIS's autonomous software engineering core. The user explicitly approved this bounded repository change.\n"
             "Goal: " + goal + "\n"
-            "Analyse the supplied real repository files and implement one concrete, evidence-backed improvement. Return a minimal production-quality unified Git patch. "
+            "Inspect the supplied real repository files and implement one concrete, evidence-backed change. Return a minimal production-quality unified Git patch. "
             "Do not invent APIs or files. Edit only these approved paths: " + ", ".join(mission["allowed_paths"]) + ". "
             "Never edit secrets, credentials, signing keys, generated files, deployment credentials or production infrastructure. "
             "No arbitrary shell commands, destructive actions or data exfiltration. If repairing a failed attempt, correct every reported patch-format or validation error. "
@@ -1259,13 +1279,13 @@ def autonomous_improve(request, mission):
             "For EVERY changed file, emit a complete Git unified diff with all mandatory headers in this exact order: "
             "'diff --git a/PATH b/PATH', '--- a/PATH' (or '--- /dev/null' for a new file), "
             "'+++ b/PATH', then one or more valid hunks. Never omit the --- or +++ file headers. "
-            "Every hunk header MUST contain valid old/new line ranges, for example '@@ -1,1 +1,1 @@'; a bare '@@' is invalid. "
+            "Every hunk header MUST contain valid old/new line ranges, using standard unified-diff syntax; a bare '@@' is invalid. "
             "Do not put literal backslash-n characters between diff lines. Use actual newline separators. "
             "Example for changing answer = 1 to answer = 42: "
-            "'diff --git a/worker/src/answer.py b/worker/src/answer.py\\n--- a/worker/src/answer.py\\n+++ b/worker/src/answer.py\\n@@ -1 +1 @@\\n-answer = 1\\n+answer = 42\\n'. "
+            "'diff --git a/worker/src/answer.py b/worker/src/answer.py\n--- a/worker/src/answer.py\n+++ b/worker/src/answer.py\n@@ -OLD_START,OLD_COUNT +NEW_START,NEW_COUNT @@\n-answer = 1\n+answer = 42\n'. "
             "Return ONLY valid JSON with string summary and string patch keys. An intentional no-op must be valid JSON with patch set to an empty string. "
             "Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
-            + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
+            + str(mission["max_changed_files"]) + " files. If no safe change exists, return an empty patch."
         )
         try:
             summary, patch = parse_ai_patch(ask_model(prompt, context))
@@ -1532,23 +1552,23 @@ def execute_next_task(request, mission):
     )
     acceptance = task["title"]
     if roadmap_item is not None:
-        acceptance += "\\nAcceptance requirements:\\n- " + "\\n- ".join(
+        acceptance += "\nAcceptance requirements:\n- " + "\n- ".join(
             str(item) for item in roadmap_item.get("acceptance", [])
         )
     failure = ""
     attempts = []
     for attempt in range(1, 3):
         extra = (
-            "\\nRepository index summary:\\n" + index_text[:5000]
-            + "\\nSpecialist task and acceptance contract:\\n" + acceptance[:1200]
+            "\nRepository index summary:\n" + index_text[:5000]
+            + "\nSpecialist task and acceptance contract:\n" + acceptance[:1200]
         )
         if failure:
-            extra += "\\nPrevious validation failure:\\n" + failure[:3500]
-            extra += "\\nCurrent scoped diff:\\n" + git(target, "diff", "--", *mission["allowed_paths"])[:2500]
+            extra += "\nPrevious validation failure:\n" + failure[:3500]
+            extra += "\nCurrent scoped diff:\n" + git(target, "diff", "--", *mission["allowed_paths"])[:2500]
         context = model_context(target, mission, extra)
         prompt = (
-            "You are JARVIS's autonomous specialist implementation engineer. Implement exactly one roadmap task.\\n"
-            "Task: " + acceptance + "\\n"
+            "You are JARVIS's autonomous specialist implementation engineer. Implement exactly one roadmap task.\n"
+            "Task: " + acceptance + "\n"
             "Use the repository index and actual source context. Implement real production behavior, not placeholders, labels, or documentation-only claims. "
             "Add or update automated tests that prove the acceptance contract. "
             "Return a minimal unified Git patch touching only these approved paths: "
