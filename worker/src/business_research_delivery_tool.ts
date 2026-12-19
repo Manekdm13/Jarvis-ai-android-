@@ -1,4 +1,5 @@
 import { ToolRegistry } from "./tool_registry.ts";
+import type { CsvArtifact } from "./income_artifact_store.ts";
 
 type SearchHandler = (query: string, signal: AbortSignal) => Promise<{
   query: string;
@@ -31,12 +32,15 @@ type BusinessLead = {
   relevanceScore: number;
   matchedTerms: string[];
 };
+type ArtifactCreator = (filename: string, content: string) => Promise<CsvArtifact>;
+
 type BusinessResearchOutput = {
   checkedAt: string;
   target: { industry: string; targetMarket: string; country: string };
   status: "research_candidates_unverified";
   leads: BusinessLead[];
   csv: string;
+  artifact: CsvArtifact | null;
   quality: {
     discovered: number;
     pagesRead: number;
@@ -153,6 +157,7 @@ export function registerBusinessResearchDeliveryTool(
   registry: ToolRegistry,
   search: SearchHandler,
   readPage: PageReader,
+  createArtifact?: ArtifactCreator,
 ): void {
   registry.register<BusinessResearchInput, BusinessResearchOutput>({
     name: "business.research.deliver",
@@ -258,6 +263,9 @@ export function registerBusinessResearchDeliveryTool(
         if (leads.length >= input.maxLeads) break;
       }
       const outputLeads = leads.slice(0, input.maxLeads);
+      const csv = makeCsv(outputLeads);
+      const filename = [input.industry, input.targetMarket, input.country].join(" ");
+      const artifact = createArtifact ? await createArtifact(filename, csv) : null;
       return {
         checkedAt: new Date().toISOString(),
         target: {
@@ -267,7 +275,8 @@ export function registerBusinessResearchDeliveryTool(
         },
         status: "research_candidates_unverified",
         leads: outputLeads,
-        csv: makeCsv(outputLeads),
+        csv,
+        artifact,
         quality: {
           discovered: outputLeads.length,
           pagesRead,
@@ -281,6 +290,7 @@ export function registerBusinessResearchDeliveryTool(
           "Only role-based business email patterns are extracted; personal email addresses and inferred contact details are intentionally excluded.",
           "The tool does not send messages, submit forms, sign in, bypass access controls, accept contracts or claim that a paid deliverable has been accepted.",
           "A human must review the CSV, validate each lead and confirm the client's exact acceptance criteria before delivery.",
+          ...(artifact ? [] : ["A durable downloadable CSV artifact was not created because the artifact store is not configured."]),
         ],
       };
     },
@@ -296,6 +306,15 @@ export function registerBusinessResearchDeliveryTool(
       output.quality.withPublicBusinessEmail === output.leads.filter((lead) => lead.publicBusinessEmails.length > 0).length &&
       output.quality.withPublicBusinessPhone === output.leads.filter((lead) => lead.publicBusinessPhones.length > 0).length &&
       output.csv === makeCsv(output.leads) &&
+      (output.artifact === null || (
+        typeof output.artifact.id === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(output.artifact.id) &&
+        typeof output.artifact.filename === "string" && /^[a-z0-9-]+\\.csv$/.test(output.artifact.filename) &&
+        typeof output.artifact.downloadUrl === "string" && /^https:\\/\\//.test(output.artifact.downloadUrl) &&
+        Number.isFinite(Date.parse(output.artifact.createdAt)) &&
+        Number.isFinite(Date.parse(output.artifact.expiresAt)) &&
+        Date.parse(output.artifact.expiresAt) > Date.parse(output.artifact.createdAt)
+      )) &&
       output.leads.every((lead) => {
         const host = hostOf(lead.website);
         const sourceHost = hostOf(lead.sourceUrl);
@@ -311,6 +330,6 @@ export function registerBusinessResearchDeliveryTool(
             person.role.trim().length >= 2 && person.role.length <= 80) &&
           ["source_read_candidate", "unreadable", "rejected_redirect"].includes(lead.status);
       }) &&
-      output.limitations.length === 5,
+      output.limitations.length === (output.artifact ? 5 : 6),
   });
 }
