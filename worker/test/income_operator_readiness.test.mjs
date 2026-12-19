@@ -15,6 +15,7 @@ const allRequiredTools = [
   "marketplace.upwork.proposals.submit",
   "marketplace.upwork.contracts.read",
   "marketplace.upwork.contracts.accept",
+  "marketplace.services.listings.publish",
   "income.delegation.policy.read",
   "firecracker.task.execute",
   "firecracker.task.attestation.read",
@@ -31,6 +32,7 @@ const allQualifications = {
   incomeSearchProviderHealth: true,
   incomeSourceReaderQualified: true,
   marketplaceOAuthScopesQualified: true,
+  serviceListingPublishingQualified: true,
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
   artifactDeliveryQualified: true,
@@ -56,11 +58,14 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
     "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status,
+    "missing");
   assert.equal(result.capabilities.find((item) => item.id === "dedicated_work_executor")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "user_payout_destination")?.status,
     "missing");
   assert.ok(result.limitations.some((item) => /content remains unverified/i.test(item)));
+  assert.ok(result.limitations.some((item) => /Service offers are drafts only/i.test(item)));
 });
 
 test("tool names without independent production qualification never enable readiness", () => {
