@@ -250,6 +250,8 @@ test("business research strips tracking URLs and rejects credential-bearing sear
       query,
       results: [
         { title: "Credential URL", url: "https://private.example/contact?access_token=secret", snippet: "Business contact" },
+        { title: "Localhost URL", url: "https://localhost/contact", snippet: "Business contact" },
+        { title: "IP URL", url: "https://127.0.0.1/contact", snippet: "Business contact" },
         { title: "Acme Foods", url: "https://acmefoods.example/contact?utm_source=search#contact", snippet: "Food packaging supplier" },
       ],
     }),
