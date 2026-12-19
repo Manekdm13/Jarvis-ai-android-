@@ -463,6 +463,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         summary, parsed = workspace.parse_ai_patch(json.dumps({"summary": "Fix sample", "patch": patch_text}))
         self.assertEqual("Fix sample", summary)
         self.assertEqual(patch_text, parsed)
+        fenced = "Here is the requested patch:\\n```json\\n" + json.dumps({"summary": "Fix sample", "patch": patch_text}) + "\\n```"
+        self.assertEqual(("Fix sample", patch_text), workspace.parse_ai_patch(fenced))
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
 
