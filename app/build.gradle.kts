@@ -69,9 +69,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     testImplementation("junit:junit:4.13.2")
-    // Android's local-unit-test android.jar stubs throw from org.json mutators.
-    // Use the real JSON implementation so canonicalizer tests exercise real values.
-    testImplementation("org.json:json:20250517")
 
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.10.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
