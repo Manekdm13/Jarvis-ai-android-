@@ -83,3 +83,62 @@ CREATE TABLE IF NOT EXISTS jarvis_capabilities (
 CREATE INDEX IF NOT EXISTS idx_jarvis_missions_state_updated ON jarvis_missions(state, updated_at_ms);
 CREATE INDEX IF NOT EXISTS idx_jarvis_tasks_state ON jarvis_mission_tasks(mission_id, state);
 CREATE INDEX IF NOT EXISTS idx_jarvis_attempts_lease ON jarvis_mission_attempts(status, lease_expires_at_ms);
+
+
+-- Exact approval scope and execution provenance are separate from the mission's
+-- mutable checkpoint. These columns are additive and remain unused until a
+-- hardware-backed Android approval verifier and independent host authority exist.
+ALTER TABLE jarvis_missions ADD COLUMN approval_scope_json TEXT;
+ALTER TABLE jarvis_missions ADD COLUMN approval_scope_sha256 TEXT;
+ALTER TABLE jarvis_missions ADD COLUMN approval_signature_sha256 TEXT;
+ALTER TABLE jarvis_missions ADD COLUMN approval_consumed_at_ms INTEGER;
+
+ALTER TABLE jarvis_mission_attempts ADD COLUMN owner_device_id TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN mission_revision INTEGER;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN workspace_sha256 TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN command_profile TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN allowed_paths_json TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN resource_limits_json TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN owner_approval_sha256 TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN host_identity TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN guest_image_sha256 TEXT;
+ALTER TABLE jarvis_mission_attempts ADD COLUMN execution_receipt_json TEXT;
+
+-- Explicit specialist assignment/handoff history, not just a mutable current task.
+CREATE TABLE IF NOT EXISTS jarvis_mission_handoffs (
+  handoff_id TEXT PRIMARY KEY,
+  mission_id TEXT NOT NULL REFERENCES jarvis_missions(mission_id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
+  from_specialist_id TEXT,
+  to_specialist_id TEXT NOT NULL,
+  input_reference TEXT,
+  output_reference TEXT,
+  input_sha256 TEXT,
+  output_sha256 TEXT,
+  postcondition_result TEXT NOT NULL CHECK(postcondition_result IN ('pending','passed','failed')),
+  evidence_json TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  FOREIGN KEY (mission_id, task_id) REFERENCES jarvis_mission_tasks(mission_id, task_id) ON DELETE CASCADE
+);
+
+-- Capability evidence is mission-linked and version/digest pinned. Registry
+-- promotion still requires independent attestation and a separate owner approval.
+CREATE TABLE IF NOT EXISTS jarvis_mission_capability_evidence (
+  mission_id TEXT NOT NULL REFERENCES jarvis_missions(mission_id) ON DELETE CASCADE,
+  capability_id TEXT NOT NULL,
+  capability_version TEXT NOT NULL,
+  artifact_sha256 TEXT NOT NULL CHECK(length(artifact_sha256) = 64),
+  provenance_json TEXT NOT NULL,
+  research_references_json TEXT NOT NULL,
+  test_evidence_json TEXT NOT NULL,
+  isolated_validation_sha256 TEXT,
+  independent_attestation_sha256 TEXT,
+  owner_approval_reference TEXT,
+  trust_state TEXT NOT NULL CHECK(trust_state IN ('proposed','researched','implemented','isolated_validation','independently_attested','approved','promoted','rolled_back')),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (mission_id, capability_id, capability_version, artifact_sha256)
+);
+
+CREATE INDEX IF NOT EXISTS idx_jarvis_handoffs_mission_task ON jarvis_mission_handoffs(mission_id, task_id, created_at_ms);
+CREATE INDEX IF NOT EXISTS idx_jarvis_capability_evidence_mission ON jarvis_mission_capability_evidence(mission_id, trust_state);
