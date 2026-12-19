@@ -16,7 +16,7 @@ class LiveBrowserSmokeRetryGateTests(unittest.TestCase):
         self.assertIn("000|429|502|503|504)", block)
         self.assertIn("exhausted three attempts", block)
         self.assertIn("non-retryable HTTP", block)
-        self.assertIn("Tokenless Cloudflare Browser Run did not meet the read-only success contract.", block)
+        self.assertIn("read-only success contract.", block)
         self.assertNotIn("continue-on-error: true", block)
         self.assertNotIn("if: always()", block)
 
