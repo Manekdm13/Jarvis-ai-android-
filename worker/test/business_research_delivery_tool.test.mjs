@@ -25,7 +25,7 @@ test("business research returns source-linked candidates and a validated CSV", a
     async (url) => ({
       finalUrl: url,
       httpStatus: 200,
-      title: url.includes("acmefoods") ? "Acme Foods | Contact" : "Beta Packaging",
+      title: url.includes("acmefoods") ? '=HYPERLINK("https://evil.example","Acme Foods")' : "Beta Packaging",
       text: pageText,
     }),
   );
@@ -50,6 +50,8 @@ test("business research returns source-linked candidates and a validated CSV", a
   assert.equal(searchCalls, 4);
   assert.equal(data.quality.duplicateWebsitesRemoved, 2);
   assert.ok(data.leads[0].publicBusinessEmails.includes("sales@acmefoods.example"));
+  assert.ok(data.leads[0].publicDecisionMakers.some((person) => person.name === "Jane Doe" && person.role === "CEO"));
+  assert.ok(data.csv.includes('"\'=HYPERLINK'));
   assert.deepEqual(data.leads[0].publicDecisionMakers, [
     { name: "Amina Khan", role: "CEO" },
     { name: "Bilal Ahmed", role: "Head of Sales" },
