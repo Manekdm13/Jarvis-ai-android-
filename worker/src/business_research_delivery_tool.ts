@@ -175,7 +175,7 @@ function csvCell(value: string): string {
 
 function validArtifact(artifact: CsvArtifact): boolean {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(artifact.id) ||
-      !/^[a-z0-9-]+\\.csv$/.test(artifact.filename)) return false;
+      !/^[a-z0-9-]+\.csv$/.test(artifact.filename)) return false;
   try {
     const url = new URL(artifact.downloadUrl);
     const token = url.searchParams.get("token") || "";
