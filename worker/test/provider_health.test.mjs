@@ -41,6 +41,8 @@ function memoryDb() {
 
 test("provider errors are classified without storing provider response bodies", () => {
   assert.equal(classifyProviderFailure(new Error("Gemini HTTP 401: invalid key")), "auth");
+  assert.equal(classifyProviderFailure(new Error("Gemini HTTP 400: API_KEY_INVALID")), "auth");
+  assert.equal(classifyProviderFailure(new Error("Google API key not valid. Please pass a valid API key.")), "auth");
   assert.equal(classifyProviderFailure(new Error("Groq HTTP 429: quota exhausted")), "rate_limit");
   assert.equal(classifyProviderFailure(new Error("provider HTTP 503")), "transient");
   assert.equal(classifyProviderFailure(new Error("request timed out")), "transient");
