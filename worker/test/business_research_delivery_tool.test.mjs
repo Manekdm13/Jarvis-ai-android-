@@ -93,7 +93,8 @@ test("business research rejects redirects to unrelated hosts and marks unreadabl
   );
 
   assert.equal(result.result.ok, true);
-  assert.deepEqual(result.result.data.leads.map((lead) => lead.status), [
+  assert.equal(result.result.data.leads.length, 0);
+  assert.deepEqual(result.result.data.failedCandidates.map((lead) => lead.status), [
     "rejected_redirect",
     "unreadable",
   ]);
