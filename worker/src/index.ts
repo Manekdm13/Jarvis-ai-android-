@@ -10,6 +10,7 @@ import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
+import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1108,6 +1109,32 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
   return json({ audioBase64, mimeType, voice, model });
 }
 
+async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (!env.DEVICE_DB) return json({ error: "Artifact storage is not configured." }, 503);
+  const match = /^\\/v1\\/artifacts\\/([0-9a-f-]{36})$/.exec(url.pathname);
+  const token = url.searchParams.get("token") || "";
+  if (!match || token.length < 40 || token.length > 48) return json({ error: "Artifact not found." }, 404);
+  const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + match[1] });
+  if (!rate.success) return json({ error: "Artifact download rate limit reached." }, 429);
+  try {
+    const artifact = await readCsvArtifact(env.DEVICE_DB, match[1], token);
+    if (!artifact) return json({ error: "Artifact not found or expired." }, 404);
+    return new Response(artifact.content, {
+      status: 200,
+      headers: {
+        "Content-Type": artifact.contentType,
+        "Content-Disposition": "attachment; filename=\"" + artifact.filename + "\"",
+        "Cache-Control": "private, no-store, max-age=0",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  } catch {
+    return json({ error: "Artifact could not be retrieved." }, 503);
+  }
+}
+
 async function handleFoodCalculation(request: Request, env: Env): Promise<Response> {
   const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
   const rate = await env.CHAT_LIMITER.limit({ key: "food-calculate:" + clientIp });
@@ -1136,6 +1163,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (url.pathname.startsWith("/v1/artifacts/")) return handleCsvArtifactDownload(request, url, env);
     if (url.pathname.startsWith("/v1/device/")) return handleDeviceBridge(request, url, env);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({
@@ -1351,7 +1379,14 @@ export default {
     if (publicSearch) {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
       registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
-      registerBusinessResearchDeliveryTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal, 8_000));
+      registerBusinessResearchDeliveryTool(
+        coreToolRegistry,
+        publicSearch,
+        (url, signal) => readPublicOfficialPage(env, url, signal, 8_000),
+        env.DEVICE_DB
+          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, new URL(request.url).origin, filename, content)
+          : undefined,
+      );
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
     registerFoodScienceTools(coreToolRegistry);
@@ -1542,7 +1577,7 @@ export default {
                   if (typeof item === "string") lines.push("- " + item);
                 });
               } else if (step.tool === "business.research.deliver" && data !== null && typeof data === "object" && !Array.isArray(data)) {
-                const report = data as { target?: any; status?: unknown; leads?: unknown; csv?: unknown; quality?: any; limitations?: unknown };
+                const report = data as { target?: any; status?: unknown; leads?: unknown; csv?: unknown; artifact?: any; quality?: any; limitations?: unknown };
                 const leads = Array.isArray(report.leads) ? report.leads : [];
                 lines.push("JARVIS Business Research & Lead Generation — " + String(report.status || "unverified"));
                 lines.push("Target: " + String(report.target?.industry || "") + " | " + String(report.target?.targetMarket || "") + " | " + String(report.target?.country || ""));
@@ -1562,7 +1597,12 @@ export default {
                   if (typeof lead.evidenceExcerpt === "string" && lead.evidenceExcerpt) lines.push("Page evidence: " + lead.evidenceExcerpt.slice(0, 420));
                   lines.push("Source: " + String(lead.sourceUrl || ""));
                 });
-                if (typeof report.csv === "string") lines.push("CSV deliverable (copy into a .csv file):\\n" + report.csv.slice(0, 30000));
+                if (report.artifact && typeof report.artifact.downloadUrl === "string") {
+                  lines.push("Downloadable CSV deliverable: " + report.artifact.downloadUrl);
+                  lines.push("Artifact expires: " + String(report.artifact.expiresAt || "unknown"));
+                } else if (typeof report.csv === "string") {
+                  lines.push("CSV deliverable (copy into a .csv file):\\n" + report.csv.slice(0, 30000));
+                }
                 if (Array.isArray(report.limitations)) report.limitations.forEach((item: unknown) => { if (typeof item === "string") lines.push("- " + item); });
               } else if (step.tool === "freelance.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const discovery = data as { query?: unknown; checkedAt?: unknown; results?: unknown; limitation?: unknown };
