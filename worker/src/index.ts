@@ -1631,7 +1631,7 @@ export default {
                 });
                 if (failedCandidates.length) {
                   lines.push("Excluded source attempts (not included in the CSV):");
-                  failedCandidates.slice(0, 12).forEach((candidate: any) => {
+                  failedCandidates.slice(0, 20).forEach((candidate: any) => {
                     if (!candidate || typeof candidate.company !== "string") return;
                     lines.push("- " + candidate.company + " [" + String(candidate.status || "unreadable") + "] " + String(candidate.sourceUrl || ""));
                   });
