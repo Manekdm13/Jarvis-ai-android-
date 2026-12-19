@@ -5,12 +5,38 @@ import worker from "../src/index.ts";
 const token = "a".repeat(64);
 const limiterCalls = [];
 const limiter = { limit: async ({ key }) => { limiterCalls.push(key); return { success: true }; } };
+const createHealthDb = () => {
+  const rows = new Map();
+  return {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          if (!sql.startsWith("SELECT")) return null;
+          if (sql.includes("LIMIT 1")) return rows.size ? { provider: rows.keys().next().value } : null;
+          return rows.get(values[0]) || null;
+        },
+        async run() {
+          if (sql.startsWith("INSERT")) rows.set(values[0], {
+            config_fingerprint: values[1], status: values[2], failure_count: values[3],
+            cooldown_until_ms: values[4], last_error_class: values[5],
+            last_latency_ms: values[6], last_success_at_ms: values[7],
+          });
+          return {};
+        },
+      };
+      return statement;
+    },
+  };
+};
 const env = (extra = {}) => ({
   JARVIS_APP_TOKEN: token,
   JARVIS_AI_KEY: "test-gemini-key",
   OPENROUTER_API_KEY: "test-openrouter-key",
   GROQ_API_KEY: "test-groq-key",
   AI: { run: async () => ({ response: "Workers AI test" }) },
+  DEVICE_DB: createHealthDb(),
   CHAT_LIMITER: limiter,
   ...extra,
 });
