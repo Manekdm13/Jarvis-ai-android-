@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validateMissionInput, MissionContractError, transitionCanonicalMission, createCanonicalMission, loadCanonicalMission } from "../src/mission_lifecycle.ts";
+
+const valid = {
+  mission_id: "mission-acceptance-001",
+  objective: "Build a verified capability and use it in a dependent specialist task.",
+  plan: [
+    { id: "research", specialist_id: "research.specialist", depends_on: [], input_schema: { type: "object" }, postcondition: "Research evidence contains traceable sources.", risk: "low" },
+    { id: "implement", specialist_id: "coding.specialist", depends_on: ["research"], input_schema: { type: "object" }, postcondition: "Implementation passes independent validation.", risk: "medium" }
+  ],
+  capability_requirements: ["research.sources", "code.validation"],
+  resource_limits: { max_attempts: 3, max_wall_seconds: 900, max_parallel_tasks: 2, max_output_bytes: 1000000 },
+  allowed_paths: ["worker/src", "worker/test"],
+  retry_budget: 2
+};
+
+test("canonical mission accepts bounded acyclic plans", () => {
+  assert.doesNotThrow(() => validateMissionInput(valid));
+});
+test("mission rejects cyclic or missing dependencies", () => {
+  const cyclic = structuredClone(valid);
+  cyclic.plan[0].depends_on = ["implement"];
+  assert.throws(() => validateMissionInput(cyclic), MissionContractError);
+  const missing = structuredClone(valid);
+  missing.plan[1].depends_on = ["missing"];
+  assert.throws(() => validateMissionInput(missing), MissionContractError);
+});
+test("mission rejects path traversal and excessive resource budgets", () => {
+  const traversal = structuredClone(valid);
+  traversal.allowed_paths = ["worker/../secrets"];
+  assert.throws(() => validateMissionInput(traversal), MissionContractError);
+  const excessive = structuredClone(valid);
+  excessive.resource_limits.max_parallel_tasks = 99;
+  assert.throws(() => validateMissionInput(excessive), MissionContractError);
+});
+test("completion cannot be declared without independently verified receipt and artifact evidence", async () => {
+  const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
+  await assert.rejects(
+    transitionCanonicalMission(db, valid.mission_id, "validating", 3, "completed", "mission.completed", { verified: true }),
+    MissionContractError
+  );
+});
+test("terminal states cannot be reopened and transitions are guarded", async () => {
+  const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
+  await assert.rejects(
+    transitionCanonicalMission(db, valid.mission_id, "completed", 3, "running", "mission.reopen", {}),
+    MissionContractError
+  );
+});
+
+test("mission persistence is owner-scoped and binds immutable contract identity", async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        sql, values: [],
+        bind(...values) { this.values = values; calls.push({ sql, values }); return this; },
+        async first() {
+          if (sql.includes("SELECT * FROM jarvis_missions")) {
+            return { mission_id: valid.mission_id, owner_device_id: "redmi-owner", objective_sha256: "x", contract_sha256: "y", state: "created", revision: 1 };
+          }
+          return null;
+        },
+        async all() { return { results: [] }; },
+        async run() { return { success: true, meta: { changes: 1 } }; }
+      };
+    },
+    async batch(statements) { calls.push({ batch: statements.length }); return statements.map(() => ({ success: true, meta: { changes: 1 } })); }
+  };
+  await assert.rejects(createCanonicalMission(db, valid, ""), MissionContractError);
+  const created = await createCanonicalMission(db, valid, "redmi-owner").catch(() => null);
+  assert.equal(created, null);
+  assert.ok(calls.some((call) => call.sql?.includes("owner_device_id") && call.sql.includes("contract_sha256")));
+});
+test("mission status query scopes the read to the authenticated owner", async () => {
+  let bound;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) { bound = { sql, values }; return this; },
+        async first() { return null; },
+        async all() { return { results: [] }; }
+      };
+    }
+  };
+  assert.equal(await loadCanonicalMission(db, valid.mission_id, "other-device"), null);
+  assert.deepEqual(bound.values, [valid.mission_id, "other-device"]);
+  assert.match(bound.sql, /owner_device_id/);
+});
+test("host qualification cannot be asserted without independent attestation and fresh approval", async () => {
+  const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
+  await assert.rejects(
+    transitionCanonicalMission(db, valid.mission_id, "awaiting_approval", 4, "host_qualification", "host.qualified", { host_qualified: true }),
+    MissionContractError
+  );
+});
