@@ -474,6 +474,7 @@ private fun JarvisApp(
 ) {
     val context = LocalContext.current
     val localAiProvider = remember(context) { LiteRtLocalAiProvider(context.applicationContext) }
+    val localModelStore = remember(context) { LiteRtModelStore(context.applicationContext) }
     LaunchedEffect(localAiProvider) {
         runCatching { localAiProvider.loadIfPresent() }.onFailure { error ->
             android.util.Log.w("JARVIS", "Local model is not ready; online fallback remains available.", error)
@@ -499,6 +500,15 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
+    var showLocalModelDownloadDialog by remember { mutableStateOf(false) }
+    var isDownloadingLocalModel by remember { mutableStateOf(false) }
+    var localModelDownloadProgress by remember { mutableStateOf(0f) }
+    var localModelDownloadStatus by remember { mutableStateOf("Checking on-device model…") }
+    LaunchedEffect(localModelStore) {
+        val ready = withContext(Dispatchers.IO) { localModelStore.isReady() }
+        localModelDownloadStatus = if (ready) "Qwen3 local model is verified in private storage."
+            else "No verified local model is installed."
+    }
     var voiceChoice by remember {
         val savedVoice = settings.getString("jarvis_voice", null)
         // Achird is the friendly natural default; preserve any other explicit user choice.
@@ -1402,6 +1412,24 @@ private fun JarvisApp(
                             }
 
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("ON-DEVICE AI ENGINE", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Qwen3 0.6B Instruct • 614 MB • CPU first • Apache 2.0. The model is downloaded only after your confirmation, verified by SHA-256, and stored privately outside the APK.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                onClick = { showLocalModelDownloadDialog = true },
+                                enabled = !isDownloadingLocalModel && localAiProvider.status != LocalModelStatus.READY,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) { Text(if (isDownloadingLocalModel) "Downloading local model…" else "Set up JARVIS local AI (614 MB)") }
+                            if (isDownloadingLocalModel) {
+                                Text("Download: ${(localModelDownloadProgress * 100).toInt()}%", color = Color(0xFFC0C0C0))
+                            }
+                            Text(localModelDownloadStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             Text("DEVICE ACCESS", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
                                 "These are real Android services, not simulated toggles. Enable each service in the system screen. Screen text and notification contents are read only when you explicitly ask JARVIS to inspect them.",
@@ -1757,6 +1785,53 @@ private fun JarvisApp(
                     enabled = !isRunningWebAgent,
                     onClick = { showWebAgentDialog = false }
                 ) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showLocalModelDownloadDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDownloadingLocalModel) showLocalModelDownloadDialog = false },
+            title = { Text("Set up JARVIS on-device AI") },
+            text = {
+                Text(
+                    "Download the official Qwen3 0.6B LiteRT-LM model (614 MB). It needs an unmetered Wi-Fi connection and about 678 MB of free internal storage. The file stays in JARVIS private storage, is SHA-256 verified, and is not bundled into the APK. This gives the existing JARVIS a local CPU inference engine; it does not replace its autonomous self-improvement, capability-growth, or specialist-execution engines."
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDownloadingLocalModel,
+                    onClick = {
+                        showLocalModelDownloadDialog = false
+                        isDownloadingLocalModel = true
+                        localModelDownloadProgress = 0f
+                        localModelDownloadStatus = "Preparing secure model download…"
+                        scope.launch {
+                            try {
+                                localModelStore.download { downloaded, total ->
+                                    localModelDownloadProgress = downloaded.toFloat() / total.toFloat()
+                                    localModelDownloadStatus = "Downloading and verifying model…"
+                                }
+                                localAiProvider.loadIfPresent(localModelStore.modelFile)
+                                check(localAiProvider.status == LocalModelStatus.READY) {
+                                    "The model file was verified, but the local runtime could not become ready."
+                                }
+                                localModelDownloadProgress = 1f
+                                localModelDownloadStatus = "Local model verified and loaded. JARVIS can now answer locally."
+                            } catch (error: Exception) {
+                                localModelDownloadStatus = "Local AI setup failed: ${error.message ?: "unknown error"}"
+                            } finally {
+                                isDownloadingLocalModel = false
+                            }
+                        }
+                    }
+                ) { Text("Download and set up") }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    enabled = !isDownloadingLocalModel,
+                    onClick = { showLocalModelDownloadDialog = false }
+                ) { Text("Not now") }
             }
         )
     }
