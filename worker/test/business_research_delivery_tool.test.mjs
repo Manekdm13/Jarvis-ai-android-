@@ -114,3 +114,28 @@ test("business research input rejects unsafe or excessive requests", async () =>
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, false);
 });
+
+
+test("business research keeps CSV output when durable artifact storage is unavailable", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({ query, results: [] }),
+    async (url) => ({ finalUrl: url, httpStatus: 200, title: "Unused", text: pageText }),
+    async () => { throw new Error("income_artifacts table is not yet migrated"); },
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging",
+      targetMarket: "Faisalabad",
+      country: "Pakistan",
+      maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-artifact-fallback" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.artifact, null);
+  assert.match(result.result.data.csv, /Company/);
+  assert.ok(result.result.data.limitations.some((item) => /write check failed/.test(item)));
+});
