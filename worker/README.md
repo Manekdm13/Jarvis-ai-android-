@@ -50,12 +50,13 @@ binding = "BROWSER"
 
 The Worker uses `@cloudflare/puppeteer` to connect to Browser Run. Cloudflare documents Browser Run's free included usage and paid overage; check the [current Browser Run pricing](https://developers.cloudflare.com/browser-run/pricing/) before increasing usage. See the [Cloudflare Browser Run integration guide](https://developers.cloudflare.com/browser-run/) for limits and setup.
 
-Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. The endpoint currently has IP-based rate limiting but no per-device authentication. Do not treat CORS or IP rate limiting as authentication.
+Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. Chat, browser, TTS and food-calculation POST routes require a fresh P-256 signature from an Android Keystore key paired to an enrolled device. The Worker verifies the signature, a 60-second timestamp window, device revocation state and a one-time nonce before applying a per-device rate limit. Health remains public and reports configuration only.
 
 ## Security and limits
 
-- Chat and read-only browser endpoints are currently public and IP-rate-limited; they do not require a bearer token.
-- Per-device enrollment, revocation, authenticated quotas and abuse monitoring must be implemented before production exposure.
+- Protected POST routes require paired-device signatures; no shared app bearer token or provider secret is embedded in the APK.
+- Pairing requires an already-enrolled device, a one-time high-entropy code, and an Android Keystore P-256 public key. Revocation is enforced by the enrolled device and app-key records.
+- The edge limiter is keyed by paired device; TTS and food-calculation handlers also retain endpoint-specific limits.
 - Provider API keys remain Cloudflare Worker secrets and are never sent to Android.
 - The Worker rate-limits public chat/browser requests by Cloudflare-observed client IP using `CHAT_LIMITER` and checks request size.
 - The health endpoint reveals configuration status only, never secret values.
