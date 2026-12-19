@@ -8,12 +8,12 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Chat-first monochrome Android interface with selectable voice styles, natural Gemini-powered cloud speech, voice preview, and voice interruption/barge-in.
 - Android speech-recognition intent and Text-to-Speech replies (press-to-talk; no wake-word service yet).
 - HTTPS chat client for the Cloudflare Worker AI gateway.
-- Task-aware online provider routing in the Worker: Gemini, Groq, OpenRouter, and Cloudflare Workers AI. Only configured providers are attempted.
+- Task-aware direct-provider routing in the Worker: Gemini, Groq, Cloudflare Workers AI, and optional xAI Grok. Only configured providers are attempted.
 - App-to-Worker bearer authentication. The app token is stored locally with Android Keystore-backed AES-GCM encryption; provider API keys remain Worker-side secrets.
 - Gateway connection test in the app. It checks HTTPS reachability and compares a short one-way token fingerprint without displaying the token itself.
 - Device-local conversation history encrypted with Android Keystore, with a searchable **Remember** screen.
 - Opt-in encrypted personal profile. The suggested profile is display-only until the owner explicitly saves it; only the saved profile is included in online chat context. It can be edited or cleared.
-- User-directed web research through the authenticated Worker proxy. Cloudflare Browser Run is the default read-only public-page research path; the optional TinyFish integration is a legacy fallback and requires its own Worker secret.
+- User-directed, read-only web research through the Cloudflare Browser Run binding. The endpoint is currently public and IP-rate-limited; per-device authentication is still a production-readiness blocker.
 - User-enabled Android Accessibility Service for explicit screen-text inspection, scrolling, Back/Home navigation, and text-matched taps gated by a one-time in-app approval. This is a limited UI-control bridge, not unrestricted device administration.
 - User-enabled Notification Listener Service that keeps up to 30 recent notification summaries in process memory only; notification contents are surfaced only when the user asks JARVIS to check notifications.
 - Scoped gallery index for images/videos (names, sizes and dates only), plus user-selected folder access through Android's Storage Access Framework. JARVIS can list top-level shared-folder files and read plain-text/JSON files; other document types are opened with their associated Android app.
