@@ -1762,4 +1762,13 @@ export default {
 
     return json({ error: "All configured free AI providers are temporarily unavailable.", details: failures }, 502);
   },
+  async scheduled(_controller: unknown, env: Env) {
+    if (!env.DEVICE_DB) return;
+    try {
+      await env.DEVICE_DB.prepare("DELETE FROM income_artifacts WHERE expires_at <= ?")
+        .bind(new Date().toISOString()).run();
+    } catch (error) {
+      console.error("CSV artifact expiry cleanup failed.", error);
+    }
+  },
 };
