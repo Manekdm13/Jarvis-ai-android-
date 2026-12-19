@@ -133,6 +133,8 @@ class PinnedP256OwnerVerifier:
             raise OwnerSignatureError("Pinned owner signing-key ID is invalid.")
         if (isinstance(max_payload_bytes, bool) or not isinstance(max_payload_bytes, int)
                 or not 1 <= max_payload_bytes <= _MAX_SIGNED_PAYLOAD_BYTES
+                or isinstance(verification_timeout_seconds, bool)
+                or not isinstance(verification_timeout_seconds, (int, float))
                 or not 0.1 <= verification_timeout_seconds <= 10):
             raise OwnerSignatureError("Owner verifier bounds are invalid.")
 
@@ -226,7 +228,6 @@ def load_pinned_owner_signature_verifier(
     *,
     expected_owner_uid: int = 0,
     openssl_binary: str | None = None,
-    now_ns: int | None = None,
 ) -> PinnedP256OwnerVerifier:
     """Load a root-owned, mode-0400 public-key pin file without following symlinks."""
     config_path = Path(path)
@@ -274,7 +275,7 @@ def load_pinned_owner_signature_verifier(
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise OwnerSignatureError("Pinned owner key config is not valid UTF-8 JSON.") from exc
     if (not isinstance(config, dict) or set(config) != _CONFIG_FIELDS
-            or isinstance(config.get("schema_version"), bool)
+            or type(config.get("schema_version")) is not int
             or config.get("schema_version") != 1):
         raise OwnerSignatureError("Pinned owner key config schema is invalid.")
     return PinnedP256OwnerVerifier(
