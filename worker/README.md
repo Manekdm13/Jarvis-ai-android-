@@ -28,12 +28,26 @@ Provider availability, rate limits, quotas, and pricing depend on the provider a
 The Worker is the JARVIS-owned routing/control plane; model inference is currently supplied by external providers. The roadmap keeps those responsibilities separate:
 
 1. **Request-level resilience (implemented in this branch):** task-aware routing, bounded provider timeouts, provider failover, and no duplicate provider calls when a multi-model council falls back within the same request.
-2. **Persistent provider health (next):** record provider health and cooldowns in a durable store so repeated 401/429/5xx/timeouts are not sent to on every new request. Authentication failures should remain disabled until credentials/configuration change; rate limits and transient failures should use bounded cooldowns.
-3. **Operational observability:** expose provider reachability, last error class, latency, selected model, and fallback count without exposing prompts, credentials, or sensitive response data.
+2. **Provider health and cooldowns (implemented in this branch):** persist provider status in the existing D1 database. A 401/403 disables that provider until its credential or model fingerprint changes; 429 uses a bounded cooldown; transient failures use exponential cooldown capped at five minutes. Successful inference resets the provider state. If D1 is temporarily unavailable, the Worker degrades to per-isolate memory rather than blocking chat.
+3. **Operational observability (implemented in this branch):** authenticated `GET /v1/provider-health` reports provider state, last error class, latency, and cooldown expiry. It never returns credentials, prompts, response bodies, or configuration fingerprints.
 4. **Three-engine routing:** use one gateway contract for self-improvement, capability growth, and specialist execution, with task-specific model policies and approval boundaries.
 5. **Offline continuity:** add a separately packaged on-device model and a durable task queue. Cloudflare Workers AI is not an offline model and must not be described as one.
 
 No production provider secret, account quota, Worker deployment, or paid provider is changed by this roadmap. Enable a provider only after its credentials, current terms, quotas, and possible charges are verified.
+
+## Provider health operations
+
+The Worker uses the existing `DEVICE_DB` D1 binding for the `gateway_provider_health` table. Before deploying a version that includes this feature, apply the new migration from the `worker` directory using the existing Wrangler D1 database configuration:
+
+```sh
+npx wrangler d1 migrations apply jarvis-device-bridge --remote
+```
+
+This is a production database mutation and must be reviewed and authorized before running it. Do not apply the migration as part of ordinary CI or local tests.
+
+After the migration and Worker version are deployed, call `GET /v1/provider-health` with the JARVIS bearer token. The response contains only provider status, error class, latency, and cooldown expiry. A status of `unknown` means no inference result has yet been recorded for the current model/credential configuration; it does not mean the provider has been live-tested.
+
+A 401/403 provider response disables that provider until its model or credential changes. A 429 applies a 60-second cooldown; transient failures use bounded exponential cooldown. Successful inference clears failure state. D1 outages degrade to isolate-local memory and are explicitly reported as such by the endpoint.
 
 ## First connection: Gemini
 
