@@ -18,8 +18,29 @@ class JarvisSelfImprovementExecutionBridgeTest {
             .edit().clear().commit()
     }
 
-    private fun approvedMissions(): JarvisSelfImprovementMissionStore =
-        JarvisSelfImprovementMissionStore(context).also { it.save(mission()) }
+    private class TestMissionRepository(
+        initial: List<JarvisSelfImprovementMission>
+    ) : JarvisSelfImprovementMissionAuthorizationRepository {
+        private val persisted = initial.toMutableList()
+
+        override fun findDedicatedHostQualifiedMissions(
+            nowMillis: Long
+        ): List<JarvisSelfImprovementMission> = persisted.filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        }
+
+        fun revoke(missionId: String): Boolean {
+            val index = persisted.indexOfFirst { it.id == missionId }
+            if (index < 0) return false
+            persisted[index] = persisted[index].copy(approvedByUser = false)
+            return true
+        }
+    }
+
+    private fun approvedMissions(): TestMissionRepository =
+        TestMissionRepository(listOf(mission()))
 
     private fun mission() = JarvisSelfImprovementMission(
         id = "bridge-mission",
