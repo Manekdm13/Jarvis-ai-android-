@@ -1334,7 +1334,7 @@ export default {
     };
     const order = providerOrder(message).filter((provider) => available[provider]);
     if (order.length === 0) {
-      return json({ error: "No direct AI provider is configured. Configure Gemini, Groq, or Grok, or enable the Cloudflare Workers AI binding." }, 503);
+      return json({ error: "No AI provider is configured. Configure a direct Gemini, Groq, or Grok API, or enable the Cloudflare Workers AI binding." }, 503);
     }
 
     // Brain plans at most four sequential registered-tool steps. The router
