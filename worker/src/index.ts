@@ -8,6 +8,14 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { searchTinyFish } from "./tinyfish_search.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
+import {
+  providerCanAttempt,
+  providerConfigFingerprint,
+  providerHealthSummary,
+  recordProviderFailure,
+  recordProviderSuccess,
+  type ProviderHealthName,
+} from "./provider_health.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1129,17 +1137,41 @@ function shouldUseCouncil(message: string): boolean {
   return message.trim().length >= 70 && complexTask.test(message);
 }
 
+function providerHealthConfig(env: Env, provider: Provider): { model: string; credential: string } {
+  if (provider === "gemini") return { model: env.GEMINI_MODEL || "gemini-3.1-flash-lite", credential: geminiApiKey(env) };
+  if (provider === "openrouter") return { model: env.OPENROUTER_MODEL || "openrouter/free", credential: cleanSecret(env.OPENROUTER_API_KEY) };
+  if (provider === "groq") return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: cleanSecret(env.GROQ_API_KEY) };
+  if (provider === "grok") return { model: env.GROK_MODEL || "grok-4.7", credential: cleanSecret(env.GROK_API_KEY) };
+  return { model: env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash", credential: "cloudflare-ai-binding" };
+}
+
+async function providerFingerprint(env: Env, provider: Provider): Promise<string> {
+  const config = providerHealthConfig(env, provider);
+  return providerConfigFingerprint(provider, config.model, config.credential);
+}
+
 async function askProvider(
   env: Env,
   provider: Provider,
   system: string,
   prompt: string,
 ): Promise<{ reply: string; model: string }> {
-  if (provider === "gemini") return askGemini(env, system, prompt);
-  if (provider === "openrouter") return askOpenRouter(env, system, prompt);
-  if (provider === "groq") return askGroq(env, system, prompt);
-  if (provider === "grok") return askGrok(env, system, prompt);
-  return askWorkersAI(env, system, prompt);
+  const fingerprint = await providerFingerprint(env, provider);
+  const gate = await providerCanAttempt(env.DEVICE_DB, provider, fingerprint);
+  if (!gate.allowed) throw new Error("Provider " + provider + " skipped: " + gate.reason);
+  const startedAt = Date.now();
+  try {
+    const result = provider === "gemini" ? await askGemini(env, system, prompt)
+      : provider === "openrouter" ? await askOpenRouter(env, system, prompt)
+      : provider === "groq" ? await askGroq(env, system, prompt)
+      : provider === "grok" ? await askGrok(env, system, prompt)
+      : await askWorkersAI(env, system, prompt);
+    await recordProviderSuccess(env.DEVICE_DB, provider, fingerprint, Date.now() - startedAt);
+    return result;
+  } catch (error) {
+    await recordProviderFailure(env.DEVICE_DB, provider, fingerprint, error);
+    throw error;
+  }
 }
 
 /** Two independent drafts and a distinct chair; null preserves the existing fallback path. */
@@ -1285,7 +1317,7 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);
     if (request.method === "POST" && url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
-    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent"].includes(url.pathname)) {
+    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent", "/v1/provider-health"].includes(url.pathname)) {
       return json({ error: "Not found" }, 404);
     }
 
@@ -1293,6 +1325,18 @@ export default {
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const rate = await env.CHAT_LIMITER.limit({ key: "ip:" + clientIp });
     if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);
+
+    if (url.pathname === "/v1/provider-health") {
+      const providers: Provider[] = ["gemini", "groq", "workers_ai", "openrouter", "grok"];
+      const fingerprints: Partial<Record<ProviderHealthName, string>> = {};
+      await Promise.all(providers.map(async (provider) => {
+        fingerprints[provider] = await providerFingerprint(env, provider);
+      }));
+      return json({
+        providers: await providerHealthSummary(env.DEVICE_DB, providers, fingerprints),
+        persistence: env.DEVICE_DB ? "d1-backed-with-isolate-fallback" : "isolate-memory-only",
+      });
+    }
 
     if (url.pathname === "/v1/web-agent") {
       let webBody: any;
