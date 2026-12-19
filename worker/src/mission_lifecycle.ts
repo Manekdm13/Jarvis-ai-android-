@@ -138,6 +138,48 @@ export async function loadCanonicalMission(db: D1DatabaseLike, missionId: string
   const tasks = await db.prepare("SELECT * FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id").bind(missionId).all();
   return { ...mission, tasks: tasks.results };
 }
+/**
+ * Returns only dependency-satisfied pending tasks from an already-authorized
+ * execution state. It is read-only: it cannot create attempts or dispatch work.
+ */
+export async function listReadyMissionTasks(
+  db: D1DatabaseLike, missionId: string, ownerDeviceId: string
+): Promise<Array<{ taskId: string; specialistId: string; dependsOn: string[]; postcondition: string; risk: string }>> {
+  const mission = await loadCanonicalMission(db, missionId, ownerDeviceId);
+  if (!mission) throw new MissionContractError("Mission not found for this authenticated owner.");
+  if (!["dispatching", "running", "recovering"].includes(String(mission.state))) return [];
+  if (!Array.isArray(mission.tasks)) throw new MissionContractError("Canonical mission task ledger is malformed.");
+  const completed = new Set<string>();
+  for (const row of mission.tasks as Array<Record<string, unknown>>) {
+    if (row.state === "completed" && typeof row.task_id === "string") completed.add(row.task_id);
+  }
+  const ready: Array<{ taskId: string; specialistId: string; dependsOn: string[]; postcondition: string; risk: string }> = [];
+  for (const row of mission.tasks as Array<Record<string, unknown>>) {
+    if (row.state !== "pending" && row.state !== "ready") continue;
+    if (typeof row.task_id !== "string" || !ID.test(row.task_id) ||
+        typeof row.specialist_id !== "string" || !/^[a-z][a-z0-9_.-]{1,63}$/.test(row.specialist_id) ||
+        typeof row.postcondition !== "string" || !["low", "medium", "high", "critical"].includes(String(row.risk))) {
+      throw new MissionContractError("Canonical mission task record is malformed.");
+    }
+    let dependencies: unknown;
+    try { dependencies = typeof row.depends_on_json === "string" ? JSON.parse(row.depends_on_json) : row.depends_on_json; }
+    catch { throw new MissionContractError("Canonical mission dependency record is malformed."); }
+    if (!Array.isArray(dependencies) || dependencies.some((value) => typeof value !== "string" || !ID.test(value))) {
+      throw new MissionContractError("Canonical mission dependency record is malformed.");
+    }
+    if (dependencies.every((dependency) => completed.has(dependency))) {
+      ready.push({
+        taskId: row.task_id,
+        specialistId: row.specialist_id,
+        dependsOn: dependencies,
+        postcondition: row.postcondition,
+        risk: String(row.risk)
+      });
+    }
+  }
+  return ready;
+}
+
 export async function transitionCanonicalMission(
   db: D1DatabaseLike, missionId: string, ownerDeviceId: string, expectedState: MissionState, expectedRevision: number,
   nextState: MissionState, eventType: string, payload: Record<string, unknown>
