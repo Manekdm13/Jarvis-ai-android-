@@ -30,7 +30,8 @@ function validCandidate(candidate: unknown): candidate is VerificationCandidate 
       typeof item.url !== "string" || item.url.length > 2048) return false;
   try {
     const url = new URL(item.url);
-    return url.protocol === "https:" && !url.username && !url.password && !!url.hostname;
+    return url.protocol === "https:" && !url.username && !url.password &&
+      !!url.hostname && isKnownProviderDomain(url.href);
   } catch { return false; }
 }
 
@@ -45,6 +46,21 @@ function validateInput(value: unknown): value is VerificationInput {
 
 function normalizedHost(value: string): string {
   return value.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+}
+
+const KNOWN_PROVIDER_DOMAINS = [
+  "upwork.com", "freelancer.com", "fiverr.com", "linkedin.com", "indeed.com",
+  "wellfound.com", "remoteok.com", "weworkremotely.com", "clickworker.com",
+  "toloka.ai", "appen.com", "oneforma.com", "prolific.com", "usertesting.com",
+  "dataannotation.tech", "google.com", "youtube.com", "tiktok.com", "patreon.com",
+  "ko-fi.com",
+];
+
+function isKnownProviderDomain(value: string): boolean {
+  try {
+    const host = normalizedHost(new URL(value).hostname);
+    return KNOWN_PROVIDER_DOMAINS.some((domain) => host === domain || host.endsWith("." + domain));
+  } catch { return false; }
 }
 
 function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
