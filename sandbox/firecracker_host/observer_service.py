@@ -382,7 +382,7 @@ def main() -> None:
     parser.add_argument("--socket", default="/run/jarvis-observer/observer.sock")
     parser.add_argument("--observer-id", required=True)
     parser.add_argument("--private-key", required=True)
-    parser.add_argument("--socket-gid", type=int, required=True)
+    parser.add_argument("--socket-gid", type=int, default=os.getgid())
     parser.add_argument("--expected-peer-uid", type=int, default=0)
     parser.add_argument("--cgroup-parent", default="/sys/fs/cgroup/jarvis.slice")
     parser.add_argument("--netns-root", default="/run/netns")
