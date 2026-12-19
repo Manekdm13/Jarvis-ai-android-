@@ -113,7 +113,7 @@ async function readPublicOfficialPage(
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
   const host = target.hostname.toLowerCase().replace(/^www\./, "");
-  const isIpLiteral = /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || host.includes(":");
+  const isIpLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":");
   if (target.protocol !== "https:" || target.username || target.password ||
       !host.includes(".") || host === "localhost" || host.endsWith(".localhost") ||
       host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test") ||
