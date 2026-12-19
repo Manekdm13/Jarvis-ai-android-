@@ -63,6 +63,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -566,7 +567,7 @@ private fun JarvisApp(
     DisposableEffect(localAiProvider) {
         onDispose {
             if (localAiProvider is LiteRtLmLocalAiProvider) {
-                scope.launch(Dispatchers.IO) { localAiProvider.close() }
+                CoroutineScope(Dispatchers.IO).launch { localAiProvider.close() }
             }
         }
     }
