@@ -1112,13 +1112,15 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
 async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): Promise<Response> {
   if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
   if (!env.DEVICE_DB) return json({ error: "Artifact storage is not configured." }, 503);
-  const match = /^\\/v1\\/artifacts\\/([0-9a-f-]{36})$/.exec(url.pathname);
+  const pathParts = url.pathname.split("/");
+  const artifactId = pathParts.length === 4 && pathParts[1] === "v1" && pathParts[2] === "artifacts"
+    ? pathParts[3] : "";
   const token = url.searchParams.get("token") || "";
-  if (!match || token.length < 40 || token.length > 48) return json({ error: "Artifact not found." }, 404);
-  const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + match[1] });
+  if (!artifactId || token.length < 40 || token.length > 48) return json({ error: "Artifact not found." }, 404);
+  const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + artifactId });
   if (!rate.success) return json({ error: "Artifact download rate limit reached." }, 429);
   try {
-    const artifact = await readCsvArtifact(env.DEVICE_DB, match[1], token);
+    const artifact = await readCsvArtifact(env.DEVICE_DB, artifactId, token);
     if (!artifact) return json({ error: "Artifact not found or expired." }, 404);
     return new Response(artifact.content, {
       status: 200,
