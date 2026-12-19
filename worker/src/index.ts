@@ -1398,7 +1398,13 @@ export default {
     registerCoreTools(coreToolRegistry, publicSearch);
     if (publicSearch) {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
-      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal, clientIp));
+    }
+    // These tools are registered only when the real browser page reader exists.
+    // A search-only provider must not make source verification or lead delivery
+    // appear available when it cannot read and verify the source pages.
+    if (env.BROWSER && publicSearch) {
+      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch,
+        (url, signal) => readPublicOfficialPage(env, url, signal, clientIp));
       registerBusinessResearchDeliveryTool(
         coreToolRegistry,
         publicSearch,
