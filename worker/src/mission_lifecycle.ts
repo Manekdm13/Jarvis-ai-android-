@@ -237,10 +237,17 @@ export async function appendMissionAttempt(
   const task = tasks.find((row) => row.task_id === input.taskId);
   if (!task) throw new MissionContractError("Attempt task is not part of this mission.");
   if (task.state !== "pending" && task.state !== "ready") throw new MissionContractError("Task is not claimable; duplicate or concurrent attempts are blocked.");
+  if (typeof task.specialist_id !== "string" || !/^[a-z][a-z0-9_.-]{1,63}$/.test(task.specialist_id) ||
+      typeof task.postcondition !== "string" || task.postcondition.trim().length < 8 ||
+      task.postcondition.length > 1000 ||
+      !["low", "medium", "high", "critical"].includes(String(task.risk))) {
+    throw new MissionContractError("Specialist task contract is malformed; no attempt was issued.");
+  }
   let dependencies: unknown;
   try { dependencies = typeof task.depends_on_json === "string" ? JSON.parse(task.depends_on_json) : task.depends_on_json; }
   catch { throw new MissionContractError("Task dependency record is malformed."); }
-  if (!Array.isArray(dependencies) || dependencies.some((value) => typeof value !== "string" || !ID.test(value))) {
+  if (!Array.isArray(dependencies) || dependencies.some((value) => typeof value !== "string" || !ID.test(value)) ||
+      new Set(dependencies).size !== dependencies.length || dependencies.includes(input.taskId)) {
     throw new MissionContractError("Task dependency record is malformed.");
   }
   const completed = new Set(tasks.filter((row) => row.state === "completed").map((row) => row.task_id));
