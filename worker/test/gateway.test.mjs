@@ -414,7 +414,6 @@ test("health reports Cloudflare Browser Run binding without exposing credentials
   const data = await res.json();
   assert.equal(res.status, 200);
   assert.equal(data.providers.cloudflare_browser, true);
-  assert.equal(data.providers.tinyfish, false);
 });
 
 test("web-agent rejects literal public IPs before launching a browser", async () => {
@@ -429,138 +428,18 @@ test("web-agent rejects literal public IPs before launching a browser", async ()
   assert.equal(res.status, 400);
 });
 
-test("web-agent reports missing browser and TinyFish configuration clearly", async () => {
+test("web-agent reports missing Cloudflare Browser configuration clearly", async () => {
   const res = await worker.fetch(
     new Request("https://jarvis.example/v1/web-agent", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ url: "https://example.com/", goal: "Read this page." }),
     }),
-    env({ BROWSER: undefined, TINYFISH_API_KEY: undefined }),
+    env({ BROWSER: undefined }),
   );
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /Cloudflare Browser Run binding/);
 });
-
-test("TinyFish web-agent route accepts tokenless requests, forwards the task, and keeps its API key server-side", async () => {
-  const original = globalThis.fetch;
-  let calledUrl = "";
-  let calledHeaders;
-  let calledBody;
-  globalThis.fetch = async (url, init) => {
-    calledUrl = String(url);
-    calledHeaders = new Headers(init?.headers);
-    calledBody = JSON.parse(String(init?.body));
-    return response({ status: "completed", result: { summary: "Found three public plans." } });
-  };
-  try {
-    const secret = "test-tinyfish-secret";
-    const res = await worker.fetch(
-      new Request("https://jarvis.example/v1/web-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ url: "https://example.com/pricing", goal: "Summarize the public plans. Do not purchase anything." }),
-      }),
-      env({ TINYFISH_API_KEY: secret }),
-  );
-    const data = await res.json();
-    assert.equal(res.status, 200);
-    assert.equal(data.provider, "tinyfish");
-    assert.equal(data.result.result.summary, "Found three public plans.");
-    assert.equal(calledUrl, "https://agent.tinyfish.ai/v1/automation/run");
-    assert.equal(calledHeaders.get("X-API-Key"), secret);
-    assert.deepEqual(calledBody, {
-      url: "https://example.com/pricing",
-      goal: "Summarize the public plans. Do not purchase anything.",
-    });
-    assert.equal(JSON.stringify(data).includes(secret), false);
-  } finally { globalThis.fetch = original; }
-});
-
-test("TinyFish fallback blocks consequential website actions but allows explicit negative warnings", async () => {
-  const original = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async () => {
-    calls++;
-    return response({ status: "completed", result: { summary: "Read-only result" } });
-  };
-  try {
-    const blocked = await worker.fetch(
-      new Request("https://jarvis.example/v1/web-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ url: "https://example.com", goal: "Submit this application form." }),
-      }),
-      env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
-  );
-    assert.equal(blocked.status, 403);
-    assert.match((await blocked.json()).error, /read-only research/);
-    assert.equal(calls, 0);
-
-    const safe = await worker.fetch(
-      new Request("https://jarvis.example/v1/web-agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ url: "https://example.com", goal: "Summarize the public plans. Do not purchase anything." }),
-      }),
-      env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
-  );
-    assert.equal(safe.status, 200);
-    assert.equal(calls, 1);
-  } finally { globalThis.fetch = original; }
-});
-
-test("TinyFish route fails clearly when its Worker secret is missing", async () => {
-  const res = await worker.fetch(
-    new Request("https://jarvis.example/v1/web-agent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ url: "https://example.com", goal: "Read the homepage." }),
-    }),
-    env({ TINYFISH_API_KEY: undefined }),
-  );
-  assert.equal(res.status, 503);
-  assert.match((await res.json()).error, /TINYFISH_API_KEY/);
-});
-
-test("TinyFish route rejects invalid URL schemes", async () => {
-  const res = await worker.fetch(
-    new Request("https://jarvis.example/v1/web-agent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this file." }),
-    }),
-    env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
-  );
-  assert.equal(res.status, 400);
-});
-
-
-test("TinyFish route rejects private network destinations", async () => {
-  const res = await worker.fetch(
-    new Request("https://jarvis.example/v1/web-agent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ url: "http://127.0.0.1/admin", goal: "Read the page." }),
-    }),
-    env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
-  );
-  assert.equal(res.status, 400);
-});
-
-
-test("TinyFish route rejects IPv6 literal targets", async () => {
-  const res = await worker.fetch(
-    new Request("https://jarvis.example/v1/web-agent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ url: "http://[::1]/admin", goal: "Read the page." }),
-    }),
-    env({ TINYFISH_API_KEY: "test-tinyfish-secret" }),
-  );
-  assert.equal(res.status, 400);
-});
-
 
 test("gateway token accepts harmless surrounding whitespace from secret paste", async () => {
   const wrappedToken = `  \n${token}\r\n  `;
