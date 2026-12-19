@@ -34,6 +34,14 @@ class AiRouterTest {
         assertEquals(1, local.calls); assertEquals(1, online.calls)
     }
 
+    @Test fun localCancellationIsNeverConvertedIntoOnlineFallback() = runBlocking {
+        val online = FakeOnline("cloud answer")
+        val local = FakeLocal(failure = kotlinx.coroutines.CancellationException("cancel"))
+        val error = runCatching { AiRouter(online, local).generate("hello", AiMode.AUTO) }.exceptionOrNull()
+        assertTrue(error is kotlinx.coroutines.CancellationException)
+        assertEquals(0, online.calls)
+    }
+
     @Test fun offlineOnlyNeverCallsOnlineProvider() = runBlocking {
         val online = FakeOnline("cloud answer"); val local = FakeLocal("local answer")
         val response = AiRouter(online, local).generate("hello", AiMode.OFFLINE_ONLY)
