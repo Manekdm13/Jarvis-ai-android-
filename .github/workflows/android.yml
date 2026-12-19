@@ -275,7 +275,8 @@ jobs:
             throw new Error('Tokenless Browser Run did not meet the read-only success contract.');
           }
           console.log('Tokenless Cloudflare Browser Run passed:', data.result.title);
-          NODE          CHAT_STATUS="$(curl --silent --show-error --max-time 75 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"Reply with the exact text JARVIS_TOKENLESS_CHAT_OK","history":"","specialistId":null}')"
+          NODE
+          CHAT_STATUS="$(curl --silent --show-error --max-time 75 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"Reply with the exact text JARVIS_TOKENLESS_CHAT_OK","history":"","specialistId":null}')"
           test "$CHAT_STATUS" = "200" || { echo "::error::Tokenless chat returned HTTP $CHAT_STATUS."; cat "$CHAT"; exit 1; }
           node - "$CHAT" <<'NODE'
           const fs = require('node:fs');
