@@ -83,7 +83,11 @@ internal class JarvisOwnerApprovalSigner {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
             }
             val unsigned = JSONObject(approvalWithoutSignature.toString()).apply { remove("signature") }
-            validateUnsignedApproval(unsigned, registration)
+            JarvisOwnerApprovalEnvelopeValidator.validate(
+                unsigned,
+                expectedOwnerId = registration.ownerId,
+                expectedSigningKeyId = registration.signingKeyId
+            )
             val privateKey = getOrCreateKeyPair().private
             val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
             signature.initSign(privateKey)
@@ -121,29 +125,6 @@ internal class JarvisOwnerApprovalSigner {
             )
         } catch (error: Exception) {
             onError("Owner signing is unavailable: ${error.message ?: "unknown error"}")
-        }
-    }
-
-    private fun validateUnsignedApproval(
-        approval: JSONObject,
-        registration: JarvisOwnerKeyRegistration
-    ) {
-        val required = REQUIRED_FIELDS - "signature"
-        require(approval.keys().asSequence().toSet() == required) {
-            "Approval has missing, unknown, or unsupported fields."
-        }
-        require(approval.optInt("schema_version", -1) == 1 &&
-            approval.optString("owner_id") == registration.ownerId &&
-            approval.optString("signing_key_id") == registration.signingKeyId) {
-            "Approval owner or pinned signing-key identity does not match this device."
-        }
-        require(approval.optString("mission_id").isNotBlank() &&
-            approval.optString("task_id").isNotBlank() &&
-            approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
-            approval.optString("workspace_digest").matches(Regex("[0-9a-f]{64}")) &&
-            approval.optString("fencing_token").matches(Regex("[0-9a-f]{64,128}")) &&
-            approval.optString("network_policy") == "deny_all") {
-            "Approval is missing its exact mission, task, workspace, fencing, or network scope."
         }
     }
 
