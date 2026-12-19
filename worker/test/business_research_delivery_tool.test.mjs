@@ -25,7 +25,7 @@ test("business research returns source-linked candidates and a validated CSV", a
     async (url) => ({
       finalUrl: url,
       httpStatus: 200,
-      title: url.includes("acmefoods") ? '=HYPERLINK("https://evil.example","Acme Foods")' : "Beta Packaging",
+      title: url.includes("acmefoods") ? '=HYPERLINK("https://evil.example","Acme Foods")' : "Contact Us",
       text: pageText,
     }),
   );
@@ -45,6 +45,8 @@ test("business research returns source-linked candidates and a validated CSV", a
   const data = result.result.data;
   assert.equal(data.status, "research_candidates_unverified");
   assert.equal(data.leads.length, 2);
+  assert.equal(data.leads[1].company, "Beta Packaging");
+  assert.equal(data.leads[1].sourceTitle, "Contact Us");
   assert.equal(data.quality.pagesRead, 2);
   assert.equal(data.quality.discovered, 2);
   assert.equal(data.quality.pagesAttempted, 2);
