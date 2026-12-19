@@ -8,6 +8,9 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
+import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
+import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
 
 export interface Env {
   DEVICE_DB?: D1Like;
@@ -1072,6 +1075,34 @@ async function runLlmCouncil(
   }
 }
 
+async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (!env.DEVICE_DB) return json({ error: "Artifact storage is not configured." }, 503);
+  const pathParts = url.pathname.split("/");
+  const artifactId = pathParts.length === 4 && pathParts[1] === "v1" && pathParts[2] === "artifacts"
+    ? pathParts[3] : "";
+  const token = url.searchParams.get("token") || "";
+  if (!artifactId || token.length < 40 || token.length > 48) return json({ error: "Artifact not found." }, 404);
+  const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + artifactId });
+  if (!rate.success) return json({ error: "Artifact download rate limit reached." }, 429);
+  try {
+    const artifact = await readCsvArtifact(env.DEVICE_DB, artifactId, token);
+    if (!artifact) return json({ error: "Artifact not found or expired." }, 404);
+    return new Response(artifact.content, {
+      status: 200,
+      headers: {
+        "Content-Type": artifact.contentType,
+        "Content-Disposition": "attachment; filename=\"" + artifact.filename + "\"",
+        "Cache-Control": "private, no-store, max-age=0",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  } catch {
+    return json({ error: "Artifact could not be retrieved." }, 503);
+  }
+}
+
 async function handleTts(request: Request, env: Env): Promise<Response> {
   const raw = await request.text();
   if (new TextEncoder().encode(raw).byteLength > 8000) return json({ error: "Speech text is too long." }, 413);
@@ -1145,6 +1176,7 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (url.pathname.startsWith("/v1/device/")) return handleDeviceBridge(request, url, env);
+    if (request.method === "GET" && url.pathname.startsWith("/v1/artifacts/")) return handleCsvArtifactDownload(request, url, env);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({
         ok: true,
@@ -1329,7 +1361,18 @@ export default {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
       registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
     }
+    if (env.BROWSER && publicSearch) {
+      registerBusinessResearchDeliveryTool(
+        coreToolRegistry,
+        publicSearch,
+        (url, signal) => readPublicOfficialPage(env, url, signal),
+        env.DEVICE_DB
+          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, new URL(request.url).origin, filename, content)
+          : undefined,
+      );
+    }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
+    registerIncomeDelegationPolicyTool(coreToolRegistry);
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
     const brainToolRouter = new BrainToolRouter(
@@ -1424,6 +1467,7 @@ export default {
                 "When evaluating a specific freelance listing, use freelance.evaluate with the exact supplied job title and description plus only the user-provided skills and experience. Explain its score as text overlap only, surface extracted requirements and warnings, and never treat it as proof of ability or client legitimacy.",
                 "When the owner asks whether JARVIS can complete paid work end-to-end, or asks it to do work autonomously, call income.operator.readiness first. Distinguish missing, wired-but-unqualified and independently qualified capabilities. Never infer a live marketplace, execution host, deliverable, payout or Android installer from tool names or CI tests. State blockers and do not claim end-to-end readiness unless the readiness tool reports every required capability qualified. ",
                 "For broad income research, online work, earning apps, microtasks, creator monetization or Google earning programs, use income.opportunities.discover with the user's country, supplied skills, concise experience summary and relevant channels. Include Google Opinion Rewards, AdSense and YouTube Partner Program only as candidate topics; verify official country eligibility, terms, fees and payout methods. Every result is candidate_unverified. After discovery, use income.opportunities.verify.sources on up to five candidates to find same-provider public source candidates for country eligibility, payout methods, fees and terms. This second tool still returns official_sources_unverified: do not claim the opportunity, provider, listing or payment method is verified until the user opens and confirms the official source. Do not create profiles, download or install apps, sign in, submit applications, contact customers, publish ads, accept contracts or move money. State exactly what remains unverified.",
+                 "When the user asks JARVIS to perform business research, lead generation, company research or produce a lead spreadsheet, use business.research.deliver with the exact industry, target market, country and requested lead count (maximum eight per run). Return source-linked public contact candidates and quality counts. Every row remains unverified; do not infer personal emails, invent fields, or contact anyone. Clearly flag unreadable pages and require human review of lead accuracy and outreach rules. A CSV is not a Google Sheet; do not claim Google Sheets delivery.",
                 "When the user asks to prepare an application for a specific listing, use freelance.proposal.draft with the exact job description and only profile facts supplied by the user. Do not invent credentials, client history, portfolio work, prices or deadlines. Return the draft for review; never submit it.",
         "For goals involving missing apps, accounts, client work, submissions or money, call capabilities.assess first and treat not_implemented gaps as unavailable until acquired, tested and authorized.",
         "For no suitable tool after assessment, return {\"steps\":[]} and state the exact missing capability; never claim unsupported work was executed.",
@@ -1521,6 +1565,42 @@ export default {
                 if (Array.isArray(income.limitations)) income.limitations.forEach((item: unknown) => {
                   if (typeof item === "string") lines.push("- " + item);
                 });
+              } else if (step.tool === "business.research.deliver" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const report = data as { target?: any; status?: unknown; leads?: unknown; failedCandidates?: unknown; csv?: unknown; artifact?: any; quality?: any; limitations?: unknown };
+                const leads = Array.isArray(report.leads) ? report.leads : [];
+                const failedCandidates = Array.isArray(report.failedCandidates) ? report.failedCandidates : [];
+                lines.push("JARVIS Business Research & Lead Generation — " + String(report.status || "unverified"));
+                lines.push("Target: " + String(report.target?.industry || "") + " | " + String(report.target?.targetMarket || "") + " | " + String(report.target?.country || "") + " | requested leads: " + String(report.target?.maxLeads || 0) + " (maximum 8 per run)");
+                lines.push("Quality: " + String(report.quality?.discovered || 0) + " readable leads from " + String(report.quality?.pagesAttempted || 0) + " page attempts; " + String(report.quality?.unreadable || 0) + " unreadable; " + String(report.quality?.rejectedRedirects || 0) + " rejected redirects; " + String(report.quality?.withPublicBusinessEmail || 0) + " with role-based public email; " + String(report.quality?.withPublicBusinessPhone || 0) + " with public phone candidate; " + String(report.quality?.duplicateWebsitesRemoved || 0) + " duplicate websites removed.");
+                leads.forEach((lead: any, index: number) => {
+                  if (!lead || typeof lead.company !== "string") return;
+                  lines.push((index + 1) + ". " + lead.company + " [" + String(lead.status || "unverified") + "]");
+                  lines.push("Website: " + String(lead.website || ""));
+                  lines.push("Relevance evidence score (term overlap only): " + String(lead.relevanceScore ?? 0) + "%");
+                  if (Array.isArray(lead.matchedTerms) && lead.matchedTerms.length) lines.push("Matched target terms: " + lead.matchedTerms.join(", "));
+                  if (Array.isArray(lead.publicBusinessEmails) && lead.publicBusinessEmails.length) lines.push("Public business email candidates: " + lead.publicBusinessEmails.join(", "));
+                  if (Array.isArray(lead.publicBusinessPhones) && lead.publicBusinessPhones.length) lines.push("Public business phone candidates: " + lead.publicBusinessPhones.join(", "));
+                  if (Array.isArray(lead.publicDecisionMakers) && lead.publicDecisionMakers.length) {
+                    lines.push("Public decision-makers (names/roles explicitly labelled on source page): " +
+                      lead.publicDecisionMakers.map((person: any) => String(person.name) + " — " + String(person.role)).join("; "));
+                  }
+                  if (typeof lead.evidenceExcerpt === "string" && lead.evidenceExcerpt) lines.push("Page evidence: " + lead.evidenceExcerpt.slice(0, 420));
+                  lines.push("Source: " + String(lead.sourceUrl || ""));
+                });
+                if (failedCandidates.length) {
+                  lines.push("Excluded source attempts (not included in the CSV):");
+                  failedCandidates.slice(0, 20).forEach((candidate: any) => {
+                    if (!candidate || typeof candidate.company !== "string") return;
+                    lines.push("- " + candidate.company + " [" + String(candidate.status || "unreadable") + "] " + String(candidate.sourceUrl || ""));
+                  });
+                }
+                if (report.artifact && typeof report.artifact.downloadUrl === "string") {
+                  lines.push("Downloadable CSV deliverable: " + report.artifact.downloadUrl);
+                  lines.push("Artifact expires: " + String(report.artifact.expiresAt || "unknown"));
+                } else if (typeof report.csv === "string") {
+                  lines.push("CSV deliverable (copy into a .csv file):\n" + report.csv.slice(0, 30000));
+                }
+                if (Array.isArray(report.limitations)) report.limitations.forEach((item: unknown) => { if (typeof item === "string") lines.push("- " + item); });
               } else if (step.tool === "freelance.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const discovery = data as { query?: unknown; checkedAt?: unknown; results?: unknown; limitation?: unknown };
                 const candidates = Array.isArray(discovery.results) ? discovery.results : [];
@@ -1659,5 +1739,14 @@ export default {
     }
 
     return json({ error: "All configured free AI providers are temporarily unavailable.", details: failures }, 502);
+  },
+  async scheduled(_controller: unknown, env: Env) {
+    if (!env.DEVICE_DB) return;
+    try {
+      await env.DEVICE_DB.prepare("DELETE FROM income_artifacts WHERE expires_at <= ?")
+        .bind(new Date().toISOString()).run();
+    } catch (error) {
+      console.error("CSV artifact expiry cleanup failed.", error);
+    }
   },
 };
