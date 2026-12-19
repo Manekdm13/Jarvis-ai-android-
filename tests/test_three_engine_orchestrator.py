@@ -1,6 +1,7 @@
 import importlib.util
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +13,10 @@ def load(name, path):
 
 growth = load("jarvis_capability_growth_orchestration_test", "scripts/jarvis_capability_growth.py")
 orchestrator = load("jarvis_three_engine_orchestrator_test", "scripts/jarvis_three_engine_orchestrator.py")
+workspace_runner = load(
+    "jarvis_three_engine_workspace_runner_test",
+    "scripts/jarvis_self_improvement_workspace.py",
+)
 
 
 class ThreeEngineOrchestrationTests(unittest.TestCase):
@@ -162,6 +167,97 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         path.write_text(json.dumps(value))
         with self.assertRaises(growth.CapabilityGrowthError):
             self.engine.list_gaps()
+
+    def test_initial_specialist_task_runs_through_all_three_engines(self):
+        events = []
+        record = {
+            "mission_id": "mission-three-engines",
+            "approved_by_user": True,
+            "authorization_revoked": False,
+            "revision": 7,
+            "tasks": [{
+                "id": "voice",
+                "title": "Voice specialist",
+                "status": "pending",
+                "depends_on": [],
+            }],
+        }
+        decision = {
+            "evaluation_id": "e" * 16,
+            "decision_type": "targeted_repair_or_quality_improvement",
+            "objective": "Improve the voice specialist and add a focused regression test.",
+            "rationale": "The evaluator selected the highest-priority ready task.",
+            "selected": {"target_id": "voice", "target": "Voice specialist", "score": 98},
+        }
+
+        class FakeLedger:
+            @staticmethod
+            def load_mission(_mission_id, _root):
+                return record
+
+        class FakeEvaluator:
+            @staticmethod
+            def evaluate_and_decide(_mission, _state, *, pending_only=False):
+                self.assertTrue(pending_only)
+                return decision
+
+        class FakeCapabilityEngine:
+            @staticmethod
+            def identify_gap(value):
+                events.append("capability_gap")
+                self.assertEqual(decision["evaluation_id"], value["evaluation_id"])
+                return {"gap_id": "a" * 24, "target_id": "voice", "status": "identified"}
+
+            @staticmethod
+            def package_candidate(gap_id, **kwargs):
+                events.append("candidate_package")
+                self.assertEqual("a" * 24, gap_id)
+                self.assertEqual(["scripts/voice.py", "tests/test_voice.py"], kwargs["changed_files"])
+                return {"capability": {"name": "voice-capability", "artifact_sha256": "b" * 64}}
+
+        def execute(request, mission):
+            events.append("self_improvement_execute")
+            self.assertEqual("voice", request["task_id"])
+            self.assertEqual("mission-three-engines", mission["id"])
+            return {
+                "ok": True,
+                "status": "completed",
+                "task_id": "voice",
+                "revision": "c" * 40,
+                "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "validation_attempt_id": "attempt-three-engines-001",
+                "validation_receipt_sha256": "d" * 64,
+                "validation_workspace_digest": "e" * 64,
+                "next_task": None,
+                "evidence": "Isolated specialist code and regression test passed the qualified guest checks.",
+            }
+
+        mission = {"id": "mission-three-engines"}
+        saved_states = []
+        with tempfile.TemporaryDirectory() as temp:
+            workspace_path = Path(temp)
+            with (
+                patch.object(workspace_runner, "_LEDGER", FakeLedger()),
+                patch.object(workspace_runner, "_EVALUATOR", FakeEvaluator()),
+                patch.object(workspace_runner, "_build_capability_growth_engine",
+                             return_value=(FakeCapabilityEngine(), "test-only-unavailable-provider")),
+                patch.object(workspace_runner, "_load_continuous_state", return_value={}),
+                patch.object(workspace_runner, "_save_continuous_state",
+                             side_effect=lambda _mission_id, value: saved_states.append(value)),
+                patch.object(workspace_runner, "execute_next_task", side_effect=execute),
+                patch.object(workspace_runner, "workspace_for", return_value=workspace_path),
+            ):
+                result = workspace_runner._execute_three_engine_specialist_step(
+                    mission, "f" * 40
+                )
+
+        self.assertLess(events.index("capability_gap"), events.index("self_improvement_execute"))
+        self.assertEqual("validated_improvement", saved_states[0]["specialist_engine_handoffs"][0]["outcome"])
+        self.assertEqual("voice", result["engine_handoffs"]["evaluation"]["target_id"])
+        self.assertTrue(result["engine_handoffs"]["self_improvement"]["validated_execution"])
+        self.assertEqual("candidate_proposed", result["engine_handoffs"]["capability_growth"]["candidate_state"])
+        self.assertFalse(result["engine_handoffs"]["capability_growth"]["permissions_granted"])
+        self.assertIn("test-only-unavailable-provider", result["capability_trust_provider_status"])
 
     def test_executor_must_return_structured_result(self):
         with self.assertRaises(orchestrator.ThreeEngineOrchestrationError):
