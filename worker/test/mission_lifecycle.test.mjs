@@ -95,3 +95,31 @@ test("host qualification cannot be asserted without independent attestation and 
     MissionContractError
   );
 });
+
+test("syntactically complete receipt claims cannot promote a mission without a trusted verifier", async () => {
+  const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
+  await assert.rejects(
+    transitionCanonicalMission(db, valid.mission_id, "validating", 9, "completed", "mission.completed", {
+      verified: true,
+      attempt_id: "attempt-1",
+      receipt_sha256: "a".repeat(64),
+      artifact_sha256: "b".repeat(64),
+      independent_verification_id: "observer-attestation-1"
+    }),
+    /adapters are connected/
+  );
+});
+test("host and execution states remain fail-closed until trusted adapters exist", async () => {
+  const db = { prepare() { return { bind() { return this; } }; }, async batch() { return []; } };
+  for (const [from, to] of [
+    ["awaiting_approval", "host_qualification"],
+    ["host_qualification", "dispatching"],
+    ["dispatching", "running"],
+    ["running", "validating"]
+  ]) {
+    await assert.rejects(
+      transitionCanonicalMission(db, valid.mission_id, from, 10, to, "mission.gated", {}),
+      /adapters are connected/
+    );
+  }
+});

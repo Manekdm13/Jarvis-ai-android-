@@ -107,7 +107,7 @@ export function validateMissionInput(input: MissionCreateInput): void {
 export async function createCanonicalMission(db: D1DatabaseLike, input: MissionCreateInput, ownerDeviceId: string): Promise<Record<string, unknown>> {
   if (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId)) throw new MissionContractError("Authenticated owner device identity is invalid.");
   validateMissionInput(input);
-  const objective = input.objective.trim();
+  const objective = input.objective;
   const objectiveHash = await sha256(objective);
   const contractHash = await sha256(json({ objective, plan: input.plan, capability_requirements: input.capability_requirements || [], resource_limits: input.resource_limits, allowed_paths: [...new Set(input.allowed_paths)], retry_budget: input.retry_budget }));
   const now = Date.now();
@@ -148,37 +148,10 @@ export async function transitionCanonicalMission(
   if (!Number.isInteger(expectedRevision) || expectedRevision < 1 || !/^[a-z][a-z0-9_.-]{1,95}$/.test(eventType)) throw new MissionContractError("Mission transition metadata is invalid.");
   const encodedPayload = json(payload);
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || encodedPayload.length > 16_384) throw new MissionContractError("Mission checkpoint payload must be a bounded JSON object.");
-  if (nextState === "host_qualification") {
-    if (expectedState !== "awaiting_approval" || payload.host_qualified !== true ||
-        typeof payload.workspace_sha256 !== "string" || !SHA256.test(payload.workspace_sha256) ||
-        typeof payload.host_attestation_sha256 !== "string" || !SHA256.test(payload.host_attestation_sha256) ||
-        typeof payload.owner_approval_sha256 !== "string" || !SHA256.test(payload.owner_approval_sha256) ||
-        !Number.isSafeInteger(payload.approval_expires_at_ms) || Number(payload.approval_expires_at_ms) <= Date.now()) {
-      throw new MissionContractError("Host qualification requires fresh owner approval and independent host attestation bound to the workspace.");
-    }
-  }
-  if (nextState === "dispatching" && (typeof payload.attempt_id !== "string" || !ID.test(payload.attempt_id) ||
-      typeof payload.workspace_sha256 !== "string" || !SHA256.test(payload.workspace_sha256) ||
-      typeof payload.command_profile !== "string" || !/^[a-z][a-z0-9-]{1,63}$/.test(payload.command_profile))) {
-    throw new MissionContractError("Dispatch requires a bound attempt, workspace digest, and fixed command profile.");
-  }
-  if (nextState === "running" && (typeof payload.attempt_id !== "string" || !ID.test(payload.attempt_id) ||
-      typeof payload.dispatch_id !== "string" || !ID.test(payload.dispatch_id) ||
-      typeof payload.fencing_token !== "string" || !SHA256.test(payload.fencing_token))) {
-    throw new MissionContractError("Running state requires a fenced authenticated dispatch attempt.");
-  }
-  if (nextState === "validating" && (typeof payload.attempt_id !== "string" || !ID.test(payload.attempt_id) ||
-      typeof payload.receipt_sha256 !== "string" || !SHA256.test(payload.receipt_sha256))) {
-    throw new MissionContractError("Validation requires an attempt-bound execution receipt.");
-  }
-  if (nextState === "completed") {
-    if (expectedState !== "validating" || payload.verified !== true ||
-        typeof payload.attempt_id !== "string" || !ID.test(payload.attempt_id) ||
-        typeof payload.receipt_sha256 !== "string" || !SHA256.test(payload.receipt_sha256) ||
-        typeof payload.artifact_sha256 !== "string" || !SHA256.test(payload.artifact_sha256) ||
-        typeof payload.independent_verification_id !== "string" || payload.independent_verification_id.length < 8) {
-      throw new MissionContractError("Completion requires an independently verified attempt receipt and artifact digest.");
-    }
+  if (["host_qualification", "dispatching", "running", "validating", "completed"].includes(nextState)) {
+    throw new MissionContractError(
+      "Execution-state advancement is disabled until the hardware-backed approval, independent host attestation, authenticated broker, and receipt-verification adapters are connected."
+    );
   }
   const now = Date.now();
   const update = db.prepare(
