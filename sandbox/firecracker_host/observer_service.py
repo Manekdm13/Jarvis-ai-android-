@@ -392,12 +392,14 @@ def main() -> None:
     parser.add_argument("--cgroup-parent", default="/sys/fs/cgroup/jarvis.slice")
     parser.add_argument("--netns-root", default="/run/netns")
     parser.add_argument("--proc-root", default="/proc")
+    parser.add_argument("--jailer-root", default="/srv/jailer/firecracker")
     args = parser.parse_args()
     signer = OpenSSLEd25519(private_key=args.private_key)
     observer = IndependentTeardownObserver(
         cgroup_parent=args.cgroup_parent,
         netns_root=args.netns_root,
         proc_root=args.proc_root,
+        jailer_root=args.jailer_root,
         run=subprocess.run,
     )
     ObserverAttestationService(
