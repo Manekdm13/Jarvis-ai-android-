@@ -70,6 +70,11 @@ export async function createCsvArtifact(
   await db.prepare(
     "INSERT INTO income_artifacts (artifact_id, filename, content_type, content, content_sha256, access_token_sha256, created_at, expires_at) VALUES (?, ?, 'text/csv; charset=utf-8', ?, ?, ?, ?, ?)"
   ).bind(id, filename, content, contentHash, tokenHash, createdAt, expiresAt).run();
+  const roundTrip = await readCsvArtifact(db, id, token, nowMs);
+  if (!roundTrip || roundTrip.content !== content || roundTrip.filename !== filename) {
+    await db.prepare("DELETE FROM income_artifacts WHERE artifact_id = ?").bind(id).run();
+    throw new Error("CSV artifact failed its post-write integrity check.");
+  }
   return {
     id,
     filename,
