@@ -34,12 +34,12 @@ internal class AiRouter(
     private val online: OnlineAiProvider,
     private val local: LocalAiProvider
 ) {
-    suspend fun generate(prompt: String, mode: AiMode): RoutedAiResponse {
+    suspend fun generate(prompt: String, mode: AiMode, localContext: String = ""): RoutedAiResponse {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         return when (mode) {
             AiMode.ONLINE_ONLY -> onlineResult(prompt)
-            AiMode.OFFLINE_ONLY -> generateLocal(prompt)
-            AiMode.AUTO -> generateLocalFirst(prompt)
+            AiMode.OFFLINE_ONLY -> generateLocal(prompt, localContext)
+            AiMode.AUTO -> generateLocalFirst(prompt, localContext)
         }
     }
 
@@ -48,10 +48,10 @@ internal class AiRouter(
         return RoutedAiResponse(result.text.requireResponse(), AiResponseSource.ONLINE, result.capabilityAssessmentJson)
     }
 
-    private suspend fun generateLocalFirst(prompt: String): RoutedAiResponse {
+    private suspend fun generateLocalFirst(prompt: String, localContext: String): RoutedAiResponse {
         if (local.status != LocalModelStatus.READY) return onlineResult(prompt)
         try {
-            return RoutedAiResponse(local.generate(prompt).requireResponse(), AiResponseSource.LOCAL)
+            return RoutedAiResponse(local.generate(withLocalContext(prompt, localContext)).requireResponse(), AiResponseSource.LOCAL)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -60,12 +60,15 @@ internal class AiRouter(
         }
     }
 
-    private suspend fun generateLocal(prompt: String): RoutedAiResponse {
+    private suspend fun generateLocal(prompt: String, localContext: String): RoutedAiResponse {
         check(local.status == LocalModelStatus.READY) {
             "Offline AI model is not ready (status: ${local.status}). Download or load a model first."
         }
-        return RoutedAiResponse(local.generate(prompt).requireResponse(), AiResponseSource.LOCAL)
+        return RoutedAiResponse(local.generate(withLocalContext(prompt, localContext)).requireResponse(), AiResponseSource.LOCAL)
     }
+
+    private fun withLocalContext(prompt: String, context: String): String =
+        if (context.isBlank()) prompt else "JARVIS CONTEXT:\\n$context\\n\\nUSER REQUEST:\\n$prompt"
 
     private fun String.requireResponse(): String {
         val normalized = trim()
