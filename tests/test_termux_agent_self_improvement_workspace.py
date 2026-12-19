@@ -595,6 +595,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             signature_text = req.get_header("X-jarvis-signature")
             self.assertTrue(signature_text)
             body = req.data
+            request_payload = __import__("json").loads(body)
+            self.assertEqual("jarvis_patch_v1", request_payload.get("outputFormat"))
             body_hash = __import__("hashlib").sha256(body).hexdigest()
             canonical = ".".join((timestamp, nonce, "POST", "/v1/chat", body_hash)).encode("utf-8")
             signature = __import__("base64").urlsafe_b64decode(
