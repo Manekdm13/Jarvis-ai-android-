@@ -46,6 +46,19 @@ const SERVICE_BLUEPRINTS: Array<{
     approvals: ["Approve comparison criteria and sources.", "Review claims before delivery."],
   },
   {
+    id: "business-lead-generation",
+    title: "Source-linked business lead research",
+    description: "Research target companies and publicly listed business contacts, capture explicitly published decision-maker names and roles, and produce a source-linked Google Sheet with a CSV export.",
+    requiredTools: [
+      "business.research.deliver", "google.sheets.create", "google.sheets.write", "google.sheets.share",
+      "owner.session.verify", "income.delegation.policy.read",
+      "artifacts.create", "artifacts.validate", "marketplace.deliverables.submit",
+    ],
+    keywords: ["lead generation", "business research", "prospecting", "companies", "contacts"],
+    boundary: "JARVIS gathers public-source candidates and can create a short-lived downloadable CSV. Relevance scores are term-overlap indicators, not proof of fit; all contacts and company identities remain unverified until reviewed. No outreach or client sharing occurs without owner approval.",
+    approvals: ["Confirm target industry, market, country, and lead count.", "Review every source and contact before sharing with a client."],
+  },
+  {
     id: "food-calculation",
     title: "Food formulation and process calculations",
     description: "Perform supported food-science calculations with explicit inputs, units and checked results.",
