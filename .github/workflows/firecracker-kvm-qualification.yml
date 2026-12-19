@@ -43,6 +43,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
       - name: Test digest-pinned host runtime factory loader
         run: python3 -m unittest discover -s tests -p 'test_firecracker_runtime_factory_loader.py' -v
+      - name: Test root-pinned Android ES256 owner signature verification
+        run: python3 -m unittest discover -s tests -p 'test_firecracker_owner_signature.py' -v
       - name: Run confined guest runtime and image tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_guest_*.py' -v
       - name: Run mutually authenticated vsock transport tests
