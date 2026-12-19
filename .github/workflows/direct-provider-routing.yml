@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "main"
+      - "feat/jarvis-direct-provider-routing-20261219"
   pull_request:
     branches:
       - "feat/fiverr-seller-mcp-readiness-20261219"
