@@ -11,6 +11,9 @@ const allRequiredTools = [
   "income.opportunities.discover",
   "income.opportunities.verify.sources",
   "business.research.deliver",
+  "google.sheets.create",
+  "google.sheets.write",
+  "google.sheets.share",
   "marketplace.upwork.oauth.status",
   "marketplace.upwork.jobs.search",
   "marketplace.upwork.proposals.submit",
@@ -32,6 +35,7 @@ const allQualifications = {
   incomeSearchProviderHealth: true,
   incomeSourceReaderQualified: true,
   businessResearchDeliveryQualified: true,
+  googleSheetsIntegrationQualified: true,
   marketplaceOAuthScopesQualified: true,
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
@@ -60,6 +64,8 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status,
     "wired_unqualified");
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status,
+    "missing");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "dedicated_work_executor")?.status,
@@ -84,6 +90,7 @@ test("all required capabilities qualify only when tools and independent evidence
 
   assert.equal(result.incomeWorkflowReady, true);
   assert.equal(result.businessResearchReady, true);
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "qualified");
   assert.equal(result.appInstallationReady, true);
   assert.equal(result.endToEndOperatorReady, true);
   assert.ok(result.capabilities.every((item) => item.status === "qualified"));
@@ -100,7 +107,17 @@ test("a missing tool or missing qualification blocks the whole income workflow",
     "missing");
 });
 
-test("Brain can request an honest live readiness inventory", async () => {
+
+test("business research is not ready for a Google Sheets client brief without Sheets tools", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools.filter((name) => !name.startsWith("google.sheets.")),
+    allQualifications,
+  );
+  assert.equal(result.businessResearchReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status, "qualified");
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "missing");
+});
+\ntest("Brain can request an honest live readiness inventory", async () => {
   const registry = new ToolRegistry();
   registry.register({
     name: "income.opportunities.discover",
