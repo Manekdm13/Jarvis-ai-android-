@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - "feat/income-operator-readiness-gates-20261219"
+      - "feat/jarvis-business-research-delivery-20261219"
 
 permissions:
   contents: read
