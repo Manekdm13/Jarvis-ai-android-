@@ -26,6 +26,8 @@ type BusinessLead = {
   publicBusinessEmails: string[];
   publicBusinessPhones: string[];
   status: "source_read_candidate" | "unreadable" | "rejected_redirect";
+  relevanceScore: number;
+  matchedTerms: string[];
 };
 type BusinessResearchOutput = {
   checkedAt: string;
@@ -55,7 +57,7 @@ function validInput(value: unknown): value is BusinessResearchInput {
     typeof v.industry === "string" && v.industry.trim().length >= 2 && v.industry.length <= 100 &&
     typeof v.targetMarket === "string" && v.targetMarket.trim().length >= 2 && v.targetMarket.length <= 120 &&
     typeof v.country === "string" && v.country.trim().length >= 2 && v.country.length <= 80 &&
-    Number.isInteger(v.maxLeads) && (v.maxLeads as number) >= 1 && (v.maxLeads as number) <= 10;
+    Number.isInteger(v.maxLeads) && (v.maxLeads as number) >= 1 && (v.maxLeads as number) <= 25;
 }
 
 function hostOf(value: string): string | null {
@@ -94,16 +96,25 @@ function extractPhones(text: string): string[] {
   return [...found];
 }
 
+function relevance(text: string, input: BusinessResearchInput): { score: number; matchedTerms: string[] } {
+  const haystack = text.toLowerCase();
+  const terms = [...new Set((input.industry + " " + input.targetMarket + " " + input.country)
+    .toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length >= 3))];
+  const matchedTerms = terms.filter((term) => haystack.includes(term)).slice(0, 12);
+  return { score: terms.length ? Math.round((matchedTerms.length / terms.length) * 100) : 0, matchedTerms };
+}
+
 function csvCell(value: string): string {
   return '"' + value.replace(/"/g, '""') + '"';
 }
 
 function makeCsv(leads: BusinessLead[]): string {
   const rows = [
-    ["Company", "Website", "Public business email", "Public business phone", "Source URL", "Research status"],
+    ["Company", "Website", "Public business email", "Public business phone", "Relevance score", "Matched search terms", "Evidence excerpt", "Source title", "Source URL", "Research status"],
     ...leads.map((lead) => [
       lead.company, lead.website, lead.publicBusinessEmails.join("; "),
-      lead.publicBusinessPhones.join("; "), lead.sourceUrl, lead.status,
+      lead.publicBusinessPhones.join("; "), String(lead.relevanceScore), lead.matchedTerms.join("; "),
+      lead.evidenceExcerpt, lead.sourceTitle, lead.sourceUrl, lead.status,
     ]),
   ];
   return rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
@@ -124,18 +135,28 @@ export function registerBusinessResearchDeliveryTool(
     maxAttempts: 1,
     validate: validInput,
     execute: async (input, context) => {
-      const query = [
-        input.industry.trim(),
-        input.targetMarket.trim(),
-        input.country.trim(),
-        "companies businesses official website contact about",
-        "-jobs -directory -social media",
-      ].join(" ");
-      const results = await search(query, context.signal);
-      if (!results || !Array.isArray(results.results)) {
-        throw new Error("Research provider returned an invalid result set.");
+      const queryVariants = [
+        [input.industry.trim(), input.targetMarket.trim(), input.country.trim(), "companies official website"].join(" "),
+        [input.industry.trim(), input.country.trim(), "businesses contact us official"].join(" "),
+        [input.industry.trim(), input.targetMarket.trim(), input.country.trim(), "suppliers manufacturers company"].join(" "),
+      ];
+      const searchResponses = await Promise.all(queryVariants.map((query) => search(query, context.signal)));
+      const merged = new Map<string, { title: string; url: string; snippet: string }>();
+      for (const response of searchResponses) {
+        if (!response || !Array.isArray(response.results)) {
+          throw new Error("Research provider returned an invalid result set.");
+        }
+        for (const candidate of response.results) {
+          if (typeof candidate.url !== "string" || typeof candidate.title !== "string") continue;
+          const host = hostOf(candidate.url);
+          if (!host) continue;
+          const existing = merged.get(host);
+          if (!existing || (candidate.snippet?.length || 0) > (existing.snippet?.length || 0)) {
+            merged.set(host, candidate);
+          }
+        }
       }
-      const candidates = results.results.slice(0, Math.min(20, input.maxLeads * 3));
+      const candidates = [...merged.values()].slice(0, Math.min(60, input.maxLeads * 6));
       const seen = new Set<string>();
       const leads: BusinessLead[] = [];
       let duplicateWebsitesRemoved = 0;
@@ -166,12 +187,13 @@ export function registerBusinessResearchDeliveryTool(
               company: candidate.title.trim().slice(0, 180),
               website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
               evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [],
-              status: "rejected_redirect",
+              status: "rejected_redirect", relevanceScore: 0, matchedTerms: [],
             });
           } else if (readable) {
             pagesRead++;
             const text = page.text.replace(/\s+/g, " ").trim();
             const title = page.title.trim().slice(0, 180) || candidate.title.trim().slice(0, 180);
+            const relevanceResult = relevance(title + " " + candidate.snippet + " " + text, input);
             leads.push({
               company: title,
               website,
@@ -181,13 +203,15 @@ export function registerBusinessResearchDeliveryTool(
               publicBusinessEmails: extractRoleEmails(text),
               publicBusinessPhones: extractPhones(text),
               status: "source_read_candidate",
+              relevanceScore: relevanceResult.score,
+              matchedTerms: relevanceResult.matchedTerms,
             });
           } else {
             leads.push({
               company: candidate.title.trim().slice(0, 180),
               website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
               evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [],
-              status: "unreadable",
+              status: "unreadable", relevanceScore: 0, matchedTerms: [],
             });
           }
         } catch {
@@ -195,7 +219,7 @@ export function registerBusinessResearchDeliveryTool(
             company: candidate.title.trim().slice(0, 180),
             website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
             evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [],
-            status: "unreadable",
+            status: "unreadable", relevanceScore: 0, matchedTerms: [],
           });
         }
         if (leads.length >= input.maxLeads) break;
@@ -246,6 +270,8 @@ export function registerBusinessResearchDeliveryTool(
           (sourceHost === host || sourceHost.endsWith("." + host) || host.endsWith("." + sourceHost)) &&
           lead.company.length > 0 && lead.company.length <= 180 &&
           lead.evidenceExcerpt.length <= 1000 &&
+          Number.isInteger(lead.relevanceScore) && lead.relevanceScore >= 0 && lead.relevanceScore <= 100 &&
+          lead.matchedTerms.length <= 12 && lead.matchedTerms.every((term) => term.length <= 40) &&
           lead.publicBusinessEmails.length <= 5 && lead.publicBusinessPhones.length <= 3 &&
           ["source_read_candidate", "unreadable", "rejected_redirect"].includes(lead.status);
       }) &&
