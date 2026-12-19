@@ -1589,7 +1589,7 @@ def _decode_ai_patch_object(reply):
             continue
         if isinstance(value, dict) and isinstance(value.get("summary"), str) and isinstance(value.get("patch"), str):
             return value
-    raise WorkspaceError("AI response did not contain a JSON object with string summary and patch fields.")
+    raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.")
 
 
 def parse_ai_patch(reply):
