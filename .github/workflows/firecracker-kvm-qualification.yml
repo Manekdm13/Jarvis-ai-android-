@@ -10,6 +10,7 @@ on:
       - feat/firecracker-node-specialist-profile-20261218
   pull_request:
     branches:
+      - "feat/**"
       - main
       - feat/three-engine-integrated-acceptance-20261217
       - feat/firecracker-fixed-python-compile-profile-20261218

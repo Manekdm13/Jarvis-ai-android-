@@ -1,0 +1,39 @@
+name: Fiverr seller MCP readiness validation
+
+on:
+  push:
+    branches:
+      - "feat/fiverr-seller-mcp-readiness-20261219"
+  pull_request:
+    branches:
+      - "feat/income-operator-readiness-gates-20261219"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-fiverr-readiness-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  worker-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --no-package-lock
+      - name: Run all Worker tests
+        run: npm test
+      - name: Type-check Worker
+        run: npm run typecheck
+      - name: Validate Worker deployment bundle without deploying
+        run: npx wrangler deploy --dry-run --outdir dist
