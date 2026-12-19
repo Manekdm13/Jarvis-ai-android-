@@ -126,6 +126,14 @@ async function readPublicOfficialPage(
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
   const host = target.hostname.toLowerCase().replace(/^www\./, "");
+  if ([...target.searchParams.keys()].some((key) =>
+    /token|secret|password|auth|session|credential|signature|(^|_)key($|_)/i.test(key))) {
+    throw new Error("Public source URL contains credential-like query parameters.");
+  }
+  for (const key of [...target.searchParams.keys()]) {
+    if (/^utm_/i.test(key) || /^(gclid|fbclid|mc_cid|mc_eid)$/i.test(key)) target.searchParams.delete(key);
+  }
+  target.hash = "";
   const isIpLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":");
   if (target.protocol !== "https:" || target.username || target.password || (target.port && target.port !== "443") ||
       !host.includes(".") || host === "localhost" || host.endsWith(".localhost") ||
