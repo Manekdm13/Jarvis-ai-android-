@@ -27,6 +27,24 @@ test("mission rejects cyclic or missing dependencies", () => {
   missing.plan[1].depends_on = ["missing"];
   assert.throws(() => validateMissionInput(missing), MissionContractError);
 });
+test("mission rejects missing string identifiers and normalized paths", () => {
+  const missingMissionId = structuredClone(valid);
+  delete missingMissionId.mission_id;
+  assert.throws(() => validateMissionInput(missingMissionId), MissionContractError);
+
+  const missingTaskId = structuredClone(valid);
+  delete missingTaskId.plan[0].id;
+  assert.throws(() => validateMissionInput(missingTaskId), MissionContractError);
+
+  const missingSpecialist = structuredClone(valid);
+  delete missingSpecialist.plan[0].specialist_id;
+  assert.throws(() => validateMissionInput(missingSpecialist), MissionContractError);
+
+  const normalizedPath = structuredClone(valid);
+  normalizedPath.allowed_paths = ["worker/./src"];
+  assert.throws(() => validateMissionInput(normalizedPath), MissionContractError);
+});
+
 test("mission rejects path traversal and excessive resource budgets", () => {
   const traversal = structuredClone(valid);
   traversal.allowed_paths = ["worker/../secrets"];
