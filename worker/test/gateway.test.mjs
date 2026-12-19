@@ -36,6 +36,7 @@ const env = (extra = {}) => ({
   OPENROUTER_API_KEY: "test-openrouter-key",
   GROQ_API_KEY: "test-groq-key",
   AI: { run: async () => ({ response: "Workers AI test" }) },
+  WORKERS_AI_ENABLED: "true",
   DEVICE_DB: createHealthDb(),
   CHAT_LIMITER: limiter,
   ...extra,
@@ -431,6 +432,17 @@ test("Cloudflare Workers AI uses the current free-tier model as a provider fallb
   assert.equal(data.provider, "workers_ai");
   assert.equal(data.reply, "Cloudflare reply");
   assert.equal(selectedModel, "@cf/zai-org/glm-4.7-flash");
+});
+
+test("Workers AI is not used unless explicitly enabled", async () => {
+  let calls = 0;
+  const res = await worker.fetch(request({ message: "hello" }), env({
+    JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
+    WORKERS_AI_ENABLED: "false",
+    AI: { run: async () => { calls++; return { response: "must not run" }; } },
+  }));
+  assert.equal(res.status, 503);
+  assert.equal(calls, 0);
 });
 
 test("actual oversized request bodies are rejected", async () => {
