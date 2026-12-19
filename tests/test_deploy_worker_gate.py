@@ -111,6 +111,23 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("vars.JARVIS_CI_DEVICE_ID != ''", job)
         self.assertIn('JARVIS_LIVE_GATEWAY_SMOKE: "1"', job)
 
+    def test_manual_signed_apk_dispatch_runs_live_preflight_on_main(self):
+        android = WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml"
+        source = android.read_text(encoding="utf-8")
+        self.assertIn(
+            "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || "
+            "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
+            source,
+        )
+        self.assertIn(
+            "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_signed_apk == true",
+            source,
+        )
+        self.assertIn(
+            "needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]",
+            source,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
