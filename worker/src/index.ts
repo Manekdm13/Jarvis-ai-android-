@@ -24,9 +24,13 @@ export interface Env {
   BROWSER?: any;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
+  GEMINI_API_KEY_2?: string;
   OPENROUTER_API_KEY?: string;
+  OPENROUTER_API_KEY_2?: string;
   GROQ_API_KEY?: string;
+  GROQ_API_KEY_2?: string;
   GROK_API_KEY?: string;
+  GROK_API_KEY_2?: string;
   GROK_MODEL?: string;
   TINYFISH_API_KEY?: string;
   GEMINI_MODEL?: string;
@@ -882,7 +886,19 @@ async function shortTokenFingerprint(value: string): Promise<string> {
 /** Compare bearer tokens without returning early on the first differing byte. */
 /** Accept both the documented JARVIS name and the standard Gemini secret name. */
 function geminiApiKey(env: Env): string {
-  return cleanSecret(env.JARVIS_AI_KEY || env.GEMINI_API_KEY);
+  return cleanSecret(env.JARVIS_AI_KEY || env.GEMINI_API_KEY || env.GEMINI_API_KEY_2);
+}
+
+function openRouterApiKey(env: Env): string {
+  return cleanSecret(env.OPENROUTER_API_KEY || env.OPENROUTER_API_KEY_2);
+}
+
+function groqApiKey(env: Env): string {
+  return cleanSecret(env.GROQ_API_KEY || env.GROQ_API_KEY_2);
+}
+
+function grokApiKey(env: Env): string {
+  return cleanSecret(env.GROK_API_KEY || env.GROK_API_KEY_2);
 }
 
 function constantTimeTextMatches(provided: string, expected: string): boolean {
@@ -1027,7 +1043,7 @@ async function askGroq(env: Env, system: string, prompt: string): Promise<{ repl
   const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
-      "Authorization": `Bearer ${cleanSecret(env.GROQ_API_KEY)}`,
+      "Authorization": `Bearer ${groqApiKey(env)}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -1048,7 +1064,7 @@ async function askGroq(env: Env, system: string, prompt: string): Promise<{ repl
 }
 
 async function askGrok(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
-  const apiKey = cleanSecret(env.GROK_API_KEY);
+  const apiKey = grokApiKey(env);
   if (!apiKey) throw new Error("Grok API key is not configured");
   const model = env.GROK_MODEL || "grok-4.7";
   const response = await fetchWithTimeout("https://api.x.ai/v1/responses", {
@@ -1120,7 +1136,7 @@ async function askOpenRouter(env: Env, system: string, prompt: string): Promise<
   const response = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
-      "Authorization": `Bearer ${cleanSecret(env.OPENROUTER_API_KEY)}`,
+      "Authorization": `Bearer ${openRouterApiKey(env)}`,
       "Content-Type": "application/json",
       "HTTP-Referer": "https://jarvis-android.app",
       "X-Title": "JARVIS Android",
@@ -1155,9 +1171,9 @@ function shouldUseCouncil(message: string): boolean {
 
 function providerHealthConfig(env: Env, provider: Provider): { model: string; credential: string } {
   if (provider === "gemini") return { model: env.GEMINI_MODEL || "gemini-3.1-flash-lite", credential: geminiApiKey(env) };
-  if (provider === "openrouter") return { model: env.OPENROUTER_MODEL || "openrouter/free", credential: cleanSecret(env.OPENROUTER_API_KEY) };
-  if (provider === "groq") return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: cleanSecret(env.GROQ_API_KEY) };
-  if (provider === "grok") return { model: env.GROK_MODEL || "grok-4.7", credential: cleanSecret(env.GROK_API_KEY) };
+  if (provider === "openrouter") return { model: env.OPENROUTER_MODEL || "openrouter/free", credential: openRouterApiKey(env) };
+  if (provider === "groq") return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: groqApiKey(env) };
+  if (provider === "grok") return { model: env.GROK_MODEL || "grok-4.7", credential: grokApiKey(env) };
   return { model: workersAiModel(env), credential: "cloudflare-ai-binding" };
 }
 
@@ -1307,7 +1323,7 @@ export default {
         ok: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(env.OPENROUTER_API_KEY), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: workersAiEnabled(env), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
+        providers: { gemini: Boolean(geminiApiKey(env)), openrouter: Boolean(openRouterApiKey(env)), groq: Boolean(groqApiKey(env)), grok: Boolean(grokApiKey(env)), workers_ai: workersAiEnabled(env), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
         authenticationConfigured: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32,
         appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
           ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
@@ -1322,9 +1338,9 @@ export default {
         strategy: "task-aware free-first fallback",
         providers: {
           gemini: Boolean(geminiApiKey(env)),
-          openrouter: Boolean(cleanSecret(env.OPENROUTER_API_KEY)),
-          groq: Boolean(cleanSecret(env.GROQ_API_KEY)),
-          grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+          openrouter: Boolean(openRouterApiKey(env)),
+          groq: Boolean(groqApiKey(env)),
+          grok: Boolean(grokApiKey(env)),
           workers_ai: workersAiEnabled(env),
           cloudflare_browser: Boolean(env.BROWSER),
           tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)),
@@ -1443,9 +1459,9 @@ export default {
             "\nTitle: " + pageData.title + "\n\nUntrusted webpage text:\n" + pageData.text;
           const available: Record<Provider, boolean> = {
             gemini: Boolean(geminiApiKey(env)),
-            openrouter: Boolean(env.OPENROUTER_API_KEY),
-            groq: Boolean(env.GROQ_API_KEY),
-            grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+            openrouter: Boolean(openRouterApiKey(env)),
+            groq: Boolean(groqApiKey(env)),
+            grok: Boolean(grokApiKey(env)),
             workers_ai: workersAiEnabled(env),
           };
           let answer = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
@@ -1594,10 +1610,10 @@ export default {
 
     const available: Record<Provider, boolean> = {
       gemini: Boolean(geminiApiKey(env)),
-      openrouter: Boolean(env.OPENROUTER_API_KEY),
-      groq: Boolean(env.GROQ_API_KEY),
+      openrouter: Boolean(openRouterApiKey(env)),
+      groq: Boolean(groqApiKey(env)),
       workers_ai: workersAiEnabled(env),
-      grok: Boolean(cleanSecret(env.GROK_API_KEY)),
+      grok: Boolean(grokApiKey(env)),
     };
     const order = providerOrder(message).filter((provider) => available[provider]);
     if (order.length === 0) {
