@@ -100,6 +100,7 @@ export function discoverSellableServiceDrafts(
     ownerApprovalRequired: [...blueprint.approvals],
   }));
   const notYetSellable = [
+    "Business lead-generation jobs requiring a Google Sheet are not yet sellable: Google Sheets OAuth, an authenticated owner session and safe client-sharing approval are not connected.",
     "Website and app development: no complete build, deployment and client-delivery toolchain is registered yet.",
     "Automated marketplace publishing, client messaging, contract acceptance and paid-order management are not implemented.",
     "Payment collection, payout reconciliation and withdrawals are not implemented.",
