@@ -36,7 +36,7 @@ type ArtifactCreator = (filename: string, content: string) => Promise<CsvArtifac
 
 type BusinessResearchOutput = {
   checkedAt: string;
-  target: { industry: string; targetMarket: string; country: string };
+  target: { industry: string; targetMarket: string; country: string; maxLeads: number };
   status: "research_candidates_unverified";
   leads: BusinessLead[];
   failedCandidates: BusinessLead[];
@@ -336,6 +336,7 @@ export function registerBusinessResearchDeliveryTool(
           industry: input.industry.trim(),
           targetMarket: input.targetMarket.trim(),
           country: input.country.trim(),
+          maxLeads: input.maxLeads,
         },
         status: "research_candidates_unverified",
         leads: outputLeads,
@@ -371,6 +372,7 @@ export function registerBusinessResearchDeliveryTool(
       output.target.industry === input.industry.trim() &&
       output.target.targetMarket === input.targetMarket.trim() &&
       output.target.country === input.country.trim() &&
+      output.target.maxLeads === input.maxLeads &&
       output.leads.length <= input.maxLeads &&
       output.leads.every((lead) => lead.status === "source_read_candidate") &&
       output.failedCandidates.length <= Math.min(input.maxLeads * 3, 20) &&
