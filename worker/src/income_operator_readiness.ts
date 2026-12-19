@@ -26,6 +26,7 @@ export type IncomeOperatorCapability = {
 export type IncomeOperatorReadiness = {
   checkedAt: string;
   incomeWorkflowReady: boolean;
+  businessResearchReady: boolean;
   appInstallationReady: boolean;
   endToEndOperatorReady: boolean;
   capabilities: IncomeOperatorCapability[];
@@ -145,11 +146,14 @@ export function assessIncomeOperatorReadiness(
   const incomeWorkflowReady = capabilities
     .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
     .every((capability) => capability.status === "qualified");
+  const businessResearchReady = capabilities.find((capability) =>
+    capability.id === "business_research_delivery")?.status === "qualified";
   const appInstallationReady = capabilities.find((capability) =>
     capability.id === "android_app_installation")?.status === "qualified";
   return {
     checkedAt: new Date().toISOString(),
     incomeWorkflowReady,
+    businessResearchReady,
     appInstallationReady,
     endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
     capabilities,
@@ -184,6 +188,8 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.incomeWorkflowReady === output.capabilities
         .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
         .every((capability) => capability.status === "qualified") &&
+      output.businessResearchReady === (output.capabilities.find((capability) =>
+        capability.id === "business_research_delivery")?.status === "qualified") &&
       output.appInstallationReady === (output.capabilities.find((capability) =>
         capability.id === "android_app_installation")?.status === "qualified") &&
       output.endToEndOperatorReady === (output.incomeWorkflowReady && output.appInstallationReady) &&
