@@ -470,6 +470,13 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch("I cannot provide a patch for this request.")
+        # Enforce both transport-response and patch-size limits before review/apply.
+        oversized_response = json.dumps({"summary": "No change", "patch": ""}) + (" " * 24000)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(oversized_response)
+        oversized_patch = "diff --git a/sample.py b/sample.py\\n" + ("x" * 6000)
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.parse_ai_patch(json.dumps({"summary": "Too large", "patch": oversized_patch}))
 
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
