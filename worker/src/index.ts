@@ -8,6 +8,9 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
+import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
+import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
 import {
   providerCanAttempt,
   providerConfigFingerprint,
@@ -21,6 +24,7 @@ import {
 export interface Env {
   DEVICE_DB?: D1Like;
   JARVIS_DEVICE_TOKEN?: string;
+  JARVIS_PUBLIC_ORIGIN?: string;
   BROWSER?: any;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
@@ -256,6 +260,130 @@ function validateSelfImprovementPayload(value: unknown): string | null {
 }
 
 
+function validateFirecrackerExecutionPayload(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "A host execution payload object is required.";
+  const payload = value as Record<string, unknown>;
+  if (Object.keys(payload).sort().join(",") !== "base_revision,checks,mission,profiles") {
+    return "Host execution payload contains unknown or missing fields.";
+  }
+  if (typeof payload.base_revision !== "string" || !/^[0-9a-f]{40}$/.test(payload.base_revision)) {
+    return "Host execution requires a full immutable source revision.";
+  }
+  const profileChecks: Record<string, string> = {
+    "python-tests": "python_tests",
+    "python-compile": "python_compile",
+    "worker-specialists": "worker_specialist_tests",
+  };
+  const checks = payload.checks;
+  const profiles = payload.profiles;
+  if (!Array.isArray(checks) || checks.length !== 1 ||
+      !Array.isArray(profiles) || profiles.length !== 1 ||
+      typeof checks[0] !== "string" || typeof profiles[0] !== "string" ||
+      profileChecks[profiles[0]] !== checks[0]) {
+    return "Host execution must select exactly one supported profile/check pair.";
+  }
+  const mission = payload.mission;
+  if (!mission || typeof mission !== "object" || Array.isArray(mission)) return "A mission envelope is required.";
+  const envelope = mission as Record<string, unknown>;
+  if (typeof envelope.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(envelope.id) ||
+      envelope.approved_by_user !== true || !Array.isArray(envelope.tasks) ||
+      envelope.tasks.length < 1 || envelope.tasks.length > 32) {
+    return "Host execution requires a bounded explicitly approved mission and task list.";
+  }
+  const taskIds = envelope.tasks.map(task =>
+    task && typeof task === "object" && !Array.isArray(task)
+      ? (task as Record<string, unknown>).id : null
+  );
+  if (taskIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) ||
+      new Set(taskIds).size !== taskIds.length) {
+    return "Mission task identities must be unique, bounded identifiers.";
+  }
+  const approval = envelope.execution_approval;
+  if (!approval || typeof approval !== "object" || Array.isArray(approval)) {
+    return "A direct owner execution approval is required.";
+  }
+  const signed = approval as Record<string, unknown>;
+  const requiredApprovalFields = [
+    "allowed_paths", "attempt_id", "command_profile", "expires_at_ms", "fencing_token",
+    "issued_at_ms", "mission_id", "network_policy", "owner_id", "resource_limits",
+    "schema_version", "signature", "signing_key_id", "task_id", "workspace_digest",
+  ].sort();
+  if (Object.keys(signed).sort().join(",") !== requiredApprovalFields.join(",") ||
+      signed.schema_version !== 1 || typeof signed.schema_version !== "number" ||
+      signed.mission_id !== envelope.id ||
+      typeof signed.task_id !== "string" || !taskIds.includes(signed.task_id) ||
+      signed.command_profile !== profiles[0] ||
+      typeof signed.owner_id !== "string" || !signed.owner_id ||
+      typeof signed.attempt_id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(signed.attempt_id) ||
+      typeof signed.signing_key_id !== "string" || !signed.signing_key_id ||
+      !isCanonicalBase64UrlDerEcdsa(signed.signature) ||
+      typeof signed.workspace_digest !== "string" || !/^[0-9a-f]{64}$/.test(signed.workspace_digest) ||
+      typeof signed.fencing_token !== "string" || !/^[0-9a-f]{64,128}$/.test(signed.fencing_token) ||
+      signed.network_policy !== "deny_all") {
+    return "Owner approval must match the exact pinned-host approval schema and mission/task/profile scope.";
+  }
+  const issued = signed.issued_at_ms;
+  const expires = signed.expires_at_ms;
+  const now = Date.now();
+  if (typeof issued !== "number" || !Number.isSafeInteger(issued) ||
+      typeof expires !== "number" || !Number.isSafeInteger(expires) ||
+      issued < 0 || expires <= issued ||
+      now < issued || now >= expires ||
+      expires - issued > 10 * 60 * 1000) {
+    return "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap.";
+  }
+  const allowedPaths = signed.allowed_paths;
+  const forbiddenSegments = new Set([
+    ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+    ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential",
+  ]);
+  const forbiddenNames = new Set([
+    ".env", ".env.local", ".npmrc", ".pypirc", ".netrc",
+    "id_rsa", "id_ed25519", "authorized_keys",
+    "google-services.json", "local.properties",
+  ]);
+  const seenPaths = new Set<string>();
+  const pathsAreSafe = Array.isArray(allowedPaths) && allowedPaths.length >= 1 &&
+    allowedPaths.length <= 64 && allowedPaths.every(path => {
+      if (typeof path !== "string" || path.length < 1 || path.length > 180 ||
+          path.startsWith("/") || path.includes("\\") || path.includes("\u0000")) return false;
+      const parts = path.split("/");
+      const lowered = parts.map(part => part.toLowerCase());
+      const name = lowered[lowered.length - 1];
+      const key = path.toLowerCase();
+      if (parts.some(part => part === "" || part === "." || part === "..") ||
+          lowered.some(part => forbiddenSegments.has(part)) ||
+          forbiddenNames.has(name) || name.startsWith(".env.") ||
+          /\.(pem|key|p12|pfx|keystore|jks)$/.test(name) || seenPaths.has(key)) return false;
+      seenPaths.add(key);
+      return true;
+    });
+  if (!pathsAreSafe) {
+    return "Owner approval contains an invalid, duplicate, protected, or unbounded path allowlist.";
+  }
+  const limits = signed.resource_limits;
+  const limitCaps: Record<string, number> = {
+    cpu_millis: 16_000,
+    memory_bytes: 16 * 1024 ** 3,
+    disk_bytes: 10 * 1024 ** 3,
+    pids: 512,
+    wall_clock_ms: 60 * 60 * 1000,
+    output_bytes: 64 * 1024 ** 2,
+  };
+  if (!limits || typeof limits !== "object" || Array.isArray(limits) ||
+      Object.keys(limits).sort().join(",") !== Object.keys(limitCaps).sort().join(",")) {
+    return "Owner approval must specify the exact host resource-limit set.";
+  }
+  const resourceLimits = limits as Record<string, unknown>;
+  if (Object.entries(limitCaps).some(([name, cap]) => {
+    const limit = resourceLimits[name];
+    return typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0 || limit > cap;
+  })) {
+    return "Owner approval resource limits exceed the host hard caps.";
+  }
+  return null;
+}
+
 function base64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -266,6 +394,38 @@ function decodeBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
   return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+function isCanonicalBase64UrlDerEcdsa(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  let der: Uint8Array;
+  try {
+    der = decodeBase64Url(value);
+  } catch {
+    return false;
+  }
+  if (base64Url(der) !== value || der.length < 8 || der.length > 72 ||
+      der[0] !== 0x30 || der[1] !== der.length - 2) return false;
+
+  let offset = 2;
+  for (let index = 0; index < 2; index++) {
+    if (offset + 2 > der.length || der[offset] !== 0x02) return false;
+    const length = der[offset + 1];
+    offset += 2;
+    if (length < 1 || length > 33 || offset + length > der.length) return false;
+
+    const first = der[offset];
+    if ((first & 0x80) !== 0) return false;
+    if (length > 1 && first === 0 && (der[offset + 1] & 0x80) === 0) return false;
+    if (length === 33 && (first !== 0 || (der[offset + 1] & 0x80) === 0)) return false;
+    let nonZero = false;
+    for (let byte = 0; byte < length; byte++) {
+      if (der[offset + byte] !== 0) nonZero = true;
+    }
+    if (!nonZero) return false;
+    offset += length;
+  }
+  return offset === der.length;
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -410,8 +570,8 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   // Signed Android dispatch: no bootstrap or Termux credential is present in
   // the APK. Canonical bytes are timestamp.nonce.JSON({device_id,action,payload}).
   if (request.method === "POST" && url.pathname === "/v1/device/tasks/signed") {
-    const body = await readSmallJson(request, 10000);
-    if (!body || !validDeviceId(body.device_id) || body.action !== "self_improvement_workspace" ||
+    const body = await readSmallJson(request, 128000);
+    if (!body || !validDeviceId(body.device_id) || !["self_improvement_workspace", "firecracker_execution"].includes(String(body.action)) ||
         typeof body.dispatch_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.dispatch_id) ||
         typeof body.timestamp !== "number" || !Number.isSafeInteger(body.timestamp) ||
         Math.abs(Date.now() - body.timestamp) > 60_000 ||
@@ -422,7 +582,7 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const activeDevice = await env.DEVICE_DB.prepare(
       "SELECT device_id, revoked_at FROM devices WHERE device_id = ?"
     ).bind(body.device_id).first();
-    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired Termux device is not registered or has been revoked." }, 403);
+    if (!activeDevice || activeDevice.revoked_at) return json({ error: "The paired device is not registered or has been revoked." }, 403);
     const keyRow = await env.DEVICE_DB.prepare(
       "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
     ).bind(body.device_id).first();
@@ -430,7 +590,9 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
       ? body.payload as Record<string, unknown> : null;
     if (!payload) return json({ error: "A mission payload is required." }, 400);
-    const validationError = validateSelfImprovementPayload(payload);
+    const validationError = body.action === "firecracker_execution"
+      ? validateFirecrackerExecutionPayload(payload)
+      : validateSelfImprovementPayload(payload);
     if (validationError) return json({ error: validationError }, 400);
     const signedObject = { device_id: body.device_id, action: body.action, dispatch_id: body.dispatch_id, payload };
     const canonical = String(body.timestamp) + "." + body.nonce + "." + JSON.stringify(signedObject);
@@ -1169,6 +1331,35 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
   return json({ audioBase64, mimeType, voice, model });
 }
 
+async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): Promise<Response> {
+  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (!env.DEVICE_DB) return json({ error: "Artifact storage is not configured." }, 503);
+  const pathParts = url.pathname.split("/");
+  const artifactId = pathParts.length === 4 && pathParts[1] === "v1" && pathParts[2] === "artifacts"
+    ? pathParts[3] : "";
+  const token = url.searchParams.get("token") || "";
+  if (!artifactId || token.length < 40 || token.length > 48) return json({ error: "Artifact not found." }, 404);
+  const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + artifactId });
+  if (!rate.success) return json({ error: "Artifact download rate limit reached." }, 429);
+  try {
+    const artifact = await readCsvArtifact(env.DEVICE_DB, artifactId, token);
+    if (!artifact) return json({ error: "Artifact not found or expired." }, 404);
+    return new Response(artifact.content, {
+      status: 200,
+      headers: {
+        ...cors,
+        "Content-Type": artifact.contentType,
+        "Content-Disposition": "attachment; filename=\"" + artifact.filename + "\"",
+        "Cache-Control": "private, no-store, max-age=0",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  } catch {
+    return json({ error: "Artifact could not be retrieved." }, 503);
+  }
+}
+
 async function handleFoodCalculation(request: Request, env: Env): Promise<Response> {
   const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
   const rate = await env.CHAT_LIMITER.limit({ key: "food-calculate:" + clientIp });
@@ -1197,6 +1388,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (url.pathname.startsWith("/v1/artifacts/")) return handleCsvArtifactDownload(request, url, env);
     if (url.pathname.startsWith("/v1/device/")) return handleDeviceBridge(request, url, env);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({
@@ -1381,8 +1573,19 @@ export default {
     if (publicSearch) {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
       registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
+      const artifactOrigin = env.JARVIS_PUBLIC_ORIGIN || "";
+      registerBusinessResearchDeliveryTool(
+        coreToolRegistry,
+        publicSearch,
+        (url, signal) => readPublicOfficialPage(env, url, signal),
+        env.DEVICE_DB && artifactOrigin
+          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, artifactOrigin, filename, content)
+          : undefined,
+        artifactOrigin || undefined,
+      );
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
+    registerIncomeDelegationPolicyTool(coreToolRegistry);
     registerFoodScienceTools(coreToolRegistry);
     registerServiceBusinessTools(coreToolRegistry);
     const brainToolRouter = new BrainToolRouter(

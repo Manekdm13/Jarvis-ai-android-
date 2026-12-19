@@ -3,7 +3,6 @@ import { ToolRegistry } from "./tool_registry.ts";
 type VerificationCandidate = { title: string; url: string };
 type VerificationInput = { country: string; candidates: VerificationCandidate[] };
 type VerificationSource = { title: string; url: string; snippet: string; pageRead: "read" | "unavailable" | "rejected_redirect"; httpStatus: number | null; pageTitle: string; evidenceExcerpt: string };
-type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
 type CandidateAssessment = {
   title: string;
   url: string;
@@ -31,7 +30,8 @@ function validCandidate(candidate: unknown): candidate is VerificationCandidate 
       typeof item.url !== "string" || item.url.length > 2048) return false;
   try {
     const url = new URL(item.url);
-    return url.protocol === "https:" && !url.username && !url.password && !!url.hostname && isKnownProviderDomain(url.href);
+    return url.protocol === "https:" && !url.username && !url.password &&
+      !!url.hostname && isKnownProviderDomain(url.href);
   } catch { return false; }
 }
 
@@ -40,7 +40,7 @@ function validateInput(value: unknown): value is VerificationInput {
   const input = value as Record<string, unknown>;
   return Object.keys(input).length === 2 &&
     typeof input.country === "string" && input.country.trim().length >= 2 && input.country.length <= 80 &&
-    Array.isArray(input.candidates) && input.candidates.length >= 1 && input.candidates.length <= 3 &&
+    Array.isArray(input.candidates) && input.candidates.length >= 1 && input.candidates.length <= 5 &&
     input.candidates.every(validCandidate);
 }
 
@@ -73,6 +73,8 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
   } catch { return false; }
 }
 
+type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
+
 function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSourceCandidate[] {
   if (!value || typeof value !== "object" ||
       !Array.isArray((value as {results?: unknown}).results)) return [];
@@ -85,14 +87,14 @@ function officialSourceCandidates(candidateUrl: string, value: unknown): Verific
     try {
       const url = new URL(item.url);
       if (url.protocol !== "https:" || url.username || url.password ||
-          !isKnownProviderDomain(url.href) || !sameProviderDomain(candidateUrl, url.href) || seen.has(url.href)) continue;
+          !sameProviderDomain(candidateUrl, url.href) || seen.has(url.href)) continue;
       seen.add(url.href);
       sources.push({
         title: item.title.trim().slice(0, 240),
         url: url.href.slice(0, 2048),
         snippet: typeof item.snippet === "string" ? item.snippet.replace(/\s+/g, " ").trim().slice(0, 600) : "",
       });
-      if (sources.length >= 2) break;
+      if (sources.length >= 3) break;
     } catch { /* Ignore malformed public search results. */ }
   }
   return sources;
@@ -169,7 +171,7 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
         return assessment.url === new URL(candidate.url).href &&
           assessment.title === candidate.title.trim().slice(0, 240) &&
           ["official_pages_read_unverified", "official_source_candidates_found", "no_official_source_found", "search_unavailable"].includes(assessment.status) &&
-          assessment.sources.length <= 2 &&
+          assessment.sources.length <= 3 &&
           assessment.status === (assessment.sources.some((source) => source.pageRead === "read" && source.evidenceExcerpt.length >= 80)
             ? "official_pages_read_unverified"
             : assessment.sources.length > 0 ? "official_source_candidates_found"

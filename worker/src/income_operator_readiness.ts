@@ -3,15 +3,19 @@ import { ToolRegistry } from "./tool_registry.ts";
 export type IncomeOperatorQualificationKey =
   | "incomeSearchProviderHealth"
   | "incomeSourceReaderQualified"
-  | "marketplaceOAuthScopesQualified"
   | "serviceListingPublishingQualified"
+  | "businessResearchDeliveryQualified"
+  | "googleSheetsIntegrationQualified"
+  | "ownerAuthenticationQualified"
+  | "marketplaceOAuthScopesQualified"
+  | "fiverrApiScopesQualified"
+  | "marketplaceOAuthScopesQualified"
   | "ownerDelegationPolicyQualified"
   | "dedicatedHostAttested"
   | "artifactDeliveryQualified"
   | "payoutAdapterQualified"
   | "payoutDestinationVerified"
-  | "androidInstallerQualified"
-  | "fiverrApiScopesQualified";
+  | "androidInstallerQualified";
 
 export type IncomeOperatorQualificationEvidence =
   Partial<Record<IncomeOperatorQualificationKey, true>>;
@@ -27,6 +31,7 @@ export type IncomeOperatorCapability = {
 export type IncomeOperatorReadiness = {
   checkedAt: string;
   incomeWorkflowReady: boolean;
+  businessResearchReady: boolean;
   appInstallationReady: boolean;
   endToEndOperatorReady: boolean;
   capabilities: IncomeOperatorCapability[];
@@ -49,7 +54,7 @@ const REQUIREMENTS: Array<{
   },
   {
     id: "official_source_verification",
-    label: "Read and verify official eligibility, fees, terms and payout pages",
+    label: "Read official eligibility, fees, terms and payout pages; retain human verification gate",
     requiredTools: ["income.opportunities.verify.sources"],
     qualification: "incomeSourceReaderQualified",
     incomeCritical: true,
@@ -86,6 +91,40 @@ const REQUIREMENTS: Array<{
     label: "Publish verified JARVIS service offers under the owner-owned profile where platform rules permit",
     requiredTools: ["marketplace.services.listings.publish"],
     qualification: "serviceListingPublishingQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "business_research_delivery",
+    label: "Research business websites, extract public business contacts and create a source-linked CSV deliverable",
+    requiredTools: ["business.research.deliver"],
+    qualification: "businessResearchDeliveryQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "google_sheets_delivery",
+    label: "Create and populate the client-required Google Sheet, then provide a shareable deliverable",
+    requiredTools: ["google.sheets.create", "google.sheets.write", "google.sheets.share"],
+    qualification: "googleSheetsIntegrationQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "owner_authenticated_session",
+    label: "Verify an authenticated owner principal before any account connection or privileged external action",
+    requiredTools: ["owner.session.verify"],
+    qualification: "ownerAuthenticationQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "marketplace_access",
+    label: "Official marketplace authorization, job access and proposal/contract actions",
+    requiredTools: [
+      "marketplace.upwork.oauth.status",
+      "marketplace.upwork.jobs.search",
+      "marketplace.upwork.proposals.submit",
+      "marketplace.upwork.contracts.read",
+      "marketplace.upwork.contracts.accept",
+    ],
+    qualification: "marketplaceOAuthScopesQualified",
     incomeCritical: true,
   },
   {
@@ -160,18 +199,27 @@ export function assessIncomeOperatorReadiness(
   const incomeWorkflowReady = capabilities
     .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
     .every((capability) => capability.status === "qualified");
+  const businessResearchReady =
+    capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "artifact_quality_and_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "owner_delegation_policy")?.status === "qualified";
   const appInstallationReady = capabilities.find((capability) =>
     capability.id === "android_app_installation")?.status === "qualified";
   return {
     checkedAt: new Date().toISOString(),
     incomeWorkflowReady,
+    businessResearchReady,
     appInstallationReady,
     endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
     capabilities,
     limitations: [
       "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
-      "The official-source reader extracts bounded public-page text from known provider domains, but content remains unverified until independently checked for authority, freshness, country eligibility, fees, payout methods and terms.",
-      "Service offers are drafts only until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
+      "The official-source tool reads same-provider public pages and returns excerpts as evidence candidates only; it does not establish legal authority, completeness, freshness or eligibility.",
+      "Business research outputs are source-linked candidates, not independently verified businesses or permission to contact them; a human must review the data and applicable outreach rules. The current Worker produces an import-ready CSV, not a Google Sheet, until an authorized Sheets integration is connected.",
+      "Service offers remain drafts until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
+      "The current chat endpoint is rate-limited but does not establish an authenticated owner principal; account linking, external sharing and privileged marketplace actions must remain disabled until owner authentication and per-action approvals are qualified.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
       "Fiverr API access requires an approved confidential OAuth client and user consent with PKCE; there is no self-service client registration. Current documented seller Gig endpoints are read-only, so publishing a Gig, accepting orders, submitting deliveries and reading payouts require separately verified supported routes.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
@@ -200,12 +248,19 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.incomeWorkflowReady === output.capabilities
         .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
         .every((capability) => capability.status === "qualified") &&
+      output.businessResearchReady === (
+        output.capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "artifact_quality_and_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "owner_delegation_policy")?.status === "qualified"
+      ) &&
       output.appInstallationReady === (output.capabilities.find((capability) =>
         capability.id === "android_app_installation")?.status === "qualified") &&
       output.endToEndOperatorReady === (output.incomeWorkflowReady && output.appInstallationReady) &&
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 9,
+      output.limitations.length === 12,
   });
 }
