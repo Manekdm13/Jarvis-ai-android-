@@ -23,6 +23,18 @@ Provider availability, rate limits, quotas, and pricing depend on the provider a
 **Important:** Cloudflare Workers AI is still an online service. It is not an offline/on-device fallback. JARVIS does not yet include a local language model.
 
 
+## JARVIS-owned gateway roadmap
+
+The Worker is the JARVIS-owned routing/control plane; model inference is currently supplied by external providers. The roadmap keeps those responsibilities separate:
+
+1. **Request-level resilience (implemented in this branch):** task-aware routing, bounded provider timeouts, provider failover, and no duplicate provider calls when a multi-model council falls back within the same request.
+2. **Persistent provider health (next):** record provider health and cooldowns in a durable store so repeated 401/429/5xx/timeouts are not sent to on every new request. Authentication failures should remain disabled until credentials/configuration change; rate limits and transient failures should use bounded cooldowns.
+3. **Operational observability:** expose provider reachability, last error class, latency, selected model, and fallback count without exposing prompts, credentials, or sensitive response data.
+4. **Three-engine routing:** use one gateway contract for self-improvement, capability growth, and specialist execution, with task-specific model policies and approval boundaries.
+5. **Offline continuity:** add a separately packaged on-device model and a durable task queue. Cloudflare Workers AI is not an offline model and must not be described as one.
+
+No production provider secret, account quota, Worker deployment, or paid provider is changed by this roadmap. Enable a provider only after its credentials, current terms, quotas, and possible charges are verified.
+
 ## First connection: Gemini
 
 1. In Google AI Studio, create or copy your Gemini API key. Never paste it into the Android app, GitHub, or ChatGPT.
