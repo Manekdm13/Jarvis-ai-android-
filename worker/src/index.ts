@@ -5,7 +5,6 @@ import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.t
 import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
-import { searchTinyFish } from "./tinyfish_search.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
@@ -19,7 +18,6 @@ export interface Env {
   GROQ_API_KEY?: string;
   GROK_API_KEY?: string;
   GROK_MODEL?: string;
-  TINYFISH_API_KEY?: string;
   GEMINI_MODEL?: string;
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
@@ -39,16 +37,6 @@ async function searchPublicWeb(
   query: string,
   signal: AbortSignal,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
-  // Prefer the documented TinyFish Search API when a server-side key is configured.
-  // If unavailable or temporarily failing, retain the existing Cloudflare Browser fallback.
-  if (env.TINYFISH_API_KEY) {
-    try {
-      return await searchTinyFish(query, env.TINYFISH_API_KEY, signal);
-    } catch (error) {
-      if (signal.aborted) throw error;
-      if (!env.BROWSER) throw error;
-    }
-  }
   if (!env.BROWSER) throw new Error("No web research provider is configured.");
   const browser: any = await puppeteer.launch(env.BROWSER);
   const closeOnAbort = () => { void browser.close(); };
@@ -1105,7 +1093,7 @@ export default {
         ok: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER), tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)) }, 
+        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER),  }, 
         authenticationConfigured: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32,
         appTokenFingerprint: cleanSecret(env.JARVIS_APP_TOKEN).length >= 32
           ? await shortTokenFingerprint(cleanSecret(env.JARVIS_APP_TOKEN)) : null,
@@ -1124,7 +1112,6 @@ export default {
           grok: Boolean(cleanSecret(env.GROK_API_KEY)),
           workers_ai: Boolean(env.AI),
           cloudflare_browser: Boolean(env.BROWSER),
-          tinyfish: Boolean(cleanSecret(env.TINYFISH_API_KEY)),
         },
       });
     }
@@ -1165,20 +1152,6 @@ export default {
         return json({ error: "Only public HTTP or HTTPS domain URLs without embedded credentials are supported." }, 400);
       }
       if (!goal) return json({ error: "Describe what the web agent should do." }, 400);
-
-      // Cloudflare Browser Run below is read-only. TinyFish is an automation API,
-      // so block consequential website actions until a per-action approval broker
-      // exists rather than treating the user's broad task prompt as blanket consent.
-      const unnegatedGoal = goal.replace(
-        /\b(?:do not|don't|never|without|avoid)\s+(?:please\s+)?(?:send|submit|publish|post|delete|remove|purchase|buy|pay|transfer|book|reserve|fill out|complete|sign in|log in|modify|change settings)\b/gi,
-        ""
-      );
-      const consequentialBrowserAction = /\b(?:send|submit|publish|post|delete|remove|purchase|buy|pay|transfer|book|reserve|fill out|complete (?:the )?form|sign in|log in|modify|change settings)\b/i;
-      if (!env.BROWSER && cleanSecret(env.TINYFISH_API_KEY) && consequentialBrowserAction.test(unnegatedGoal)) {
-        return json({
-          error: "This task asks TinyFish to perform a consequential website action. TinyFish is restricted to read-only research until action-specific approval is implemented. Use a read-only research goal instead."
-        }, 403);
-      }
 
       if (env.BROWSER) {
         let browser: any;
@@ -1256,24 +1229,7 @@ export default {
         }
       }
 
-      const apiKey = cleanSecret(env.TINYFISH_API_KEY);
-      if (!apiKey) return json({ error: "Web research is not configured. Enable the Cloudflare Browser Run binding or add TINYFISH_API_KEY." }, 503);
-      try {
-        const agentResponse = await fetch("https://agent.tinyfish.ai/v1/automation/run", {
-          method: "POST",
-          headers: { "X-API-Key": apiKey, "Content-Type": "application/json", "Accept": "application/json" },
-          body: JSON.stringify({ url: target, goal }),
-        });
-        const rawResult = await agentResponse.text();
-        let result: any = {};
-        try { result = rawResult ? JSON.parse(rawResult) : {}; } catch { result = { text: rawResult.slice(0, 12000) }; }
-        if (!agentResponse.ok) {
-          return json({ error: `TinyFish request failed (HTTP ${agentResponse.status}).`, details: result?.error?.message || result?.message || "Check TinyFish account access and wallet." }, 502);
-        }
-        return json({ result, provider: "tinyfish", status: result?.status || "completed" });
-      } catch (error) {
-        return json({ error: "TinyFish could not complete the browser task.", details: error instanceof Error ? error.message : "Network error" }, 502);
-      }
+      return json({ error: "Cloudflare Browser Run binding is unavailable." }, 503);
     }
 
     let rawBody: string;
@@ -1304,7 +1260,7 @@ export default {
     // Build a request-scoped registry: browser access exists only when the trusted
     // Cloudflare Browser binding is present for this Worker request.
     const coreToolRegistry = new ToolRegistry();
-    const publicSearch = (env.BROWSER || env.TINYFISH_API_KEY)
+    const publicSearch = env.BROWSER
       ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
       : undefined;
     registerCoreTools(coreToolRegistry, publicSearch);
