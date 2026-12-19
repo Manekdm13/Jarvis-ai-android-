@@ -77,6 +77,8 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "validation_receipt_sha256": "e" * 64,
             },
         )
+        self.assertFalse(result["ok"])
+        self.assertEqual("blocked", result["status"])
         self.assertFalse(result["engine_handoffs"]["self_improvement"]["validated_execution"])
 
     def test_no_change_or_missing_receipt_never_counts_as_verified_execution(self):
