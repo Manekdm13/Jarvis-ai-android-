@@ -67,7 +67,7 @@ function validInput(value: unknown): value is BusinessResearchInput {
     typeof v.industry === "string" && v.industry.trim().length >= 2 && v.industry.length <= 100 &&
     typeof v.targetMarket === "string" && v.targetMarket.trim().length >= 2 && v.targetMarket.length <= 120 &&
     typeof v.country === "string" && v.country.trim().length >= 2 && v.country.length <= 80 &&
-    Number.isInteger(v.maxLeads) && (v.maxLeads as number) >= 1 && (v.maxLeads as number) <= 6;
+    Number.isInteger(v.maxLeads) && (v.maxLeads as number) >= 1 && (v.maxLeads as number) <= 8;
 }
 
 function safePublicUrl(value: string): string | null {
@@ -251,7 +251,7 @@ export function registerBusinessResearchDeliveryTool(
       }
 
       const attempted: BusinessLead[] = [];
-      const maxAttempts = Math.min(validCandidates.length, input.maxLeads * 3);
+      const maxAttempts = Math.min(validCandidates.length, input.maxLeads * 3, 20);
       // Read in pairs to improve coverage without creating a burst of browser sessions.
       for (let offset = 0; offset < maxAttempts;) {
         if (context.signal.aborted) throw new Error("Business research was cancelled.");
@@ -373,7 +373,7 @@ export function registerBusinessResearchDeliveryTool(
       output.target.country === input.country.trim() &&
       output.leads.length <= input.maxLeads &&
       output.leads.every((lead) => lead.status === "source_read_candidate") &&
-      output.failedCandidates.length <= input.maxLeads * 3 &&
+      output.failedCandidates.length <= Math.min(input.maxLeads * 3, 20) &&
       output.failedCandidates.every((lead) => {
         const host = hostOf(lead.website);
         const sourceHost = hostOf(lead.sourceUrl);
