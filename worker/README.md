@@ -1,10 +1,10 @@
 # JARVIS online AI gateway
 
-This Cloudflare Worker keeps provider API keys and the app's shared gateway token off the Android APK and GitHub. Android sends chat text over HTTPS; the Worker authenticates the app, applies rate limits, and routes requests to configured online providers.
+This is JARVIS's first-party gateway control plane, implemented as a Cloudflare Worker that JARVIS owns and controls. It keeps provider API keys and the app's shared gateway token off the Android APK and GitHub. Android sends chat text over HTTPS; the Worker authenticates the app, applies rate limits, selects models by task, and routes requests across configured online providers. Provider companies supply models; JARVIS owns the routing, policy, fallback, and observability layer.
 
 ## Current provider routing
 
-The provider order is task-aware. Unconfigured providers are skipped, and the Worker tries the remaining configured providers in order:
+The provider order is task-aware. Unconfigured providers are skipped. Complex requests can use two independent reviewers and a separate chair; if that council cannot complete, the ordinary fallback path continues without repeating providers already attempted during the same request. This avoids duplicate quota consumption when a provider returns an authentication error, rate limit, timeout, or service failure. The Worker tries remaining configured providers in order:
 
 - General chat: Gemini → Groq → Cloudflare Workers AI → OpenRouter → Grok.
 - Technical/coding prompts: Groq → OpenRouter → Gemini → Cloudflare Workers AI → Grok.
