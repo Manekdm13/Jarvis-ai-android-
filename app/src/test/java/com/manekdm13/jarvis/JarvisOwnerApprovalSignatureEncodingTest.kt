@@ -21,6 +21,13 @@ class JarvisOwnerApprovalSignatureEncodingTest {
             val der = signer.sign()
             val encoded = JarvisOwnerApprovalSignatureEncoding.encodeDerEcdsa(der)
             assertTrue(JarvisOwnerApprovalSignatureEncoding.isCanonicalBase64UrlDerEcdsa(encoded))
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(pair.public)
+            val message = "jarvis-owner-approval-$index".toByteArray(Charsets.UTF_8)
+            verifier.update(message)
+            assertTrue("Encoded signature must remain verifiable by the host's DER verifier", verifier.verify(
+                java.util.Base64.getUrlDecoder().decode(encoded)
+            ))
         }
     }
 
