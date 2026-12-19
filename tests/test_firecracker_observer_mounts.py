@@ -43,6 +43,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
+            expected_netns_inode=12345,
             )
             self.assertFalse(evidence.writable_mounts_absent)
 
@@ -74,6 +75,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 tap_name="jvtattempt",
                 cgroup_path=str(cgroup / "attempt-123"),
                 jail_root=str(root / "srv" / "jailer" / "attempt-123" / "root"),
+            expected_netns_inode=12345,
             )
             self.assertEqual([], calls, "an existing namespace already proves teardown is incomplete")
             self.assertFalse(evidence.tap_device_removed)
@@ -90,6 +92,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                     tap_name="jvtattempt",
                     cgroup_path=str(root / "cgroup" / "attempt-123"),
                     jail_root=str(root / "srv" / "jailer" / "attempt-123" / "root"),
+                expected_netns_inode=12345,
                 )
 
     def test_rejects_jail_root_outside_configured_attempt_directory(self):
@@ -136,6 +139,7 @@ class MountNamespaceObservationTests(unittest.TestCase):
                 tap_name="jvtattempt",
                 cgroup_path=str(root / "cgroup" / "attempt-123"),
                 jail_root=str(jail),
+            expected_netns_inode=12345,
             )
             self.assertTrue(evidence.writable_mounts_absent)
 
