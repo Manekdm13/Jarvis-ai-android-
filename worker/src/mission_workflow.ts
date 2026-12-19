@@ -31,7 +31,7 @@ export class MissionWorkflow extends WorkflowEntrypoint<MissionWorkflowEnv, Miss
     const current = await step.do("mission.read-planning-checkpoint.v1", async () => {
       const mission = await loadCanonicalMission(this.env.DEVICE_DB, missionId, ownerDeviceId);
       if (!mission) throw new Error("Canonical mission disappeared.");
-      return { state: String(mission.state) as MissionState, revision: Number(mission.revision), plan: mission.plan_json };
+      return { state: String(mission.state) as MissionState, revision: Number(mission.revision) };
     });
     const approvalCheckpoint = current.state === "planning"
       ? await step.do("mission.wait-for-owner-approval.v1", async () => {
