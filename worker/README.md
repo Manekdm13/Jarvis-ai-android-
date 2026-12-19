@@ -1,6 +1,6 @@
 # JARVIS online AI gateway
 
-This Cloudflare Worker keeps provider API keys and the app's shared gateway token off the Android APK and GitHub. Android sends chat text over HTTPS; the Worker authenticates the app, applies rate limits, and routes requests to configured online providers.
+This Cloudflare Worker keeps provider API keys off the Android APK and GitHub. Android sends chat text over HTTPS; the current chat and read-only browser routes are public, IP-rate-limited endpoints. Per-device authentication and abuse-resistant quotas remain production-readiness blockers.
 
 ## Current provider routing
 
@@ -24,32 +24,9 @@ Provider availability, rate limits, quotas, and pricing depend on the provider a
 
 ## First connection: Gemini
 
-1. In Google AI Studio, create or copy your Gemini API key. Never paste it into the Android app, GitHub, or ChatGPT.
-2. From the repository's `worker` directory, install dependencies and authenticate Wrangler:
-   ```sh
-   npm install
-   npx wrangler login
-   ```
-3. Add the Gemini key as a Cloudflare Worker secret:
-   ```sh
-   npx wrangler secret put JARVIS_AI_KEY
-   ```
-   Paste the key only into the secure Wrangler prompt. The Worker also accepts the standard name `GEMINI_API_KEY`; if you already saved the key under that name, you do not need to add it again.
-4. Generate a separate random app token of at least 32 characters:
-   ```sh
-   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-   ```
-   Save it privately. Add it to the Worker:
-   ```sh
-   npx wrangler secret put JARVIS_APP_TOKEN
-   ```
-   Enter the same generated app token in JARVIS's **Private gateway access token** field. Never reuse the Gemini API key as this token.
-5. Deploy the Worker:
-   ```sh
-   npx wrangler deploy
-   ```
-6. Open `https://YOUR-WORKER.workers.dev/health`. Expect `ok: true`, `providers.gemini: true`, and `authenticationConfigured: true`. These are configuration flags only; the endpoint never returns secret values.
-7. In JARVIS, enter the Worker base URL and generated app token. The Android client appends `/v1/chat` automatically. Send a short test message.
+## Gemini provider setup
+
+Configure `JARVIS_AI_KEY` as a Cloudflare Worker secret through the authenticated Wrangler CLI session. Never paste provider keys into the Android app, GitHub, or ChatGPT. The app does not contain provider credentials.
 
 ## Optional provider secrets
 
@@ -64,7 +41,7 @@ The model names can be overridden using the corresponding non-secret variables i
 
 ## Cloudflare Browser Run web research (default)
 
-The authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
+The public, IP-rate-limited `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
 
 The binding is configured in `wrangler.toml`:
 
@@ -75,29 +52,32 @@ binding = "BROWSER"
 
 The Worker uses `@cloudflare/puppeteer` to connect to Browser Run. Cloudflare documents Browser Run's free included usage and paid overage; check the [current Browser Run pricing](https://developers.cloudflare.com/browser-run/pricing/) before increasing usage. See the [Cloudflare Browser Run integration guide](https://developers.cloudflare.com/browser-run/) for limits and setup.
 
-Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. The endpoint continues to require the same JARVIS bearer token and rate limiter as chat.
+Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. The endpoint currently has IP-based rate limiting but no per-device authentication. Do not treat CORS or IP rate limiting as authentication.
 
 ## Security and limits
 
-- The Worker rejects chat requests without a matching bearer token of at least 32 characters.
-- The app token is stored on Android using Android Keystore-backed AES-GCM encryption.
+- Chat and read-only browser endpoints are currently public and IP-rate-limited; they do not require a bearer token.
+- Per-device enrollment, revocation, authenticated quotas and abuse monitoring must be implemented before production exposure.
 - Provider API keys remain Cloudflare Worker secrets and are never sent to Android.
-- The Worker rate-limits authenticated chat requests using Cloudflare's `CHAT_LIMITER` binding and checks request size.
+- The Worker rate-limits public chat/browser requests by Cloudflare-observed client IP using `CHAT_LIMITER` and checks request size.
 - The health endpoint reveals configuration status only, never secret values.
 - Phone actions remain local to Android and require user-visible approval. The Worker cannot operate the phone.
 - Treat conversation content sent to an online model as data leaving the device. Do not send passwords, OTPs, authentication tokens, or other secrets.
 
 ## API
 
+**Production warning:** these public endpoints are not suitable for unrestricted production exposure until device authentication and stronger abuse controls are implemented.
+
+
 `GET /health` returns gateway status and boolean provider/authentication configuration flags.
 
-`POST /v1/chat` requires `Authorization: Bearer YOUR_JARVIS_APP_TOKEN` and a JSON body:
+`POST /v1/chat` accepts a JSON body and currently does not require an Authorization header:
 
 ```json
 { "message": "Hello JARVIS", "history": "Recent local conversation text" }
 ```
 
-Successful responses include `reply`, `provider`, `model`, and the routing strategy. Authentication failures return HTTP 401. If all configured providers fail, the Worker returns a provider error summary without exposing API key values.
+Successful responses include `reply`, `provider`, `model`, and the routing strategy. The route is IP-rate-limited. If all configured providers fail, the Worker returns a provider error summary without exposing API key values.
 
 
 ## Device bridge rollout
