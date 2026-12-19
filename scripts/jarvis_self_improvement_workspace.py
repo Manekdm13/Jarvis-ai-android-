@@ -1200,7 +1200,13 @@ def parse_ai_patch(reply):
             if len(matches) > 1:
                 raise WorkspaceError("AI response contains more than one patch object.")
     if len(matches) != 1:
-        raise WorkspaceError("AI response did not contain exactly one complete JSON patch object.")
+        # Keep a short, credential-redacted diagnostic so a live gateway
+        # contract mismatch is actionable without logging repository context.
+        preview = redact_model_context(reply[:180]).replace("\\n", " ")[:180]
+        raise WorkspaceError(
+            "AI response did not contain exactly one complete JSON patch object; "
+            "expected valid JSON with summary and patch fields. Response prefix: " + repr(preview)
+        )
     data = matches[0]
     summary_value = data.get("summary")
     patch = data.get("patch")
