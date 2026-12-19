@@ -110,8 +110,8 @@ function extractPublicDecisionMakers(text: string): PublicDecisionMaker[] {
   ];
   const rolePattern = roles.join("|");
   const patterns = [
-    new RegExp("\\b(" + rolePattern + ")\\s*[:\\-–]\\s*([A-Z][A-Za-z'.-]+(?:\\s+[A-Z][A-Za-z'.-]+){1,3})\\b", "g"),
-    new RegExp("\\b([A-Z][A-Za-z'.-]+(?:\\s+[A-Z][A-Za-z'.-]+){1,3})\\s*[,\\-–]\\s*(" + rolePattern + ")\\b", "g"),
+    new RegExp("\\b(" + rolePattern + ")\\s*[:\\-–]\\s*([A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+){1,3})\\b", "g"),
+    new RegExp("\\b([A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+){1,3})\\s*[,\\-–]\\s*(" + rolePattern + ")\\b", "g"),
   ];
   const found = new Map<string, PublicDecisionMaker>();
   for (const pattern of patterns) {
