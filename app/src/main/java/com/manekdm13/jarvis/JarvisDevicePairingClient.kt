@@ -328,9 +328,10 @@ internal class JarvisDevicePairingClient(context: Context) {
         val taskIds = (0 until tasks.length()).map { index ->
             tasks.optJSONObject(index)?.optString("id").orEmpty()
         }
+        val approvedTaskId = plainApproval["task_id"] as? String
         require(taskIds.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) } &&
             taskIds.distinct().size == taskIds.size &&
-            plainApproval["task_id"] in taskIds) {
+            approvedTaskId != null && approvedTaskId in taskIds) {
             "Owner approval must bind one unique task in this mission."
         }
 
@@ -343,10 +344,14 @@ internal class JarvisDevicePairingClient(context: Context) {
             "python-compile" to "python_compile",
             "worker-specialists" to "worker_specialist_tests"
         )
+        require(profiles.length() == 1 && checks.length() == 1) {
+            "Exactly one fixed host profile and check are required."
+        }
         val profile = profiles.opt(0) as? String
+            ?: throw IllegalArgumentException("Host profile must be a string.")
         val check = checks.opt(0) as? String
-        require(profiles.length() == 1 && checks.length() == 1 &&
-            plainApproval["command_profile"] == profile &&
+            ?: throw IllegalArgumentException("Host check must be a string.")
+        require(plainApproval["command_profile"] == profile &&
             profileToCheck[profile] == check) {
             "Owner approval must bind one supported fixed profile and check."
         }
