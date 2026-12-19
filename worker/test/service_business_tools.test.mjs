@@ -75,7 +75,7 @@ test("lead-generation service is not advertised until Google Sheets delivery is 
   assert.equal(result.ok, true);
   assert.ok(!result.data.offers.some((offer) => offer.id === "business-lead-generation"));
 });
-\ntest("business service discovery rejects malformed owner and market inputs", async () => {
+test("business service discovery rejects malformed owner and market inputs", async () => {
   const registry = new ToolRegistry();
   registerServiceBusinessTools(registry);
 
