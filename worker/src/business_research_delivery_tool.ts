@@ -39,6 +39,7 @@ type BusinessResearchOutput = {
   target: { industry: string; targetMarket: string; country: string };
   status: "research_candidates_unverified";
   leads: BusinessLead[];
+  failedCandidates: BusinessLead[];
   csv: string;
   artifact: CsvArtifact | null;
   quality: {
@@ -201,43 +202,58 @@ export function registerBusinessResearchDeliveryTool(
       }
       const candidates = [...merged.values()].slice(0, Math.min(60, input.maxLeads * 6));
       const seen = new Set<string>();
-      const leads: BusinessLead[] = [];
+      const validCandidates: Array<{ candidate: { title: string; url: string; snippet: string }; host: string; website: string }> = [];
       let duplicateWebsitesRemoved = duplicateSearchHosts.size;
-      let pagesRead = 0;
       for (const candidate of candidates) {
-        if (context.signal.aborted) throw new Error("Business research was cancelled.");
         if (typeof candidate.url !== "string" || typeof candidate.title !== "string") continue;
         const host = hostOf(candidate.url);
         if (!host || BLOCKED_HOSTS.has(host) ||
             [...BLOCKED_HOSTS].some((blocked) => host.endsWith("." + blocked))) continue;
         let website: string;
         try { website = rootWebsite(candidate.url); } catch { continue; }
-        const dedupeKey = host;
-        if (seen.has(dedupeKey)) {
+        if (seen.has(host)) {
           duplicateWebsitesRemoved++;
           continue;
         }
-        seen.add(dedupeKey);
-        try {
-          const page = await readPage(candidate.url, context.signal);
-          const finalHost = hostOf(page.finalUrl);
-          const sameSite = finalHost === host || (finalHost !== null &&
-            (finalHost.endsWith("." + host) || host.endsWith("." + finalHost)));
-          const readable = sameSite && page.httpStatus !== null &&
-            page.httpStatus >= 200 && page.httpStatus < 300 && page.text.trim().length >= 80;
-          if (!sameSite) {
-            leads.push({
-              company: candidate.title.trim().slice(0, 180),
-              website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
-              evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
-              status: "rejected_redirect", relevanceScore: 0, matchedTerms: [],
-            });
-          } else if (readable) {
-            pagesRead++;
-            const text = page.text.replace(/\s+/g, " ").trim();
+        seen.add(host);
+        validCandidates.push({ candidate, host, website });
+      }
+
+      const attempted: BusinessLead[] = [];
+      let pagesRead = 0;
+      const maxAttempts = Math.min(validCandidates.length, input.maxLeads * 2);
+      // Read in pairs to improve coverage without creating a burst of browser sessions.
+      for (let offset = 0; offset < maxAttempts; offset += 2) {
+        if (context.signal.aborted) throw new Error("Business research was cancelled.");
+        const batch = validCandidates.slice(offset, Math.min(offset + 2, maxAttempts));
+        const batchResults = await Promise.all(batch.map(async ({ candidate, host, website }): Promise<BusinessLead> => {
+          try {
+            const page = await readPage(candidate.url, context.signal);
+            const finalHost = hostOf(page.finalUrl);
+            const sameSite = finalHost === host || (finalHost !== null &&
+              (finalHost.endsWith("." + host) || host.endsWith("." + finalHost)));
+            const readable = sameSite && page.httpStatus !== null &&
+              page.httpStatus >= 200 && page.httpStatus < 300 && page.text.trim().length >= 80;
+            if (!sameSite) {
+              return {
+                company: candidate.title.trim().slice(0, 180),
+                website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
+                evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
+                status: "rejected_redirect", relevanceScore: 0, matchedTerms: [],
+              };
+            }
+            if (!readable) {
+              return {
+                company: candidate.title.trim().slice(0, 180),
+                website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
+                evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
+                status: "unreadable", relevanceScore: 0, matchedTerms: [],
+              };
+            }
+            const text = page.text.replace(/\\s+/g, " ").trim();
             const title = page.title.trim().slice(0, 180) || candidate.title.trim().slice(0, 180);
             const relevanceResult = relevance(title + " " + candidate.snippet + " " + text, input);
-            leads.push({
+            return {
               company: title,
               website,
               sourceUrl: page.finalUrl,
@@ -249,26 +265,22 @@ export function registerBusinessResearchDeliveryTool(
               status: "source_read_candidate",
               relevanceScore: relevanceResult.score,
               matchedTerms: relevanceResult.matchedTerms,
-            });
-          } else {
-            leads.push({
+            };
+          } catch {
+            return {
               company: candidate.title.trim().slice(0, 180),
               website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
               evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
               status: "unreadable", relevanceScore: 0, matchedTerms: [],
-            });
+            };
           }
-        } catch {
-          leads.push({
-            company: candidate.title.trim().slice(0, 180),
-            website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
-            evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
-            status: "unreadable", relevanceScore: 0, matchedTerms: [],
-          });
-        }
-        if (leads.length >= input.maxLeads) break;
+        }));
+        attempted.push(...batchResults);
+        pagesRead += batchResults.filter((lead) => lead.status === "source_read_candidate").length;
+        if (attempted.filter((lead) => lead.status === "source_read_candidate").length >= input.maxLeads) break;
       }
-      const outputLeads = leads.slice(0, input.maxLeads);
+      const outputLeads = attempted.filter((lead) => lead.status === "source_read_candidate").slice(0, input.maxLeads);
+      const failedCandidates = attempted.filter((lead) => lead.status !== "source_read_candidate");
       const csv = makeCsv(outputLeads);
       const filename = [input.industry, input.targetMarket, input.country].join(" ");
       let artifact: CsvArtifact | null = null;
@@ -289,14 +301,15 @@ export function registerBusinessResearchDeliveryTool(
         },
         status: "research_candidates_unverified",
         leads: outputLeads,
+        failedCandidates,
         csv,
         artifact,
         quality: {
           discovered: outputLeads.filter((lead) => lead.status === "source_read_candidate").length,
-          pagesAttempted: outputLeads.length,
+          pagesAttempted: outputLeads.length + failedCandidates.length,
           pagesRead,
-          unreadable: outputLeads.filter((lead) => lead.status === "unreadable").length,
-          rejectedRedirects: outputLeads.filter((lead) => lead.status === "rejected_redirect").length,
+          unreadable: failedCandidates.filter((lead) => lead.status === "unreadable").length,
+          rejectedRedirects: failedCandidates.filter((lead) => lead.status === "rejected_redirect").length,
           withPublicBusinessEmail: outputLeads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessEmails.length > 0).length,
           withPublicBusinessPhone: outputLeads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessPhones.length > 0).length,
           duplicateWebsitesRemoved,
@@ -318,11 +331,14 @@ export function registerBusinessResearchDeliveryTool(
       output.target.targetMarket === input.targetMarket.trim() &&
       output.target.country === input.country.trim() &&
       output.leads.length <= input.maxLeads &&
-      output.quality.discovered === output.leads.filter((lead) => lead.status === "source_read_candidate").length &&
-      output.quality.pagesAttempted === output.leads.length &&
+      output.leads.every((lead) => lead.status === "source_read_candidate") &&
+      output.failedCandidates.length <= input.maxLeads * 2 &&
+      output.failedCandidates.every((lead) => lead.status === "unreadable" || lead.status === "rejected_redirect") &&
+      output.quality.discovered === output.leads.length &&
+      output.quality.pagesAttempted === output.leads.length + output.failedCandidates.length &&
       output.quality.pagesRead === output.quality.discovered &&
-      output.quality.unreadable === output.leads.filter((lead) => lead.status === "unreadable").length &&
-      output.quality.rejectedRedirects === output.leads.filter((lead) => lead.status === "rejected_redirect").length &&
+      output.quality.unreadable === output.failedCandidates.filter((lead) => lead.status === "unreadable").length &&
+      output.quality.rejectedRedirects === output.failedCandidates.filter((lead) => lead.status === "rejected_redirect").length &&
       output.quality.withPublicBusinessEmail === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessEmails.length > 0).length &&
       output.quality.withPublicBusinessPhone === output.leads.filter((lead) => lead.status === "source_read_candidate" && lead.publicBusinessPhones.length > 0).length &&
       output.csv === makeCsv(output.leads) &&
