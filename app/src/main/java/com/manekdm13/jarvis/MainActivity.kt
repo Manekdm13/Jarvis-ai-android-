@@ -884,12 +884,13 @@ private fun JarvisApp(
                                 val evidence = result.output?.optString("research").orEmpty()
                                 try {
                                     withContext(Dispatchers.IO) {
-                                        AiGatewayClient.reply(
-                                            gatewayUrl,
+                                        AiRouter(
+                                            GatewayOnlineAiProvider(gatewayUrl, history, "research"),
+                                            UnavailableLocalAiProvider()
+                                        ).generate(
                                             "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
-                                            history,
-                                            "research"
-                                        )
+                                            AiMode.AUTO
+                                        ).text
                                     }
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
@@ -922,14 +923,17 @@ private fun JarvisApp(
                         val answer: Result<String> = try {
                             Result.success(withContext(Dispatchers.IO) {
                                 run {
-                                    val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
-                                    val assessment = response.capabilityAssessment
+                                    val routed = AiRouter(
+                                        GatewayOnlineAiProvider(gatewayUrl, history, activeSectionId),
+                                        UnavailableLocalAiProvider()
+                                    ).generate(question, AiMode.AUTO)
+                                    val assessment = routed.capabilityAssessmentJson?.let { org.json.JSONObject(it) }
                                     val gaps = assessment?.optJSONArray("capabilityGaps")
                                     if (gaps != null && gaps.length() > 0) {
                                         val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
                                         "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
                                     } else {
-                                        response.reply
+                                        routed.text
                                     }
                                 }
                             })
