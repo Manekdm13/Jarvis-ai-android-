@@ -90,7 +90,7 @@ test("natural TTS endpoint keeps Gemini credentials server-side and returns audi
     assert.equal(capturedHeaders.get("x-goog-api-key"), "test-gemini-key");
     assert.deepEqual(capturedBody.generationConfig.responseModalities, ["AUDIO"]);
     assert.equal(capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Achird");
-    assert.deepEqual(limiterCalls, ["tts:203.0.113.10"]);
+    assert.deepEqual(limiterCalls, ["device:android-ci-device", "tts:203.0.113.10"]);
   } finally { globalThis.fetch = original; }
 });
 
