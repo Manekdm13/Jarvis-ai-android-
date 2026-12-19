@@ -416,7 +416,7 @@ test("health reports Grok configuration without exposing its key", async () => {
   assert.equal(JSON.stringify(data).includes(secret), false);
 });
 
-test("Cloudflare Workers AI uses the current free-tier model as a provider fallback", async () => {
+test("opted-in Cloudflare Workers AI uses the current Free-plan-compatible model as fallback", async () => {
   let selectedModel = "";
   const res = await worker.fetch(request({ message: "hello" }), env({
     JARVIS_AI_KEY: undefined, GROQ_API_KEY: undefined, OPENROUTER_API_KEY: undefined,
