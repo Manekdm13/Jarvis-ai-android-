@@ -2308,7 +2308,7 @@ def record_validation_evidence(target, mission, summary, checks, results, revisi
         path.parent.chmod(0o700)
     except OSError as exc:
         raise WorkspaceError("Validation evidence directory permissions could not be secured.") from exc
-    encoded = json.dumps(report, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\\n"
+    encoded = json.dumps(report, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
     fd, temporary = tempfile.mkstemp(prefix=".validation-", dir=path.parent)
     try:
         os.fchmod(fd, 0o600)
