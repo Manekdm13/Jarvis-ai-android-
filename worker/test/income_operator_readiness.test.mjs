@@ -1,0 +1,125 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  assessIncomeOperatorReadiness,
+  registerIncomeOperatorReadinessTool,
+} from "../src/income_operator_readiness.ts";
+import { ToolRegistry } from "../src/tool_registry.ts";
+import { BrainToolRouter } from "../src/tool_router.ts";
+
+const allRequiredTools = [
+  "income.opportunities.discover",
+  "income.opportunities.verify.sources",
+  "marketplace.upwork.oauth.status",
+  "marketplace.upwork.jobs.search",
+  "marketplace.upwork.proposals.submit",
+  "marketplace.upwork.contracts.read",
+  "marketplace.upwork.contracts.accept",
+  "marketplace.services.listings.publish",
+  "income.delegation.policy.read",
+  "firecracker.task.execute",
+  "firecracker.task.attestation.read",
+  "artifacts.create",
+  "artifacts.validate",
+  "marketplace.deliverables.submit",
+  "marketplace.earnings.read",
+  "marketplace.payouts.read",
+  "payout.destination.verify",
+  "android.apps.install",
+];
+
+const allQualifications = {
+  incomeSearchProviderHealth: true,
+  incomeSourceReaderQualified: true,
+  marketplaceOAuthScopesQualified: true,
+  serviceListingPublishingQualified: true,
+  ownerDelegationPolicyQualified: true,
+  dedicatedHostAttested: true,
+  artifactDeliveryQualified: true,
+  payoutAdapterQualified: true,
+  payoutDestinationVerified: true,
+  androidInstallerQualified: true,
+};
+
+test("current JARVIS income tools are not mistaken for end-to-end work capability", () => {
+  const result = assessIncomeOperatorReadiness([
+    "income.opportunities.discover",
+    "income.opportunities.verify.sources",
+    "freelance.evaluate",
+    "freelance.proposal.draft",
+  ]);
+
+  assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.appInstallationReady, false);
+  assert.equal(result.endToEndOperatorReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "opportunity_discovery")?.status,
+    "wired_unqualified");
+  assert.equal(result.capabilities.find((item) => item.id === "official_source_verification")?.status,
+    "wired_unqualified");
+  assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
+    "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status,
+    "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "dedicated_work_executor")?.status,
+    "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "user_payout_destination")?.status,
+    "missing");
+  assert.ok(result.limitations.some((item) => /content remains unverified/i.test(item)));
+  assert.ok(result.limitations.some((item) => /Service offers are drafts only/i.test(item)));
+});
+
+test("tool names without independent production qualification never enable readiness", () => {
+  const result = assessIncomeOperatorReadiness(allRequiredTools);
+
+  assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.appInstallationReady, false);
+  assert.equal(result.endToEndOperatorReady, false);
+  assert.ok(result.capabilities.every((item) => item.status === "wired_unqualified"));
+});
+
+test("all required capabilities qualify only when tools and independent evidence are both present", () => {
+  const result = assessIncomeOperatorReadiness(allRequiredTools, allQualifications);
+
+  assert.equal(result.incomeWorkflowReady, true);
+  assert.equal(result.appInstallationReady, true);
+  assert.equal(result.endToEndOperatorReady, true);
+  assert.ok(result.capabilities.every((item) => item.status === "qualified"));
+});
+
+test("a missing tool or missing qualification blocks the whole income workflow", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools.filter((name) => name !== "marketplace.deliverables.submit"),
+    allQualifications,
+  );
+
+  assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "artifact_quality_and_delivery")?.status,
+    "missing");
+});
+
+test("Brain can request an honest live readiness inventory", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "income.opportunities.discover",
+    version: "1.0.0",
+    description: "Test discovery wiring",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value) => Boolean(value && typeof value === "object" && !Array.isArray(value)),
+    execute: async () => ({ ok: true }),
+    verify: (_input, output) => output.ok === true,
+  });
+  registerIncomeOperatorReadinessTool(registry);
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.operator.readiness", input: {} },
+    { grantedScopes: [], requestId: "income-readiness-live" },
+  );
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.incomeWorkflowReady, false);
+  assert.equal(result.result.data.endToEndOperatorReady, false);
+});

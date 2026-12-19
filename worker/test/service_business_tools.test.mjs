@@ -33,6 +33,9 @@ test("business service discovery drafts only offers backed by registered special
   assert.equal(result.ok, true);
   assert.equal(registry.list().find((tool) => tool.name === "business.services.discover").hasPostconditionVerifier, true);
   assert.equal(result.data.owner, "Faizan");
+  assert.equal(result.data.executionOperator, "JARVIS");
+  assert.equal(result.data.capabilityAssessmentBasis, "verified_registered_jarvis_tools_not_owner_qualifications");
+  assert.equal(result.data.platformDisclosurePolicy, "follow_platform_identity_and_ai_assistance_rules");
   assert.equal(result.data.offers.length, 4);
   assert.ok(result.data.offers.every((offer) => offer.listingStatus === "draft_for_owner_review"));
   assert.ok(result.data.offers.every((offer) => offer.capabilityTools.length > 0));

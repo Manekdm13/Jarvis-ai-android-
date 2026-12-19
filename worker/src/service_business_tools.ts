@@ -13,6 +13,9 @@ type ServiceOffer = {
 };
 type ServiceDiscoveryOutput = {
   owner: string;
+  executionOperator: "JARVIS";
+  capabilityAssessmentBasis: "verified_registered_jarvis_tools_not_owner_qualifications";
+  platformDisclosurePolicy: "follow_platform_identity_and_ai_assistance_rules";
   market: string;
   assessedAt: string;
   offers: ServiceOffer[];
@@ -54,10 +57,10 @@ const SERVICE_BLUEPRINTS: Array<{
   {
     id: "freelance-proposals",
     title: "Truthful freelance proposal preparation",
-    description: "Screen a supplied project listing and prepare a tailored proposal using only owner-provided experience facts.",
+    description: "Prepare truthful proposals for work JARVIS can demonstrably perform, using the owner-owned profile for account identity and only verified owner facts for personal credentials.",
     requiredTools: ["freelance.evaluate", "freelance.proposal.draft"],
     keywords: ["freelance", "proposal", "upwork", "client", "application"],
-    boundary: "This prepares drafts only; it does not prove qualifications, contact clients, submit proposals or accept contracts.",
+    boundary: "This prepares drafts only. JARVIS capability is assessed from tested tools and execution evidence, not inferred from the owner’s qualifications. The owner profile remains the account identity; platform identity and AI-assistance disclosure rules must be followed. No client contact, submission or contract acceptance occurs here.",
     approvals: ["Verify the listing and every profile claim.", "Approve any external submission explicitly."],
   },
 ];
@@ -95,6 +98,9 @@ export function discoverSellableServiceDrafts(
   ];
   return {
     owner: input.ownerName.trim(),
+    executionOperator: "JARVIS",
+    capabilityAssessmentBasis: "verified_registered_jarvis_tools_not_owner_qualifications",
+    platformDisclosurePolicy: "follow_platform_identity_and_ai_assistance_rules",
     market: input.targetMarket.trim(),
     assessedAt: new Date().toISOString(),
     offers,
@@ -117,6 +123,9 @@ export function registerServiceBusinessTools(registry: ToolRegistry): void {
     verify: (input, output) => {
       const expected = discoverSellableServiceDrafts(input, registry.list());
       return output.owner === expected.owner &&
+        output.executionOperator === "JARVIS" &&
+        output.capabilityAssessmentBasis === "verified_registered_jarvis_tools_not_owner_qualifications" &&
+        output.platformDisclosurePolicy === "follow_platform_identity_and_ai_assistance_rules" &&
         output.market === expected.market &&
         Number.isFinite(Date.parse(output.assessedAt)) &&
         JSON.stringify(output.offers) === JSON.stringify(expected.offers) &&

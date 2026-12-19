@@ -4,9 +4,9 @@ import { ToolRegistry } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
 import { registerIncomeSourceVerificationTool } from "../src/income_source_verification_tool.ts";
 
-function createRouter(search) {
+function createRouter(search, readPage = async (url) => ({ finalUrl: url, httpStatus: 200, title: "Official eligibility and payouts", text: "Pakistan residents may register subject to identity checks. Supported payout methods and service fees are listed in this official help article. Applicants must follow the current platform terms." })) {
   const registry = new ToolRegistry();
-  registerIncomeSourceVerificationTool(registry, search);
+  registerIncomeSourceVerificationTool(registry, search, readPage);
   return new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
 }
 
@@ -39,7 +39,10 @@ test("income source verification finds same-provider eligibility sources but nev
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
   assert.equal(result.result.data.verification, "official_sources_unverified");
-  assert.equal(result.result.data.candidates[0].status, "official_source_candidates_found");
+  assert.equal(result.result.data.candidates[0].status, "official_pages_read_unverified");
+  assert.equal(result.result.data.candidates[0].sources[0].pageRead, "read");
+  assert.match(result.result.data.candidates[0].sources[0].evidenceExcerpt, /Pakistan residents/);
+  assert.equal(result.result.data.candidates[0].sources[0].httpStatus, 200);
   assert.deepEqual(result.result.data.candidates[0].sources.map((source) => source.url), [
     "https://support.upwork.com/hc/en-us/articles/eligibility",
     "https://www.upwork.com/resources/payment-options",
@@ -57,8 +60,10 @@ test("income source verification rejects unsafe or malformed candidate input bef
   const invalid = [
     { ...input, country: " " },
     { ...input, candidates: [] },
+    { ...input, candidates: [...input.candidates, input.candidates[0], input.candidates[1]] },
     { ...input, candidates: [{ title: "Unsafe", url: "http://upwork.com" }] },
     { ...input, candidates: [{ title: "Credential URL", url: "https://user:pass@upwork.com" }] },
+    { ...input, candidates: [{ title: "Lookalike provider", url: "https://upwork.com.fake.example/jobs" }] },
     { ...input, extra: true },
   ];
   for (const value of invalid) {
@@ -70,6 +75,24 @@ test("income source verification rejects unsafe or malformed candidate input bef
     assert.equal(result.result.ok, false);
   }
   assert.equal(calls, 0);
+});
+
+test("income source verification rejects cross-provider redirects and keeps excerpts unverified", async () => {
+  const router = createRouter(
+    async (query) => ({ query, results: [
+      { title: "Official-looking page", url: "https://support.upwork.com/eligibility", snippet: "Eligibility" },
+    ] }),
+    async () => ({ finalUrl: "https://unrelated.example/redirect", httpStatus: 200, title: "Redirect", text: "This must not be trusted." }),
+  );
+  const result = await router.route(
+    { tool: "income.opportunities.verify.sources", input: { ...input, candidates: [input.candidates[0]] } },
+    { grantedScopes: [], requestId: "income-verify-redirect" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.verification, "official_sources_unverified");
+  assert.equal(result.result.data.candidates[0].status, "official_source_candidates_found");
+  assert.equal(result.result.data.candidates[0].sources[0].pageRead, "rejected_redirect");
+  assert.equal(result.result.data.candidates[0].sources[0].evidenceExcerpt, "");
 });
 
 test("income source verification isolates provider failures and preserves honest status", async () => {
