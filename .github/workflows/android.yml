@@ -20,7 +20,7 @@ permissions:
 concurrency:
   # Keep only the newest candidate for a PR/ref. Rapid fix commits must not leave
   # obsolete emulator runs queued with no jobs behind the current acceptance run.
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}
+  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
