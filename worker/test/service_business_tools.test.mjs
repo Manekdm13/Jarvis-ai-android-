@@ -25,6 +25,11 @@ test("business service discovery drafts only offers backed by registered special
   registerCapability(registry, "google.sheets.create");
   registerCapability(registry, "google.sheets.write");
   registerCapability(registry, "google.sheets.share");
+  registerCapability(registry, "owner.session.verify");
+  registerCapability(registry, "income.delegation.policy.read");
+  registerCapability(registry, "artifacts.create");
+  registerCapability(registry, "artifacts.validate");
+  registerCapability(registry, "marketplace.deliverables.submit");
   registerCapability(registry, "freelance.evaluate");
   registerCapability(registry, "freelance.proposal.draft");
   registerServiceBusinessTools(registry);
