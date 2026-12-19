@@ -273,7 +273,8 @@ export function registerBusinessResearchDeliveryTool(
               matchedTerms: relevanceResult.matchedTerms,
             };
           } catch (error) {
-            if (context.signal.aborted) throw error;
+            if (context.signal.aborted ||
+                (error instanceof Error && /rate limit/i.test(error.message))) throw error;
             return {
               company: candidate.title.trim().slice(0, 180),
               website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
