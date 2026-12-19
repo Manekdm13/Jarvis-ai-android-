@@ -1098,7 +1098,7 @@ async function workersAiModel(env: Env): string {
   return configured || "@cf/zai-org/glm-4.7-flash";
 }
 
-function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
+async function askWorkersAI(env: Env, system: string, prompt: string): Promise<{ reply: string; model: string }> {
   if (!env.AI) throw new Error("Cloudflare Workers AI binding is unavailable");
   const model = workersAiModel(env);
   const result = await env.AI.run(model, {
