@@ -373,8 +373,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         summary, parsed = workspace.parse_ai_patch(fenced)
         self.assertEqual("Fix sample", summary)
         self.assertEqual(patch_text, parsed)
+        summary, parsed = workspace.parse_ai_patch(fenced + "\nThe patch is ready.")
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual(patch_text, parsed)
         with self.assertRaises(workspace.WorkspaceError):
-            workspace.parse_ai_patch(fenced + "\nextra prose")
+            workspace.parse_ai_patch(fenced + "\n" + json.dumps({"summary": "second", "patch": ""}))
 
     def test_ai_patch_parser_accepts_short_preamble_but_rejects_trailing_content(self):
         import json
@@ -382,8 +385,11 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         summary, patch_text = workspace.parse_ai_patch("Here is the requested JSON:\n" + payload)
         self.assertEqual("Fix sample", summary)
         self.assertEqual("", patch_text)
+        summary, patch_text = workspace.parse_ai_patch(payload + "\nThis is the proposed no-op.")
+        self.assertEqual("Fix sample", summary)
+        self.assertEqual("", patch_text)
         with self.assertRaises(workspace.WorkspaceError):
-            workspace.parse_ai_patch(payload + "\nextra prose")
+            workspace.parse_ai_patch(payload + "\n" + json.dumps({"summary": "second", "patch": ""}))
 
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
