@@ -169,6 +169,11 @@ class MainActivity : ComponentActivity() {
                 updates.forEach { update ->
                     val taskId = update.optString("task_id")
                     val title = update.optString("title").ifBlank { "JARVIS self-improvement" }
+                    val executionActor = if (update.optString("execution_target") == "dedicated_host") {
+                        "The paired dedicated host"
+                    } else {
+                        "The paired Termux agent"
+                    }
                     val events = update.optJSONArray("events") ?: org.json.JSONArray()
                     for (index in 0 until events.length()) {
                         val remote = events.optJSONObject(index) ?: continue
@@ -184,11 +189,11 @@ class MainActivity : ComponentActivity() {
                         val details = remote.optJSONObject("details")?.toString().orEmpty()
                         val createdAt = remote.optString("created_at")
                         val message = when (type) {
-                            "task_started" -> "The paired Termux agent has started this mission."
-                            "task_finished", "self_improvement_completed" -> "The paired Termux agent completed the mission. Result: $details"
+                            "task_started" -> "$executionActor has started this mission."
+                            "task_finished", "self_improvement_completed" -> "$executionActor completed the mission. Result: $details"
                             "self_improvement_progress" -> "JARVIS self-improvement progress: $details"
                             "self_improvement_blocked" -> "JARVIS self-improvement is blocked and needs review: $details"
-                            else -> "The paired Termux agent reported a mission failure: $details"
+                            else -> "$executionActor reported a mission failure: $details"
                         }
                         val stableId = "$taskId|$type|$createdAt|$details"
                         outbox.appendOnce(stableId, taskId, title, kind, message)
@@ -204,9 +209,9 @@ class MainActivity : ComponentActivity() {
                             val kind = if (status == "completed") TaskConversationEventStore.Kind.COMPLETED
                                 else TaskConversationEventStore.Kind.FAILED
                             val message = if (status == "completed") {
-                                "The paired Termux mission completed. Result: $result"
+                                "$executionActor mission completed. Result: $result"
                             } else {
-                                "The paired Termux mission failed. Details: $result"
+                                "$executionActor mission failed. Details: $result"
                             }
                             outbox.appendOnce("$taskId|terminal|$status|$result", taskId, title, kind, message)
                         }
