@@ -88,7 +88,12 @@ function extractRoleEmails(text: string): string[] {
   const pattern = /\b(?:info|contact|sales|hello|support|business|office|enquiries|inquiries|marketing)@[a-z0-9.-]+\.[a-z]{2,}\b/gi;
   for (const match of text.matchAll(pattern)) {
     const email = match[0].toLowerCase();
-    if (email.length <= 254) found.add(email);
+    const domain = email.split("@")[1] || "";
+    const validDomain = domain.length <= 253 && domain.split(".").length >= 2 &&
+      domain.split(".").every((label) =>
+        label.length >= 1 && label.length <= 63 &&
+        /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label));
+    if (email.length <= 254 && validDomain) found.add(email);
     if (found.size >= 5) break;
   }
   return [...found];
