@@ -12,6 +12,7 @@ import {
   providerCanAttempt,
   providerConfigFingerprint,
   providerHealthSummary,
+  providerHealthStorageMode,
   recordProviderFailure,
   recordProviderSuccess,
   type ProviderHealthName,
@@ -1340,7 +1341,7 @@ export default {
       }));
       return json({
         providers: await providerHealthSummary(env.DEVICE_DB, providers, fingerprints),
-        persistence: env.DEVICE_DB ? "d1-backed-with-isolate-fallback" : "isolate-memory-only",
+        persistence: await providerHealthStorageMode(env.DEVICE_DB),
       });
     }
 
