@@ -2,7 +2,7 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    branches: [ "main", "feat/**", "feat/self-improvement-execution-bridge", "ci/jarvis-3-0-validation", "fix/jarvis-chat-gateway-ci", "feature/jarvis-3-0-21-sections", "fix/jarvis-core-3-0-p0", "fix/ci-push-branches", "fix/jarvis-3-0-release-identity-and-browser", "release/jarvis-3.0-ci-release-gates", "fix/tokenless-device-gateway", "fix/task-failure-diagnostics-retry-policy", "feat/durable-voice-event-inbox", "feat/voice-full-duplex-turn-guard", "feat/termux-agent-d1-queue-integration", "feat/self-improvement-secure-pairing", "feat/self-improvement-durable-dispatch-lifecycle", "feat/self-improvement-startup-dispatch-reconciliation", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-persist-approved-standing-scope", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "test/*" ]
+    branches: [ "main" ]
   pull_request:
     # PR filters match the target/base branch, including stacked income-operator PRs.
     branches: [ "main", "feat/income-operator-readiness-gates-20261219", "feat/firecracker-node-specialist-profile-20261218", "feat/capability-growth-engine-foundation", "feat/three-engine-execution-loop", "feat/brain-tool-output-verification", "feat/brain-tool-routing-mainline", "feat/tools-typed-registry-mainline", "feat/self-improvement-autonomous-patch-loop", "feat/self-improvement-draft-pr-delivery", "feat/self-improvement-repo-intelligence", "test/self-improvement-specialist-executor-acceptance", "fix/self-improvement-real-validation-cycle", "feat/live-gateway-self-improvement-validation", "feat/self-improvement-bounded-mission-runner", "feat/self-improvement-standing-mission-loop", "fix/self-improvement-honest-cycle-accounting", "feat/self-improvement-evaluator-decision-engine", "fix/self-improvement-dependency-aware-evaluation" ]
@@ -21,10 +21,8 @@ concurrency:
   # Serialize CI for the same PR/ref across commits to avoid duplicate emulator
   # boots and concurrent dependency downloads competing for runner/repository limits.
   group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref }}
-  # Preserve the full validation result for each candidate commit. The PR is
-  # advanced frequently during integration; cancelling emulator/Worker jobs
-  # midway prevents a trustworthy combined acceptance signal.
-  cancel-in-progress: false
+  # Only the newest candidate for a PR needs the full emulator acceptance run.
+  cancel-in-progress: true
 
 jobs:
   worker-typecheck:
