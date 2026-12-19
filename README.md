@@ -8,7 +8,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Chat-first monochrome Android interface with selectable voice styles, natural Gemini-powered cloud speech, voice preview, and voice interruption/barge-in.
 - Android speech-recognition intent and Text-to-Speech replies (press-to-talk; no wake-word service yet).
 - HTTPS chat client for the Cloudflare Worker AI gateway.
-- Task-aware direct-provider routing in the Worker: Gemini, Groq, Cloudflare Workers AI, and optional xAI Grok. Only configured providers are attempted.
+- Task-aware direct-provider routing: Gemini and Groq are the default configured providers. Cloudflare Workers AI and xAI Grok are optional fallbacks and remain disabled unless their explicit enable flags are set.
 - Direct-provider model routing keeps provider credentials exclusively in Cloudflare Worker secrets. Chat, browser, TTS and food-calculation POST routes require replay-protected Android Keystore signatures from a paired enrolled device.
 - Gateway connection test in the app. It checks HTTPS reachability and provider/browser binding availability; this is not an authentication test.
 - Device-local conversation history encrypted with Android Keystore, with a searchable **Remember** screen.
@@ -30,7 +30,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Complete local reminder/background task manager.
 - Scholarship application workspace.
 - GeoGuessr screenshot analysis and geography training.
-- xAI/Grok provider integration. Adding an `XAI_API_KEY` Worker secret alone will not enable Grok; provider code, routing, health reporting, and tests are required.
+- xAI/Grok provider integration. Adding a `GROK_API_KEY` Worker secret alone will not enable Grok; set `GROK_ENABLED=true` only after approving its usage costs.
 - Physical-device validation on the owner's Redmi Note 13 4G.
 
 ## Online AI gateway setup
