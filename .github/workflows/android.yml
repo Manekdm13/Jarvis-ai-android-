@@ -245,7 +245,7 @@ jobs:
           retention-days: 7
 
   live-browser-run:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: [worker-typecheck, build, emulator-smoke-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -277,7 +277,7 @@ jobs:
           test "$BROWSER_STATUS" = "401" || { echo "::error::Unauthenticated browser access must return HTTP 401, got $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
           echo "Live gateway exposes health metadata only; anonymous chat and browser requests are rejected."
   signed-installable-apk:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_apk == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_signed_apk == true
     needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
