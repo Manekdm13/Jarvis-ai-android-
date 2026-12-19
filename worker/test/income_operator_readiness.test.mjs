@@ -9,7 +9,8 @@ import { BrainToolRouter } from "../src/tool_router.ts";
 
 const allRequiredTools = [
   "income.opportunities.discover",
-  "income.opportunities.verify.content",
+  "income.opportunities.verify.sources",
+  "business.research.deliver",
   "marketplace.upwork.oauth.status",
   "marketplace.upwork.jobs.search",
   "marketplace.upwork.proposals.submit",
@@ -30,6 +31,7 @@ const allRequiredTools = [
 const allQualifications = {
   incomeSearchProviderHealth: true,
   incomeSourceReaderQualified: true,
+  businessResearchDeliveryQualified: true,
   marketplaceOAuthScopesQualified: true,
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
@@ -53,14 +55,16 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   assert.equal(result.capabilities.find((item) => item.id === "opportunity_discovery")?.status,
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "official_source_verification")?.status,
-    "missing");
+    "wired_unqualified");
+  assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status,
+    "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "dedicated_work_executor")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "user_payout_destination")?.status,
     "missing");
-  assert.ok(result.limitations.some((item) => /does not read and validate/i.test(item)));
+  assert.ok(result.limitations.some((item) => /reads same-provider public pages/i.test(item)));
 });
 
 test("tool names without independent production qualification never enable readiness", () => {
