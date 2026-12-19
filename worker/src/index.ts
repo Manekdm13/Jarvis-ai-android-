@@ -1317,7 +1317,8 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/v1/tts") return handleTts(request, env);
     if (request.method === "POST" && url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
-    if (request.method !== "POST" || !["/v1/chat", "/v1/web-agent", "/v1/provider-health"].includes(url.pathname)) {
+    const isProviderHealth = url.pathname === "/v1/provider-health";
+    if ((isProviderHealth ? request.method !== "GET" : request.method !== "POST") || !["/v1/chat", "/v1/web-agent", "/v1/provider-health"].includes(url.pathname)) {
       return json({ error: "Not found" }, 404);
     }
 
@@ -1326,7 +1327,12 @@ export default {
     const rate = await env.CHAT_LIMITER.limit({ key: "ip:" + clientIp });
     if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);
 
-    if (url.pathname === "/v1/provider-health") {
+    if (isProviderHealth) {
+      const authorization = request.headers.get("Authorization") || "";
+      const providedToken = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
+      if (!tokenMatches(providedToken, cleanSecret(env.JARVIS_APP_TOKEN))) {
+        return json({ error: "Valid JARVIS bearer authorization is required." }, 401);
+      }
       const providers: Provider[] = ["gemini", "groq", "workers_ai", "openrouter", "grok"];
       const fingerprints: Partial<Record<ProviderHealthName, string>> = {};
       await Promise.all(providers.map(async (provider) => {
