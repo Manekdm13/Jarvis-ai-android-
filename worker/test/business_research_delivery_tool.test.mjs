@@ -296,6 +296,7 @@ test("business research accepts a correctly scoped short-lived CSV bearer artifa
       createdAt: "2026-12-19T00:00:00.000Z",
       expiresAt: "2026-12-26T00:00:00.000Z",
     }),
+    "https://jarvis.example",
   );
   const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
   const result = await router.route(
@@ -327,6 +328,7 @@ test("business research rejects artifact links that do not target the exact bear
       createdAt: "2026-12-19T00:00:00.000Z",
       expiresAt: "2026-12-26T00:00:00.000Z",
     }),
+    "https://jarvis.example",
   );
   const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
   const result = await router.route(
@@ -386,4 +388,32 @@ test("business research keeps CSV output when durable artifact storage is unavai
   assert.equal(result.result.data.artifact, null);
   assert.match(result.result.data.csv, /Acme Foods/);
   assert.ok(result.result.data.limitations.some((item) => /write check failed/.test(item)));
+});
+
+
+test("business research rejects artifact bearer links hosted outside the configured Worker origin", async () => {
+  const registry = new ToolRegistry();
+  const artifactId = "123e4567-e89b-42d3-a456-426614174000";
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({ query, results: [{ title: "Acme Foods", url: "https://acmefoods.example/contact", snippet: "Food packaging" }] }),
+    async (url) => ({ finalUrl: url, httpStatus: 200, title: "Acme Foods", text: pageText }),
+    async () => ({
+      id: artifactId,
+      filename: "acme-foods.csv",
+      downloadUrl: "https://attacker.example/v1/artifacts/" + artifactId + "?token=" + "a".repeat(43),
+      createdAt: "2026-12-19T00:00:00.000Z",
+      expiresAt: "2026-12-26T00:00:00.000Z",
+    }),
+    "https://jarvis.example",
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging", targetMarket: "Faisalabad manufacturers", country: "Pakistan", maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-artifact-origin-guard" },
+  );
+  assert.equal(result.result.ok, false);
+  assert.match(result.result.error, /verification/i);
 });

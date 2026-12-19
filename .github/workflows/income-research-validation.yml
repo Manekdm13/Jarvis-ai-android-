@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - "feat/jarvis-business-research-delivery-20261219"
+      - "fix/income-artifact-origin-pinning-20261219"
   pull_request:
     branches:
       - "feat/income-operator-readiness-gates-20261219"
+      - "feat/jarvis-business-research-delivery-20261219"
 
 permissions:
   contents: read
