@@ -21,7 +21,8 @@ concurrency:
   # Keep only the newest candidate for a PR/ref. Rapid fix commits must not leave
   # obsolete emulator runs queued with no jobs behind the current acceptance run.
   group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
+  cancel-in-progress: false
 
 jobs:
   worker-typecheck:
