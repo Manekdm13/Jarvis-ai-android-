@@ -54,6 +54,7 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         }
 
     fun save(mission: JarvisSelfImprovementMission) = synchronized(LOCK) {
+        JarvisSelfImprovementMissionPersistencePolicy.requireLocalSaveAllowed(mission)
         val existing = loadForMutation()
         val updated = existing.filterNot { it.id == mission.id } + mission
         require(updated.size <= MAX_MISSIONS) { "The mission ledger is full; archive an old mission first." }
@@ -186,5 +187,15 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         const val IV_LENGTH = 12
         const val TAG_LENGTH_BITS = 128
         const val MAX_MISSIONS = 25
+    }
+}
+
+
+/** Local persistence cannot assert that an external dedicated host has been qualified. */
+internal object JarvisSelfImprovementMissionPersistencePolicy {
+    fun requireLocalSaveAllowed(mission: JarvisSelfImprovementMission) {
+        require(mission.executionState != JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED) {
+            "Dedicated-host qualification requires a verified host attestation; local mission saves cannot promote execution state."
+        }
     }
 }
