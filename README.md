@@ -9,8 +9,8 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Android speech-recognition intent and Text-to-Speech replies (press-to-talk; no wake-word service yet).
 - HTTPS chat client for the Cloudflare Worker AI gateway.
 - Task-aware direct-provider routing in the Worker: Gemini, Groq, Cloudflare Workers AI, and optional xAI Grok. Only configured providers are attempted.
-- App-to-Worker bearer authentication. The app token is stored locally with Android Keystore-backed AES-GCM encryption; provider API keys remain Worker-side secrets.
-- Gateway connection test in the app. It checks HTTPS reachability and compares a short one-way token fingerprint without displaying the token itself.
+- Direct-provider model routing keeps provider credentials exclusively in Cloudflare Worker secrets. Chat and read-only browser endpoints are currently public and IP-rate-limited; per-device authentication is not yet implemented.
+- Gateway connection test in the app. It checks HTTPS reachability and provider/browser binding availability; this is not an authentication test.
 - Device-local conversation history encrypted with Android Keystore, with a searchable **Remember** screen.
 - Opt-in encrypted personal profile. The suggested profile is display-only until the owner explicitly saves it; only the saved profile is included in online chat context. It can be edited or cleared.
 - User-directed, read-only web research through the Cloudflare Browser Run binding. The endpoint is currently public and IP-rate-limited; per-device authentication is still a production-readiness blocker.
@@ -35,7 +35,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 
 ## Online AI gateway setup
 
-See [worker/README.md](worker/README.md) for Cloudflare deployment, provider secrets, bearer-token setup, routing order, Browser Run configuration, and privacy notes. The presence of Worker source code and passing CI tests does not by itself prove that a live Worker has been deployed or that live provider secrets are configured.
+See [worker/README.md](worker/README.md) for Cloudflare deployment, provider secrets, direct routing, Browser Run configuration, and privacy notes. The presence of Worker source code and passing CI tests does not by itself prove that a live Worker has been deployed or that live provider secrets are configured.
 
 ## Permission and approval policy
 
