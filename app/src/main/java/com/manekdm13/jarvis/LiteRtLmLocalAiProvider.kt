@@ -32,7 +32,6 @@ internal class LiteRtLmLocalAiProvider(
     private var currentStatus = LocalModelStatus.NOT_DOWNLOADED
 
     private var engine: Engine? = null
-    private var conversation: com.google.ai.edge.litertlm.Conversation? = null
 
     override val status: LocalModelStatus
         get() = currentStatus
@@ -61,13 +60,9 @@ internal class LiteRtLmLocalAiProvider(
             )
             engine = candidate
             candidate.initialize()
-            val candidateConversation = candidate.createConversation()
-            conversation = candidateConversation
             currentStatus = LocalModelStatus.READY
         } catch (error: Exception) {
-            runCatching { conversation?.close() }
             runCatching { engine?.close() }
-            conversation = null
             engine = null
             currentStatus = LocalModelStatus.FAILED
             throw error
@@ -79,10 +74,10 @@ internal class LiteRtLmLocalAiProvider(
             "The on-device JARVIS model is not ready (status: $currentStatus)."
         }
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
-        val activeConversation = checkNotNull(conversation) {
-            "The local conversation was not initialized."
-        }
         currentStatus = LocalModelStatus.BUSY
+        val activeConversation = checkNotNull(engine) {
+            "The local inference engine was not initialized."
+        }.createConversation()
         try {
             val output = StringBuilder()
             activeConversation.sendMessageStream(prompt).collect { chunk ->
@@ -95,6 +90,7 @@ internal class LiteRtLmLocalAiProvider(
             currentStatus = LocalModelStatus.FAILED
             throw error
         } finally {
+            runCatching { activeConversation.close() }
             if (currentStatus == LocalModelStatus.BUSY) currentStatus = LocalModelStatus.READY
         }
     }
@@ -102,8 +98,6 @@ internal class LiteRtLmLocalAiProvider(
     override fun close() {
         // All native resource operations are serialized with inference.
         kotlinx.coroutines.runBlocking(dispatcher) {
-            runCatching { conversation?.close() }
-            conversation = null
             runCatching { engine?.close() }
             engine = null
             currentStatus = LocalModelStatus.NOT_DOWNLOADED
