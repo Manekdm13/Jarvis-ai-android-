@@ -41,6 +41,7 @@ class Boundary:
     io_device: str
     io_read_bps: int
     io_write_bps: int
+    netns_inode: int = 0
 
 
 class LinuxResourceManager:
@@ -184,6 +185,14 @@ class LinuxResourceManager:
 
             self._command(["/usr/sbin/ip", "netns", "add", netns])
             created_netns = True
+            netns_path = self.netns_root / netns
+            try:
+                netns_info = netns_path.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise LinuxIsolationError("Created network namespace handle cannot be inspected.") from exc
+            if not stat.S_ISREG(netns_info.st_mode) or netns_info.st_ino <= 0:
+                raise LinuxIsolationError("Created network namespace handle is not a regular pinned nsfs entry.")
+            netns_inode = netns_info.st_ino
             self._command(["/usr/sbin/ip", "-n", netns, "link", "set", "lo", "down"])
             self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/ip",
                            "tuntap", "add", "dev", tap, "mode", "tap"])
@@ -198,7 +207,7 @@ class LinuxResourceManager:
                            "{ type filter hook forward priority 0; policy drop; }"])
             ruleset = self._command(["/usr/sbin/ip", "netns", "exec", netns, "/usr/sbin/nft", "list", "table", "inet", table])
             self._verify_default_drop_ruleset(ruleset)
-            boundary = Boundary(attempt_id, str(cgroup), netns, tap, table, cpu, memory, pids, io_device, io_read, io_write)
+            boundary = Boundary(attempt_id, str(cgroup), netns, tap, table, cpu, memory, pids, io_device, io_read, io_write, netns_inode)
             self._active[attempt_id] = boundary
             return boundary
         except Exception:
