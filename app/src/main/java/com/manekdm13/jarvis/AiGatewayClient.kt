@@ -58,7 +58,6 @@ internal object AiGatewayClient {
             val providerStatus = if (configured.isEmpty()) "No AI providers are configured." else "Configured AI providers: " + configured.joinToString(", ") + "."
             val browserStatus = when {
                 providers?.optBoolean("cloudflare_browser", false) == true -> "Cloudflare Browser is configured."
-                providers?.optBoolean("tinyfish", false) == true -> "TinyFish is configured."
                 else -> "No browser provider is configured."
             }
             return "Gateway reached successfully. No private token is required. $providerStatus $browserStatus"
