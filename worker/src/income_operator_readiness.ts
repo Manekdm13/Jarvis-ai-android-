@@ -4,6 +4,7 @@ export type IncomeOperatorQualificationKey =
   | "incomeSearchProviderHealth"
   | "incomeSourceReaderQualified"
   | "marketplaceOAuthScopesQualified"
+  | "ownerDelegationPolicyQualified"
   | "dedicatedHostAttested"
   | "artifactDeliveryQualified"
   | "payoutAdapterQualified"
@@ -59,8 +60,16 @@ const REQUIREMENTS: Array<{
       "marketplace.upwork.jobs.search",
       "marketplace.upwork.proposals.submit",
       "marketplace.upwork.contracts.read",
+      "marketplace.upwork.contracts.accept",
     ],
     qualification: "marketplaceOAuthScopesQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "owner_delegation_policy",
+    label: "Owner-defined work categories, limits, approvals and stop conditions",
+    requiredTools: ["income.delegation.policy.read"],
+    qualification: "ownerDelegationPolicyQualified",
     incomeCritical: true,
   },
   {
