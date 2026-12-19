@@ -37,6 +37,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test autonomous pre-test patch review gate
         run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
+      - name: Test bounded live Browser smoke retries
+        run: python3 -m unittest discover -s tests -p 'test_live_browser_smoke_retry_gate.py' -v
       - name: Test stacked feature pull-request workflow triggers
         run: python3 -m unittest discover -s tests -p 'test_workflow_pr_trigger_filters.py' -v
       - name: Test self-improvement validation subprocess runner
@@ -78,15 +80,21 @@ jobs:
           if-no-files-found: error
 
   live-self-improvement-integration:
-    # This makes one real, bounded request to the public JARVIS AI gateway.
-    # It operates only in a temporary fixture repository and never pushes or publishes.
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # Never send CI patch prompts to production. Require a staging Worker with
+    # paired-device P-256 auth and an enrolled CI signing identity.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_STAGING_GATEWAY_AUTH_MODE == 'paired_device_p256' && vars.JARVIS_CI_DEVICE_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    env:
+      JARVIS_AI_GATEWAY_URL: ${{ vars.JARVIS_STAGING_GATEWAY_URL }}
+      JARVIS_CI_DEVICE_ID: ${{ vars.JARVIS_CI_DEVICE_ID }}
+      JARVIS_CI_PRIVATE_KEY_PEM: ${{ secrets.JARVIS_CI_PRIVATE_KEY_PEM }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-      - name: Exercise live gateway patch planning and the fail-closed execution gate
+      - name: Install pinned P-256 signing dependency
+        run: python3 -m pip install --user cryptography==45.0.7
+      - name: Exercise signed staging gateway patch planning and the fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
@@ -268,8 +276,28 @@ jobs:
           if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Tokenless chat returned no AI reply.');
           console.log('Tokenless chat completed via provider:', data.provider);
           NODE
-          BROWSER_STATUS="$(curl --silent --show-error --max-time 60 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}')"
-          test "$BROWSER_STATUS" = "200" || { echo "::error::Tokenless Browser Run returned HTTP $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
+          BROWSER_STATUS="000"
+          for attempt in 1 2 3; do
+            BROWSER_STATUS="$(curl --silent --show-error --max-time 60 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"Read the public page title and summarize its visible purpose. Do not click links or take actions."}' || printf '000')"
+            if [ "$BROWSER_STATUS" = "200" ]; then
+              break
+            fi
+            case "$BROWSER_STATUS" in
+              000|429|502|503|504)
+                if [ "$attempt" -lt 3 ]; then
+                  delay=$((attempt * 20))
+                  echo "Browser Run transient HTTP $BROWSER_STATUS; retrying in ${delay}s (attempt $((attempt + 1))/3)."
+                  sleep "$delay"
+                fi
+                ;;
+              *)
+                echo "::error::Tokenless Browser Run returned non-retryable HTTP $BROWSER_STATUS."
+                cat "$BROWSER"
+                exit 1
+                ;;
+            esac
+          done
+          test "$BROWSER_STATUS" = "200" || { echo "::error::Tokenless Browser Run exhausted three attempts; last HTTP $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
           node - "$BROWSER" <<'NODE'
           const fs = require('node:fs');
           const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
