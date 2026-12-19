@@ -1132,7 +1132,7 @@ def ask_model(prompt, context):
     base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
     if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
-    body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
+    body = json.dumps({"message": prompt[:5800], "history": context[:11800], "executionMode": "direct_model"}).encode()
     req = urllib.request.Request(
         endpoint, data=body,
         headers={
