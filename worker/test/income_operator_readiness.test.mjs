@@ -14,6 +14,7 @@ const allRequiredTools = [
   "google.sheets.create",
   "google.sheets.write",
   "google.sheets.share",
+  "owner.session.verify",
   "marketplace.upwork.oauth.status",
   "marketplace.upwork.jobs.search",
   "marketplace.upwork.proposals.submit",
@@ -36,6 +37,7 @@ const allQualifications = {
   incomeSourceReaderQualified: true,
   businessResearchDeliveryQualified: true,
   googleSheetsIntegrationQualified: true,
+  ownerAuthenticationQualified: true,
   marketplaceOAuthScopesQualified: true,
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
@@ -65,6 +67,8 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status,
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status,
+    "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
     "missing");
@@ -117,6 +121,17 @@ test("business research is not ready for a Google Sheets client brief without Sh
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status, "qualified");
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "missing");
 });
+
+test("Google Sheets business research is not ready without authenticated owner sessions", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools.filter((name) => name !== "owner.session.verify"),
+    allQualifications,
+  );
+  assert.equal(result.businessResearchReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "qualified");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status, "missing");
+});
+
 test("Brain can request an honest live readiness inventory", async () => {
   const registry = new ToolRegistry();
   registry.register({
