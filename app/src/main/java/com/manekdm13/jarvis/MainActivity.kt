@@ -1177,7 +1177,7 @@ private fun JarvisApp(
                                 maxLines = 3
                             )
                             Button(
-                                enabled = planGoal.isNotBlank() && !isPlanning,
+                                enabled = planGoal.isNotBlank() && (gatewayUrl.isNotBlank() || localAiProvider.status == LocalModelStatus.READY) && !isPlanning,
                                 onClick = {
                                     val goal = planGoal.trim()
                                     isPlanning = true
