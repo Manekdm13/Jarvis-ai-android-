@@ -1424,6 +1424,7 @@ export default {
         env.DEVICE_DB
           ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, new URL(request.url).origin, filename, content)
           : undefined,
+        new URL(request.url).origin,
       );
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
