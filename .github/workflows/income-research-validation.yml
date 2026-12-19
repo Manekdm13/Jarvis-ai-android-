@@ -36,6 +36,6 @@ jobs:
       - name: Type-check Worker
         run: npm run typecheck
       - name: Apply D1 migrations to an isolated local database
-        run: npx wrangler d1 migrations apply jarvis-device-bridge --local --yes
+        run: npx wrangler d1 migrations apply jarvis-device-bridge --local --force
       - name: Validate Worker deployment bundle without deploying
         run: npx wrangler deploy --dry-run --outdir dist
