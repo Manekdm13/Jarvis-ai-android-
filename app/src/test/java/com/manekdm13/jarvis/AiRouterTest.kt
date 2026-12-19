@@ -13,6 +13,13 @@ class AiRouterTest {
         assertEquals(0, online.calls); assertEquals(1, local.calls)
     }
 
+    @Test fun autoPassesConversationContextToLocalModel() = runBlocking {
+        val local = FakeLocal("local answer")
+        AiRouter(FakeOnline("cloud answer"), local).generate("what next?", AiMode.AUTO, "Earlier turn: build JARVIS")
+        assertTrue(local.lastPrompt.orEmpty().contains("Earlier turn: build JARVIS"))
+        assertTrue(local.lastPrompt.orEmpty().contains("USER REQUEST:\\nwhat next?"))
+    }
+
     @Test fun autoFallsBackToOnlineWhenLocalModelIsNotReady() = runBlocking {
         val online = FakeOnline("cloud answer"); val local = FakeLocal("unused", LocalModelStatus.NOT_DOWNLOADED)
         val response = AiRouter(online, local).generate("hello", AiMode.AUTO)
@@ -68,6 +75,7 @@ class AiRouterTest {
         private val failure: Exception? = null
     ) : LocalAiProvider {
         var calls = 0
-        override suspend fun generate(prompt: String): String { calls++; failure?.let { throw it }; return response }
+        var lastPrompt: String? = null
+        override suspend fun generate(prompt: String): String { calls++; lastPrompt = prompt; failure?.let { throw it }; return response }
     }
 }
