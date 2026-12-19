@@ -249,7 +249,7 @@ def load_pinned_owner_signature_verifier(
     try:
         before = os.fstat(fd)
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != expected_owner_uid
-                or stat.S_IMODE(before.st_mode) != 0o400
+                or stat.S_IMODE(before.st_mode) != 0o400 or before.st_nlink != 1
                 or before.st_size < 1 or before.st_size > _MAX_CONFIG_BYTES):
             raise OwnerSignatureError("Pinned owner key config must be regular, owner-owned, mode 0400, and bounded.")
         chunks: list[bytes] = []
