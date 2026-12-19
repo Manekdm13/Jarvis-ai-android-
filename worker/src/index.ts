@@ -1540,6 +1540,23 @@ export default {
                 if (Array.isArray(income.limitations)) income.limitations.forEach((item: unknown) => {
                   if (typeof item === "string") lines.push("- " + item);
                 });
+              } else if (step.tool === "business.research.deliver" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const report = data as { target?: any; status?: unknown; leads?: unknown; csv?: unknown; quality?: any; limitations?: unknown };
+                const leads = Array.isArray(report.leads) ? report.leads : [];
+                lines.push("JARVIS Business Research & Lead Generation — " + String(report.status || "unverified"));
+                lines.push("Target: " + String(report.target?.industry || "") + " | " + String(report.target?.targetMarket || "") + " | " + String(report.target?.country || ""));
+                lines.push("Quality: " + String(report.quality?.pagesRead || 0) + " pages read; " + String(report.quality?.withPublicBusinessEmail || 0) + " with role-based public email; " + String(report.quality?.withPublicBusinessPhone || 0) + " with public phone candidate; " + String(report.quality?.duplicateWebsitesRemoved || 0) + " duplicate websites removed.");
+                leads.forEach((lead: any, index: number) => {
+                  if (!lead || typeof lead.company !== "string") return;
+                  lines.push((index + 1) + ". " + lead.company + " [" + String(lead.status || "unverified") + "]");
+                  lines.push("Website: " + String(lead.website || ""));
+                  if (Array.isArray(lead.publicBusinessEmails) && lead.publicBusinessEmails.length) lines.push("Public business email candidates: " + lead.publicBusinessEmails.join(", "));
+                  if (Array.isArray(lead.publicBusinessPhones) && lead.publicBusinessPhones.length) lines.push("Public business phone candidates: " + lead.publicBusinessPhones.join(", "));
+                  if (typeof lead.evidenceExcerpt === "string" && lead.evidenceExcerpt) lines.push("Page evidence: " + lead.evidenceExcerpt.slice(0, 420));
+                  lines.push("Source: " + String(lead.sourceUrl || ""));
+                });
+                if (typeof report.csv === "string") lines.push("CSV deliverable (copy into a .csv file):\\n" + report.csv.slice(0, 12000));
+                if (Array.isArray(report.limitations)) report.limitations.forEach((item: unknown) => { if (typeof item === "string") lines.push("- " + item); });
               } else if (step.tool === "freelance.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const discovery = data as { query?: unknown; checkedAt?: unknown; results?: unknown; limitation?: unknown };
                 const candidates = Array.isArray(discovery.results) ? discovery.results : [];
