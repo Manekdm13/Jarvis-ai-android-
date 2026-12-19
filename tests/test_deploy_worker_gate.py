@@ -48,6 +48,17 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
 
+    def test_deployment_source_contains_and_qualifies_the_host_broker(self):
+        root = WORKFLOW.parents[2]
+        broker = root / "sandbox" / "firecracker_host" / "host_broker.py"
+        broker_tests = root / "tests" / "test_firecracker_host_broker.py"
+        broker_unit = root / "sandbox" / "firecracker_host" / "systemd" / "jarvis-firecracker-broker.service"
+        firecracker_workflow = (root / ".github" / "workflows" / "firecracker-kvm-qualification.yml").read_text(encoding="utf-8")
+        self.assertTrue(broker.is_file())
+        self.assertTrue(broker_tests.is_file())
+        self.assertTrue(broker_unit.is_file())
+        self.assertIn("test_firecracker_host_*.py", firecracker_workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
