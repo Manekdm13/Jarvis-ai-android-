@@ -8,16 +8,20 @@ const pageText = "Acme Foods is a food packaging supplier serving manufacturers 
 
 test("business research returns source-linked candidates and a validated CSV", async () => {
   const registry = new ToolRegistry();
+  let searchCalls = 0;
   registerBusinessResearchDeliveryTool(
     registry,
-    async (query) => ({
+    async (query) => {
+      searchCalls++;
+      return ({
       query,
       results: [
         { title: "Acme Foods", url: "https://acmefoods.example/contact", snippet: "Food packaging supplier" },
         { title: "Acme Foods duplicate", url: "https://www.acmefoods.example/about", snippet: "Duplicate domain" },
         { title: "Beta Packaging", url: "https://betapackaging.example/contact", snippet: "Packaging company" },
       ],
-    }),
+    });
+    },
     async (url) => ({
       finalUrl: url,
       httpStatus: 200,
@@ -43,8 +47,11 @@ test("business research returns source-linked candidates and a validated CSV", a
   assert.equal(data.leads.length, 2);
   assert.equal(data.quality.pagesRead, 2);
   assert.equal(data.quality.withPublicBusinessEmail, 2);
-  assert.equal(data.quality.duplicateWebsitesRemoved, 1);
+  assert.equal(searchCalls, 3);
+  assert.equal(data.quality.duplicateWebsitesRemoved, 2);
   assert.ok(data.leads[0].publicBusinessEmails.includes("sales@acmefoods.example"));
+  assert.equal(data.leads[0].relevanceScore, 100);
+  assert.ok(data.leads[0].matchedTerms.includes("faisalabad"));
   assert.ok(data.csv.includes('"Company","Website","Public business email"'));
   assert.ok(data.csv.includes("https://acmefoods.example/contact"));
   assert.ok(data.limitations.some((item) => /human must review/i.test(item)));
