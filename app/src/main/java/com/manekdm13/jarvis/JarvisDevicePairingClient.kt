@@ -237,6 +237,7 @@ internal class JarvisDevicePairingClient(context: Context) {
                 }
                 val payload = JSONObject(preferences.getString("dispatch_payload_$dispatchId", "{}").orEmpty())
                 JSONObject()
+                    .put("execution_target", "termux")
                     .put("dispatch_id", dispatchId)
                     .put("task_id", taskId)
                     .put("title", payload.optJSONObject("mission")?.optString("goal").orEmpty().ifBlank { "JARVIS self-improvement" })
@@ -273,6 +274,7 @@ internal class JarvisDevicePairingClient(context: Context) {
                     preferences.getString("host_dispatch_payload_$dispatchId", "{}").orEmpty()
                 )
                 JSONObject()
+                    .put("execution_target", "dedicated_host")
                     .put("dispatch_id", dispatchId)
                     .put("task_id", taskId)
                     .put("title", payload.optJSONObject("mission")?.optString("goal").orEmpty()
