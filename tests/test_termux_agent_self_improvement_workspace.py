@@ -561,12 +561,14 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             serialization.NoEncryption(),
         ).decode("ascii")
 
+        read_limits = []
         class FakeResponse:
             def __enter__(self):
                 return self
             def __exit__(self, *_args):
                 return None
-            def read(self, _limit):
+            def read(self, limit):
+                read_limits.append(limit)
                 return json.dumps({"reply": "patch proposal"}).encode()
 
         captured = []
@@ -586,6 +588,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                     reply = workspace.ask_model("make a safe improvement", "approved source context")
 
         self.assertEqual("patch proposal", reply)
+        self.assertEqual([24_001], read_limits)
         self.assertEqual(2, mocked.call_count)
         self.assertEqual(2, len(captured))
         nonces = [req.get_header("X-jarvis-nonce") for req in captured]
