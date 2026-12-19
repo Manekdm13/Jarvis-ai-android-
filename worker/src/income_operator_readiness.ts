@@ -3,6 +3,9 @@ import { ToolRegistry } from "./tool_registry.ts";
 export type IncomeOperatorQualificationKey =
   | "incomeSearchProviderHealth"
   | "incomeSourceReaderQualified"
+  | "businessResearchDeliveryQualified"
+  | "googleSheetsIntegrationQualified"
+  | "ownerAuthenticationQualified"
   | "marketplaceOAuthScopesQualified"
   | "serviceListingPublishingQualified"
   | "ownerDelegationPolicyQualified"
@@ -27,6 +30,7 @@ export type IncomeOperatorCapability = {
 export type IncomeOperatorReadiness = {
   checkedAt: string;
   incomeWorkflowReady: boolean;
+  businessResearchReady: boolean;
   appInstallationReady: boolean;
   endToEndOperatorReady: boolean;
   capabilities: IncomeOperatorCapability[];
@@ -52,6 +56,27 @@ const REQUIREMENTS: Array<{
     label: "Read and verify official eligibility, fees, terms and payout pages",
     requiredTools: ["income.opportunities.verify.sources"],
     qualification: "incomeSourceReaderQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "business_research_delivery",
+    label: "Research business websites, extract public business contacts and create source-linked CSV deliverables",
+    requiredTools: ["business.research.deliver"],
+    qualification: "businessResearchDeliveryQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "google_sheets_delivery",
+    label: "Create and populate client-required Google Sheets and provide controlled sharing",
+    requiredTools: ["google.sheets.create", "google.sheets.write", "google.sheets.share"],
+    qualification: "googleSheetsIntegrationQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "owner_authenticated_session",
+    label: "Verify an authenticated owner principal before account connections or privileged external actions",
+    requiredTools: ["owner.session.verify"],
+    qualification: "ownerAuthenticationQualified",
     incomeCritical: true,
   },
   {
@@ -160,11 +185,14 @@ export function assessIncomeOperatorReadiness(
   const incomeWorkflowReady = capabilities
     .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
     .every((capability) => capability.status === "qualified");
+  const businessResearchReady = ["business_research_delivery", "google_sheets_delivery", "owner_authenticated_session"]
+    .every((id) => capabilities.find((capability) => capability.id === id)?.status === "qualified");
   const appInstallationReady = capabilities.find((capability) =>
     capability.id === "android_app_installation")?.status === "qualified";
   return {
     checkedAt: new Date().toISOString(),
     incomeWorkflowReady,
+    businessResearchReady,
     appInstallationReady,
     endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
     capabilities,
@@ -173,6 +201,7 @@ export function assessIncomeOperatorReadiness(
       "The official-source reader extracts bounded public-page text from known provider domains, but content remains unverified until independently checked for authority, freshness, country eligibility, fees, payout methods and terms.",
       "Service offers are drafts only until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
+      "Business research currently produces private source-linked CSV artifacts, not Google Sheets; client sharing remains disabled until Google Sheets and owner authentication are independently qualified.",
       "Fiverr API access requires an approved confidential OAuth client and user consent with PKCE; there is no self-service client registration. Current documented seller Gig endpoints are read-only, so publishing a Gig, accepting orders, submitting deliveries and reading payouts require separately verified supported routes.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
@@ -197,6 +226,8 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
     verify: (_input, output) =>
       Number.isFinite(Date.parse(output.checkedAt)) &&
       output.capabilities.length === REQUIREMENTS.length &&
+      output.businessResearchReady === ["business_research_delivery", "google_sheets_delivery", "owner_authenticated_session"]
+        .every((id) => output.capabilities.find((capability) => capability.id === id)?.status === "qualified") &&
       output.incomeWorkflowReady === output.capabilities
         .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
         .every((capability) => capability.status === "qualified") &&
@@ -206,6 +237,6 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 9,
+      output.limitations.length === 10,
   });
 }
