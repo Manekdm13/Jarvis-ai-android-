@@ -37,7 +37,8 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 function safeFilename(value: string): string {
-  const stem = value.toLowerCase().normalize("NFKD")
+  const withoutExtension = value.replace(/\\.csv$/i, "");
+  const stem = withoutExtension.toLowerCase().normalize("NFKD")
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "business-leads";
   return stem + ".csv";
 }
@@ -65,6 +66,7 @@ export async function createCsvArtifact(
   const createdAt = new Date(nowMs).toISOString();
   const expiresAt = new Date(nowMs + ARTIFACT_TTL_MS).toISOString();
   const contentHash = await sha256Hex(content);
+  await db.prepare("DELETE FROM income_artifacts WHERE expires_at <= ?").bind(createdAt).run();
   await db.prepare(
     "INSERT INTO income_artifacts (artifact_id, filename, content_type, content, content_sha256, access_token_sha256, created_at, expires_at) VALUES (?, ?, 'text/csv; charset=utf-8', ?, ?, ?, ?, ?)"
   ).bind(id, filename, content, contentHash, tokenHash, createdAt, expiresAt).run();
