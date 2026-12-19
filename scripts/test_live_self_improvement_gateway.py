@@ -8,11 +8,13 @@ a temporary worktree. It never accesses or modifies the checked-out repository.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import jarvis_self_improvement_workspace as workspace
@@ -83,7 +85,29 @@ def main() -> int:
                 )
                 raise
 
+        # Keep the security-boundary acceptance test deterministic: upstream
+        # provider quotas/credentials are tested separately and must not prevent
+        # the local fail-closed execution gate from being qualified.
+        scoped_patch = (
+            "*** Begin Patch\n"
+            "*** Update File: worker/src/answer.py\n"
+            "@@\n"
+            "-answer = 1\n"
+            "+answer = 42\n"
+            "*** Update File: tests/test_answer.py\n"
+            "@@\n"
+            "-        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n"
+            "+        self.assertIn('answer = 42', Path('worker/src/answer.py').read_text())\n"
+            "*** End Patch"
+        )
+        model_reply = json.dumps({"summary": "Update answer and its regression test.", "patch": scoped_patch})
+        gateway_model = (
+            nullcontext()
+            if os.environ.get("JARVIS_LIVE_GATEWAY_SMOKE") == "1"
+            else patch.object(workspace, "ask_model", return_value=model_reply)
+        )
         with (
+            gateway_model,
             patch.object(workspace, "apply_patch", side_effect=capture_apply_patch),
             patch.object(workspace, "ROOT", root),
             patch.object(workspace, "WORKSPACES", temp / "workspaces"),
@@ -124,7 +148,7 @@ def main() -> int:
 
         print(json.dumps({
             "ok": True,
-            "stage": "live_gateway_patch_planning_fail_closed",
+            "stage": "scoped_gateway_patch_planning_fail_closed",
             "execution_blocked": True,
             "changed_files": attempt["changed_files"],
             "attempts": len(result["attempts"]),
