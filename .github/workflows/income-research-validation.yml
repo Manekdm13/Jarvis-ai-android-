@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - "feat/income-operator-readiness-gates-20261219"
+      - "feat/fiverr-seller-mcp-readiness-20261219"
       - "feat/jarvis-business-research-delivery-rebased-20261219"
 
 permissions:
@@ -18,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  worker-validation:
+  income-research-validation:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
