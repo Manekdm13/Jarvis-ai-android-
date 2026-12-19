@@ -79,6 +79,7 @@ test("specialist scheduler exposes only dependency-ready tasks after execution a
     { taskId: "implement", specialistId: "coding.specialist", dependsOn: ["research"], postcondition: "Patch passes review.", risk: "high" }
   ]);
   tasks[0].state = "pending";
+  tasks[0].depends_on_json = "{";
   await assert.rejects(listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), MissionContractError);
 });
 
