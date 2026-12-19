@@ -236,8 +236,7 @@ export function registerBusinessResearchDeliveryTool(
           try {
             const page = await readPage(candidate.url, context.signal);
             const finalHost = hostOf(page.finalUrl);
-            const sameSite = finalHost === host || (finalHost !== null &&
-              (finalHost.endsWith("." + host) || host.endsWith("." + finalHost)));
+            const sameSite = finalHost === host || (finalHost !== null && finalHost.endsWith("." + host));
             const readable = sameSite && page.httpStatus !== null &&
               page.httpStatus >= 200 && page.httpStatus < 300 && page.text.trim().length >= 80;
             if (!sameSite) {
@@ -349,7 +348,7 @@ export function registerBusinessResearchDeliveryTool(
         const host = hostOf(lead.website);
         const sourceHost = hostOf(lead.sourceUrl);
         return !!host && !!sourceHost &&
-          (sourceHost === host || sourceHost.endsWith("." + host) || host.endsWith("." + sourceHost)) &&
+          (sourceHost === host || sourceHost.endsWith("." + host)) &&
           lead.company.length > 0 && lead.company.length <= 180 &&
           lead.evidenceExcerpt === "" && lead.publicBusinessEmails.length === 0 &&
           lead.publicBusinessPhones.length === 0 && lead.publicDecisionMakers.length === 0 &&
