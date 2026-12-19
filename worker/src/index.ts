@@ -112,8 +112,8 @@ async function readPublicOfficialPage(
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
-  const host = target.hostname.toLowerCase().replace(/^www\\./, "");
-  const privateIpv4 = /^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.)/;
+  const host = target.hostname.toLowerCase().replace(/^www\./, "");
+  const privateIpv4 = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\\.)/;
   if (target.protocol !== "https:" || target.username || target.password ||
       !host.includes(".") || host === "localhost" || host.endsWith(".localhost") ||
       host.endsWith(".local") || host.endsWith(".internal") ||
@@ -133,7 +133,7 @@ async function readPublicOfficialPage(
       const body = doc?.body;
       const title = String(doc?.title || "").trim();
       const text = String(body?.innerText || body?.textContent || "")
-        .replace(/\\s+/g, " ").trim();
+        .replace(/\s+/g, " ").trim();
       return { title, text };
     });
     const finalUrl = page.url();
