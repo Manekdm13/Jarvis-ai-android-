@@ -15,6 +15,7 @@ const allRequiredTools = [
   "google.sheets.write",
   "google.sheets.share",
   "owner.session.verify",
+  "marketplace.services.listings.publish",
   "marketplace.upwork.oauth.status",
   "marketplace.upwork.jobs.search",
   "marketplace.upwork.proposals.submit",
@@ -38,6 +39,7 @@ const allQualifications = {
   businessResearchDeliveryQualified: true,
   googleSheetsIntegrationQualified: true,
   ownerAuthenticationQualified: true,
+  serviceListingPublishingQualified: true,
   marketplaceOAuthScopesQualified: true,
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
@@ -68,6 +70,8 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status,
     "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status,
+    "missing");
   assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
@@ -76,7 +80,8 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "user_payout_destination")?.status,
     "missing");
-  assert.ok(result.limitations.some((item) => /reads same-provider public pages/i.test(item)));
+  assert.ok(result.limitations.some((item) => /content remains unverified/i.test(item)));
+  assert.ok(result.limitations.some((item) => /Service offers are drafts only/i.test(item)));
 });
 
 test("tool names without independent production qualification never enable readiness", () => {
