@@ -48,8 +48,8 @@ const SERVICE_BLUEPRINTS: Array<{
   {
     id: "business-lead-generation",
     title: "Source-linked business lead research",
-    description: "Research target companies and publicly listed business contacts, capture explicitly published decision-maker names and roles, and produce a source-linked CSV deliverable.",
-    requiredTools: ["business.research.deliver"],
+    description: "Research target companies and publicly listed business contacts, capture explicitly published decision-maker names and roles, and produce a source-linked Google Sheet with a CSV export.",
+    requiredTools: ["business.research.deliver", "google.sheets.create", "google.sheets.write", "google.sheets.share"],
     keywords: ["lead generation", "business research", "prospecting", "companies", "contacts"],
     boundary: "JARVIS gathers public-source candidates and can create a short-lived downloadable CSV. Relevance scores are term-overlap indicators, not proof of fit; all contacts and company identities remain unverified until reviewed. No outreach, scraping behind login, or personal contact inference.",
     approvals: ["Confirm the client's exact lead criteria, permitted contact fields and deadline.", "Review the completed source-linked file and approve external delivery."],
