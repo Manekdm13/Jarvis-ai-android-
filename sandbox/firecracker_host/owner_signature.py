@@ -178,7 +178,7 @@ class PinnedP256OwnerVerifier:
                 key_path = Path(directory) / "owner-public.pem"
                 _write_private_temp_file(key_path, self._public_key_pem)
                 result = self._run_openssl(
-                    [self.openssl_binary, "pkey", "-pubin", "-in", str(key_path), "-noout"],
+                    [self.openssl_binary, "pkey", "-pubin", "-in", str(key_path), "-noout", "-pubcheck"],
                     timeout=self.verification_timeout_seconds,
                 )
         except (OSError, subprocess.TimeoutExpired) as exc:
