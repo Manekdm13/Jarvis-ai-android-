@@ -105,10 +105,10 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
               const sameDomain = sameProviderDomain(candidate.url, page.finalUrl);
               return {
                 ...source,
-                pageRead: sameDomain ? "read" : "rejected_redirect",
+                pageRead: !sameDomain ? "rejected_redirect" : (page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300 && page.text.trim().length > 0 ? "read" : "unavailable"),
                 httpStatus: page.httpStatus,
-                pageTitle: sameDomain ? page.title.slice(0, 240) : "",
-                evidenceExcerpt: sameDomain ? page.text.replace(/\\s+/g, " ").trim().slice(0, 1800) : "",
+                pageTitle: sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300 ? page.title.slice(0, 240) : "",
+                evidenceExcerpt: sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300 ? page.text.replace(/\s+/g, " ").trim().slice(0, 1800) : "",
               };
             } catch {
               return { ...source, pageRead: "unavailable", httpStatus: null, pageTitle: "", evidenceExcerpt: "" };
