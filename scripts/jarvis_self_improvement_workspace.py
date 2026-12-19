@@ -1205,9 +1205,23 @@ def parse_ai_patch(reply):
             data, consumed = json.JSONDecoder().raw_decode(candidate[start:])
         except json.JSONDecodeError as nested:
             raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from nested
-        trailing = candidate[start + consumed:].strip()
-        if trailing not in ("", "```"):
-            raise WorkspaceError("AI response contains content after its JSON patch object.")
+        trailing = candidate[start + consumed:]
+        # Providers may append a brief explanation after the JSON object.
+        # Permit ordinary prose, but never accept a second structured patch
+        # object: inspect each later opening brace with the strict JSON decoder.
+        offset = 0
+        while True:
+            next_object = trailing.find("{", offset)
+            if next_object < 0:
+                break
+            try:
+                extra, _extra_consumed = json.JSONDecoder().raw_decode(trailing[next_object:])
+            except json.JSONDecodeError:
+                offset = next_object + 1
+                continue
+            if isinstance(extra, dict) and ("summary" in extra or "patch" in extra):
+                raise WorkspaceError("AI response contains more than one patch object.")
+            offset = next_object + 1
     if not isinstance(data, dict):
         raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
     summary_value = data.get("summary")
