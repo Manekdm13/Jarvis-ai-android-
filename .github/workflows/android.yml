@@ -77,7 +77,7 @@ jobs:
   live-self-improvement-integration:
     # Never send CI patch prompts to the production gateway. This test requires
     # a staging Worker deployed from the candidate code and an enrolled CI P-256 key.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.JARVIS_STAGING_GATEWAY_URL != ''
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_STAGING_GATEWAY_AUTH_MODE == 'paired_device_p256'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
