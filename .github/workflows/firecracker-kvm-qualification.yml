@@ -11,6 +11,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/fiverr-seller-mcp-readiness-20261219
       - feat/three-engine-integrated-acceptance-20261217
       - feat/firecracker-fixed-python-compile-profile-20261218
     paths:
