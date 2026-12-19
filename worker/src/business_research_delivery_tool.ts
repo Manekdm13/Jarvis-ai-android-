@@ -75,7 +75,7 @@ function safePublicUrl(value: string): string | null {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return null;
     if ([...url.searchParams.keys()].some((key) =>
-      /token|secret|password|auth|session|credential|signature|(^|_)key($|_)/i.test(key))) return null;
+      /token|secret|password|auth|session|credential|signature|api[_-]?key|access[_-]?key|(^|_)key($|_)|(^|[_-])sig($|[_-])|(^|[_-])code($|[_-])/i.test(key))) return null;
     for (const key of [...url.searchParams.keys()]) {
       if (/^utm_/i.test(key) || /^(gclid|fbclid|mc_cid|mc_eid)$/i.test(key)) url.searchParams.delete(key);
     }
