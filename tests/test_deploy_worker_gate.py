@@ -39,6 +39,19 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
                 self.assertIn('"' + check + '"', self.source)
         self.assertIn('latest.conclusion !== "success"', self.source)
 
+    def test_production_deploy_requires_a_qualified_paired_host_before_migrations(self):
+        preflight = self.source.index("Verify production Firecracker host identity is qualified and paired")
+        migration = self.source.index("wrangler d1 migrations apply")
+        self.assertLess(preflight, migration)
+        for requirement in (
+            "JARVIS_FIRECRACKER_HOST_QUALIFIED",
+            "JARVIS_FIRECRACKER_HOST_DEVICE_ID",
+            "device_app_keys",
+            "token_hash",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, self.source)
+
     def test_remote_migrations_are_applied_before_worker_deployment(self):
         migration = self.source.index("wrangler d1 migrations apply")
         deployment = self.source.index("npx wrangler deploy")
