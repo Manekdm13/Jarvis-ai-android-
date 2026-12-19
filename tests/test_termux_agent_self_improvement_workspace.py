@@ -624,7 +624,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+from pathlib import Path\\n"
             "+class SampleTests(unittest.TestCase):\\n"
             "+    def test_answer_is_two(self):\\n"
-            "+        self.assertIn(\\"answer = 2\\", Path(\\"worker/src/sample.ts\\").read_text())\\n"
+            "+        self.assertIn(\"answer = 2\", Path(\"worker/src/sample.ts\").read_text())\\n"
         )
         # The model sometimes serializes patch line breaks twice. Review must
         # normalize exactly the same patch that apply_patch will later consume.
