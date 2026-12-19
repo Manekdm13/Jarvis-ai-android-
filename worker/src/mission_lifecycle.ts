@@ -260,13 +260,17 @@ export async function appendMissionAttempt(
       input.leaseExpiresAtMs > now + Number(maxWallSeconds) * 1000) {
     throw new MissionContractError("Attempt count or lease exceeds the immutable mission resource budget.");
   }
+  // Bind the attempt insert to this exact update using a one-use claim marker.
+  // This prevents a concurrent stale claimant from inserting a second attempt
+  // after another worker has already moved the task to assigned.
+  const claimMarker = json({ attempt_id: input.attemptId, dispatch_id: input.dispatchId, fencing_token: input.fencingToken });
   const update = db.prepare(
-    "UPDATE jarvis_mission_tasks SET state = 'assigned', attempts = attempts + 1, updated_at_ms = ? WHERE mission_id = ? AND task_id = ? AND state IN ('pending','ready') AND attempts = ?"
-  ).bind(now, input.missionId, input.taskId, attempts);
+    "UPDATE jarvis_mission_tasks SET state = 'assigned', attempts = attempts + 1, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND task_id = ? AND state IN ('pending','ready') AND attempts = ?"
+  ).bind(claimMarker, now, input.missionId, input.taskId, attempts);
   const insert = db.prepare(
-    "INSERT INTO jarvis_mission_attempts (attempt_id, mission_id, task_id, dispatch_id, fencing_token, status, lease_expires_at_ms, created_at_ms, updated_at_ms) SELECT ?, ?, ?, ?, ?, 'issued', ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_mission_tasks WHERE mission_id = ? AND task_id = ? AND state = 'assigned' AND attempts = ?)"
+    "INSERT INTO jarvis_mission_attempts (attempt_id, mission_id, task_id, dispatch_id, fencing_token, status, lease_expires_at_ms, created_at_ms, updated_at_ms) SELECT ?, ?, ?, ?, ?, 'issued', ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_mission_tasks WHERE mission_id = ? AND task_id = ? AND state = 'assigned' AND attempts = ? AND checkpoint_json = ?)"
   ).bind(input.attemptId, input.missionId, input.taskId, input.dispatchId, input.fencingToken,
-    input.leaseExpiresAtMs, now, now, input.missionId, input.taskId, attempts + 1);
+    input.leaseExpiresAtMs, now, now, input.missionId, input.taskId, attempts + 1, claimMarker);
   const results = await db.batch([update, insert]);
   if (!results[0]?.meta || results[0].meta.changes !== 1 || !results[1]?.meta || results[1].meta.changes !== 1) {
     throw new MissionContractError("Attempt claim raced with another worker or could not be persisted atomically.");
