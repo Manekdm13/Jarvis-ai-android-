@@ -285,7 +285,11 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
     }
 
-    /** Validate the exact host approval envelope locally; cryptographic verification remains host-side. */
+    /**
+     * Validate the exact host approval envelope locally against this install's
+     * pinned Android owner-key identity. The detached ECDSA signature itself
+     * is still verified by the root-owned host before it reads workspace bytes.
+     */
     private fun validateDedicatedHostApproval(
         envelope: JSONObject,
         payload: JSONObject,
@@ -295,27 +299,28 @@ internal class JarvisDevicePairingClient(context: Context) {
     ) {
         val approval = envelope.optJSONObject("execution_approval")
             ?: throw IllegalArgumentException("A cryptographic owner execution approval is required.")
-        val requiredFields = setOf(
-            "schema_version", "owner_id", "mission_id", "attempt_id", "task_id",
-            "workspace_digest", "fencing_token", "command_profile", "allowed_paths",
-            "resource_limits", "network_policy", "issued_at_ms", "expires_at_ms",
-            "signing_key_id", "signature"
+        require(approval.optString("mission_id") == missionId) {
+            "Owner approval is bound to a different mission."
+        }
+
+        val ownerRegistration = JarvisOwnerApprovalSigner().registration()
+        require(ownerRegistration.hardwareBacked) {
+            "Dedicated-host execution requires a hardware-backed Android owner signing key."
+        }
+        require(JarvisOwnerApprovalSignatureEncoding.isCanonicalBase64UrlDerEcdsa(
+            approval.optString("signature")
+        )) {
+            "Owner approval detached signature is not canonical P-256 DER."
+        }
+
+        val plainApproval = JarvisOwnerApprovalCanonicalizer.toPlainObject(approval).toMutableMap()
+        plainApproval.remove("signature")
+        JarvisOwnerApprovalEnvelopeValidator.validate(
+            plainApproval,
+            expectedOwnerId = ownerRegistration.ownerId,
+            expectedSigningKeyId = ownerRegistration.signingKeyId,
+            nowMillis = nowMillis
         )
-        require(approval.keys().asSequence().toSet() == requiredFields) {
-            "Owner approval has missing, unknown, or unsupported fields."
-        }
-        val schemaVersion = approval.opt("schema_version") as? Number
-        require(schemaVersion != null && schemaVersion.toDouble() == 1.0 &&
-            approval.optString("mission_id") == missionId &&
-            approval.optString("owner_id").isNotBlank() &&
-            approval.optString("attempt_id").matches(Regex("[a-z0-9][a-z0-9-]{0,47}")) &&
-            approval.optString("signing_key_id").isNotBlank() &&
-            JarvisOwnerApprovalSignatureEncoding.isCanonicalBase64UrlDerEcdsa(approval.optString("signature")) &&
-            approval.optString("workspace_digest").matches(Regex("[0-9a-f]{64}")) &&
-            approval.optString("fencing_token").matches(Regex("[0-9a-f]{64,128}")) &&
-            approval.optString("network_policy") == "deny_all") {
-            "Owner approval identity, signature, workspace, or network scope is invalid."
-        }
 
         val tasks = envelope.optJSONArray("tasks")
             ?: throw IllegalArgumentException("Mission task list is required.")
@@ -325,7 +330,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
         require(taskIds.all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) } &&
             taskIds.distinct().size == taskIds.size &&
-            approval.optString("task_id") in taskIds) {
+            plainApproval["task_id"] in taskIds) {
             "Owner approval must bind one unique task in this mission."
         }
 
@@ -338,80 +343,24 @@ internal class JarvisDevicePairingClient(context: Context) {
             "python-compile" to "python_compile",
             "worker-specialists" to "worker_specialist_tests"
         )
+        val profile = profiles.opt(0) as? String
+        val check = checks.opt(0) as? String
         require(profiles.length() == 1 && checks.length() == 1 &&
-            approval.optString("command_profile") == profiles.optString(0) &&
-            profileToCheck[profiles.optString(0)] == checks.optString(0)) {
+            plainApproval["command_profile"] == profile &&
+            profileToCheck[profile] == check) {
             "Owner approval must bind one supported fixed profile and check."
         }
 
-        val issued = approval.opt("issued_at_ms") as? Number
-        val expires = approval.opt("expires_at_ms") as? Number
-        require(issued != null && expires != null &&
-            issued.toDouble() == issued.toLong().toDouble() &&
-            expires.toDouble() == expires.toLong().toDouble() &&
-            issued.toLong() >= 0L && expires.toLong() > issued.toLong() &&
-            nowMillis >= issued.toLong() && nowMillis < expires.toLong() &&
-            expires.toLong() - issued.toLong() <= 10 * 60 * 1000L) {
-            "Owner approval is expired, not yet valid, or exceeds the ten-minute lifetime cap."
-        }
-
-        val allowedPaths = approval.optJSONArray("allowed_paths")
+        val approvedPaths = plainApproval["allowed_paths"] as? List<*>
             ?: throw IllegalArgumentException("Owner-approved paths are required.")
-        val forbiddenSegments = setOf(
-            ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
-            ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential"
-        )
-        val forbiddenNames = setOf(
-            ".env", ".env.local", ".npmrc", ".pypirc", ".netrc",
-            "id_rsa", "id_ed25519", "authorized_keys",
-            "google-services.json", "local.properties"
-        )
-        val seenPaths = mutableSetOf<String>()
-        require(allowedPaths.length() in 1..64 &&
-            (0 until allowedPaths.length()).all { index ->
-                val path = allowedPaths.optString(index)
-                val parts = path.split("/")
-                val lowered = parts.map { it.lowercase(Locale.ROOT) }
-                val name = lowered.lastOrNull().orEmpty()
-                val key = path.lowercase(Locale.ROOT)
-                path.isNotBlank() && path.length <= 180 && !path.startsWith("/") &&
-                    !path.contains("\\") && !path.contains('\u0000') &&
-                    parts.all { it.isNotBlank() && it != "." && it != ".." } &&
-                    lowered.none { it in forbiddenSegments } &&
-                    name !in forbiddenNames && !name.startsWith(".env.") &&
-                    listOf(".pem", ".key", ".p12", ".pfx", ".keystore", ".jks").none { name.endsWith(it) } &&
-                    seenPaths.add(key)
-            }) {
-            "Owner approval contains an invalid, duplicate, protected, or unbounded path allowlist."
-        }
-
         require(missionAllowedPaths.isNotEmpty() &&
-            (0 until allowedPaths.length()).all { index ->
-                val approvedPath = allowedPaths.optString(index)
+            approvedPaths.all { item ->
+                val approvedPath = item as? String ?: return@all false
                 missionAllowedPaths.any { missionPath ->
                     approvedPath == missionPath || approvedPath.startsWith("$missionPath/")
                 }
             }) {
             "Owner approval attempts to widen the persisted mission's repository path scope."
-        }
-
-        val limits = approval.optJSONObject("resource_limits")
-            ?: throw IllegalArgumentException("Owner approval resource limits are required.")
-        val caps = mapOf(
-            "cpu_millis" to 16_000L,
-            "memory_bytes" to 16L * 1024 * 1024 * 1024,
-            "disk_bytes" to 10L * 1024 * 1024 * 1024,
-            "pids" to 512L,
-            "wall_clock_ms" to 60L * 60 * 1000,
-            "output_bytes" to 64L * 1024 * 1024
-        )
-        require(limits.keys().asSequence().toSet() == caps.keys &&
-            caps.all { (name, cap) ->
-                val value = limits.opt(name) as? Number
-                value != null && value.toDouble() == value.toLong().toDouble() &&
-                    value.toLong() in 1..cap
-            }) {
-            "Owner approval resource limits exceed or omit the host hard caps."
         }
     }
 
