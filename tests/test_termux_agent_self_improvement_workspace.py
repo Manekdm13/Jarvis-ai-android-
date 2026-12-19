@@ -700,7 +700,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
-             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}) as validate_mock:
+             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"check": "python_tests", "exit_code": 0}, {"check": "worker_tests", "exit_code": 0}], "attempt_id": "attempt-validation-002", "receipt_sha256": "c" * 64, "workspace_digest": "d" * 64}) as validate_mock:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertEqual(
             ["python_tests", "worker_tests"],
@@ -833,7 +833,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             {"ok": True, "results": [
                 {"check": "python_tests", "exit_code": 0},
                 {"check": "worker_tests", "exit_code": 0},
-            ]},
+            ], "attempt_id": "attempt-validation-003",
+             "receipt_sha256": "e" * 64, "workspace_digest": "f" * 64},
         ]
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", side_effect=validations) as validator:
