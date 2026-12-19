@@ -269,7 +269,7 @@ function validateFirecrackerExecutionPayload(value: unknown): string | null {
       typeof signed.owner_id !== "string" || !signed.owner_id ||
       typeof signed.attempt_id !== "string" || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(signed.attempt_id) ||
       typeof signed.signing_key_id !== "string" || !signed.signing_key_id ||
-      typeof signed.signature !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(signed.signature) ||
+      !isCanonicalBase64UrlDerEcdsa(signed.signature) ||
       typeof signed.workspace_digest !== "string" || !/^[0-9a-f]{64}$/.test(signed.workspace_digest) ||
       typeof signed.fencing_token !== "string" || !/^[0-9a-f]{64,128}$/.test(signed.fencing_token) ||
       signed.network_policy !== "deny_all") {
@@ -347,6 +347,39 @@ function decodeBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
   return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+/** Accept only canonical base64url ASN.1 DER P-256 ECDSA signatures. */
+function isCanonicalBase64UrlDerEcdsa(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  let der: Uint8Array;
+  try {
+    der = decodeBase64Url(value);
+  } catch {
+    return false;
+  }
+  if (base64Url(der) !== value || der.length < 8 || der.length > 72 ||
+      der[0] !== 0x30 || der[1] !== der.length - 2) return false;
+
+  let offset = 2;
+  for (let index = 0; index < 2; index++) {
+    if (offset + 2 > der.length || der[offset] !== 0x02) return false;
+    const length = der[offset + 1];
+    offset += 2;
+    if (length < 1 || length > 33 || offset + length > der.length) return false;
+
+    const first = der[offset];
+    if ((first & 0x80) !== 0) return false;
+    if (length > 1 && first === 0 && (der[offset + 1] & 0x80) === 0) return false;
+    if (length === 33 && (first !== 0 || (der[offset + 1] & 0x80) === 0)) return false;
+    let nonZero = false;
+    for (let byte = 0; byte < length; byte++) {
+      if (der[offset + byte] !== 0) nonZero = true;
+    }
+    if (!nonZero) return false;
+    offset += length;
+  }
+  return offset === der.length;
 }
 
 async function sha256Hex(value: string): Promise<string> {
