@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-direct-provider-routing-${{ github.ref }}
-  cancel-in-progress: false
+  group: jarvis-direct-provider-routing-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   worker-validation:
