@@ -179,6 +179,31 @@ test("business research rejects nonstandard HTTPS ports before browser navigatio
   assert.equal(result.result.data.quality.pagesAttempted, 0);
 });
 
+
+test("business research fails clearly when source-page rate limits are reached", async () => {
+  const registry = new ToolRegistry();
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [{ title: "Acme Foods", url: "https://acmefoods.example/contact", snippet: "Food packaging" }],
+    }),
+    async () => { throw new Error("Public source page-read rate limit reached for this network."); },
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging",
+      targetMarket: "Faisalabad",
+      country: "Pakistan",
+      maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-rate-limit" },
+  );
+  assert.equal(result.result.ok, false);
+  assert.match(result.result.error, /rate limit/i);
+});
+
 test("business research input rejects unsafe or excessive requests", async () => {
   const registry = new ToolRegistry();
   registerBusinessResearchDeliveryTool(registry, async (query) => ({ query, results: [] }),
