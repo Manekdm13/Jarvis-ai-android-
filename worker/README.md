@@ -15,10 +15,12 @@ Current default model identifiers are configured in `wrangler.toml`:
 - Gemini: `gemini-3.1-flash-lite` (Worker secret: `JARVIS_AI_KEY`; `GEMINI_API_KEY` is also accepted as an alias).
 - Groq: `openai/gpt-oss-20b` (optional Worker secret: `GROQ_API_KEY`).
 - OpenRouter: `openrouter/free` (optional Worker secret: `OPENROUTER_API_KEY`).
-- Cloudflare Workers AI: `@cf/zai-org/glm-4.7-flash` using the `AI` binding (multilingual reasoning, coding and multi-turn tool calling).
+- Cloudflare Workers AI: `@cf/zai-org/glm-4.7-flash` using the `AI` binding (multilingual reasoning, coding and multi-turn tool calling); disabled by default until explicitly opted in with `WORKERS_AI_ENABLED = "true"` after checking account billing.
 - xAI Grok: `grok-4.7` through the xAI Responses API (Worker secret: `GROK_API_KEY`; optional model override: `GROK_MODEL`). This provider may incur xAI API charges and is not a free-tier guarantee.
 
 Provider availability, rate limits, quotas, and pricing depend on the provider account and can change. Check each provider's current dashboard before relying on a free quota or enabling a provider that may incur charges.
+
+**Workers AI cost guard:** Cloudflare's Free plan includes 10,000 Neurons per day at no charge; on the Free plan, requests stop when that allowance is exceeded. On the Workers Paid plan, usage above the same daily allowance is billed at $0.011 per 1,000 Neurons. JARVIS therefore keeps Workers AI disabled by default in `wrangler.toml`. Do not set `WORKERS_AI_ENABLED = "true"` until the account's plan and billing mode have been checked and the owner has approved use. This opt-in is a configuration guard, not a usage meter or hard spend cap.
 
 **Important:** Cloudflare Workers AI is still an online service. It is not an offline/on-device fallback. JARVIS does not yet include a local language model.
 
