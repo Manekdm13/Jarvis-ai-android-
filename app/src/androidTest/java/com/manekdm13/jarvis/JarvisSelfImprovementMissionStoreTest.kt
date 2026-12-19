@@ -6,7 +6,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class JarvisSelfImprovementMissionStoreTest {
@@ -124,12 +123,6 @@ class JarvisSelfImprovementMissionStoreTest {
         store.save(mission(id = "legacy").copy(
             executionState = JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
         ))
-        val selfAssertedQualified = mission(id = "qualified").copy(
-            executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
-        )
-        assertThrows(IllegalArgumentException::class.java) {
-            store.save(selfAssertedQualified)
-        }
 
         val recovered = JarvisSelfImprovementMissionStore(context)
         val pauseCandidates = recovered.findLegacyTermuxMissionsToPause(9_999L)
@@ -139,6 +132,14 @@ class JarvisSelfImprovementMissionStoreTest {
             JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
             store.loadAll().first { it.id == "waiting" }.executionState
         )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun localStoreRejectsSelfAssertedHostQualification() {
+        val store = JarvisSelfImprovementMissionStore(context)
+        store.save(mission(id = "qualified").copy(
+            executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        ))
     }
 
     @Test
