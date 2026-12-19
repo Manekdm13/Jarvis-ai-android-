@@ -10,9 +10,12 @@ import { BrainToolRouter } from "../src/tool_router.ts";
 const allRequiredTools = [
   "income.opportunities.discover",
   "income.opportunities.verify.sources",
-  "marketplace.fiverr.mcp.status",
+  "marketplace.fiverr.oauth.status",
+  "marketplace.fiverr.seller.profile.read",
   "marketplace.fiverr.inbox.read",
-  "marketplace.fiverr.message.reply",
+  "marketplace.fiverr.inbox.message.send",
+  "marketplace.fiverr.orders.read",
+  "marketplace.fiverr.gigs.read",
   "marketplace.upwork.oauth.status",
   "marketplace.upwork.jobs.search",
   "marketplace.upwork.proposals.submit",
@@ -35,7 +38,7 @@ const allQualifications = {
   incomeSearchProviderHealth: true,
   incomeSourceReaderQualified: true,
   marketplaceOAuthScopesQualified: true,
-  fiverrSellerInboxQualified: true,
+  fiverrApiScopesQualified: true,
   serviceListingPublishingQualified: true,
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
@@ -62,7 +65,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "marketplace_access")?.status,
     "missing");
-  assert.equal(result.capabilities.find((item) => item.id === "fiverr_seller_inbox")?.status,
+  assert.equal(result.capabilities.find((item) => item.id === "fiverr_official_api")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status,
     "missing");
@@ -72,7 +75,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "missing");
   assert.ok(result.limitations.some((item) => /content remains unverified/i.test(item)));
   assert.ok(result.limitations.some((item) => /Service offers are drafts only/i.test(item)));
-  assert.ok(result.limitations.some((item) => /Fiverr official MCP seller guidance/i.test(item)));
+  assert.ok(result.limitations.some((item) => /Fiverr API access requires an approved confidential OAuth client/i.test(item)));
 });
 
 test("tool names without independent production qualification never enable readiness", () => {
@@ -132,16 +135,19 @@ test("Brain can request an honest live readiness inventory", async () => {
 });
 
 
-test("Fiverr seller inbox access requires all documented tools and independent live qualification", () => {
+test("Fiverr API access requires all documented scope adapters and independent live qualification", () => {
   const tools = [
-    "marketplace.fiverr.mcp.status",
+    "marketplace.fiverr.oauth.status",
+    "marketplace.fiverr.seller.profile.read",
     "marketplace.fiverr.inbox.read",
-    "marketplace.fiverr.message.reply",
+    "marketplace.fiverr.inbox.message.send",
+    "marketplace.fiverr.orders.read",
+    "marketplace.fiverr.gigs.read",
   ];
   const wired = assessIncomeOperatorReadiness(tools);
   assert.equal(wired.capabilities.find((item) => item.id === "fiverr_seller_inbox")?.status, "wired_unqualified");
   const qualified = assessIncomeOperatorReadiness(tools, { fiverrSellerInboxQualified: true });
   assert.equal(qualified.capabilities.find((item) => item.id === "fiverr_seller_inbox")?.status, "qualified");
-  const incomplete = assessIncomeOperatorReadiness(tools.filter((name) => name !== "marketplace.fiverr.message.reply"), { fiverrSellerInboxQualified: true });
+  const incomplete = assessIncomeOperatorReadiness(tools.filter((name) => name !== "marketplace.fiverr.inbox.message.send"), { fiverrSellerInboxQualified: true });
   assert.equal(incomplete.capabilities.find((item) => item.id === "fiverr_seller_inbox")?.status, "missing");
 });
