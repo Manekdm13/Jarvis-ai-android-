@@ -3,6 +3,7 @@ import { ToolRegistry } from "./tool_registry.ts";
 type VerificationCandidate = { title: string; url: string };
 type VerificationInput = { country: string; candidates: VerificationCandidate[] };
 type VerificationSource = { title: string; url: string; snippet: string; pageRead: "read" | "unavailable" | "rejected_redirect"; httpStatus: number | null; pageTitle: string; evidenceExcerpt: string };
+type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
 type CandidateAssessment = {
   title: string;
   url: string;
@@ -72,10 +73,10 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
   } catch { return false; }
 }
 
-function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSource[] {
+function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSourceCandidate[] {
   if (!value || typeof value !== "object" ||
       !Array.isArray((value as {results?: unknown}).results)) return [];
-  const sources: VerificationSource[] = [];
+  const sources: VerificationSourceCandidate[] = [];
   const seen = new Set<string>();
   for (const raw of (value as {results: unknown[]}).results.slice(0, 20)) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
