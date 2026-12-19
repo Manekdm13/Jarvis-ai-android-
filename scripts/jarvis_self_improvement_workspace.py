@@ -1186,9 +1186,9 @@ def parse_ai_patch(reply):
     # prose or second object; never try to salvage a partial patch.
     candidate = reply.strip() if isinstance(reply, str) else reply
     if isinstance(candidate, str) and candidate.startswith("```"):
-        first_line, separator, remainder = candidate.partition("\\n")
+        first_line, separator, remainder = candidate.partition("\n")
         if separator and first_line.strip().lower() in ("```json", "```"):
-            closing = remainder.rfind("\\n```")
+            closing = remainder.rfind("\n```")
             if closing >= 0 and not remainder[closing + 4:].strip():
                 candidate = remainder[:closing].strip()
     try:
@@ -1272,7 +1272,7 @@ def autonomous_improve(request, mission):
             "Every hunk header MUST contain valid old/new line ranges, for example '@@ -1,1 +1,1 @@'; a bare '@@' is invalid. "
             "Do not put literal backslash-n characters between diff lines. Use actual newline separators. "
             "Example for changing answer = 1 to answer = 42: "
-            "'diff --git a/worker/src/answer.py b/worker/src/answer.py\\n--- a/worker/src/answer.py\\n+++ b/worker/src/answer.py\\n@@ -1 +1 @@\\n-answer = 1\\n+answer = 42\\n'. "
+            "'diff --git a/worker/src/answer.py b/worker/src/answer.py\n--- a/worker/src/answer.py\n+++ b/worker/src/answer.py\n@@ -1 +1 @@\n-answer = 1\n+answer = 42\n'. "
             "Return ONLY valid JSON with string summary and string patch keys. An intentional no-op must be valid JSON with patch set to an empty string. "
             "Patch must begin 'diff --git ', be <=6000 UTF-8 bytes and touch <="
             + str(mission["max_changed_files"]) + " files. If no safe improvement exists, return an empty patch."
@@ -1542,23 +1542,23 @@ def execute_next_task(request, mission):
     )
     acceptance = task["title"]
     if roadmap_item is not None:
-        acceptance += "\\nAcceptance requirements:\\n- " + "\\n- ".join(
+        acceptance += "\nAcceptance requirements:\n- " + "\n- ".join(
             str(item) for item in roadmap_item.get("acceptance", [])
         )
     failure = ""
     attempts = []
     for attempt in range(1, 3):
         extra = (
-            "\\nRepository index summary:\\n" + index_text[:5000]
-            + "\\nSpecialist task and acceptance contract:\\n" + acceptance[:1200]
+            "\nRepository index summary:\n" + index_text[:5000]
+            + "\nSpecialist task and acceptance contract:\n" + acceptance[:1200]
         )
         if failure:
-            extra += "\\nPrevious validation failure:\\n" + failure[:3500]
-            extra += "\\nCurrent scoped diff:\\n" + git(target, "diff", "--", *mission["allowed_paths"])[:2500]
+            extra += "\nPrevious validation failure:\n" + failure[:3500]
+            extra += "\nCurrent scoped diff:\n" + git(target, "diff", "--", *mission["allowed_paths"])[:2500]
         context = model_context(target, mission, extra)
         prompt = (
-            "You are JARVIS's autonomous specialist implementation engineer. Implement exactly one roadmap task.\\n"
-            "Task: " + acceptance + "\\n"
+            "You are JARVIS's autonomous specialist implementation engineer. Implement exactly one roadmap task.\n"
+            "Task: " + acceptance + "\n"
             "Use the repository index and actual source context. Implement real production behavior, not placeholders, labels, or documentation-only claims. "
             "Add or update automated tests that prove the acceptance contract. "
             "Return a minimal unified Git patch touching only these approved paths: "
