@@ -89,16 +89,20 @@ def main() -> int:
         # provider quotas/credentials are tested separately and must not prevent
         # the local fail-closed execution gate from being qualified.
         scoped_patch = (
-            "*** Begin Patch\n"
-            "*** Update File: worker/src/answer.py\n"
-            "@@\n"
+            "diff --git a/worker/src/answer.py b/worker/src/answer.py\n"
+            "--- a/worker/src/answer.py\n"
+            "+++ b/worker/src/answer.py\n"
+            "@@ -1 +1 @@\n"
             "-answer = 1\n"
             "+answer = 42\n"
-            "*** Update File: tests/test_answer.py\n"
-            "@@\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- a/tests/test_answer.py\n"
+            "+++ b/tests/test_answer.py\n"
+            "@@ -3,4 +3,4 @@\n"
+            " class AnswerTests(unittest.TestCase):\n"
+            "     def test_answer_is_42(self):\n"
             "-        self.assertIn('answer = 1', Path('worker/src/answer.py').read_text())\n"
             "+        self.assertIn('answer = 42', Path('worker/src/answer.py').read_text())\n"
-            "*** End Patch"
         )
         model_reply = json.dumps({"summary": "Update answer and its regression test.", "patch": scoped_patch})
         gateway_model = (
