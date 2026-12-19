@@ -8,11 +8,13 @@ a temporary worktree. It never accesses or modifies the checked-out repository.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import jarvis_self_improvement_workspace as workspace
@@ -99,8 +101,13 @@ def main() -> int:
             "*** End Patch"
         )
         model_reply = json.dumps({"summary": "Update answer and its regression test.", "patch": scoped_patch})
+        gateway_model = (
+            nullcontext()
+            if os.environ.get("JARVIS_LIVE_GATEWAY_SMOKE") == "1"
+            else patch.object(workspace, "ask_model", return_value=model_reply)
+        )
         with (
-            patch.object(workspace, "ask_model", return_value=model_reply),
+            gateway_model,
             patch.object(workspace, "apply_patch", side_effect=capture_apply_patch),
             patch.object(workspace, "ROOT", root),
             patch.object(workspace, "WORKSPACES", temp / "workspaces"),
@@ -141,7 +148,7 @@ def main() -> int:
 
         print(json.dumps({
             "ok": True,
-            "stage": "live_gateway_patch_planning_fail_closed",
+            "stage": "scoped_gateway_patch_planning_fail_closed",
             "execution_blocked": True,
             "changed_files": attempt["changed_files"],
             "attempts": len(result["attempts"]),
