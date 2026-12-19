@@ -8,12 +8,7 @@ export type IncomeChannel =
   | "google_programs"
   | "local_services";
 
-type IncomeDiscoveryInput = {
-  country: string;
-  skills: string[];
-  workSummary: string;
-  channels: IncomeChannel[];
-};
+type IncomeDiscoveryInput = { country: string; channels: IncomeChannel[] };
 
 type IncomeLead = {
   title: string;
@@ -53,12 +48,8 @@ const CHANNEL_GUIDANCE: Record<IncomeChannel, string> = {
 function validateInput(value: unknown): value is IncomeDiscoveryInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const input = value as Record<string, unknown>;
-  return Object.keys(input).length === 4 &&
+  return Object.keys(input).length === 2 &&
     typeof input.country === "string" && input.country.trim().length >= 2 && input.country.length <= 80 &&
-    Array.isArray(input.skills) && input.skills.length >= 1 && input.skills.length <= 12 &&
-    input.skills.every((skill) => typeof skill === "string" && skill.trim().length >= 2 && skill.length <= 60) &&
-    new Set(input.skills.map((skill) => (skill as string).trim().toLowerCase())).size === input.skills.length &&
-    typeof input.workSummary === "string" && input.workSummary.trim().length >= 10 && input.workSummary.length <= 300 &&
     Array.isArray(input.channels) && input.channels.length >= 1 && input.channels.length <= CHANNELS.length &&
     input.channels.every((channel) => typeof channel === "string" && CHANNELS.includes(channel as IncomeChannel)) &&
     new Set(input.channels).size === input.channels.length;
@@ -111,14 +102,21 @@ function safeResults(value: unknown): IncomeLead[] {
   return output;
 }
 
-function buildQuery(input: IncomeDiscoveryInput): string {
+function buildQuery(input: IncomeDiscoveryInput, registeredTools: Array<{ name: string; description: string }>): string {
   const channels = input.channels.map((channel) => CHANNEL_GUIDANCE[channel]).join("; ");
+  const capabilityEvidence = registeredTools
+    .filter((tool) => /^(research|web|food|freelance|product|document|spreadsheet|file|code|browser|data|content|website|android|capability)\\./i.test(tool.name))
+    .slice(0, 30)
+    .map((tool) => `${tool.name}: ${tool.description.replace(/\\s+/g, " ").slice(0, 220)}`)
+    .join("; ");
   return [
-    `Applicant residence: ${input.country.trim()}. Search worldwide and internationally, not only in the applicant country; include remote roles and clients that accept applicants residing in ${input.country.trim()}, cross-border freelance work, and global platforms. Also include relevant opportunities based locally in ${input.country.trim()}.`,
-    input.skills.map((skill) => skill.trim()).join(" "),
-    input.workSummary.trim(),
+    `Account owner residence: ${input.country.trim()}. Search worldwide and internationally, including remote work and cross-border clients that accept residents of ${input.country.trim()}, global platforms and locally available services.`,
+    "Execution operator: JARVIS. Evaluate opportunities against JARVIS's own registered tools and demonstrated execution capabilities, not the account owner's education, CV, employment history or personal skill list.",
+    "For opportunities with a capability gap, include work that JARVIS could safely become capable of through bounded self-improvement, tool development, testing and independent verification before accepting or promising delivery.",
+    capabilityEvidence ? `Current registered JARVIS capability evidence: ${capabilityEvidence}` : "No specialist capability evidence was supplied to this search; do not invent existing skills. Search for tasks that can be learned and validated before commitment.",
     channels,
-    "official eligibility application availability payment methods fees scam warnings; worldwide international remote work; countries served; residency restrictions; work authorization; cross-border hiring; payout availability for applicant country",
+    "Search for simple and advanced digital tasks, data entry, content writing, product research, spreadsheet work, web research, coding, website/app work, automation, analysis, virtual assistance, remote employment and microtasks as relevant to the registered tools and self-improvement potential.",
+    "official eligibility application availability payment methods fees scam warnings; countries served; residency restrictions; work authorization; cross-border hiring; payout availability for account owner residence",
   ].join(" ");
 }
 
@@ -126,14 +124,14 @@ export function registerIncomeOpportunityTools(registry: ToolRegistry, search: S
   registry.register<IncomeDiscoveryInput, IncomeDiscoveryOutput>({
     name: "income.opportunities.discover",
     version: "1.0.0",
-    description: "Income Operator: discover public earning and work leads worldwide, including cross-border remote employment and freelance clients, global platforms, creator monetization, Google programs and local services. Applicant country is an eligibility and payout filter, never a geographic search restriction. Search leads are unverified; it does not create accounts, apply, publish, accept contracts or move money.",
+    description: "Income Operator: discover public earning and work leads worldwide based on JARVIS registered capabilities and self-improvement potential, not the account owner’s CV or qualifications. Applicant country is an eligibility and payout filter, never a geographic search restriction. Search leads are unverified; it does not create accounts, apply, publish, accept contracts or move money.",
     requiredScopes: [],
     timeoutMs: 35_000,
     idempotent: true,
     maxAttempts: 1,
     validate: validateInput,
     execute: async (input, context) => {
-      const query = buildQuery(input);
+      const query = buildQuery(input, registry.list());
       const result = await search(query, context.signal);
       return {
         query,
@@ -150,7 +148,7 @@ export function registerIncomeOpportunityTools(registry: ToolRegistry, search: S
       };
     },
     verify: (input, output) =>
-      output.query === buildQuery(input) &&
+      output.query === buildQuery(input, registry.list()) &&
       output.country === input.country.trim() &&
       output.verification === "candidate_unverified" &&
       Number.isFinite(Date.parse(output.checkedAt)) &&
