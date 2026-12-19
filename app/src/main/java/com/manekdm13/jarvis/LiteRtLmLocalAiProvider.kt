@@ -75,10 +75,11 @@ internal class LiteRtLmLocalAiProvider(
         }
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         currentStatus = LocalModelStatus.BUSY
-        val activeConversation = checkNotNull(engine) {
-            "The local inference engine was not initialized."
-        }.createConversation()
+        var activeConversation: com.google.ai.edge.litertlm.Conversation? = null
         try {
+            activeConversation = checkNotNull(engine) {
+                "The local inference engine was not initialized."
+            }.createConversation()
             val output = StringBuilder()
             activeConversation.sendMessageStream(prompt).collect { chunk ->
                 output.append(chunk)
@@ -90,7 +91,7 @@ internal class LiteRtLmLocalAiProvider(
             currentStatus = LocalModelStatus.FAILED
             throw error
         } finally {
-            runCatching { activeConversation.close() }
+            runCatching { activeConversation?.close() }
             if (currentStatus == LocalModelStatus.BUSY) currentStatus = LocalModelStatus.READY
         }
     }
