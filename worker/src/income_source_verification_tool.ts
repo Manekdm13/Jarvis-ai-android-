@@ -57,7 +57,9 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
   } catch { return false; }
 }
 
-function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSource[] {
+type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
+
+function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSourceCandidate[] {
   if (!value || typeof value !== "object" ||
       !Array.isArray((value as {results?: unknown}).results)) return [];
   const sources: VerificationSource[] = [];
