@@ -278,6 +278,39 @@ test("business research strips tracking URLs and rejects credential-bearing sear
 });
 
 
+
+test("business research accepts a correctly scoped short-lived CSV bearer artifact", async () => {
+  const registry = new ToolRegistry();
+  const artifactId = "123e4567-e89b-42d3-a456-426614174000";
+  registerBusinessResearchDeliveryTool(
+    registry,
+    async (query) => ({
+      query,
+      results: [{ title: "Acme Foods", url: "https://acmefoods.example/contact", snippet: "Food packaging" }],
+    }),
+    async (url) => ({ finalUrl: url, httpStatus: 200, title: "Acme Foods", text: pageText }),
+    async () => ({
+      id: artifactId,
+      filename: "food-packaging.csv",
+      downloadUrl: "https://jarvis.example/v1/artifacts/" + artifactId + "?token=" + "a".repeat(43),
+      createdAt: "2026-12-19T00:00:00.000Z",
+      expiresAt: "2026-12-26T00:00:00.000Z",
+    }),
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "business.research.deliver", input: {
+      industry: "food packaging",
+      targetMarket: "Faisalabad manufacturers",
+      country: "Pakistan",
+      maxLeads: 1,
+    } },
+    { grantedScopes: [], requestId: "business-research-artifact-url-valid" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.artifact.id, artifactId);
+});
+
 test("business research rejects artifact links that do not target the exact bearer download route", async () => {
   const registry = new ToolRegistry();
   registerBusinessResearchDeliveryTool(
