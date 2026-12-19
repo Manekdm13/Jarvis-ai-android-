@@ -536,22 +536,18 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     registry.register<FreelanceDiscoveryInput, FreelanceDiscoveryOutput>({
       name: "freelance.discover", version: "1.0.0",
-      description: "Freelance Marketplace specialist: discover public Upwork and Freelancer project candidates from supplied skills and experience. Returns unverified leads only; it never signs in, contacts clients, accepts work, or submits proposals.",
+      description: "Freelance Marketplace specialist: discover worldwide Upwork and Freelancer projects using JARVIS registered tools and self-improvement potential, not the owner's CV or personal skill list. Returns unverified leads only; it never signs in, contacts clients, accepts work, or submits proposals.",
       requiredScopes: [], timeoutMs: 25_000, idempotent: true, maxAttempts: 1,
       validate: validateFreelanceDiscoveryInput,
-      execute: async ({ skills, workSummary }, context) => {
-        const query = 'site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects ' +
-          skills.map((skill) => skill.trim()).join(" ") + " " + workSummary.trim() +
-          " freelance project job posting client requirements";
+      execute: async ({ country }, context) => {
+        const query = buildFreelanceDiscoveryQuery(country, registry.list());
         const result = await webSearch(query, context.signal);
         return { query, checkedAt: new Date().toISOString(), verification: "candidate_unverified",
           results: trustedMarketplaceResults(result),
-          limitation: "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal." };
+          limitation: "These are public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify client, scope, budget, country eligibility, payout and platform terms before any commitment. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal." };
       },
       verify: (input, output) => {
-        const expectedQuery = 'site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects ' +
-          input.skills.map((skill) => skill.trim()).join(" ") + " " + input.workSummary.trim() +
-          " freelance project job posting client requirements";
+        const expectedQuery = buildFreelanceDiscoveryQuery(input.country, registry.list());
         return output.query === expectedQuery &&
           output.verification === "candidate_unverified" &&
           Number.isFinite(Date.parse(output.checkedAt)) &&
@@ -562,7 +558,7 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
             return host === "upwork.com" || host.endsWith(".upwork.com") ||
               host === "freelancer.com" || host.endsWith(".freelancer.com");
           }) &&
-          output.limitation === "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal.";
+          output.limitation === "These are public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify client, scope, budget, country eligibility, payout and platform terms before any commitment. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal.";
       },
     });
 
