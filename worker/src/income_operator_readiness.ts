@@ -11,7 +11,7 @@ export type IncomeOperatorQualificationKey =
   | "payoutAdapterQualified"
   | "payoutDestinationVerified"
   | "androidInstallerQualified"
-  | "fiverrSellerInboxQualified";
+  | "fiverrApiScopesQualified";
 
 export type IncomeOperatorQualificationEvidence =
   Partial<Record<IncomeOperatorQualificationKey, true>>;
@@ -68,14 +68,17 @@ const REQUIREMENTS: Array<{
     incomeCritical: true,
   },
   {
-    id: "fiverr_seller_inbox",
-    label: "Official Fiverr seller inbox access with owner-approved replies",
+    id: "fiverr_official_api",
+    label: "Approved Fiverr OAuth API with separately scoped seller, inbox and order access",
     requiredTools: [
-      "marketplace.fiverr.mcp.status",
+      "marketplace.fiverr.oauth.status",
+      "marketplace.fiverr.seller.profile.read",
       "marketplace.fiverr.inbox.read",
-      "marketplace.fiverr.message.reply",
+      "marketplace.fiverr.inbox.message.send",
+      "marketplace.fiverr.orders.read",
+      "marketplace.fiverr.gigs.read",
     ],
-    qualification: "fiverrSellerInboxQualified",
+    qualification: "fiverrApiScopesQualified",
     incomeCritical: false,
   },
   {
@@ -170,7 +173,7 @@ export function assessIncomeOperatorReadiness(
       "The official-source reader extracts bounded public-page text from known provider domains, but content remains unverified until independently checked for authority, freshness, country eligibility, fees, payout methods and terms.",
       "Service offers are drafts only until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
-      "Fiverr official MCP seller guidance currently documents inbox reading and owner-reviewed replies; it does not establish automated Gig publishing, order acceptance, delivery submission, earnings reads or payout access. Those remain separate unqualified capabilities.",
+      "Fiverr API access requires an approved confidential OAuth client and user consent with PKCE; there is no self-service client registration. Current documented seller Gig endpoints are read-only, so publishing a Gig, accepting orders, submitting deliveries and reading payouts require separately verified supported routes.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
       "App installation must use Android's package installer and preserve OS confirmation and per-source install permission prompts.",
