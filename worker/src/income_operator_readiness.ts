@@ -179,7 +179,8 @@ export function assessIncomeOperatorReadiness(
     capabilities,
     limitations: [
       "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
-      "The official-source tool reads same-provider public pages and returns excerpts as evidence candidates only; it does not establish legal authority, completeness, freshness or eligibility.",
+      "The official-source reader extracts bounded public-page text from known provider domains and returns excerpts as evidence candidates only; content remains unverified until independently checked for legal authority, completeness, freshness, country eligibility, fees, payout methods and terms.",
+      "Service offers are drafts only until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
       "Business research outputs are source-linked candidates, not independently verified businesses or permission to contact them; a human must review the data and applicable outreach rules. The current Worker produces an import-ready CSV, not a Google Sheet, until an authorized Sheets integration is connected.",
       "The current chat endpoint is rate-limited but does not establish an authenticated owner principal; account linking, external sharing and privileged marketplace actions must remain disabled until owner authentication and per-action approvals are qualified.",
       "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
@@ -222,6 +223,6 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 9,
+      output.limitations.length === 10,
   });
 }
