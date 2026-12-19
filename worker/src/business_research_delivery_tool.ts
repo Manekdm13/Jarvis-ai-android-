@@ -17,8 +17,10 @@ type BusinessResearchInput = {
   country: string;
   maxLeads: number;
 };
+type PublicDecisionMaker = { name: string; role: string };
 type BusinessLead = {
   company: string;
+  publicDecisionMakers: PublicDecisionMaker[];
   website: string;
   sourceUrl: string;
   sourceTitle: string;
@@ -96,6 +98,31 @@ function extractPhones(text: string): string[] {
   return [...found];
 }
 
+function extractPublicDecisionMakers(text: string): PublicDecisionMaker[] {
+  const roles = [
+    "Chief Executive Officer", "CEO", "Founder", "Co-Founder", "Managing Director",
+    "Executive Director", "Director", "Owner", "Head of Sales", "Sales Director",
+    "Procurement Manager", "Marketing Director",
+  ];
+  const rolePattern = roles.join("|");
+  const patterns = [
+    new RegExp("\\b(" + rolePattern + ")\\s*[:\\-–]\\s*([A-Z][A-Za-z'.-]+(?:\\s+[A-Z][A-Za-z'.-]+){1,3})\\b", "g"),
+    new RegExp("\\b([A-Z][A-Za-z'.-]+(?:\\s+[A-Z][A-Za-z'.-]+){1,3})\\s*[,\\-–]\\s*(" + rolePattern + ")\\b", "g"),
+  ];
+  const found = new Map<string, PublicDecisionMaker>();
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const roleFirst = roles.some((role) => role.toLowerCase() === match[1].toLowerCase());
+      const role = (roleFirst ? match[1] : match[2]).trim();
+      const name = (roleFirst ? match[2] : match[1]).trim();
+      if (name.length < 4 || name.length > 100) continue;
+      found.set((role + "|" + name).toLowerCase(), { name, role });
+      if (found.size >= 5) return [...found.values()];
+    }
+  }
+  return [...found.values()];
+}
+
 function relevance(text: string, input: BusinessResearchInput): { score: number; matchedTerms: string[] } {
   const haystack = text.toLowerCase();
   const terms = [...new Set((input.industry + " " + input.targetMarket + " " + input.country)
@@ -110,10 +137,12 @@ function csvCell(value: string): string {
 
 function makeCsv(leads: BusinessLead[]): string {
   const rows = [
-    ["Company", "Website", "Public business email", "Public business phone", "Relevance score", "Matched search terms", "Evidence excerpt", "Source title", "Source URL", "Research status"],
+    ["Company", "Website", "Public business email", "Public business phone", "Public decision-maker names", "Decision-maker roles", "Relevance score", "Matched search terms", "Evidence excerpt", "Source title", "Source URL", "Research status"],
     ...leads.map((lead) => [
       lead.company, lead.website, lead.publicBusinessEmails.join("; "),
-      lead.publicBusinessPhones.join("; "), String(lead.relevanceScore), lead.matchedTerms.join("; "),
+      lead.publicBusinessPhones.join("; "), lead.publicDecisionMakers.map((person) => person.name).join("; "),
+      lead.publicDecisionMakers.map((person) => person.role).join("; "),
+      String(lead.relevanceScore), lead.matchedTerms.join("; "),
       lead.evidenceExcerpt, lead.sourceTitle, lead.sourceUrl, lead.status,
     ]),
   ];
@@ -139,6 +168,7 @@ export function registerBusinessResearchDeliveryTool(
         [input.industry.trim(), input.targetMarket.trim(), input.country.trim(), "companies official website"].join(" "),
         [input.industry.trim(), input.country.trim(), "businesses contact us official"].join(" "),
         [input.industry.trim(), input.targetMarket.trim(), input.country.trim(), "suppliers manufacturers company"].join(" "),
+        [input.industry.trim(), input.targetMarket.trim(), input.country.trim(), "leadership team founder CEO managing director director contact official"].join(" "),
       ];
       const searchResponses = await Promise.all(queryVariants.map((query) => search(query, context.signal)));
       const merged = new Map<string, { title: string; url: string; snippet: string }>();
@@ -188,7 +218,7 @@ export function registerBusinessResearchDeliveryTool(
             leads.push({
               company: candidate.title.trim().slice(0, 180),
               website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
-              evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [],
+              evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
               status: "rejected_redirect", relevanceScore: 0, matchedTerms: [],
             });
           } else if (readable) {
@@ -204,6 +234,7 @@ export function registerBusinessResearchDeliveryTool(
               evidenceExcerpt: text.slice(0, 1000),
               publicBusinessEmails: extractRoleEmails(text),
               publicBusinessPhones: extractPhones(text),
+              publicDecisionMakers: extractPublicDecisionMakers(text),
               status: "source_read_candidate",
               relevanceScore: relevanceResult.score,
               matchedTerms: relevanceResult.matchedTerms,
@@ -212,7 +243,7 @@ export function registerBusinessResearchDeliveryTool(
             leads.push({
               company: candidate.title.trim().slice(0, 180),
               website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
-              evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [],
+              evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
               status: "unreadable", relevanceScore: 0, matchedTerms: [],
             });
           }
@@ -220,7 +251,7 @@ export function registerBusinessResearchDeliveryTool(
           leads.push({
             company: candidate.title.trim().slice(0, 180),
             website, sourceUrl: candidate.url, sourceTitle: candidate.title.trim().slice(0, 180),
-            evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [],
+            evidenceExcerpt: "", publicBusinessEmails: [], publicBusinessPhones: [], publicDecisionMakers: [],
             status: "unreadable", relevanceScore: 0, matchedTerms: [],
           });
         }
@@ -275,6 +306,9 @@ export function registerBusinessResearchDeliveryTool(
           Number.isInteger(lead.relevanceScore) && lead.relevanceScore >= 0 && lead.relevanceScore <= 100 &&
           lead.matchedTerms.length <= 12 && lead.matchedTerms.every((term) => term.length <= 40) &&
           lead.publicBusinessEmails.length <= 5 && lead.publicBusinessPhones.length <= 3 &&
+          lead.publicDecisionMakers.length <= 5 && lead.publicDecisionMakers.every((person) =>
+            person.name.trim().length >= 4 && person.name.length <= 100 &&
+            person.role.trim().length >= 2 && person.role.length <= 80) &&
           ["source_read_candidate", "unreadable", "rejected_redirect"].includes(lead.status);
       }) &&
       output.limitations.length === 5,
