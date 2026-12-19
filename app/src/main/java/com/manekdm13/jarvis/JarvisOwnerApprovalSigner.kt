@@ -83,8 +83,9 @@ internal class JarvisOwnerApprovalSigner {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
             }
             val unsigned = JSONObject(approvalWithoutSignature.toString()).apply { remove("signature") }
+            val approvalValues = JarvisOwnerApprovalCanonicalizer.toPlainObject(unsigned)
             JarvisOwnerApprovalEnvelopeValidator.validate(
-                unsigned,
+                approvalValues,
                 expectedOwnerId = registration.ownerId,
                 expectedSigningKeyId = registration.signingKeyId
             )
@@ -188,20 +189,41 @@ internal class JarvisOwnerApprovalSigner {
 internal object JarvisOwnerApprovalCanonicalizer {
     fun approvalBytes(unsignedApproval: JSONObject): ByteArray {
         val copy = JSONObject(unsignedApproval.toString()).apply { remove("signature") }
-        return canonical(copy).toByteArray(Charsets.UTF_8)
+        return canonical(toPlainObject(copy)).toByteArray(Charsets.UTF_8)
+    }
+
+    internal fun approvalBytes(unsignedApproval: Map<String, Any?>): ByteArray =
+        canonical(unsignedApproval - "signature").toByteArray(Charsets.UTF_8)
+
+    internal fun toPlainObject(value: JSONObject): Map<String, Any?> =
+        value.keys().asSequence().associateWith { key -> toPlainValue(value.get(key)) }
+
+    internal fun toPlainValue(value: Any?): Any? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> toPlainObject(value)
+        is JSONArray -> (0 until value.length()).map { toPlainValue(value.get(it)) }
+        is Map<*, *> -> value.entries.associate { entry ->
+            val key = entry.key as? String ?: error("Canonical JSON object keys must be strings.")
+            key to toPlainValue(entry.value)
+        }
+        is Iterable<*> -> value.map { toPlainValue(it) }
+        else -> value
     }
 
     internal fun canonical(value: Any?): String = when (value) {
         null, JSONObject.NULL -> "null"
-        is JSONObject -> {
-            val keys = value.keys().asSequence().toList().sorted()
-            keys.joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
-                quote(key) + ":" + canonical(value.get(key))
+        is JSONObject -> canonical(toPlainObject(value))
+        is JSONArray -> canonical((0 until value.length()).map { toPlainValue(value.get(it)) })
+        is Map<*, *> -> {
+            val entries = value.entries.map { entry ->
+                val key = entry.key as? String ?: error("Canonical JSON object keys must be strings.")
+                key to entry.value
+            }.sortedBy { it.first }
+            entries.joinToString(prefix = "{", postfix = "}", separator = ",") { (key, child) ->
+                quote(key) + ":" + canonical(child)
             }
         }
-        is JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]", separator = ",") {
-            canonical(value.get(it))
-        }
+        is List<*> -> value.joinToString(prefix = "[", postfix = "]", separator = ",") { canonical(it) }
         is String -> quote(value)
         is Boolean -> if (value) "true" else "false"
         is Number -> {
