@@ -102,7 +102,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         end = source.index("\n  build:", start)
         job = source[start:end]
         self.assertIn(
-            "if: github.event_name == 'pull_request' || github.event_name == 'push'",
+            "if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')",
             job,
         )
         self.assertIn("run: python3 scripts/test_live_self_improvement_gateway.py", job)
