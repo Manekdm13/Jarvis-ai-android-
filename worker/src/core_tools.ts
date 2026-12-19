@@ -193,6 +193,10 @@ function buildFreelanceDiscoveryQuery(country: string, registeredTools: Array<{ 
   ].join(" ");
 }
 
+function normalizeSkillMatchText(value: string): string {
+  return value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim().replace(/\\s+/g, " ");
+}
+
 type FreelanceFitInput = { jobTitle: string; jobDescription: string };
 type FreelanceFitOutput = {
   status: "screened_not_verified";
