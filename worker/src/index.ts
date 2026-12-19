@@ -110,6 +110,7 @@ async function readPublicOfficialPage(
   env: Env,
   sourceUrl: string,
   signal: AbortSignal,
+  timeoutMs = 18_000,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
@@ -126,8 +127,8 @@ async function readPublicOfficialPage(
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
     const page = await browser.newPage();
-    page.setDefaultNavigationTimeout(18_000);
-    const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
+    page.setDefaultNavigationTimeout(timeoutMs);
+    const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: timeoutMs });
     if (signal.aborted) throw new Error("Official source read was cancelled.");
     const extracted = await page.evaluate(() => {
       const doc = (globalThis as any).document;
@@ -1350,7 +1351,7 @@ export default {
     if (publicSearch) {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
       registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
-      registerBusinessResearchDeliveryTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
+      registerBusinessResearchDeliveryTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal, 8_000));
     }
     registerIncomeOperatorReadinessTool(coreToolRegistry);
     registerFoodScienceTools(coreToolRegistry);
