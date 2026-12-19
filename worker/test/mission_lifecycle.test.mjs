@@ -85,8 +85,8 @@ test("specialist scheduler exposes only dependency-ready tasks after execution a
 
 test("attempt issuance enforces completed dependencies, bounded retries and atomic task claim", async () => {
   const tasks = [
-    { task_id: "research", state: "pending", attempts: 0, depends_on_json: "[]" },
-    { task_id: "implement", state: "pending", attempts: 0, depends_on_json: "[\"research\"]" }
+    { task_id: "research", specialist_id: "research.specialist", postcondition: "Research evidence recorded.", risk: "low", state: "pending", attempts: 0, depends_on_json: "[]" },
+    { task_id: "implement", specialist_id: "coding.specialist", postcondition: "Source and regression test validated.", risk: "medium", state: "pending", attempts: 0, depends_on_json: "[\"research\"]" }
   ];
   let missionState = "running";
   const statements = [];
