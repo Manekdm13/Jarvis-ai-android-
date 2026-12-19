@@ -80,6 +80,24 @@ test("lead-generation service is not advertised until Google Sheets delivery is 
   assert.equal(result.ok, true);
   assert.ok(!result.data.offers.some((offer) => offer.id === "business-lead-generation"));
 });
+
+test("lead-generation service is not advertised with Sheets alone when owner auth and delivery are missing", async () => {
+  const registry = new ToolRegistry();
+  for (const name of [
+    "business.research.deliver",
+    "google.sheets.create",
+    "google.sheets.write",
+    "google.sheets.share",
+  ]) registerCapability(registry, name);
+  registerServiceBusinessTools(registry);
+  const result = await registry.execute("business.services.discover", {
+    ownerName: "Faizan",
+    targetMarket: "international freelance marketplaces",
+  }, { grantedScopes: [], requestId: "business-service-owner-auth-gap" });
+  assert.equal(result.ok, true);
+  assert.ok(!result.data.offers.some((offer) => offer.id === "business-lead-generation"));
+});
+
 test("business service discovery rejects malformed owner and market inputs", async () => {
   const registry = new ToolRegistry();
   registerServiceBusinessTools(registry);
