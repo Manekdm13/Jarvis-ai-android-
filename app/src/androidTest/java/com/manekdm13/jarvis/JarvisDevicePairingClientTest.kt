@@ -1,7 +1,6 @@
 package com.manekdm13.jarvis
 
 import android.content.Context
-import android.security.keystore.KeyStoreException
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
