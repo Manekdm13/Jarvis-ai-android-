@@ -42,6 +42,13 @@ test("income source verification finds same-provider eligibility sources but nev
   assert.equal(result.result.data.candidates[0].status, "official_pages_read_unverified");
   assert.equal(result.result.data.candidates[0].sources[0].pageRead, "read");
   assert.match(result.result.data.candidates[0].sources[0].evidenceExcerpt, /Pakistan residents/);
+  assert.deepEqual(result.result.data.candidates[0].sources[0].reviewSignals, {
+    countryMentioned: true,
+    eligibilityLanguageFound: true,
+    payoutLanguageFound: true,
+    feeLanguageFound: true,
+    termsLanguageFound: true,
+  });
   assert.equal(result.result.data.candidates[0].sources[0].httpStatus, 200);
   assert.deepEqual(result.result.data.candidates[0].sources.map((source) => source.url), [
     "https://support.upwork.com/hc/en-us/articles/eligibility",
@@ -108,4 +115,33 @@ test("income source verification isolates provider failures and preserves honest
   assert.equal(result.result.data.candidates[0].status, "search_unavailable");
   assert.equal(result.result.data.candidates[1].status, "no_official_source_found");
   assert.equal(result.result.data.verification, "official_sources_unverified");
+});
+
+
+test("source review signals are conservative keyword hints, not country eligibility decisions", async () => {
+  const router = createRouter(
+    async (query) => ({ query, results: [
+      { title: "Official general help", url: "https://support.upwork.com/hc/en-us/articles/general-help", snippet: "Account help" },
+    ] }),
+    async (url) => ({
+      finalUrl: url,
+      httpStatus: 200,
+      title: "General help",
+      text: "This page describes how to update a profile photo and notification preferences.",
+    }),
+  );
+  const result = await router.route(
+    { tool: "income.opportunities.verify.sources", input: { ...input, candidates: [input.candidates[0]] } },
+    { grantedScopes: [], requestId: "income-review-signals-empty" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.deepEqual(result.result.data.candidates[0].sources[0].reviewSignals, {
+    countryMentioned: false,
+    eligibilityLanguageFound: false,
+    payoutLanguageFound: false,
+    feeLanguageFound: false,
+    termsLanguageFound: false,
+  });
+  assert.equal(result.result.data.verification, "official_sources_unverified");
+  assert.match(result.result.data.limitations.join(" "), /does not mean the country is supported/i);
 });
