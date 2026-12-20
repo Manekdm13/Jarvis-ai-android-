@@ -93,6 +93,12 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
 
+    def test_cloudflare_settings_values_are_stripped_before_node_preflight(self):
+        self.assertIn("BINDINGS_META=", self.source)
+        self.assertIn("SECRET_META=", self.source)
+        self.assertIn("| {name, type}", self.source)
+        self.assertNotIn("export SETTINGS_JSON SECRETS_JSON", self.source)
+
     def test_worker_deploy_is_blocked_until_all_migrated_tables_exist(self):
         migration = self.source.index("wrangler d1 migrations apply")
         schema_check = self.source.index("Verify migrated D1 schema before deploying gateway")
