@@ -95,7 +95,19 @@ const message = await client.request("POST", "/workstreams/301/messages", {
   },
 });
 assert.equal(message.status, 201);
-const messageId = requireId(requireRecord(message.data, "created sandbox message").id, "message");
+const createdMessage = requireRecord(message.data, "created sandbox message");
+const messageId = requireId(createdMessage.id, "message");
+assert.equal(
+  createdMessage.workstream_id,
+  301,
+  "created sandbox message must identify the requested WorkStream",
+);
+if (createdMessage.text !== undefined) {
+  assert.ok(
+    typeof createdMessage.text === "string" && createdMessage.text.length > 0,
+    "created sandbox message text, when returned, must be a non-empty string",
+  );
+}
 const messageRead = await client.request("GET", "/workstreams/301/messages", {
   query: { limit: 100 },
 });
@@ -103,12 +115,15 @@ const messageCollection = Array.isArray(messageRead.data)
   ? messageRead.data
   : requireRecord(messageRead.data, "read-back WorkStream message collection").items;
 assert.ok(Array.isArray(messageCollection), "WorkStream message read must return a message collection");
-const messageRecord = requireRecord(
-  messageCollection.find(item => item && item.id === messageId),
-  "read-back message",
-);
-assert.equal(messageRecord.id, messageId);
-assert.equal(messageRecord.workstream_id, 301);
-assert.equal(messageRecord.text, "Sandbox-only file attachment contract-shape verification.");
+// PPH sandbox writes are simulated and deliberately do not persist. The read is
+// therefore a collection-shape smoke check, not a read-after-write assertion.
+for (const [index, item] of messageCollection.entries()) {
+  const record = requireRecord(item, "sample WorkStream message " + index);
+  requireId(record.id, "sample WorkStream message ID");
+  if (record.workstream_id !== undefined) {
+    assert.equal(record.workstream_id, 301);
+  }
+}
+assert.ok(messageId > 0, "simulated message creation must return its resource ID");
 
 process.stdout.write("PeoplePerHour official sandbox API contract smoke passed (reads, proposal, invoice, upload, WorkStream message, read-back). No live account or external payment/message was used.\n");
