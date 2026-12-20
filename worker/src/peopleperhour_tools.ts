@@ -138,10 +138,13 @@ export class PeoplePerHourClient {
       ? (cleanText(data.id, 8, 128) ? data.id :
         cleanText(data.upload_id, 8, 128) ? data.upload_id : null)
       : null;
-    const confirmedFilename = isRecord(data) && data.name !== undefined ? data.name : filename;
+    const returnedFilename = isRecord(data)
+      ? data.name ?? data.filename ?? data.file_name
+      : undefined;
+    const confirmedFilename = returnedFilename === undefined ? filename : returnedFilename;
     if (!uploadId || !isRecord(data) ||
         (data.purpose !== undefined && data.purpose !== "message") ||
-        !isSafeCsvFilename(confirmedFilename)) {
+        !isSafeCsvFilename(confirmedFilename) || confirmedFilename !== filename) {
       const keys = isRecord(data) ? Object.keys(data).sort().join(",") : "non-object";
       const purpose = isRecord(data) && typeof data.purpose === "string" ? data.purpose : "not-returned";
       throw new ToolExecutionError(
