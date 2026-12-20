@@ -187,6 +187,41 @@ test("proposal POST is not repeated when provider reconciliation cannot confirm 
   assert.equal(postCount, 1);
 });
 
+test("proposal submission refuses an existing pending or accepted proposal for the same project", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") {
+      return json([{ id: 402, project_id: 201, status: "pending" }]);
+    }
+    if (options.method === "POST") postCount++;
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "A specific, truthful proposal for the reviewed project.",
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    items: [{ description: "Food label review", cost: 120 }],
+    idempotency_key: "jarvis-pph-operation-0008",
+  };
+  const name = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /already has a pending proposal/i);
+  assert.equal(postCount, 0);
+});
+
 test("proposal submission requires owner approval even when a PPH key is configured", async () => {
   let postCount = 0;
   const fetcher = async (url, options) => {
@@ -426,6 +461,43 @@ test("invoice creation requires an active WorkStream, exact owner approval, idem
   assert.equal(replay.ok, false);
   assert.match(replay.error, /already consumed/i);
   assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+});
+
+test("invoice creation is blocked until the active funded WorkStream is provider-confirmed invoiceable", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "POST") postCount++;
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") return json([]);
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    items: [{
+      description: "Completed food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0009",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /not list this project as invoiceable/i);
+  assert.equal(postCount, 0);
 });
 
 test("invoice creation stops when the WorkStream is not active and never submits an invoice", async () => {
