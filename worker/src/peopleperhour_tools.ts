@@ -957,7 +957,7 @@ export function registerPeoplePerHourTools(
       validate: validateDeliverableInput,
       execute: async (input, context) => {
         const [workstreamContext, artifact] = await Promise.all([
-          ,
+          requireFundedWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
         ]);
         const { workstream, project } = workstreamContext;
