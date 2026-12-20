@@ -78,6 +78,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         ):
             with self.subTest(binding=binding):
                 self.assertIn('"' + binding + '"', self.source)
+        self.assertIn("const requiredSecretNames = [", self.source)
         for secret in (
             "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
             "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
@@ -85,8 +86,8 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             "PPH_API_KEY",
         ):
             with self.subTest(secret=secret):
-                self.assertIn('requiredSecretNames', self.source)
-                self.assertIn('secret_text', self.source)
+                self.assertIn('"' + secret + '"', self.source)
+        self.assertIn('secret_text', self.source)
 
     def test_cloudflare_token_is_only_read_from_actions_secret(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
