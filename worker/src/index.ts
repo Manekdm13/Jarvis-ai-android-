@@ -1046,6 +1046,61 @@ const SPECIALIST_INSTRUCTIONS: Record<string, string> = {
   improvement: "Propose measurable, user-approved improvements. Separate recommendations from implemented changes and never silently change permissions or policy."
 };
 
+/**
+ * Consume a provider response under a strict byte budget. This is separate
+ * from the timeout wrapper: both time and memory must remain bounded.
+ */
+export async function readBoundedResponseText(
+  response: Response,
+  maxBytes: number,
+  providerLabel: string,
+): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new TypeError("Provider response byte limit must be a positive safe integer.");
+  }
+  const declaredLength = response.headers.get("Content-Length");
+  if (declaredLength !== null) {
+    if (!/^\\d+$/.test(declaredLength) || !Number.isSafeInteger(Number(declaredLength))) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new TypeError(providerLabel + " returned an invalid Content-Length.");
+    }
+    if (Number(declaredLength) > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new RangeError(providerLabel + " response exceeded its " + maxBytes + "-byte limit.");
+    }
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* already closed */ }
+        throw new RangeError(providerLabel + " response exceeded its " + maxBytes + "-byte limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new TypeError(providerLabel + " response was not valid UTF-8.");
+  }
+}
+
 async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
   const controller = new AbortController();
   const timeoutError = () => new Error("Provider request timed out after " + timeoutMs + " ms");
@@ -1297,7 +1352,7 @@ async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode
       ...(jsonPatchMode ? { response_format: { type: "text", mime_type: "application/json", schema: JARVIS_PATCH_RESPONSE_SCHEMA } } : {}),
     }),
   });
-  const raw = await response.text();
+  const raw = await readBoundedResponseText(response, 1_048_576, "Gemini");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
   if (!response.ok) {
@@ -1336,11 +1391,14 @@ async function askGroq(env: Env, system: string, prompt: string, jsonPatchMode =
       ...(jsonPatchMode ? { response_format: { type: "json_object" } } : {}),
     }),
   });
+  const raw = await readBoundedResponseText(response, 1_048_576, "Groq");
   if (!response.ok) {
-    const raw = await response.text();
     throw new Error(`Groq HTTP ${response.status}: ${raw.slice(0, 300)}`);
   }
-  const data = await response.json() as any;
+  let data: any = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch {
+    throw new Error("Groq returned an invalid JSON response.");
+  }
   const reply = data?.choices?.[0]?.message?.content;
   if (typeof reply !== "string" || !reply.trim()) throw new Error("Groq returned an empty response");
   return { reply: reply.trim(), model: data?.model || model };
@@ -1368,7 +1426,7 @@ async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode =
       ...(jsonPatchMode ? { text: { format: { type: "json_schema", name: "jarvis_patch_v1", schema: JARVIS_PATCH_RESPONSE_SCHEMA, strict: true } } } : {}),
     }),
   });
-  const raw = await response.text();
+  const raw = await readBoundedResponseText(response, 1_048_576, "Grok");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
   if (!response.ok) {
@@ -1536,7 +1594,14 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
     },
     45_000
   );
-  const result: any = await response.json().catch(() => ({}));
+  let result: any = {};
+  try {
+    const raw = await readBoundedResponseText(response, 16 * 1024 * 1024, "Gemini TTS");
+    result = raw ? JSON.parse(raw) : {};
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Gemini TTS response was invalid.";
+    return json({ error: message.slice(0, 400) }, 502);
+  }
   if (!response.ok) {
     const detail = result?.error?.message || "Gemini TTS request failed.";
     return json({ error: String(detail).slice(0, 400) }, response.status);
