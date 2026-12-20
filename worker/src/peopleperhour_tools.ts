@@ -372,8 +372,8 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
           "unit", "description", "net_amount", "from_date", "to_date", "hours", "unit_price",
         ].includes(key)) ||
         !cleanText(raw.description, 1, 255) || !validMoney(raw.net_amount) ||
-        typeof raw.from_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(raw.from_date) ||
-        typeof raw.to_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(raw.to_date) ||
+        typeof raw.from_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.from_date) ||
+        typeof raw.to_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.to_date) ||
         !["fixed", "hour"].includes(String(raw.unit))) return false;
     const fromDate = new Date(raw.from_date + "T00:00:00Z");
     const toDate = new Date(raw.to_date + "T00:00:00Z");
