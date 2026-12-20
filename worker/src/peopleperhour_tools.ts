@@ -833,7 +833,7 @@ export function registerPeoplePerHourTools(
   registry.register<WorkstreamReadInput, JsonValue>({
     name: "marketplace.peopleperhour.workstreams.read",
     version: "1.0.0",
-    description: "Read an awarded PeoplePerHour WorkStream, its current project funding requirements and whether it appears in the member's invoiceable-project list. Use before accepting work, delivery or invoice preparation.",
+    description: "Read an awarded PeoplePerHour WorkStream and its parent-project funding state. Separately reports invoice eligibility; use before starting/delivering work or raising an invoice.",
     requiredScopes: [],
     timeoutMs: 20_000,
     idempotent: true,
@@ -876,7 +876,8 @@ export function registerPeoplePerHourTools(
         invoiceable,
         safeToStartOrDeliver: workstream.status === "in_progress" &&
           !project.prefunding_review_pending &&
-          (!prefundingRequired || prefunded) && invoiceable,
+          (!prefundingRequired || prefunded),
+        safeToInvoice: invoiceable,
         requestId: projectResult.requestId || workstreamResult.requestId,
       };
     },
