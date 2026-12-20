@@ -84,6 +84,93 @@ jobs:
             " is merged into main and passed every required release check.");
           NODE
 
+      - name: Verify live Worker bindings and D1 schema
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          CLOUDFLARE_SCRIPT_NAME: jarvis-ai-gateway
+          D1_DATABASE_ID: 63240602-5f29-49a0-be97-c210ff4c6275
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          BASE="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$CLOUDFLARE_SCRIPT_NAME"
+          SETTINGS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/settings")"
+          SECRETS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/secrets")"
+          export SETTINGS_JSON SECRETS_JSON
+          node <<'NODE'
+          const settings = JSON.parse(process.env.SETTINGS_JSON || "{}");
+          const secretResponse = JSON.parse(process.env.SECRETS_JSON || "{}");
+          if (settings.success !== true || secretResponse.success !== true) {
+            throw new Error("Release blocked: live Worker binding names/types could not be verified.");
+          }
+          const bindings = settings.result?.bindings || [];
+          const byName = new Map(bindings.map(binding => [binding.name, binding]));
+          const required = [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+            "PPH_API_KEY"
+          ];
+          for (const name of required) {
+            if (!byName.has(name)) {
+              throw new Error("Release blocked: live Worker binding '" + name + "' is missing.");
+            }
+          }
+          const secretNames = new Set((secretResponse.result || []).map(item => item.name));
+          for (const name of [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "PPH_API_KEY"
+          ]) {
+            if (!secretNames.has(name) || byName.get(name)?.type !== "secret_text") {
+              throw new Error("Release blocked: '" + name + "' must be configured as a secret_text binding.");
+            }
+          }
+          console.log("Live Worker binding names/types verified; no secret values were read.");
+          NODE
+          SQL="SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('income_artifacts','jarvis_missions','jarvis_mission_tasks','jarvis_mission_events','jarvis_mission_attempts','jarvis_capabilities','jarvis_mission_handoffs','jarvis_mission_capability_evidence','owner_action_approvals')"
+          BODY="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))')"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const response = JSON.parse(process.env.RESPONSE || "{}");
+          if (response.success !== true) {
+            throw new Error("Release blocked: live D1 schema verification query failed.");
+          }
+          const rows = response.result?.[0]?.results || [];
+          const existing = new Set(rows.map(row => row.name));
+          const required = [
+            "income_artifacts",
+            "jarvis_missions",
+            "jarvis_mission_tasks",
+            "jarvis_mission_events",
+            "jarvis_mission_attempts",
+            "jarvis_capabilities",
+            "jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence",
+            "owner_action_approvals"
+          ];
+          const missing = required.filter(name => !existing.has(name));
+          if (missing.length) {
+            throw new Error("Release blocked: live D1 tables are missing: " + missing.join(", "));
+          }
+          console.log("Live income, mission and owner-approval D1 schema verified.");
+          NODE
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
