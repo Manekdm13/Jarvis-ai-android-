@@ -120,6 +120,33 @@ export type ExecuteToolOptions = {
   signal?: AbortSignal;
 };
 
+const OWNER_APPROVAL_SCOPE = "owner:approval";
+const OWNER_APPROVAL_ACTIONS = new Set([
+  "send", "submit", "publish", "accept", "share", "pay", "withdraw", "transfer",
+  "purchase", "delete", "remove", "install", "invite", "book", "reserve",
+  "subscribe", "grant", "revoke", "apply", "upload", "dispatch", "execute",
+  "connect", "authorize",
+]);
+const OWNER_APPROVAL_NAMESPACES = new Set([
+  "marketplace", "google", "payment", "payments", "payout", "payouts",
+  "account", "accounts", "device", "external", "client",
+]);
+
+/**
+ * Consequential tool names must declare owner:approval at registration time.
+ * The public chat route deliberately supplies no scopes. Only a future trusted
+ * owner-authenticated route may grant this scope after verifying a fresh,
+ * action-bound biometric signature; model output can never grant it.
+ */
+function requiresOwnerApprovalScope(name: string): boolean {
+  const parts = name.split(".");
+  const action = parts[parts.length - 1];
+  if (OWNER_APPROVAL_ACTIONS.has(action)) return true;
+  const namespace = parts[0];
+  return OWNER_APPROVAL_NAMESPACES.has(namespace) &&
+    (action === "create" || action === "update" || action === "delete" || action === "link");
+}
+
 function stableStringify(value: JsonValue): string {
   if (value === null || typeof value !== "object") return String(JSON.stringify(value));
   if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
@@ -162,6 +189,12 @@ export class ToolRegistry {
     if (!Array.isArray(definition.requiredScopes) ||
         !definition.requiredScopes.every((scope) => typeof scope === "string" && /^[a-z][a-z0-9:_-]{1,63}$/.test(scope))) {
       throw new TypeError("Tool requiredScopes must contain valid scope identifiers.");
+    }
+    if (requiresOwnerApprovalScope(definition.name) &&
+        !definition.requiredScopes.includes(OWNER_APPROVAL_SCOPE)) {
+      throw new TypeError(
+        "Consequential tools must require the owner:approval scope; it is granted only by a trusted owner-authenticated route."
+      );
     }
     this.definitions.set(definition.name, definition as ToolDefinition);
   }
