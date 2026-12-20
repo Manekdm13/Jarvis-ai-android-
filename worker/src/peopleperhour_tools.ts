@@ -208,9 +208,17 @@ function validateInvoiceInput(value: unknown): value is {
         typeof raw.from_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.from_date) ||
         typeof raw.to_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.to_date) ||
         !["fixed", "hour"].includes(String(raw.unit))) return false;
+    const fromDate = new Date(raw.from_date + "T00:00:00Z");
+    const toDate = new Date(raw.to_date + "T00:00:00Z");
+    if (!Number.isFinite(fromDate.getTime()) || !Number.isFinite(toDate.getTime()) ||
+        fromDate.toISOString().slice(0, 10) !== raw.from_date ||
+        toDate.toISOString().slice(0, 10) !== raw.to_date ||
+        raw.from_date > raw.to_date) return false;
     if (raw.unit === "hour" && (!validMoney(raw.hours) || Number(raw.hours) <= 0 ||
-        !validMoney(raw.unit_price) || Number(raw.unit_price) <= 0)) return false;
+        !validMoney(raw.unit_price) || Number(raw.unit_price) <= 0 ||
+        Math.round(Number(raw.hours) * Number(raw.unit_price) * 100) !== Math.round(Number(raw.net_amount) * 100))) return false;
     if (raw.unit === "fixed" && (raw.hours !== undefined || raw.unit_price !== undefined)) return false;
+    if (value.items[0] && value.items.some(item => item.unit !== value.items[0].unit)) return false;
   }
   return true;
 }
@@ -380,7 +388,6 @@ export function registerPeoplePerHourTools(
         currency: input.currency,
         unit: input.unit,
         status: typeof proposal.status === "string" ? proposal.status : "unknown",
-        url: "https://www.peopleperhour.com/proposals/" + proposalId,
         idempotencyKey: input.idempotency_key,
         requestId: confirmed.requestId || submitted.requestId,
       };
@@ -492,9 +499,23 @@ export function registerPeoplePerHourTools(
       const invoiceId = positiveId(created.data.id)!;
       const confirmed = await client.request("GET", "/invoices/" + invoiceId, { signal: context.signal });
       const invoice = confirmed.data;
+      const expectedAmount = Math.round(input.items.reduce((sum, item) => sum + item.net_amount, 0) * 100) / 100;
+      const actualItems = isRecord(invoice) && Array.isArray(invoice.items) ? invoice.items : [];
+      const exactItems = actualItems.length === input.items.length && input.items.every((expected, index) => {
+        const actual = actualItems[index];
+        return isRecord(actual) &&
+          actual.description === expected.description &&
+          actual.unit === expected.unit &&
+          Number(actual.net_amount) === expected.net_amount &&
+          actual.from_date === expected.from_date &&
+          actual.to_date === expected.to_date &&
+          (expected.unit !== "hour" ||
+            (Number(actual.hours) === expected.hours && Number(actual.unit_price) === expected.unit_price));
+      });
       if (!isRecord(invoice) || positiveId(invoice.id) !== invoiceId ||
-          positiveId(invoice.project_id) === null || Number(invoice.amount) !== input.items.reduce((sum, item) => sum + item.net_amount, 0)) {
-        throw new ToolExecutionError("PeoplePerHour invoice was created but exact postconditions could not be verified. Reconcile before retrying.", false);
+          positiveId(invoice.project_id) !== positiveId(workstream.project_id) ||
+          Number(invoice.amount) !== expectedAmount || !exactItems) {
+        throw new ToolExecutionError("PeoplePerHour invoice was created but its exact line items, project and amount could not be verified. Reconcile before retrying.", false);
       }
       return {
         provider: "peopleperhour",
