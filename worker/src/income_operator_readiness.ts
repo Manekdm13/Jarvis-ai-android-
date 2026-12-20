@@ -61,6 +61,8 @@ export type IncomeOperatorCapability = {
 
 export type IncomeOperatorCapabilitySummary = {
   attestationStatus: "not_configured" | "rejected" | "verified";
+  issuedAt: string | null;
+  expiresAt: string | null;
   qualified: string[];
   wiredUnqualified: string[];
   missing: string[];
@@ -276,16 +278,32 @@ export function qualifiedIncomeCapabilityLabels(
   const readiness = assessIncomeOperatorReadiness(availableToolNames, evidence, attestation);
   return {
     attestationStatus: readiness.qualificationAttestation.status,
+    issuedAt: readiness.qualificationAttestation.issuedAt,
+    expiresAt: readiness.qualificationAttestation.expiresAt,
     qualified: readiness.capabilities.filter((item) => item.status === "qualified").map((item) => item.label),
     wiredUnqualified: readiness.capabilities.filter((item) => item.status === "wired_unqualified").map((item) => item.label),
     missing: readiness.capabilities.filter((item) => item.status === "missing").map((item) => item.label),
   };
 }
 
-export function isValidIncomeOperatorCapabilitySummary(value: unknown): value is IncomeOperatorCapabilitySummary {
+export function isValidIncomeOperatorCapabilitySummary(
+  value: unknown,
+  checkedAt: string,
+): value is IncomeOperatorCapabilitySummary {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const summary = value as Record<string, unknown>;
   if (!["not_configured", "rejected", "verified"].includes(String(summary.attestationStatus))) return false;
+  if (summary.attestationStatus === "verified") {
+    const issuedAt = typeof summary.issuedAt === "string" ? Date.parse(summary.issuedAt) : NaN;
+    const expiresAt = typeof summary.expiresAt === "string" ? Date.parse(summary.expiresAt) : NaN;
+    const checkedAtMs = Date.parse(checkedAt);
+    if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt) ||
+        !Number.isFinite(checkedAtMs) || issuedAt > checkedAtMs ||
+        expiresAt <= checkedAtMs || expiresAt <= issuedAt ||
+        expiresAt - issuedAt > 7 * 24 * 60 * 60 * 1000) return false;
+  } else if (summary.issuedAt !== null || summary.expiresAt !== null) {
+    return false;
+  }
   const groups = [summary.qualified, summary.wiredUnqualified, summary.missing];
   if (!groups.every((group) => Array.isArray(group) && group.every((label) =>
     typeof label === "string" && REQUIREMENTS.some((item) => item.label === label)))) return false;
