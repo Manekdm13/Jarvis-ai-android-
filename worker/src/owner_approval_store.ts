@@ -29,6 +29,13 @@ export class D1OwnerApprovalConsumptionStore {
         !Number.isSafeInteger(approval.expiresAt) || approval.expiresAt <= now) {
       return false;
     }
+    // Approval IDs are valid for at most two minutes. Remove expired rows
+    // opportunistically so the one-time ledger remains bounded over time.
+    // If cleanup fails, fail closed rather than silently accumulating stale state.
+    await this.db.prepare(
+      "DELETE FROM owner_action_approvals WHERE expires_at_ms <= ?"
+    ).bind(now).run();
+
     const result = await this.db.prepare(
       "INSERT OR IGNORE INTO owner_action_approvals (approval_id, tool_name, input_sha256, expires_at_ms, consumed_at_ms) VALUES (?, ?, ?, ?, ?)"
     ).bind(

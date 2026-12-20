@@ -61,9 +61,72 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         deployment = self.source.index("npx wrangler deploy")
         self.assertLess(migration, deployment)
 
+    def test_time_travel_recovery_bookmark_is_captured_before_remote_migrations(self):
+        backup = self.source.index("Capture pre-migration D1 Time Travel bookmark")
+        migration = self.source.index("wrangler d1 migrations apply")
+        self.assertLess(backup, migration)
+        self.assertIn("wrangler d1 time-travel info jarvis-device-bridge", self.source)
+        self.assertIn("BOOKMARK", self.source)
+        self.assertIn("GITHUB_STEP_SUMMARY", self.source)
+        self.assertIn("time-travel restore jarvis-device-bridge --bookmark=", self.source)
+
+    def test_owner_approval_income_and_pph_bindings_are_verified_before_remote_migrations(self):
+        preflight = self.source.index("Verify owner approval, income qualification and PPH bindings")
+        migration = self.source.index("wrangler d1 migrations apply")
+        self.assertLess(preflight, migration)
+        for binding in (
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+            "PPH_API_KEY",
+        ):
+            with self.subTest(binding=binding):
+                self.assertIn('"' + binding + '"', self.source)
+        self.assertIn("const requiredSecretNames = [", self.source)
+        for secret in (
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "PPH_API_KEY",
+        ):
+            with self.subTest(secret=secret):
+                self.assertIn('"' + secret + '"', self.source)
+        self.assertIn('secret_text', self.source)
+
     def test_cloudflare_token_is_only_read_from_actions_secret(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
+
+    def test_cloudflare_settings_values_are_stripped_before_node_preflight(self):
+        self.assertIn("BINDINGS_META=", self.source)
+        self.assertIn("SECRET_META=", self.source)
+        self.assertIn("| {name, type}", self.source)
+        self.assertNotIn("export SETTINGS_JSON SECRETS_JSON", self.source)
+
+    def test_worker_deploy_is_blocked_until_all_migrated_tables_exist(self):
+        migration = self.source.index("wrangler d1 migrations apply")
+        schema_check = self.source.index("Verify migrated D1 schema before deploying gateway")
+        deployment = self.source.index("npx wrangler deploy")
+        self.assertLess(migration, schema_check)
+        self.assertLess(schema_check, deployment)
+        for table in (
+            "income_artifacts",
+            "jarvis_missions",
+            "jarvis_mission_tasks",
+            "jarvis_mission_events",
+            "jarvis_mission_attempts",
+            "jarvis_capabilities",
+            "jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence",
+            "owner_action_approvals",
+        ):
+            with self.subTest(table=table):
+                self.assertIn("'" + table + "'", self.source)
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]

@@ -43,6 +43,35 @@ function req(path, body, token = deviceToken) {
   });
 }
 
+test("device bridge rejects oversized bodies without unbounded buffering or D1 side effects", async () => {
+  const db = mockDb();
+  const payload = JSON.stringify({ device_id: "redmi-termux", padding: "x".repeat(132_000) });
+  const response = await worker.fetch(new Request("https://jarvis.example/v1/device/pairing/challenge", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + deviceToken,
+    },
+    body: payload,
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 413);
+  assert.equal(db.calls.some(call => call.sql.includes("INSERT INTO device_pairing_challenges")), false);
+});
+
+test("device bridge rejects malformed JSON with a client error and no D1 writes", async () => {
+  const db = mockDb();
+  const response = await worker.fetch(new Request("https://jarvis.example/v1/device/pairing/challenge", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + deviceToken,
+    },
+    body: "{",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 400);
+  assert.equal(db.calls.some(call => call.sql.includes("INSERT INTO device_pairing_challenges")), false);
+});
+
 test("device heartbeat rejects missing or incorrect credentials", async () => {
   const db = mockDb();
   const res = await worker.fetch(req("/v1/device/heartbeat", { device_id: "redmi-termux" }, "wrong"), env({ DEVICE_DB: db }));

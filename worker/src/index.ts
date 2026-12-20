@@ -477,8 +477,12 @@ function derEcdsaToRaw(der: Uint8Array): Uint8Array | null {
 }
 
 async function readSmallJson(request: Request, maxBytes = 12000): Promise<Record<string, unknown> | null> {
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > maxBytes) return null;
+  let raw: string;
+  try {
+    raw = await readBoundedUtf8Body(request, maxBytes);
+  } catch {
+    return null;
+  }
   try {
     const parsed: unknown = JSON.parse(raw);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
@@ -497,11 +501,24 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   const provided = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
   const isBootstrapToken = tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN));
   let authBody: Record<string, unknown> = {};
-  if (request.method !== "GET") {
+  let rawBody = "";
+  if (request.method !== "GET" && request.method !== "HEAD") {
     try {
-      const parsed: unknown = await request.clone().json();
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) authBody = parsed as Record<string, unknown>;
-    } catch { /* Route handlers return the precise malformed-body response. */ }
+      // Consume the incoming body once under the pre-auth byte cap; the route
+      // receives a fresh Request rebuilt from the validated bytes below.
+      rawBody = await readBoundedUtf8Body(request, 128_000);
+      const parsed: unknown = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json({ error: "Device bridge request body must be a JSON object." }, 400);
+      }
+      authBody = parsed as Record<string, unknown>;
+    } catch (error) {
+      if (error instanceof RangeError) {
+        return json({ error: "Device bridge request body is too large." }, 413);
+      }
+      return json({ error: "Device bridge request body is invalid or unreadable." }, 400);
+    }
+    request = new Request(request, { body: rawBody });
   }
   const authDeviceId = request.method === "GET"
     ? (url.searchParams.get("device_id") || "")
@@ -897,7 +914,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   return json({ error: "Not found" }, 404);
 }
 
-async function authenticatePairedGatewayRequest(request: Request, env: Env): Promise<{ ok: true; deviceId: string } | { ok: false; status: number; error: string }> {
+async function authenticatePairedGatewayRequest(request: Request, env: Env): Promise<
+  { ok: true; deviceId: string; bodyText: string } |
+  { ok: false; status: number; error: string }
+> {
   if (!env.DEVICE_DB) return { ok: false, status: 503, error: "Paired-device authentication is not configured." };
   const deviceId = request.headers.get("X-Jarvis-Device-Id") || "";
   const timestamp = request.headers.get("X-Jarvis-Timestamp") || "";
@@ -916,8 +936,21 @@ async function authenticatePairedGatewayRequest(request: Request, env: Env): Pro
     "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
   ).bind(deviceId).first();
   if (!keyRow) return { ok: false, status: 403, error: "Pair this Android installation with an enrolled device before using JARVIS." };
-  const rawBody = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text();
-  if (new TextEncoder().encode(rawBody).byteLength > 24_000) return { ok: false, status: 413, error: "Request too large." };
+  let rawBody = "";
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    try {
+      // Consume the original body once under the byte limit. The caller
+      // reconstructs a fresh Request from this validated text for its route,
+      // avoiding an unread Request.clone() tee branch buffering the source.
+      rawBody = await readBoundedUtf8Body(request, 24_000);
+    } catch (error) {
+      return {
+        ok: false,
+        status: error instanceof RangeError ? 413 : 400,
+        error: error instanceof RangeError ? "Request too large." : "Request body is invalid or unreadable.",
+      };
+    }
+  }
   const bodyHash = await sha256Hex(rawBody);
   const canonical = [timestamp, nonce, request.method.toUpperCase(), new URL(request.url).pathname + new URL(request.url).search, bodyHash].join(".");
   try {
@@ -947,7 +980,7 @@ async function authenticatePairedGatewayRequest(request: Request, env: Env): Pro
   } catch {
     return { ok: false, status: 409, error: "This signed request has already been used." };
   }
-  return { ok: true, deviceId };
+  return { ok: true, deviceId, bodyText: rawBody };
 }
 
 const cors = {
@@ -1026,6 +1059,61 @@ const SPECIALIST_INSTRUCTIONS: Record<string, string> = {
   tools: "Choose only available, authorized tools. Validate inputs, report tool outputs, and provide a safe fallback when an integration is unavailable.",
   improvement: "Propose measurable, user-approved improvements. Separate recommendations from implemented changes and never silently change permissions or policy."
 };
+
+/**
+ * Consume a provider response under a strict byte budget. This is separate
+ * from the timeout wrapper: both time and memory must remain bounded.
+ */
+export async function readBoundedResponseText(
+  response: Response,
+  maxBytes: number,
+  providerLabel: string,
+): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new TypeError("Provider response byte limit must be a positive safe integer.");
+  }
+  const declaredLength = response.headers.get("Content-Length");
+  if (declaredLength !== null) {
+    if (!/^\d+$/.test(declaredLength) || !Number.isSafeInteger(Number(declaredLength))) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new TypeError(providerLabel + " returned an invalid Content-Length.");
+    }
+    if (Number(declaredLength) > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new RangeError(providerLabel + " response exceeded its " + maxBytes + "-byte limit.");
+    }
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* already closed */ }
+        throw new RangeError(providerLabel + " response exceeded its " + maxBytes + "-byte limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new TypeError(providerLabel + " response was not valid UTF-8.");
+  }
+}
 
 async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
   const controller = new AbortController();
@@ -1167,6 +1255,9 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
 async function readBoundedUtf8Body(request: Request, maxBytes: number): Promise<string> {
   const declaredLength = request.headers.get("Content-Length");
   if (declaredLength !== null) {
+    if (!/^\d+$/.test(declaredLength)) {
+      throw new TypeError("Invalid Content-Length.");
+    }
     const parsedLength = Number(declaredLength);
     if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) {
       throw new TypeError("Invalid Content-Length.");
@@ -1183,7 +1274,11 @@ async function readBoundedUtf8Body(request: Request, maxBytes: number): Promise<
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
+        // Request.clone() tees the body. Awaiting cancellation of only this
+        // branch can block until the other branch is consumed, even though
+        // this request is already being rejected. Make cancellation best-
+        // effort and return the 413 path immediately.
+        void reader.cancel().catch(() => undefined);
         throw new RangeError("Request body is too large.");
       }
       chunks.push(value);
@@ -1278,7 +1373,7 @@ async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode
       ...(jsonPatchMode ? { response_format: { type: "text", mime_type: "application/json", schema: JARVIS_PATCH_RESPONSE_SCHEMA } } : {}),
     }),
   });
-  const raw = await response.text();
+  const raw = await readBoundedResponseText(response, 1_048_576, "Gemini");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
   if (!response.ok) {
@@ -1317,11 +1412,14 @@ async function askGroq(env: Env, system: string, prompt: string, jsonPatchMode =
       ...(jsonPatchMode ? { response_format: { type: "json_object" } } : {}),
     }),
   });
+  const raw = await readBoundedResponseText(response, 1_048_576, "Groq");
   if (!response.ok) {
-    const raw = await response.text();
     throw new Error(`Groq HTTP ${response.status}: ${raw.slice(0, 300)}`);
   }
-  const data = await response.json() as any;
+  let data: any = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch {
+    throw new Error("Groq returned an invalid JSON response.");
+  }
   const reply = data?.choices?.[0]?.message?.content;
   if (typeof reply !== "string" || !reply.trim()) throw new Error("Groq returned an empty response");
   return { reply: reply.trim(), model: data?.model || model };
@@ -1349,7 +1447,7 @@ async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode =
       ...(jsonPatchMode ? { text: { format: { type: "json_schema", name: "jarvis_patch_v1", schema: JARVIS_PATCH_RESPONSE_SCHEMA, strict: true } } } : {}),
     }),
   });
-  const raw = await response.text();
+  const raw = await readBoundedResponseText(response, 1_048_576, "Grok");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
   if (!response.ok) {
@@ -1517,7 +1615,14 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
     },
     45_000
   );
-  const result: any = await response.json().catch(() => ({}));
+  let result: any = {};
+  try {
+    const raw = await readBoundedResponseText(response, 16 * 1024 * 1024, "Gemini TTS");
+    result = raw ? JSON.parse(raw) : {};
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Gemini TTS response was invalid.";
+    return json({ error: message.slice(0, 400) }, 502);
+  }
   if (!response.ok) {
     const detail = result?.error?.message || "Gemini TTS request failed.";
     return json({ error: String(detail).slice(0, 400) }, response.status);
@@ -1666,6 +1771,10 @@ export default {
     if (!edgeRate.success) return json({ error: "Too many gateway requests from this network. Please wait and try again." }, 429);
     const authentication = await authenticatePairedGatewayRequest(request, env);
     if (!authentication.ok) return json({ error: authentication.error }, authentication.status);
+    // The original POST body was consumed by the bounded authenticator.
+    // Rebuild it from those exact signed bytes so route parsers get a fresh
+    // stream without a cloned tee retaining an unconsumed branch.
+    request = new Request(request, { body: authentication.bodyText });
     const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
     if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
     if (url.pathname === "/v1/missions/create") return handleMissionCreate(request, env, authentication.deviceId);

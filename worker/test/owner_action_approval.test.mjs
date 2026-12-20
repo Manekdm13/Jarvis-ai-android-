@@ -26,7 +26,10 @@ async function fixture(now = Date.now()) {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const env = {
-    JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK: JSON.stringify({ kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, ext: true }),
+    JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK: JSON.stringify({
+      kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y,
+      kid: "jarvis-owner-p256-test-key", alg: "ES256", use: "sig", ext: true,
+    }),
     JARVIS_OWNER_APPROVAL_OWNER_ID: "jarvis-owner-primary",
     JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID: "jarvis-owner-p256-test-key",
   };
@@ -100,6 +103,24 @@ test("rejects missing pin configuration and private or non-P-256 JWK material", 
     )).privateKey)),
   });
   await assert.rejects(verifyOwnerActionApprovalEnvelope(privateKey.env, privateKey.envelope, privateKey.now));
+});
+
+test("rejects owner JWKs with a mismatched key ID, weak operations, unsupported metadata or malformed coordinates", async () => {
+  const cases = [
+    key => ({ ...key, kid: "another-key" }),
+    key => ({ ...key, key_ops: ["sign"] }),
+    key => ({ ...key, additional_private_metadata: "unexpected" }),
+    key => ({ ...key, x: "A" }),
+    key => ({ ...key, ext: false }),
+  ];
+  for (const mutate of cases) {
+    const fixtureValue = await fixture();
+    const jwk = JSON.parse(fixtureValue.env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK);
+    fixtureValue.env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK = JSON.stringify(mutate(jwk));
+    await assert.rejects(
+      verifyOwnerActionApprovalEnvelope(fixtureValue.env, fixtureValue.envelope, fixtureValue.now),
+    );
+  }
 });
 
 test("rejects malformed DER, non-canonical base64url, unknown fields, and invalid tool identifiers", async () => {

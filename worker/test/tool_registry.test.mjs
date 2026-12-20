@@ -164,6 +164,7 @@ test("consequential marketplace and payment tools cannot register without owner 
     "google.sheets.share",
     "google.sheets.write",
     "payout.destination.update",
+    "payout.adapter.withdrawal.submit",
     "payment.transfer",
     "device.apps.install",
   ];

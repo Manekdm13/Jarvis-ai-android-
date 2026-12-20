@@ -320,6 +320,28 @@ test("proposal submission requires owner approval even when a PPH key is configu
   assert.equal(postCount, 0);
 });
 
+test("sandbox credential retries reuse the same idempotency key after an unknown network outcome", async () => {
+  const credentialKeys = [];
+  let credentialAttempts = 0;
+  const client = new PeoplePerHourClient({ PPH_SANDBOX_ENABLED: "true" }, async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === "/v3/sandbox/credentials") {
+      credentialAttempts += 1;
+      credentialKeys.push(options.headers.get("Idempotency-Key"));
+      if (credentialAttempts === 1) throw new Error("simulated timeout after request dispatch");
+      return json({ token: "sandbox-token-reconciled" });
+    }
+    if (path === "/v3/sandbox/me") return json({ id: 101, name: "Sandbox Member", currency: "USD" });
+    throw new Error("Unexpected sandbox request: " + path);
+  });
+  await assert.rejects(client.request("GET", "/me"), /idempotency key is retained/i);
+  const result = await client.request("GET", "/me");
+  assert.equal(result.data.name, "Sandbox Member");
+  assert.equal(credentialAttempts, 2);
+  assert.equal(credentialKeys[0], credentialKeys[1]);
+  assert.match(credentialKeys[0], /^jarvis-pph-[0-9a-f-]{36}$/i);
+});
+
 test("sandbox mode obtains a sandbox token and never falls back to the live API", async () => {
   const paths = [];
   const fetcher = async (url, options) => {
@@ -344,13 +366,16 @@ test("sandbox upload accepts its documented simulated filename while preserving 
   const client = new PeoplePerHourClient({ PPH_SANDBOX_ENABLED: "true" }, async (url, options) => {
     const path = new URL(url).pathname;
     paths.push(path);
-    if (path === "/v3/sandbox/credentials") return json({ token: "sandbox-token-123" });
+    if (path === "/v3/sandbox/credentials") {
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-[0-9a-f-]{36}$/i);
+      return json({ token: "sandbox-token-123" });
+    }
     if (path === "/v3/sandbox/uploads") {
       return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg" }, 201);
     }
     throw new Error("Unexpected sandbox upload request: " + path);
   });
-  const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1");
+  const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", "jarvis-upload-test-0001");
   assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv" });
   assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads"]);
 });
@@ -359,12 +384,185 @@ test("PeoplePerHour upload rejects a provider-returned filename that differs fro
   const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
     assert.equal(new URL(url).pathname, "/v3/uploads");
     assert.equal(options.method, "POST");
+    assert.equal(options.headers.get("Idempotency-Key"), "jarvis-upload-test-0001");
     return json({ id: "upload-test-002", purpose: "message", name: "different.csv" }, 201);
   });
   await assert.rejects(
-    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1"),
+    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", "jarvis-upload-test-0001"),
     /could not be safely confirmed/i,
   );
+});
+
+test("PeoplePerHour request refuses every POST that lacks a stable idempotency key", async () => {
+  let providerCalls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    providerCalls += 1;
+    return json({});
+  });
+  await assert.rejects(
+    client.request("POST", "/workstreams/301/messages", { body: { text: "message" } }),
+    /Every PeoplePerHour POST must use a stable per-operation idempotency key/i,
+  );
+  assert.equal(providerCalls, 0);
+});
+
+test("PeoplePerHour API responses are byte-bounded when Content-Length is absent", async () => {
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    const bytes = new TextEncoder().encode("x".repeat(1_048_577));
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes);
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200 });
+  });
+  await assert.rejects(
+    client.request("GET", "/me"),
+    /PeoplePerHour API response exceeded its 1048576-byte limit/i,
+  );
+});
+
+test("PeoplePerHour API response rejects malformed Content-Length before opening the body", async () => {
+  let bodyOpened = false;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => ({
+    status: 200,
+    ok: true,
+    headers: new Headers({ "Content-Length": "not-a-length" }),
+    body: {
+      getReader() {
+        bodyOpened = true;
+        throw new Error("body should not be opened");
+      },
+      async cancel() {},
+    },
+  }));
+  await assert.rejects(
+    client.request("GET", "/me"),
+    /invalid Content-Length/i,
+  );
+  assert.equal(bodyOpened, false);
+});
+test("PeoplePerHour API response Content-Length is rejected before opening an oversized body", async () => {
+  let bodyOpened = false;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => ({
+    status: 200,
+    ok: true,
+    headers: new Headers({ "Content-Length": "1048577" }),
+    body: {
+      getReader() {
+        bodyOpened = true;
+        throw new Error("body should not be opened");
+      },
+      async cancel() {},
+    },
+  }));
+  await assert.rejects(
+    client.request("GET", "/me"),
+    /PeoplePerHour API response exceeded its 1048576-byte limit/i,
+  );
+  assert.equal(bodyOpened, false);
+});
+
+test("PeoplePerHour non-JSON or server-error POST responses require same-key reconciliation", async () => {
+  const cases = [
+    {
+      name: "non-JSON accepted response",
+      response: () => new Response("accepted-but-not-json", { status: 201 }),
+    },
+    {
+      name: "server error after a possible side effect",
+      response: () => json({ error: "upstream timeout" }, 500),
+    },
+  ];
+  for (const item of cases) {
+    let calls = 0;
+    const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+      calls += 1;
+      assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-proposal-operation-0001");
+      return item.response();
+    });
+    await assert.rejects(
+      client.request("POST", "/projects/201/proposals", {
+        body: { description: "reviewed proposal" },
+        idempotencyKey: "jarvis-pph-proposal-operation-0001",
+      }),
+      /outcome is unknown.*same idempotency key/i,
+      item.name,
+    );
+    assert.equal(calls, 1, item.name + " must not trigger an automatic retry");
+  }
+});
+
+test("PeoplePerHour upload non-JSON accepted response requires same stable upload-key reconciliation", async () => {
+  let calls = 0;
+  const uploadKey = "jarvis-upload-nonjson-operation-0001";
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+    calls += 1;
+    assert.equal(options.headers.get("Idempotency-Key"), uploadKey);
+    return new Response("upload accepted but body invalid", { status: 201 });
+  });
+  await assert.rejects(
+    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", uploadKey),
+    /upload outcome is unknown.*same stable upload idempotency key/i,
+  );
+  assert.equal(calls, 1);
+});
+
+test("PeoplePerHour write responses that cannot be safely read require same-key reconciliation without blocking", async () => {
+  const neverCompletingCancelBody = () => ({
+    async cancel() {
+      return new Promise(() => {});
+    },
+    getReader() {
+      throw new Error("Oversized declared body must be rejected before opening its stream.");
+    },
+  });
+
+  let requestCalls = 0;
+  const requestClient = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    requestCalls += 1;
+    return {
+      status: 200,
+      ok: true,
+      headers: new Headers({ "Content-Length": "1048577" }),
+      body: neverCompletingCancelBody(),
+    };
+  });
+  const requestOutcome = await Promise.race([
+    requestClient.request("POST", "/workstreams/301/messages", {
+      body: { text: "reviewed message" },
+      idempotencyKey: "jarvis-pph-message-0001",
+    }).then(() => ({ kind: "success" })).catch(error => ({ kind: "error", message: error.message })),
+    new Promise(resolve => setTimeout(() => resolve({ kind: "blocked" }), 100)),
+  ]);
+  assert.equal(requestOutcome.kind, "error");
+  assert.match(requestOutcome.message, /outcome is unknown/i);
+  assert.match(requestOutcome.message, /same idempotency key/i);
+  assert.equal(requestCalls, 1);
+
+  let uploadCalls = 0;
+  const uploadClient = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    uploadCalls += 1;
+    return {
+      status: 201,
+      ok: true,
+      headers: new Headers({ "Content-Length": "65537" }),
+      body: neverCompletingCancelBody(),
+    };
+  });
+  const uploadOutcome = await Promise.race([
+    uploadClient.uploadMessageFile(
+      "reviewed-artifact.csv",
+      "name,value\\r\\nexample,1",
+      "jarvis-upload-operation-0001",
+    ).then(() => ({ kind: "success" })).catch(error => ({ kind: "error", message: error.message })),
+    new Promise(resolve => setTimeout(() => resolve({ kind: "blocked" }), 100)),
+  ]);
+  assert.equal(uploadOutcome.kind, "error");
+  assert.match(uploadOutcome.message, /upload outcome is unknown/i);
+  assert.match(uploadOutcome.message, /same stable upload idempotency key/i);
+  assert.equal(uploadCalls, 1);
 });
 
 test("WorkStream read separates safe delivery from invoice eligibility", async () => {
@@ -415,6 +613,7 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
       return json({ id: 201, status: "open", prefunding_required: false, prefunded: false, prefunding_review_pending: false });
     }
     if (options.method === "POST" && parsed.pathname === "/v3/uploads") {
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-upload-[0-9a-f]{64}$/);
       assert.equal(options.body.get("purpose"), "message");
       const file = options.body.get("file");
       assert.equal(file.name, filename);
@@ -700,6 +899,7 @@ test("proposal preparation creates a review command but performs no external wri
       return json({ proposal_credits: 3, featured_proposal_credits: 1 });
     }
     if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-commission-[0-9a-f]{64}$/);
       assert.deepEqual(JSON.parse(options.body), { project_id: 201, amount: 120, with_vat: true });
       return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
     }
@@ -729,6 +929,61 @@ test("proposal preparation creates a review command but performs no external wri
     { path: "/v3/me/proposals", method: "GET" },
     { path: "/v3/me/credits", method: "GET" },
     { path: "/v3/commission-estimates", method: "POST" },
+  ]);
+});
+
+test("proposal preparation reuses commission estimate idempotency for the same payload", async () => {
+  const keys = [];
+  const payloads = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({
+        id: 201, title: "Food label compliance review", status: "open",
+        open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP",
+      });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 3, featured_proposal_credits: 1 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      keys.push(options.headers.get("Idempotency-Key"));
+      payloads.push(JSON.parse(options.body));
+      return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
+    }
+    throw new Error("Unexpected proposal preparation request: " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "I can review the label against the agreed checklist and provide a cited issue log.",
+    amount: 120,
+    deposit: 30,
+    currency: "GBP",
+    unit: "fixed",
+    items: [{ description: "Label review", cost: 120 }],
+  };
+  const first = await registry.execute("marketplace.peopleperhour.proposals.prepare", input, { grantedScopes: [] });
+  const retry = await registry.execute("marketplace.peopleperhour.proposals.prepare", input, { grantedScopes: [] });
+  const changed = await registry.execute(
+    "marketplace.peopleperhour.proposals.prepare",
+    { ...input, amount: 130, items: [{ description: "Label review", cost: 130 }] },
+    { grantedScopes: [] },
+  );
+
+  assert.equal(first.ok, true);
+  assert.equal(retry.ok, true);
+  assert.equal(changed.ok, true);
+  assert.equal(keys.length, 3);
+  assert.equal(keys[0], keys[1], "identical commission-estimate requests must reuse their provider key");
+  assert.notEqual(keys[1], keys[2], "a changed commission-estimate payload must use a different provider key");
+  assert.match(keys[0], /^jarvis-pph-commission-[0-9a-f]{64}$/);
+  assert.deepEqual(payloads, [
+    { project_id: 201, amount: 120, with_vat: true },
+    { project_id: 201, amount: 120, with_vat: true },
+    { project_id: 201, amount: 130, with_vat: true },
   ]);
 });
 

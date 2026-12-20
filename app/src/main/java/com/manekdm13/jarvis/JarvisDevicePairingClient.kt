@@ -207,7 +207,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         try {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
             val result = runCatching { JSONObject(text) }.getOrElse {
                 throw IllegalStateException("Task status returned HTTP $status without valid JSON.")
             }
@@ -417,7 +417,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val text = readBoundedGatewayResponse(stream, MAX_PAIRING_RESPONSE_BYTES)
             val result = runCatching { JSONObject(text) }.getOrElse {
                 throw IllegalStateException("Pairing gateway returned HTTP $status without valid JSON.")
             }
@@ -457,5 +457,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         const val STORAGE_KEY_ALIAS = "jarvis_device_pairing_storage_v1"
         const val KEY_DEVICE_ID = "paired_termux_device_id"
         const val KEY_HOST_DEVICE_ID = "paired_dedicated_host_device_id"
+        const val MAX_PAIRING_RESPONSE_BYTES = 64 * 1024
+        const val MAX_TASK_STATUS_RESPONSE_BYTES = 1024 * 1024
     }
 }

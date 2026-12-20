@@ -56,6 +56,7 @@ assert.equal(requireRecord(proposalRead.data, "read-back proposal").id, proposal
 
 // This is a simulated sandbox invoice write for fictional completed work.
 const commissionEstimate = await client.request("POST", "/commission-estimates", {
+  idempotencyKey: "jarvis-pph-sandbox-commission-" + crypto.randomUUID(),
   body: { project_id: 201, amount: 450, with_vat: true },
 });
 assert.equal(commissionEstimate.status, 200);
@@ -85,6 +86,7 @@ assert.equal(requireRecord(invoiceRead.data, "read-back invoice").id, invoiceId)
 const upload = await client.uploadMessageFile(
   "jarvis-sandbox-verification.csv",
   "field,value\r\nmode,sandbox-only",
+  "jarvis-pph-sandbox-upload-" + crypto.randomUUID(),
 );
 assert.ok(upload.uploadId.length >= 8);
 const message = await client.request("POST", "/workstreams/301/messages", {

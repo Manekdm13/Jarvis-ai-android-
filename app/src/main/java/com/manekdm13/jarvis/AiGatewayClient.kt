@@ -3,7 +3,11 @@ package com.manekdm13.jarvis
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.net.URL
 
 /** Structured Worker response used when Brain identifies a missing capability. */
@@ -25,7 +29,47 @@ internal class AiGatewayHttpException(
         get() = statusCode == 408 || statusCode == 425 || statusCode == 429 || statusCode in 500..599
 }
 
+/**
+ * Read a response with a strict byte cap. An oversized reply after a
+ * consequential action requires reconciliation, not an unbounded read/retry.
+ */
+internal fun readBoundedGatewayResponse(stream: InputStream?, maxBytes: Int): String {
+    require(maxBytes > 0) { "Gateway response limit must be positive." }
+    if (stream == null) return ""
+    val output = ByteArrayOutputStream(minOf(maxBytes, 4096))
+    stream.use { input ->
+        val buffer = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            if (read > maxBytes - total) {
+                throw IllegalStateException(
+                    "Gateway response exceeded the $maxBytes-byte safety limit. Reconcile the action before retrying."
+                )
+            }
+            output.write(buffer, 0, read)
+            total += read
+        }
+    }
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(output.toByteArray()))
+            .toString()
+    } catch (error: Exception) {
+        throw IllegalStateException("Gateway response was not valid UTF-8.", error)
+    }
+}
+
 internal object AiGatewayClient {
+    private const val MAX_HEALTH_RESPONSE_BYTES = 64 * 1024
+    private const val MAX_GATEWAY_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
+    private const val MAX_MISSION_STATUS_RESPONSE_BYTES = 6 * 1024 * 1024
+    private const val MAX_TTS_RESPONSE_BYTES = 18 * 1024 * 1024
+    private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
     @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
     fun configure(context: Context) { pairedDeviceSigner = JarvisDevicePairingClient(context.applicationContext) }
     private fun signedHeaders(method: String, path: String, body: String): Map<String, String> =
@@ -49,7 +93,7 @@ internal object AiGatewayClient {
         try {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val body = readBoundedGatewayResponse(stream, MAX_HEALTH_RESPONSE_BYTES)
             val json = runCatching { JSONObject(body) }.getOrNull()
             if (status == 401) return "Gateway rejected this request. Pair this Android installation with an enrolled JARVIS device."
             if (status !in 200..299) {
@@ -98,7 +142,7 @@ internal object AiGatewayClient {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val responseText = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 val messageText = response?.optString("error")?.takeIf { it.isNotBlank() }
@@ -204,7 +248,7 @@ internal object AiGatewayClient {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val body = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
             val response = runCatching { JSONObject(body) }.getOrNull()
             if (status !in 200..299) {
                 throw AiGatewayHttpException(status, response?.optString("error")?.takeIf { it.isNotBlank() }
@@ -241,7 +285,7 @@ internal object AiGatewayClient {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val body = readBoundedGatewayResponse(stream, MAX_MISSION_STATUS_RESPONSE_BYTES)
             val response = runCatching { JSONObject(body) }.getOrNull()
             if (status !in 200..299) {
                 throw AiGatewayHttpException(status, response?.optString("error")?.takeIf { it.isNotBlank() }
@@ -276,7 +320,7 @@ internal object AiGatewayClient {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val responseText = readBoundedGatewayResponse(stream, MAX_OWNER_ACTION_RESPONSE_BYTES)
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 throw AiGatewayHttpException(
@@ -317,7 +361,7 @@ internal object AiGatewayClient {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val responseText = readBoundedGatewayResponse(stream, MAX_TTS_RESPONSE_BYTES)
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 throw IllegalStateException(response?.optString("error")?.takeIf { it.isNotBlank() } ?: "Voice service returned HTTP $status.")
@@ -354,7 +398,7 @@ internal object AiGatewayClient {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val responseText = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 val message = response?.optString("error")?.takeIf { it.isNotBlank() }

@@ -40,6 +40,54 @@ function getData(payload: unknown): unknown {
   return payload.data;
 }
 
+async function readPphResponseTextLimited(response: Response, maxBytes: number, label: string): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new TypeError("PeoplePerHour response byte limit must be a positive safe integer.");
+  }
+  const declaredLength = response.headers.get("Content-Length");
+  if (declaredLength !== null) {
+    if (!/^\d+$/.test(declaredLength) || !Number.isSafeInteger(Number(declaredLength))) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new ToolExecutionError("PeoplePerHour " + label + " response had an invalid Content-Length.", false);
+    }
+    if (Number(declaredLength) > maxBytes) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
+    }
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ToolExecutionError("PeoplePerHour " + label + " response was not valid UTF-8.", false);
+  }
+}
+
+
 function getRequestId(headers: Headers): string | null {
   return headers.get("X-Request-Id") || headers.get("Request-Id") || null;
 }
@@ -64,6 +112,7 @@ export class PeoplePerHourClient {
   private readonly fetcher: FetchLike;
   private sandboxToken: string | null = null;
   private sandboxTokenExpiresAt = 0;
+  private sandboxCredentialsIdempotencyKey: string | null = null;
 
   constructor(env: PeoplePerHourEnv, fetcher: FetchLike = fetch) {
     this.apiKey = env.PPH_API_KEY?.trim() || undefined;
@@ -85,30 +134,69 @@ export class PeoplePerHourClient {
       throw new ToolExecutionError("PeoplePerHour is not connected. Add PPH_API_KEY as a Worker secret or explicitly enable sandbox mode.", false);
     }
     if (this.sandboxToken && Date.now() < this.sandboxTokenExpiresAt) return this.sandboxToken;
-    const response = await this.fetcher(SANDBOX_ORIGIN + "/credentials", {
-      method: "POST",
-      headers: { "Accept": "application/json" },
-      signal,
-    });
-    const text = await response.text();
+    const idempotencyKey = this.sandboxCredentialsIdempotencyKey ??= newPphIdempotencyKey();
+    let response: Response;
+    try {
+      response = await this.fetcher(SANDBOX_ORIGIN + "/credentials", {
+        method: "POST",
+        headers: new Headers({
+          "Accept": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        }),
+        signal,
+        redirect: "error",
+      });
+    } catch {
+      throw new ToolExecutionError(
+        "PeoplePerHour sandbox credential request outcome is unknown. Retry the same credential operation; its idempotency key is retained.",
+        false,
+      );
+    }
+    let text: string;
+    try {
+      text = await readPphResponseTextLimited(response, 64 * 1024, "sandbox credentials");
+    } catch {
+      throw new ToolExecutionError(
+        "PeoplePerHour sandbox credential request outcome is unknown. Retry the same credential operation; its idempotency key is retained.",
+        false,
+      );
+    }
     let body: unknown = null;
     try { body = text ? JSON.parse(text) : null; } catch { /* handled below */ }
     const data = getData(body);
-    if (!response.ok || !isRecord(data) || !cleanText(data.token, 8, 4096)) {
-      throw toSafeProviderError(response.status, body, response.headers.get("Retry-After"));
+    if (!response.ok) {
+      const providerError = toSafeProviderError(response.status, body, response.headers.get("Retry-After"));
+      if (response.status >= 500) {
+        throw new ToolExecutionError(
+          "PeoplePerHour sandbox credential request outcome is unknown. Retry the same credential operation; its idempotency key is retained.",
+          false,
+        );
+      }
+      throw providerError;
+    }
+    if (!isRecord(data) || !cleanText(data.token, 8, 4096)) {
+      throw new ToolExecutionError(
+        "PeoplePerHour sandbox credential response could not be safely confirmed. Retry the same credential operation; its idempotency key is retained.",
+        false,
+      );
     }
     this.sandboxToken = data.token;
     this.sandboxTokenExpiresAt = Date.now() + 8 * 60 * 1000;
+    this.sandboxCredentialsIdempotencyKey = null;
     return data.token;
   }
 
   async uploadMessageFile(
     filename: string,
     content: string,
+    idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<{ uploadId: string; filename: string }> {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(filename)) {
       throw new ToolExecutionError("PeoplePerHour delivery filename is invalid.", false);
+    }
+    if (!IDEMPOTENCY_PATTERN.test(idempotencyKey)) {
+      throw new ToolExecutionError("PeoplePerHour upload idempotency key is invalid.", false);
     }
     const bytes = new TextEncoder().encode(content);
     if (bytes.byteLength < 1 || bytes.byteLength > 50_000) {
@@ -125,21 +213,44 @@ export class PeoplePerHourClient {
     try {
       response = await this.fetcher(origin + "/uploads", {
         method: "POST",
-        headers: { "Accept": "application/json", "Authorization": "Bearer " + token },
+        headers: new Headers({
+          "Accept": "application/json",
+          "Authorization": "Bearer " + token,
+          "Idempotency-Key": idempotencyKey,
+        }),
         body: form,
         ...(signal ? { signal } : {}),
         redirect: "error",
       });
     } catch {
-      throw new ToolExecutionError("PeoplePerHour upload outcome is unknown. Check the WorkStream/account before creating another upload.", false);
+      throw new ToolExecutionError("PeoplePerHour upload outcome is unknown. Reconcile it using the same stable idempotency key before retrying; never create a new key for this delivery.", false);
     }
-    const text = await response.text();
-    if (text.length > 64 * 1024) throw new ToolExecutionError("PeoplePerHour upload response exceeded its size limit.", false);
+    let text: string;
+    try {
+      text = await readPphResponseTextLimited(response, 64 * 1024, "upload");
+    } catch {
+      throw new ToolExecutionError(
+        "PeoplePerHour upload outcome is unknown because its response could not be safely read. Reconcile it using the same stable upload idempotency key before retrying; never create a new key for this delivery.",
+        false,
+      );
+    }
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
-      throw new ToolExecutionError("PeoplePerHour upload returned a non-JSON response.", false);
+      throw new ToolExecutionError(
+        "PeoplePerHour upload outcome is unknown because the provider returned a non-JSON response. Reconcile it using the same stable upload idempotency key before retrying; never create a new key.",
+        false,
+      );
     }
-    if (!response.ok) throw toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+    if (!response.ok) {
+      const providerError = toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+      if (response.status >= 500) {
+        throw new ToolExecutionError(
+          "PeoplePerHour upload outcome is unknown after a server error. Reconcile it using the same stable upload idempotency key before retrying; never create a new key.",
+          false,
+        );
+      }
+      throw providerError;
+    }
     const data = getData(payload);
     const uploadId = isRecord(data)
       ? (cleanText(data.id, 8, 128) ? data.id :
@@ -179,6 +290,9 @@ export class PeoplePerHourClient {
     if (!/^\/[a-z0-9_./-]{1,180}$/i.test(path) || path.includes("..")) {
       throw new ToolExecutionError("PeoplePerHour request path is invalid.", false);
     }
+    if (method === "POST" && !options.idempotencyKey) {
+      throw new ToolExecutionError("Every PeoplePerHour POST must use a stable per-operation idempotency key.", false);
+    }
     if (options.idempotencyKey && !IDEMPOTENCY_PATTERN.test(options.idempotencyKey)) {
       throw new ToolExecutionError("PeoplePerHour idempotency key is invalid.", false);
     }
@@ -210,14 +324,39 @@ export class PeoplePerHourClient {
       if (options.signal?.aborted) throw new ToolExecutionError("PeoplePerHour request was cancelled.", false);
       throw new ToolExecutionError("PeoplePerHour network outcome is unknown. Reconcile the resource before retrying; do not create a new idempotency key.", false);
     }
-    const text = response.status === 204 ? "" : await response.text();
-    if (text.length > 1_048_576) throw new ToolExecutionError("PeoplePerHour response exceeded the 1 MiB limit.", false);
+    let text = "";
+    if (response.status !== 204) {
+      try {
+        text = await readPphResponseTextLimited(response, 1_048_576, "API");
+      } catch (error) {
+        if (method === "POST") {
+          throw new ToolExecutionError(
+            "PeoplePerHour POST outcome is unknown because its response could not be safely read. Reconcile it using the same idempotency key before retrying; do not use a new key.",
+            false,
+          );
+        }
+        throw error;
+      }
+    }
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
+      if (method === "POST") {
+        throw new ToolExecutionError(
+          "PeoplePerHour POST outcome is unknown because the provider returned a non-JSON response. Reconcile it using the same idempotency key before retrying; do not use a new key.",
+          false,
+        );
+      }
       throw new ToolExecutionError("PeoplePerHour returned a non-JSON response.", false);
     }
     if (!response.ok) {
-      throw toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+      const providerError = toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+      if (method === "POST" && response.status >= 500) {
+        throw new ToolExecutionError(
+          "PeoplePerHour POST outcome is unknown after a server error. Reconcile it using the same idempotency key before retrying; do not use a new key.",
+          false,
+        );
+      }
+      throw providerError;
     }
     return { status: response.status, data: getData(payload), requestId: getRequestId(response.headers) };
   }
@@ -480,6 +619,43 @@ function newPphIdempotencyKey(): string {
   return "jarvis-pph-" + crypto.randomUUID();
 }
 
+/** Derive a stable, endpoint-specific provider key for the one-use upload handle. */
+function canonicalPphJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) throw new ToolExecutionError("PeoplePerHour operation input is not JSON-serializable.", false);
+    return encoded;
+  }
+  if (Array.isArray(value)) {
+    return "[" + value.map(canonicalPphJson).join(",") + "]";
+  }
+  const record = value as PphRecord;
+  return "{" + Object.keys(record).sort().map(key =>
+    JSON.stringify(key) + ":" + canonicalPphJson(record[key])
+  ).join(",") + "}";
+}
+
+/** Stable across retries of the same preparation request; distinct for changed inputs. */
+async function pphPreparationIdempotencyKey(operation: string, input: PphRecord): Promise<string> {
+  if (!/^[a-z][a-z0-9-]{1,40}$/.test(operation)) {
+    throw new ToolExecutionError("PeoplePerHour operation name is invalid.", false);
+  }
+  const material = "jarvis:peopleperhour:" + operation + ":v1:" + canonicalPphJson(input);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "jarvis-pph-" + operation + "-" + hex;
+}
+
+async function uploadIdempotencyKey(deliveryKey: string): Promise<string> {
+  if (!IDEMPOTENCY_PATTERN.test(deliveryKey)) {
+    throw new ToolExecutionError("PeoplePerHour delivery idempotency key is invalid.", false);
+  }
+  const bytes = new TextEncoder().encode("jarvis:peopleperhour:upload:v1:" + deliveryKey);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "jarvis-upload-" + hex;
+}
+
 function ownerApprovalCommand(toolName: string, input: PphRecord): string {
   return "approve tool " + toolName + " " + JSON.stringify(input);
 }
@@ -696,10 +872,20 @@ export function registerPeoplePerHourTools(
           false,
         );
       }
+      const commissionPayload = {
+        project_id: input.project_id,
+        amount: input.amount,
+        with_vat: true,
+      };
+      const commissionKey = await pphPreparationIdempotencyKey(
+        "commission",
+        input as unknown as PphRecord,
+      );
       const [creditResult, commissionResult] = await Promise.all([
         client.request("GET", "/me/credits", { signal: context.signal }),
         client.request("POST", "/commission-estimates", {
-          body: { project_id: input.project_id, amount: input.amount, with_vat: true },
+          body: commissionPayload,
+          idempotencyKey: commissionKey,
           signal: context.signal,
         }),
       ]);
@@ -1027,7 +1213,13 @@ export function registerPeoplePerHourTools(
             Date.parse(artifact.expiresAt) <= Date.now()) {
           throw new ToolExecutionError("The requested JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
         }
-        const staged = await client.uploadMessageFile(artifact.filename, artifact.content, context.signal);
+        const uploadKey = await uploadIdempotencyKey(input.idempotency_key);
+        const staged = await client.uploadMessageFile(
+          artifact.filename,
+          artifact.content,
+          uploadKey,
+          context.signal,
+        );
         const sent = await client.request("POST", "/workstreams/" + input.workstream_id + "/messages", {
           body: { text: input.message, upload_ids: [staged.uploadId] },
           idempotencyKey: input.idempotency_key,
