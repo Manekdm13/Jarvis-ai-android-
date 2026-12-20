@@ -1255,6 +1255,9 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
 async function readBoundedUtf8Body(request: Request, maxBytes: number): Promise<string> {
   const declaredLength = request.headers.get("Content-Length");
   if (declaredLength !== null) {
+    if (!/^\d+$/.test(declaredLength)) {
+      throw new TypeError("Invalid Content-Length.");
+    }
     const parsedLength = Number(declaredLength);
     if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) {
       throw new TypeError("Invalid Content-Length.");
