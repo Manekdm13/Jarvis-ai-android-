@@ -206,3 +206,53 @@ test("private research preparation remains available without an owner approval s
   }));
   assert.equal(registry.list()[0].name, "business.research.deliver");
 });
+
+test("owner approval must match the exact consequential tool and canonical input", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    name: "marketplace.upwork.proposal.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const approval = {
+    approvalId: "approval-123456",
+    toolName: "marketplace.upwork.proposal.submit",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 120_000,
+  };
+  const missing = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"] }
+  );
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /exact tool and input/);
+
+  const wrongInput = await registry.execute(
+    approval.toolName, { value: 2 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: approval }
+  );
+  assert.equal(wrongInput.ok, false);
+  assert.equal(calls, 0);
+
+  const wrongTool = await registry.execute(
+    "marketplace.upwork.proposal.submit", { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: { ...approval, toolName: "marketplace.upwork.proposal.cancel" } }
+  );
+  assert.equal(wrongTool.ok, false);
+  assert.equal(calls, 0);
+
+  const expired = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: { ...approval, expiresAt: Date.now() - 1 } }
+  );
+  assert.equal(expired.ok, false);
+  assert.equal(calls, 0);
+
+  const approved = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: approval }
+  );
+  assert.equal(approved.ok, true);
+  assert.equal(calls, 1);
+});
