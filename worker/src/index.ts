@@ -1060,7 +1060,7 @@ export async function readBoundedResponseText(
   }
   const declaredLength = response.headers.get("Content-Length");
   if (declaredLength !== null) {
-    if (!/^\\d+$/.test(declaredLength) || !Number.isSafeInteger(Number(declaredLength))) {
+    if (!/^\d+$/.test(declaredLength) || !Number.isSafeInteger(Number(declaredLength))) {
       await response.body?.cancel().catch(() => undefined);
       throw new TypeError(providerLabel + " returned an invalid Content-Length.");
     }
