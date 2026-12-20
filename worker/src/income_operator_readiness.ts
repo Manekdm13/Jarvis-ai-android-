@@ -1,23 +1,55 @@
 import { ToolRegistry } from "./tool_registry.ts";
 
-export type IncomeOperatorQualificationKey =
-  | "incomeSearchProviderHealth"
-  | "incomeSourceReaderQualified"
-  | "marketplaceOAuthScopesQualified"
-  | "serviceListingPublishingQualified"
-  | "businessResearchDeliveryQualified"
-  | "googleSheetsIntegrationQualified"
-  | "ownerAuthenticationQualified"
-  | "ownerDelegationPolicyQualified"
-  | "dedicatedHostAttested"
-  | "artifactDeliveryQualified"
-  | "payoutAdapterQualified"
-  | "payoutDestinationVerified"
-  | "androidInstallerQualified"
-  | "fiverrApiScopesQualified";
+export const INCOME_OPERATOR_QUALIFICATION_KEYS = [
+  "incomeSearchProviderHealth",
+  "incomeSourceReaderQualified",
+  "marketplaceOAuthScopesQualified",
+  "serviceListingPublishingQualified",
+  "businessResearchDeliveryQualified",
+  "googleSheetsIntegrationQualified",
+  "ownerAuthenticationQualified",
+  "ownerDelegationPolicyQualified",
+  "dedicatedHostAttested",
+  "artifactDeliveryQualified",
+  "payoutAdapterQualified",
+  "payoutDestinationVerified",
+  "androidInstallerQualified",
+  "fiverrApiScopesQualified",
+] as const;
 
+export type IncomeOperatorQualificationKey = typeof INCOME_OPERATOR_QUALIFICATION_KEYS[number];
 export type IncomeOperatorQualificationEvidence =
   Partial<Record<IncomeOperatorQualificationKey, true>>;
+
+export type IncomeOperatorQualificationAttestationSummary = {
+  status: "not_configured" | "rejected" | "verified";
+  issuerId: string | null;
+  signingKeyId: string | null;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  qualifiedCapabilities: IncomeOperatorQualificationKey[];
+  evidenceReferences: Array<{
+    qualification: IncomeOperatorQualificationKey;
+    evidenceId: string;
+    evidenceSha256: string;
+    qualifiedAt: string;
+  }>;
+};
+
+export type IncomeOperatorQualificationAttestationLoad = {
+  evidence: IncomeOperatorQualificationEvidence;
+  attestation: IncomeOperatorQualificationAttestationSummary;
+};
+
+const NO_ATTESTATION: IncomeOperatorQualificationAttestationSummary = {
+  status: "not_configured",
+  issuerId: null,
+  signingKeyId: null,
+  issuedAt: null,
+  expiresAt: null,
+  qualifiedCapabilities: [],
+  evidenceReferences: [],
+};
 
 export type IncomeOperatorCapability = {
   id: string;
@@ -35,6 +67,7 @@ export type IncomeOperatorReadiness = {
   endToEndOperatorReady: boolean;
   capabilities: IncomeOperatorCapability[];
   limitations: string[];
+  qualificationAttestation: IncomeOperatorQualificationAttestationSummary;
 };
 
 const REQUIREMENTS: Array<{
@@ -169,6 +202,7 @@ const REQUIREMENTS: Array<{
 export function assessIncomeOperatorReadiness(
   availableToolNames: string[],
   evidence: IncomeOperatorQualificationEvidence = {},
+  qualificationAttestation: IncomeOperatorQualificationAttestationSummary = NO_ATTESTATION,
 ): IncomeOperatorReadiness {
   const available = new Set(availableToolNames);
   const capabilities = REQUIREMENTS.map((requirement): IncomeOperatorCapability => {
@@ -200,6 +234,7 @@ export function assessIncomeOperatorReadiness(
     appInstallationReady,
     endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
     capabilities,
+    qualificationAttestation,
     limitations: [
       "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
       "The official-source tool reads same-provider public pages and returns excerpts as evidence candidates only; it does not establish legal authority, completeness, freshness or eligibility.",
@@ -212,11 +247,18 @@ export function assessIncomeOperatorReadiness(
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
       "App installation must use Android's package installer and preserve OS confirmation and per-source install permission prompts.",
       "No capability is considered production-qualified merely because a unit test, mock adapter or GitHub Actions run passed.",
+      "Qualification evidence is accepted only from a short-lived signed attestation verified with the independently pinned P-256 public key; absent or rejected attestations leave wired tools unqualified.",
     ],
   };
 }
 
-export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): void {
+export function registerIncomeOperatorReadinessTool(
+  registry: ToolRegistry,
+  loadQualification: () => Promise<IncomeOperatorQualificationAttestationLoad> = async () => ({
+    evidence: {},
+    attestation: NO_ATTESTATION,
+  }),
+): void {
   registry.register<Record<string, never>, IncomeOperatorReadiness>({
     name: "income.operator.readiness",
     version: "1.0.0",
@@ -227,7 +269,25 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
     maxAttempts: 1,
     validate: (value: unknown): value is Record<string, never> => Boolean(value && typeof value === "object" &&
       !Array.isArray(value) && Object.keys(value).length === 0),
-    execute: async (_input) => assessIncomeOperatorReadiness(registry.list().map((tool) => tool.name)),
+    execute: async (_input) => {
+      let qualification: IncomeOperatorQualificationAttestationLoad = {
+        evidence: {},
+        attestation: { ...NO_ATTESTATION },
+      };
+      try {
+        qualification = await loadQualification();
+      } catch {
+        qualification = {
+          evidence: {},
+          attestation: { ...NO_ATTESTATION, status: "rejected" },
+        };
+      }
+      return assessIncomeOperatorReadiness(
+        registry.list().map((tool) => tool.name),
+        qualification.evidence,
+        qualification.attestation,
+      );
+    },
     verify: (_input, output) =>
       Number.isFinite(Date.parse(output.checkedAt)) &&
       output.capabilities.length === REQUIREMENTS.length &&
@@ -247,6 +307,14 @@ export function registerIncomeOperatorReadinessTool(registry: ToolRegistry): voi
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 11,
+      output.limitations.length === 12 &&
+      ["not_configured", "rejected", "verified"].includes(output.qualificationAttestation.status) &&
+      output.qualificationAttestation.qualifiedCapabilities.every((key) =>
+        INCOME_OPERATOR_QUALIFICATION_KEYS.includes(key)) &&
+      output.qualificationAttestation.qualifiedCapabilities.length ===
+        new Set(output.qualificationAttestation.qualifiedCapabilities).size &&
+      output.qualificationAttestation.evidenceReferences.every((reference) =>
+        output.qualificationAttestation.qualifiedCapabilities.includes(reference.qualification) &&
+        /^[a-f0-9]{64}$/.test(reference.evidenceSha256)),
   });
 }
