@@ -162,7 +162,11 @@ const OWNER_APPROVAL_NAMESPACES = new Set([
  * owner-authenticated route may grant this scope after verifying a fresh,
  * action-bound biometric signature; model output can never grant it.
  */
-function requiresOwnerApprovalScope(name: string): boolean {
+function requiresOwnerApprovalScope(name: string, requiredScopes: readonly string[] = []): boolean {
+  // An explicit owner:approval scope is itself a security declaration. It must
+  // receive the same exact-action validation and durable one-time consumption
+  // as names classified by the conservative consequential-action heuristic.
+  if (requiredScopes.includes(OWNER_APPROVAL_SCOPE)) return true;
   const parts = name.split(".");
   const action = parts[parts.length - 1];
   if (OWNER_APPROVAL_ACTIONS.has(action)) return true;
@@ -186,8 +190,9 @@ function validateOwnerActionApproval(
   name: string,
   input: unknown,
   options: ExecuteToolOptions,
+  requiredScopes: readonly string[] = [],
 ): string | null {
-  if (!requiresOwnerApprovalScope(name)) return null;
+  if (!requiresOwnerApprovalScope(name, requiredScopes)) return null;
   const approval = options.ownerApproval;
   if (!approval || approval.toolName !== name ||
       approval.inputCanonical !== stableStringify(input as JsonValue) ||
@@ -288,7 +293,7 @@ export class ToolRegistry {
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return { ok: false, error: "Tool authorization denied: required permission is not granted." };
     }
-    const approvalError = validateOwnerActionApproval(name, input, options);
+    const approvalError = validateOwnerActionApproval(name, input, options, definition.requiredScopes);
     if (approvalError) return { ok: false, error: approvalError };
     return { ok: true };
   }
@@ -323,13 +328,13 @@ export class ToolRegistry {
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return fail("Tool authorization denied: required permission is not granted.");
     }
-    const approvalError = validateOwnerActionApproval(name, input, options);
+    const approvalError = validateOwnerActionApproval(name, input, options, definition.requiredScopes);
     if (approvalError) return fail(approvalError);
 
     // Consume only after all local validation/authorization checks, but before
     // idempotency reads or tool execution. Missing/unavailable durable storage
     // fails closed. A failed downstream action still consumes the approval.
-    if (requiresOwnerApprovalScope(name)) {
+    if (requiresOwnerApprovalScope(name, definition.requiredScopes)) {
       if (!this.ownerApprovalStore || !options.ownerApproval) {
         return fail("Durable one-time owner approval storage is unavailable; consequential execution is blocked.");
       }
