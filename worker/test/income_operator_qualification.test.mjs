@@ -99,6 +99,34 @@ test("a valid pinned P-256 attestation yields only the signed, fresh qualificati
     /^[a-f0-9]{64}$/.test(item.evidenceSha256)));
 });
 
+test("a different valid P-256 public key cannot verify an attestation signed by the pinned issuer key", async () => {
+  const f = await fixture();
+  const substitutedPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const substitutedPublicJwk = await crypto.subtle.exportKey("jwk", substitutedPair.publicKey);
+  const result = await verifyIncomeOperatorQualificationAttestation({
+    ...f.config,
+    publicKeyJwkJson: JSON.stringify(substitutedPublicJwk),
+  });
+
+  assert.equal(result.attestation.status, "rejected");
+  assert.deepEqual(result.evidence, {});
+});
+
+test("a mismatched pinned signing-key ID rejects otherwise valid signed evidence", async () => {
+  const f = await fixture();
+  const result = await verifyIncomeOperatorQualificationAttestation({
+    ...f.config,
+    expectedSigningKeyId: "rotated-but-not-pinned-key",
+  });
+
+  assert.equal(result.attestation.status, "rejected");
+  assert.deepEqual(result.evidence, {});
+});
+
 test("signature tampering and unpinned identities reject all qualification evidence", async () => {
   const f = await fixture();
   const tampered = structuredClone(f.manifest);
