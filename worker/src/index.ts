@@ -1743,7 +1743,7 @@ export default {
     }
     // Build a request-scoped registry: browser access exists only when the trusted
     // Cloudflare Browser binding is present for this Worker request.
-    const { router: brainToolRouter } = createBrainToolRouter(env, authentication.deviceId, url.origin);
+    const { registry: coreToolRegistry, router: brainToolRouter } = createBrainToolRouter(env, authentication.deviceId, url.origin);
     // The public chat endpoint has no authenticated permission principal yet.
     // Expose only this deterministic, no-scope calculator until that exists.
     const mathExpression = extractExplicitMathExpression(message);
