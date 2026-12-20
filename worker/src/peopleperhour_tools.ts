@@ -887,14 +887,11 @@ export function registerPeoplePerHourTools(
       maxAttempts: 1,
       validate: validateDeliverablePreparationInput,
       execute: async (input, context) => {
-        const [workstreamResult, artifact] = await Promise.all([
-          client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal }),
+        const [workstreamContext, artifact] = await Promise.all([
+          requireInvoiceableWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
         ]);
-        const workstream = workstreamResult.data;
-        if (!isRecord(workstream) || workstream.status !== "in_progress") {
-          throw new ToolExecutionError("PeoplePerHour WorkStream is not active; no delivery approval command was prepared.", false);
-        }
+        const { workstream, project } = workstreamContext;
         if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
             !isSafeCsvFilename(artifact.filename) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) || Date.parse(artifact.expiresAt) <= Date.now()) {
@@ -911,6 +908,10 @@ export function registerPeoplePerHourTools(
             projectId: positiveId(workstream.project_id),
             title: typeof workstream.title === "string" ? workstream.title : null,
             status: workstream.status,
+            prefundingRequired: project.prefunding_required === true,
+            prefunded: project.prefunded === true,
+            prefundingReviewPending: project.prefunding_review_pending === true,
+            invoiceable: true,
           },
           artifact: {
             id: input.artifact_id,
@@ -939,14 +940,11 @@ export function registerPeoplePerHourTools(
       maxAttempts: 1,
       validate: validateDeliverableInput,
       execute: async (input, context) => {
-        const [workstreamResult, artifact] = await Promise.all([
-          client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal }),
+        const [workstreamContext, artifact] = await Promise.all([
+          requireInvoiceableWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
         ]);
-        const workstream = workstreamResult.data;
-        if (!isRecord(workstream) || workstream.status !== "in_progress") {
-          throw new ToolExecutionError("PeoplePerHour WorkStream is not active; nothing was delivered.", false);
-        }
+        const { workstream, project } = workstreamContext;
         if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
             !isSafeCsvFilename(artifact.filename) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) ||
@@ -1051,11 +1049,7 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateInvoicePreparationInput,
     execute: async (input, context) => {
-      const workstreamResult = await client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal });
-      const workstream = workstreamResult.data;
-      if (!isRecord(workstream) || workstream.status !== "in_progress") {
-        throw new ToolExecutionError("PeoplePerHour WorkStream is not in progress; no invoice approval command was prepared.", false);
-      }
+      const { workstream, project } = await requireInvoiceableWorkstream(client, input.workstream_id, context.signal);
       const approvedInput: InvoiceInput = { ...input, idempotency_key: newPphIdempotencyKey() };
       const tool = "marketplace.peopleperhour.invoices.create";
       return {
@@ -1067,6 +1061,10 @@ export function registerPeoplePerHourTools(
           projectId: positiveId(workstream.project_id),
           title: typeof workstream.title === "string" ? workstream.title : null,
           status: workstream.status,
+          prefundingRequired: project.prefunding_required === true,
+          prefunded: project.prefunded === true,
+          prefundingReviewPending: project.prefunding_review_pending === true,
+          invoiceable: true,
         },
         expectedNetAmount: Math.round(input.items.reduce((sum, item) => sum + item.net_amount, 0) * 100) / 100,
         currency: typeof workstream.currency === "string" ? workstream.currency : null,
@@ -1091,11 +1089,7 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateInvoiceInput,
     execute: async (input, context) => {
-      const workstreamResult = await client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal });
-      const workstream = workstreamResult.data;
-      if (!isRecord(workstream) || workstream.status !== "in_progress") {
-        throw new ToolExecutionError("PeoplePerHour WorkStream is not in progress; invoice was not raised.", false);
-      }
+      const { workstream, project } = await requireInvoiceableWorkstream(client, input.workstream_id, context.signal);
       const body: PphRecord = { items: input.items };
       if (input.message) body.message = input.message;
       const created = await client.request("POST", "/workstreams/" + input.workstream_id + "/invoices", {
