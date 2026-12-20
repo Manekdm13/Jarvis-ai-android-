@@ -49,6 +49,53 @@ class JarvisSelfImprovementMissionStoreTest {
     }
 
     @Test
+    fun missionIdIsImmutableAndIdenticalSaveIsRetrySafe() {
+        val store = JarvisSelfImprovementMissionStore(context)
+        val original = mission()
+        store.save(original)
+        store.save(original)
+        assertEquals(original, store.loadAll().single())
+
+        val replacements = listOf(
+            original.copy(goal = "Different objective under the same ID"),
+            original.copy(expiresAtMillis = 20_000L),
+            original.copy(maxChangedFiles = original.maxChangedFiles - 1),
+            original.copy(maxBuildMinutes = original.maxBuildMinutes - 1),
+            original.copy(maxNetworkMegabytes = original.maxNetworkMegabytes - 1),
+            original.copy(allowedDomains = setOf(JarvisSelfImprovementDomain.SECURITY)),
+            original.copy(allowedPaths = setOf("worker/src")),
+            original.copy(approvedByUser = false)
+        )
+        replacements.forEach { replacement ->
+            var rejected = false
+            try {
+                store.save(replacement)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue("A changed mission envelope must be rejected.", rejected)
+            assertEquals("A rejected replacement must preserve the original mission.", original, store.loadAll().single())
+        }
+    }
+
+    @Test
+    fun revokedMissionCannotBeReapprovedBySavingTheOldEnvelope() {
+        val store = JarvisSelfImprovementMissionStore(context)
+        val original = mission()
+        store.save(original)
+        assertTrue(store.revoke(original.id))
+
+        var rejected = false
+        try {
+            store.save(original)
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue("Saving an old approved envelope must not undo durable revocation.", rejected)
+        assertFalse(JarvisSelfImprovementMissionStore(context).loadAll().single().approvedByUser)
+    }
+
+    @Test
     fun oldEncryptedMissionWithoutRoutingStateMigratesToWaiting() {
         val legacyPayload = org.json.JSONArray().put(org.json.JSONObject().apply {
             put("id", "legacy-without-state")
