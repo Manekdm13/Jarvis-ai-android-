@@ -240,7 +240,9 @@ type ProposalInput = {
 };
 
 function validateSearchInput(value: unknown): value is SearchInput {
-  if (!isRecord(value) || !cleanText(value.q, 1, 160)) return false;
+  if (!isRecord(value) || Object.keys(value).some(key => ![
+    "q", "limit", "page", "sort", "pricing", "open", "location_type", "feature",
+  ].includes(key)) || !cleanText(value.q, 1, 160)) return false;
   if (value.limit !== undefined && (!Number.isInteger(value.limit) || Number(value.limit) < 1 || Number(value.limit) > 50)) return false;
   if (value.page !== undefined && (!Number.isInteger(value.page) || Number(value.page) < 1 || Number(value.page) > 1000)) return false;
   if (value.sort !== undefined && !["relevance", "popularity", "latest", "ending", "budget"].includes(String(value.sort))) return false;
@@ -252,7 +254,9 @@ function validateSearchInput(value: unknown): value is SearchInput {
 }
 
 function validateProposalInput(value: unknown): value is ProposalInput {
-  if (!isRecord(value) || !Number.isSafeInteger(value.project_id) || Number(value.project_id) < 1 ||
+  if (!isRecord(value) || Object.keys(value).some(key => ![
+    "project_id", "description", "amount", "deposit", "currency", "unit", "items", "idempotency_key",
+  ].includes(key)) || !Number.isSafeInteger(value.project_id) || Number(value.project_id) < 1 ||
       !cleanText(value.description, 1, 10_000) || !validMoney(value.amount) || value.amount <= 0 ||
       !validMoney(value.deposit) || value.deposit > value.amount ||
       typeof value.currency !== "string" || !CURRENCY_PATTERN.test(value.currency) ||
@@ -262,7 +266,9 @@ function validateProposalInput(value: unknown): value is ProposalInput {
     if (!Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50) return false;
     let total = 0;
     for (const raw of value.items) {
-      if (!isRecord(raw) || !cleanText(raw.description, 1, 40) || !validMoney(raw.cost) || raw.cost <= 0) return false;
+      if (!isRecord(raw) || Object.keys(raw).some(key => key !== "description" && key !== "cost") ||
+          Object.keys(raw).length !== 2 || !cleanText(raw.description, 1, 40) ||
+          !validMoney(raw.cost) || raw.cost <= 0) return false;
       total += Number(raw.cost);
     }
     if (Math.round(total * 100) !== Math.round(Number(value.amount) * 100)) return false;
@@ -297,12 +303,18 @@ function validateEmptyInput(value: unknown): value is Record<string, never> {
 }
 
 function validateInvoiceInput(value: unknown): value is InvoiceInput {
-  if (!isRecord(value) || !Number.isSafeInteger(value.workstream_id) || Number(value.workstream_id) < 1 ||
+  if (!isRecord(value) || Object.keys(value).some(key => ![
+    "workstream_id", "message", "items", "idempotency_key",
+  ].includes(key)) || !Number.isSafeInteger(value.workstream_id) || Number(value.workstream_id) < 1 ||
       !Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50 ||
       typeof value.idempotency_key !== "string" || !IDEMPOTENCY_PATTERN.test(value.idempotency_key) ||
       (value.message !== undefined && !cleanText(value.message, 1, 5000))) return false;
   for (const raw of value.items) {
-    if (!isRecord(raw) || !cleanText(raw.description, 1, 255) || !validMoney(raw.net_amount) ||
+    if (!isRecord(raw) ||
+        Object.keys(raw).some(key => ![
+          "unit", "description", "net_amount", "from_date", "to_date", "hours", "unit_price",
+        ].includes(key)) ||
+        !cleanText(raw.description, 1, 255) || !validMoney(raw.net_amount) ||
         typeof raw.from_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.from_date) ||
         typeof raw.to_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.to_date) ||
         !["fixed", "hour"].includes(String(raw.unit))) return false;
