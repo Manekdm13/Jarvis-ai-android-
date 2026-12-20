@@ -432,7 +432,7 @@ export function registerIncomeOperatorReadinessTool(
       ) &&
       output.appInstallationReady === (output.capabilities.find((capability) =>
         capability.id === "android_app_installation")?.status === "qualified") &&
-      output.endToEndOperatorReady === (output.incomeWorkflowReady && output.appInstallationReady) &&
+      output.endToEndOperatorReady === output.incomeWorkflowReady &&
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
