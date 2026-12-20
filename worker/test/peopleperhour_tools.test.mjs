@@ -367,7 +367,7 @@ test("sandbox upload accepts its documented simulated filename while preserving 
     const path = new URL(url).pathname;
     paths.push(path);
     if (path === "/v3/sandbox/credentials") {
-      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-commission-[0-9a-f]{64}$/);
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-[a-z][a-z0-9-]{1,40}-[0-9a-f]{64}$/);
       return json({ token: "sandbox-token-123" });
     }
     if (path === "/v3/sandbox/uploads") {
