@@ -162,6 +162,7 @@ test("consequential marketplace and payment tools cannot register without owner 
     "marketplace.upwork.proposals.submit",
     "marketplace.fiverr.inbox.message.send",
     "google.sheets.share",
+    "google.sheets.write",
     "payout.destination.update",
     "payment.transfer",
     "device.apps.install",
