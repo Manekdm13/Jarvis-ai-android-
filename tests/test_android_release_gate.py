@@ -75,6 +75,12 @@ class AndroidReleaseGateTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn("'" + table + "'", self.source)
 
+    def test_cloudflare_values_are_stripped_before_release_preflight(self):
+        self.assertIn("BINDINGS_META=", self.source)
+        self.assertIn("SECRET_META=", self.source)
+        self.assertIn("| {name, type}", self.source)
+        self.assertNotIn("export SETTINGS_JSON SECRETS_JSON", self.source)
+
     def test_release_verifies_signature_and_package_identity_before_publishing(self):
         verify = self.source.index("Verify APK signature and package identity")
         publish = self.source.index("Publish APK as a GitHub release")
