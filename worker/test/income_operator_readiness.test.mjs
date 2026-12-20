@@ -292,6 +292,35 @@ test("Fiverr API access requires all documented scope adapters and independent l
   assert.equal(incomplete.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "missing");
 });
 
+test("expired or incomplete signed evidence cannot promote capabilities in the pure evaluator", () => {
+  const expired = {
+    ...allQualificationsAttestation,
+    expiresAt: new Date(Date.now() - 1).toISOString(),
+  };
+  const expiredResult = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, expired);
+  assert.equal(expiredResult.incomeWorkflowReady, false);
+  assert.ok(expiredResult.capabilities.every((item) => item.status !== "qualified"));
+
+  const incomplete = {
+    ...allQualificationsAttestation,
+    evidenceReferences: allQualificationsAttestation.evidenceReferences.slice(1),
+  };
+  const incompleteResult = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, incomplete);
+  assert.equal(incompleteResult.incomeWorkflowReady, false);
+  assert.ok(incompleteResult.capabilities.every((item) => item.status !== "qualified"));
+
+  const mismatched = {
+    ...allQualificationsAttestation,
+    qualifiedCapabilities: ["incomeSearchProviderHealth"],
+    evidenceReferences: allQualificationsAttestation.evidenceReferences.filter(
+      (item) => item.qualification === "incomeSearchProviderHealth"
+    ),
+  };
+  const mismatchedResult = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, mismatched);
+  assert.equal(mismatchedResult.capabilities.find((item) => item.id === "opportunity_discovery")?.status, "qualified");
+  assert.equal(mismatchedResult.capabilities.find((item) => item.id === "official_source_verification")?.status, "wired_unqualified");
+});
+
 test("qualification flags without a verified attestation cannot promote wired tools", () => {
   const result = assessIncomeOperatorReadiness(
     allRequiredTools,
