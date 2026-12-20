@@ -227,6 +227,9 @@ type InvoiceInput = {
   items: InvoiceItemInput[];
   idempotency_key: string;
 };
+type ProposalPreparationInput = Omit<ProposalInput, "idempotency_key">;
+type InvoicePreparationInput = Omit<InvoiceInput, "idempotency_key">;
+type DeliverablePreparationInput = Omit<DeliverableInput, "idempotency_key">;
 type ProposalItem = { description: string; cost: number };
 type ProposalInput = {
   project_id: number;
@@ -335,6 +338,29 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
   return true;
 }
 
+function newPphIdempotencyKey(): string {
+  return "jarvis-pph-" + crypto.randomUUID();
+}
+
+function ownerApprovalCommand(toolName: string, input: PphRecord): string {
+  return "approve tool " + toolName + " " + JSON.stringify(input);
+}
+
+function validateProposalPreparationInput(value: unknown): value is ProposalPreparationInput {
+  if (!isRecord(value) || Object.hasOwn(value, "idempotency_key")) return false;
+  return validateProposalInput({ ...value, idempotency_key: "jarvis-pph-preview-0001" });
+}
+
+function validateInvoicePreparationInput(value: unknown): value is InvoicePreparationInput {
+  if (!isRecord(value) || Object.hasOwn(value, "idempotency_key")) return false;
+  return validateInvoiceInput({ ...value, idempotency_key: "jarvis-pph-preview-0001" });
+}
+
+function validateDeliverablePreparationInput(value: unknown): value is DeliverablePreparationInput {
+  if (!isRecord(value) || Object.hasOwn(value, "idempotency_key")) return false;
+  return validateDeliverableInput({ ...value, idempotency_key: "jarvis-pph-preview-0001" });
+}
+
 function positiveId(value: unknown): number | null {
   return Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null;
 }
@@ -438,6 +464,58 @@ export function registerPeoplePerHourTools(
     verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" && isRecord(output.project),
   });
 
+  registry.register<ProposalPreparationInput, JsonValue>({
+    name: "marketplace.peopleperhour.proposals.prepare",
+    version: "1.0.0",
+    description: "Prepare, but never submit, an exact PeoplePerHour proposal input. Re-checks the live project and returns the Android owner-approval command with a new stable idempotency key.",
+    requiredScopes: [],
+    timeoutMs: 15_000,
+    idempotent: false,
+    maxAttempts: 1,
+    validate: validateProposalPreparationInput,
+    execute: async (input, context) => {
+      const projectResult = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
+      const project = projectResult.data;
+      if (!isProjectOpen(project)) throw new ToolExecutionError("PeoplePerHour project is no longer open for proposals; no approval command was prepared.", false);
+      if (String(project.currency || "").toUpperCase() !== input.currency) {
+        throw new ToolExecutionError("Proposal currency does not match the current project currency.", false);
+      }
+      const projectUnit = project.pricing === "hourly" ? "hour" :
+        project.pricing === "fixed_price" ? "fixed" : null;
+      if (!projectUnit || projectUnit !== input.unit) throw new ToolExecutionError("Proposal unit does not match the current project pricing.", false);
+      if (input.unit === "fixed" && validMoney(project.budget) && input.amount > Number(project.budget)) {
+        throw new ToolExecutionError("Proposal amount exceeds the published fixed-price budget.", false);
+      }
+      const approvedInput: ProposalInput = { ...input, idempotency_key: newPphIdempotencyKey() };
+      const tool = "marketplace.peopleperhour.proposals.submit";
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        status: "ready_for_owner_review",
+        project: {
+          id: input.project_id,
+          title: typeof project.title === "string" ? project.title : null,
+          status: project.status,
+          open_for_proposals: project.open_for_proposals,
+          currency: project.currency,
+          pricing: project.pricing,
+          budget: project.budget ?? null,
+        },
+        proposedAmount: input.amount,
+        deposit: input.deposit,
+        currency: input.currency,
+        unit: input.unit,
+        idempotencyKey: approvedInput.idempotency_key,
+        externalActionPerformed: false,
+        approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
+        nextStep: "Review the entire exact input and command. Send the command to JARVIS only when ready for the Android biometric approval dialog.",
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      output.status === "ready_for_owner_review" && output.externalActionPerformed === false &&
+      typeof output.approvalCommand === "string" && output.approvalCommand.startsWith("approve tool marketplace.peopleperhour.proposals.submit "),
+  });
+
   registry.register<ProposalInput, JsonValue>({
     name: "marketplace.peopleperhour.proposals.submit",
     version: "1.0.0",
@@ -533,12 +611,59 @@ export function registerPeoplePerHourTools(
   });
 
   if (artifactReader) {
-    registry.register<{
-      workstream_id: number;
-      artifact_id: string;
-      message: string;
-      idempotency_key: string;
-    }, JsonValue>({
+    registry.register<DeliverablePreparationInput, JsonValue>({
+      name: "marketplace.peopleperhour.deliverables.prepare",
+      version: "1.0.0",
+      description: "Prepare, but never send, a verified JARVIS CSV artifact to an active PeoplePerHour WorkStream. Returns an exact Android owner-approval command.",
+      requiredScopes: [],
+      timeoutMs: 20_000,
+      idempotent: false,
+      maxAttempts: 1,
+      validate: validateDeliverablePreparationInput,
+      execute: async (input, context) => {
+        const [workstreamResult, artifact] = await Promise.all([
+          client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal }),
+          artifactReader(input.artifact_id),
+        ]);
+        const workstream = workstreamResult.data;
+        if (!isRecord(workstream) || workstream.status !== "in_progress") {
+          throw new ToolExecutionError("PeoplePerHour WorkStream is not active; no delivery approval command was prepared.", false);
+        }
+        if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
+            !cleanText(artifact.filename, 1, 120) ||
+            !Number.isFinite(Date.parse(artifact.expiresAt)) || Date.parse(artifact.expiresAt) <= Date.now()) {
+          throw new ToolExecutionError("The JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
+        }
+        const approvedInput: DeliverableInput = { ...input, idempotency_key: newPphIdempotencyKey() };
+        const tool = "marketplace.peopleperhour.deliverables.submit";
+        return {
+          provider: "peopleperhour",
+          environment: client.mode,
+          status: "ready_for_owner_review",
+          workstream: {
+            id: input.workstream_id,
+            projectId: positiveId(workstream.project_id),
+            title: typeof workstream.title === "string" ? workstream.title : null,
+            status: workstream.status,
+          },
+          artifact: {
+            id: input.artifact_id,
+            filename: artifact.filename,
+            bytes: new TextEncoder().encode(artifact.content).byteLength,
+            expiresAt: artifact.expiresAt,
+          },
+          idempotencyKey: approvedInput.idempotency_key,
+          externalActionPerformed: false,
+          approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
+          nextStep: "Review the exact message and attached CSV. Send the command only when ready for Android biometric approval.",
+        };
+      },
+      verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+        output.status === "ready_for_owner_review" && output.externalActionPerformed === false &&
+        typeof output.approvalCommand === "string" && output.approvalCommand.startsWith("approve tool marketplace.peopleperhour.deliverables.submit "),
+    });
+
+    registry.register<DeliverableInput, JsonValue>({
       name: "marketplace.peopleperhour.deliverables.submit",
       version: "1.0.0",
       description: "Deliver a verified JARVIS CSV artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the file as a message attachment, sends one idempotent WorkStream message, and re-reads the message/attachment before confirming.",
@@ -648,6 +773,46 @@ export function registerPeoplePerHourTools(
     verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
       isRecord(output.invoiceStatistics) && Object.hasOwn(output, "availableBalances") &&
       output.payoutDestinationVerified === false && output.withdrawalsEnabled === false,
+  });
+
+  registry.register<InvoicePreparationInput, JsonValue>({
+    name: "marketplace.peopleperhour.invoices.prepare",
+    version: "1.0.0",
+    description: "Prepare, but never raise, an invoice for completed PeoplePerHour WorkStream work. Checks active WorkStream status and returns a new exact owner-approval command.",
+    requiredScopes: [],
+    timeoutMs: 15_000,
+    idempotent: false,
+    maxAttempts: 1,
+    validate: validateInvoicePreparationInput,
+    execute: async (input, context) => {
+      const workstreamResult = await client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal });
+      const workstream = workstreamResult.data;
+      if (!isRecord(workstream) || workstream.status !== "in_progress") {
+        throw new ToolExecutionError("PeoplePerHour WorkStream is not in progress; no invoice approval command was prepared.", false);
+      }
+      const approvedInput: InvoiceInput = { ...input, idempotency_key: newPphIdempotencyKey() };
+      const tool = "marketplace.peopleperhour.invoices.create";
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        status: "ready_for_owner_review",
+        workstream: {
+          id: input.workstream_id,
+          projectId: positiveId(workstream.project_id),
+          title: typeof workstream.title === "string" ? workstream.title : null,
+          status: workstream.status,
+        },
+        expectedNetAmount: Math.round(input.items.reduce((sum, item) => sum + item.net_amount, 0) * 100) / 100,
+        currency: typeof workstream.currency === "string" ? workstream.currency : null,
+        idempotencyKey: approvedInput.idempotency_key,
+        externalActionPerformed: false,
+        approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
+        nextStep: "Confirm the work is complete and the line items are accurate. Send the exact command only when ready for Android biometric approval.",
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      output.status === "ready_for_owner_review" && output.externalActionPerformed === false &&
+      typeof output.approvalCommand === "string" && output.approvalCommand.startsWith("approve tool marketplace.peopleperhour.invoices.create "),
   });
 
   registry.register<InvoiceInput, JsonValue>({
