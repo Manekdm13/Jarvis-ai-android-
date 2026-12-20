@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.ts";
+import worker, { handleOwnerActionExecution } from "../src/index.ts";
+import { ToolRegistry } from "../src/tool_registry.ts";
+import { BrainToolRouter } from "../src/tool_router.ts";
+import { D1OwnerApprovalConsumptionStore } from "../src/owner_approval_store.ts";
 import { createPairedGatewayHarness } from "./paired_gateway_harness.mjs";
 
 const canonical = value => {
@@ -124,4 +127,106 @@ test("owner action route rejects oversized request bodies after authenticating t
     expires_at_ms: Date.now() + 60_000, signature: "A".repeat(64),
   }));
   assert.equal(result.status, 413);
+
+test("owner action route executes one exact signed action and blocks replay with durable D1 consumption", async () => {
+  const { env, envelope, sign } = await fixture();
+  const toolName = "marketplace.test.proposals.submit";
+  const exactInput = { proposal: "owner-reviewed proposal", price_minor: 2500 };
+  const signed = await sign({ ...envelope, tool_name: toolName, input: exactInput });
+  let sideEffectCount = 0;
+
+  const routerFactory = (bindings) => {
+    const registry = new ToolRegistry(
+      undefined,
+      new D1OwnerApprovalConsumptionStore(bindings.DEVICE_DB),
+    );
+    registry.register({
+      name: toolName,
+      version: "test-1",
+      description: "Test-only fake marketplace submission; never registered in production.",
+      requiredScopes: ["owner:approval"],
+      timeoutMs: 1000,
+      idempotent: false,
+      validate: value => value !== null && typeof value === "object" && !Array.isArray(value),
+      execute: async input => {
+        sideEffectCount += 1;
+        return { submitted: true, proposal: input.proposal, price_minor: input.price_minor };
+      },
+      verify: (input, output) =>
+        output.submitted === true &&
+        output.proposal === input.proposal &&
+        output.price_minor === input.price_minor,
+    });
+    return { registry, router: new BrainToolRouter(registry, [toolName]) };
+  };
+
+  const sendToAuthenticatedHandler = () => handleOwnerActionExecution(
+    new Request("https://jarvis.example/v1/owner/actions/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(signed),
+    }),
+    env,
+    "paired-device-ci",
+    "https://jarvis.example",
+    routerFactory,
+  );
+
+  const first = await responseJson(await sendToAuthenticatedHandler());
+  assert.equal(first.status, 200);
+  assert.equal(first.body.ok, true);
+  assert.equal(first.body.approvalId, signed.approval_id);
+  assert.equal(first.body.tool, toolName);
+  assert.equal(first.body.result.ok, true);
+  assert.deepEqual(first.body.result.data, {
+    submitted: true,
+    proposal: exactInput.proposal,
+    price_minor: exactInput.price_minor,
+  });
+  assert.equal(sideEffectCount, 1);
+
+  const replay = await responseJson(await sendToAuthenticatedHandler());
+  assert.equal(replay.status, 403);
+  assert.match(replay.body.error, /already consumed/i);
+  assert.equal(sideEffectCount, 1);
 });
+
+test("owner action route never manufactures additional tool scopes", async () => {
+  const { env, envelope, sign } = await fixture();
+  const toolName = "marketplace.test.proposals.submit";
+  const signed = await sign({ ...envelope, tool_name: toolName, input: { proposal: "reviewed" } });
+  let sideEffectCount = 0;
+  const routerFactory = (bindings) => {
+    const registry = new ToolRegistry(
+      undefined,
+      new D1OwnerApprovalConsumptionStore(bindings.DEVICE_DB),
+    );
+    registry.register({
+      name: toolName,
+      version: "test-1",
+      description: "Test-only tool requiring an independent marketplace scope.",
+      requiredScopes: ["owner:approval", "marketplace:write"],
+      timeoutMs: 1000,
+      idempotent: false,
+      validate: value => value !== null && typeof value === "object" && !Array.isArray(value),
+      execute: async () => { sideEffectCount += 1; return { submitted: true }; },
+    });
+    return { registry, router: new BrainToolRouter(registry, [toolName]) };
+  };
+
+  const response = await responseJson(await handleOwnerActionExecution(
+    new Request("https://jarvis.example/v1/owner/actions/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(signed),
+    }),
+    env,
+    "paired-device-ci",
+    "https://jarvis.example",
+    routerFactory,
+  ));
+  assert.equal(response.status, 403);
+  assert.match(response.body.error, /required permission is not granted/i);
+  assert.equal(sideEffectCount, 0);
+});
+
