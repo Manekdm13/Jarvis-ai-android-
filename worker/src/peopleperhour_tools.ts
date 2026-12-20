@@ -165,7 +165,10 @@ export class PeoplePerHourClient {
     // The sandbox may return a fixed fixture filename instead of the multipart
     // name supplied by the client. Preserve the requested name only for that
     // non-persistent simulation; live uploads still require exact read-back.
-    return { uploadId, filename: sandboxUsesSimulatedFilename ? filename : confirmedFilename };
+    const verifiedFilename = sandboxUsesSimulatedFilename
+      ? filename
+      : (confirmedFilename as string);
+    return { uploadId, filename: verifiedFilename };
   }
 
   async request(
@@ -302,7 +305,8 @@ function validateProposalInput(value: unknown): value is ProposalInput {
   if (value.unit === "fixed") {
     if (!Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50) return false;
     let total = 0;
-    for (const raw of value.items) {
+    const items = value.items as unknown[];
+  for (const raw of items) {
       if (!isRecord(raw) || Object.keys(raw).some(key => key !== "description" && key !== "cost") ||
           Object.keys(raw).length !== 2 || !cleanText(raw.description, 1, 40) ||
           !validMoney(raw.cost) || raw.cost <= 0) return false;
@@ -382,7 +386,7 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
           Math.round(Number(raw.hours) * Number(raw.unit_price) * 100)) >= 1e-8 ||
         Math.round(Number(raw.hours) * Number(raw.unit_price) * 100) !== Math.round(Number(raw.net_amount) * 100))) return false;
     if (raw.unit === "fixed" && (raw.hours !== undefined || raw.unit_price !== undefined)) return false;
-    if (value.items[0] && value.items.some(item => item.unit !== value.items[0].unit)) return false;
+    if (items[0] && items.some(item => item.unit !== items[0].unit)) return false;
   }
   return true;
 }
@@ -567,8 +571,8 @@ export function registerPeoplePerHourTools(
         displayName: cleanText(profile.data.name, 1, 160) ? profile.data.name : null,
         currency: typeof profile.data.currency === "string" ? profile.data.currency : null,
         limits: limits.data as JsonValue,
-        proposalCredits: Number.isSafeInteger(credits.data.proposal_credits) ? credits.data.proposal_credits : null,
-        featuredProposalCredits: Number.isSafeInteger(credits.data.featured_proposal_credits) ? credits.data.featured_proposal_credits : null,
+        proposalCredits: Number.isSafeInteger(credits.data.proposal_credits) ? Number(credits.data.proposal_credits) : null,
+        featuredProposalCredits: Number.isSafeInteger(credits.data.featured_proposal_credits) ? Number(credits.data.featured_proposal_credits) : null,
       };
     },
     verify: (_input, output) => isRecord(output) && output.connected === true &&
@@ -708,11 +712,12 @@ export function registerPeoplePerHourTools(
         project: {
           id: input.project_id,
           title: typeof project.title === "string" ? project.title : null,
-          status: project.status,
-          open_for_proposals: project.open_for_proposals,
-          currency: project.currency,
-          pricing: project.pricing,
-          budget: project.budget ?? null,
+          status: typeof project.status === "string" ? project.status : null,
+          open_for_proposals: project.open_for_proposals === true,
+          currency: typeof project.currency === "string" ? project.currency : null,
+          pricing: typeof project.pricing === "string" ? project.pricing : null,
+          budget: typeof project.budget === "number" || typeof project.budget === "string"
+            ? project.budget : null,
         },
         proposedAmount: input.amount,
         deposit: input.deposit,
@@ -891,7 +896,7 @@ export function registerPeoplePerHourTools(
     timeoutMs: 20_000,
     idempotent: true,
     maxAttempts: 1,
-    validate: value => isRecord(value) && Object.keys(value).length === 1 &&
+    validate: (value): value is WorkstreamReadInput => isRecord(value) && Object.keys(value).length === 1 &&
       Number.isSafeInteger(value.workstream_id) && Number(value.workstream_id) > 0,
     execute: async (input, context) => {
       const workstreamResult = await client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal });
@@ -916,11 +921,11 @@ export function registerPeoplePerHourTools(
       return {
         provider: "peopleperhour",
         environment: client.mode,
-        workstream,
+        workstream: workstream as unknown as JsonValue,
         project: {
           id: projectId,
           title: typeof project.title === "string" ? project.title : null,
-          status: project.status,
+          status: typeof project.status === "string" ? project.status : null,
           prefundingRequired,
           prefunded,
           prefundingReviewPending: project.prefunding_review_pending === true,
@@ -974,7 +979,7 @@ export function registerPeoplePerHourTools(
             id: input.workstream_id,
             projectId: positiveId(workstream.project_id),
             title: typeof workstream.title === "string" ? workstream.title : null,
-            status: workstream.status,
+            status: typeof workstream.status === "string" ? workstream.status : null,
             prefundingRequired: project.prefunding_required === true,
             prefunded: project.prefunded === true,
             prefundingReviewPending: project.prefunding_review_pending === true,

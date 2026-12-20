@@ -2066,7 +2066,20 @@ export default {
                 "marketplace.peopleperhour.invoices.prepare",
                 "marketplace.peopleperhour.deliverables.prepare",
               ].includes(step.tool) && data !== null && typeof data === "object" && !Array.isArray(data)) {
-                const prepared = data as { status?: unknown; externalActionPerformed?: unknown; approvalCommand?: unknown; nextStep?: unknown; idempotencyKey?: unknown; project?: unknown; workstream?: unknown; artifact?: unknown };
+                const prepared = data as {
+                  status?: unknown;
+                  externalActionPerformed?: unknown;
+                  approvalCommand?: unknown;
+                  nextStep?: unknown;
+                  idempotencyKey?: unknown;
+                  project?: unknown;
+                  workstream?: unknown;
+                  artifact?: unknown;
+                  availableProposalCredits?: unknown;
+                  commissionEstimate?: unknown;
+                  expectedNetAmount?: unknown;
+                  currency?: unknown;
+                };
                 lines.push("PeoplePerHour action prepared — " + String(prepared.status || "unknown") + ".");
                 lines.push("No external action has been performed: " + String(prepared.externalActionPerformed === false));
                 if (prepared.project) lines.push("Project review: " + JSON.stringify(prepared.project).slice(0, 1000));
