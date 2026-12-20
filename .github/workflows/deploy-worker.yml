@@ -123,6 +123,61 @@ jobs:
           console.log("Dedicated host device record and paired P-256 key are active.");
           NODE
 
+      - name: Verify owner approval, income qualification and PPH bindings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          CLOUDFLARE_SCRIPT_NAME: jarvis-ai-gateway
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          BASE="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$CLOUDFLARE_SCRIPT_NAME"
+          SETTINGS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/settings")"
+          SECRETS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/secrets")"
+          export SETTINGS_JSON SECRETS_JSON
+          node <<'NODE'
+          const settings = JSON.parse(process.env.SETTINGS_JSON || "{}");
+          const secretResponse = JSON.parse(process.env.SECRETS_JSON || "{}");
+          if (settings.success !== true || secretResponse.success !== true) {
+            throw new Error("Could not verify the deployed Worker binding names. No migrations were applied.");
+          }
+          const bindings = settings.result?.bindings || [];
+          const bindingByName = new Map(bindings.map(binding => [binding.name, binding]));
+          const requiredBindings = [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+            "PPH_API_KEY"
+          ];
+          for (const name of requiredBindings) {
+            if (!bindingByName.has(name)) {
+              throw new Error("Production deployment blocked: required Worker binding '" + name + "' is not configured.");
+            }
+          }
+          const secretNames = new Set((secretResponse.result || []).map(secret => secret.name));
+          const requiredSecretNames = [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "PPH_API_KEY"
+          ];
+          for (const name of requiredSecretNames) {
+            if (!secretNames.has(name) || bindingByName.get(name)?.type !== "secret_text") {
+              throw new Error("Production deployment blocked: sensitive Worker binding '" + name + "' must be configured as a secret_text binding.");
+            }
+          }
+          console.log("Required owner-approval, independent income-qualification, and PPH binding names/types are present. Secret values were not read.");
+          NODE
+
       - name: Apply pending additive D1 migrations
         working-directory: worker
         env:
