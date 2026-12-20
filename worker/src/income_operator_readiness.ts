@@ -257,7 +257,8 @@ export function assessIncomeOperatorReadiness(
     businessResearchCsvReady,
     businessResearchReady,
     appInstallationReady,
-    endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
+    // App installation is a separate phone capability, not a prerequisite for earning-work execution.
+    endToEndOperatorReady: incomeWorkflowReady,
     capabilities,
     qualificationAttestation,
     limitations: [
