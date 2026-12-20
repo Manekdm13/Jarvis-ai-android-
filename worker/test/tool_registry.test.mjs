@@ -160,7 +160,7 @@ test("registry rejects duplicate and unsafe tool definitions", () => {
 test("consequential marketplace and payment tools cannot register without owner approval scope", () => {
   const sensitiveNames = [
     "marketplace.upwork.proposals.submit",
-    "marketplace.fiverr.inbox.message.send",
+    "marketplace.fiverr.message.send",
     "google.sheets.share",
     "google.sheets.write",
     "payout.destination.update",
