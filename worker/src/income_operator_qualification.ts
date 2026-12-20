@@ -1,6 +1,7 @@
-import type {
-  IncomeOperatorQualificationAttestationLoad,
-  IncomeOperatorQualificationKey,
+import {
+  INCOME_OPERATOR_QUALIFICATION_KEYS,
+  type IncomeOperatorQualificationAttestationLoad,
+  type IncomeOperatorQualificationKey,
 } from "./income_operator_readiness.ts";
 
 const MAX_ATTESTATION_BYTES = 32 * 1024;
@@ -30,7 +31,9 @@ const EVIDENCE_FIELDS = new Set([
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value === "string" || typeof value === "boolean") {
-    return JSON.stringify(value);
+    const encoded = JSON.stringify(value);
+    if (typeof encoded !== "string") throw new Error("Value is not JSON serializable.");
+    return encoded;
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new Error("Non-finite JSON number.");
@@ -166,22 +169,7 @@ export async function verifyIncomeOperatorQualificationAttestation(input: {
       throw new Error("Qualification evidence map is missing.");
     }
     const evidenceMap = evidence as Record<string, unknown>;
-    const allowedKeys = new Set<string>([
-      "incomeSearchProviderHealth",
-      "incomeSourceReaderQualified",
-      "marketplaceOAuthScopesQualified",
-      "serviceListingPublishingQualified",
-      "businessResearchDeliveryQualified",
-      "googleSheetsIntegrationQualified",
-      "ownerAuthenticationQualified",
-      "ownerDelegationPolicyQualified",
-      "dedicatedHostAttested",
-      "artifactDeliveryQualified",
-      "payoutAdapterQualified",
-      "payoutDestinationVerified",
-      "androidInstallerQualified",
-      "fiverrApiScopesQualified",
-    ]);
+    const allowedKeys = new Set<string>(INCOME_OPERATOR_QUALIFICATION_KEYS);
     const entries = Object.entries(evidenceMap);
     if (entries.length < 1 || entries.length > allowedKeys.size ||
         entries.some(([key]) => !allowedKeys.has(key))) {
