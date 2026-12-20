@@ -415,7 +415,7 @@ test("WorkStream delivery does not upload or send when the artifact is missing o
     grantedScopes: ["owner:approval"], ownerApproval: ownerApproval(name, input),
   });
   assert.equal(result.ok, false);
-  assert.match(result.error, /WorkStream is not active/i);
+  assert.match(result.error, /WorkStream is not in progress/i);
   assert.equal(uploadCount, 0);
   assert.equal(messageCount, 0);
 });
@@ -443,6 +443,12 @@ test("invoice creation requires an active WorkStream, exact owner approval, idem
     calls.push({ path: parsed.pathname, options });
     if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
       return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([{ project_id: 201 }]);
     }
     if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/invoices") {
       assert.deepEqual(JSON.parse(options.body), {
@@ -616,8 +622,8 @@ test("proposal preparation creates a review command but performs no external wri
         id: 201, title: "Food label compliance review", status: "open",
         open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP",
       });
-      if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
     if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
       return json({ proposal_credits: 3, featured_proposal_credits: 1 });
     }
@@ -775,6 +781,7 @@ test("proposal preparation refuses to create an approval command when credits ar
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
     if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
       return json({ proposal_credits: 0, featured_proposal_credits: 0 });
     }
