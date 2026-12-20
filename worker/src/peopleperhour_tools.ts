@@ -635,10 +635,6 @@ export function registerPeoplePerHourTools(
       if (input.unit === "fixed" && validMoney(project.budget) && input.amount > Number(project.budget)) {
         throw new ToolExecutionError("Proposal amount exceeds the published fixed-price budget.", false);
       }
-      if (project.prefunding_review_pending === true ||
-          (project.prefunding_required === true && project.prefunded !== true)) {
-        throw new ToolExecutionError("The project requires prefunding or is awaiting a funding review. Do not prepare a proposal until the funding state is understood.", false);
-      }
       const existingProposal = await findExistingProjectProposal(client, input.project_id, context.signal);
       if (existingProposal) {
         throw new ToolExecutionError(
@@ -716,10 +712,6 @@ export function registerPeoplePerHourTools(
       }
       if (input.unit === "fixed" && validMoney(project.budget) && input.amount > Number(project.budget)) {
         throw new ToolExecutionError("Proposal amount exceeds the published project budget; nothing was submitted.", false);
-      }
-      if (project.prefunding_review_pending === true ||
-          (project.prefunding_required === true && project.prefunded !== true)) {
-        throw new ToolExecutionError("The project requires prefunding or is awaiting a funding review; proposal submission is blocked.", false);
       }
       const existingProposal = await findExistingProjectProposal(client, input.project_id, context.signal);
       if (existingProposal) {
