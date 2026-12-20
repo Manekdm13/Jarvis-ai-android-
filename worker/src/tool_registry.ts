@@ -186,8 +186,11 @@ function validateOwnerActionApproval(
   name: string,
   input: unknown,
   options: ExecuteToolOptions,
+  requiredScopes: readonly string[],
 ): string | null {
-  if (!requiresOwnerApprovalScope(name)) return null;
+  // The registered scope is the authoritative execution boundary. The name
+  // heuristic is only a registration-time guard against omitted scopes.
+  if (!requiredScopes.includes(OWNER_APPROVAL_SCOPE)) return null;
   const approval = options.ownerApproval;
   if (!approval || approval.toolName !== name ||
       approval.inputCanonical !== stableStringify(input as JsonValue) ||
@@ -288,7 +291,7 @@ export class ToolRegistry {
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return { ok: false, error: "Tool authorization denied: required permission is not granted." };
     }
-    const approvalError = validateOwnerActionApproval(name, input, options);
+    const approvalError = validateOwnerActionApproval(name, input, options, definition.requiredScopes);
     if (approvalError) return { ok: false, error: approvalError };
     return { ok: true };
   }
@@ -323,13 +326,13 @@ export class ToolRegistry {
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return fail("Tool authorization denied: required permission is not granted.");
     }
-    const approvalError = validateOwnerActionApproval(name, input, options);
+    const approvalError = validateOwnerActionApproval(name, input, options, definition.requiredScopes);
     if (approvalError) return fail(approvalError);
 
     // Consume only after all local validation/authorization checks, but before
     // idempotency reads or tool execution. Missing/unavailable durable storage
     // fails closed. A failed downstream action still consumes the approval.
-    if (requiresOwnerApprovalScope(name)) {
+    if (definition.requiredScopes.includes(OWNER_APPROVAL_SCOPE)) {
       if (!this.ownerApprovalStore || !options.ownerApproval) {
         return fail("Durable one-time owner approval storage is unavailable; consequential execution is blocked.");
       }
