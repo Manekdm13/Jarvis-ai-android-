@@ -42,7 +42,7 @@ function getData(payload: unknown): unknown {
 
 async function readPphResponseTextLimited(response: Response, maxBytes: number, label: string): Promise<string> {
   const declaredLength = response.headers.get("Content-Length");
-  if (declaredLength && /^\\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) {
+  if (declaredLength && /^\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) {
     throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
   }
   if (!response.body) return "";
