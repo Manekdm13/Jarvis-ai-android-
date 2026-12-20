@@ -1138,7 +1138,7 @@ export function registerPeoplePerHourTools(
           id: input.workstream_id,
           projectId: positiveId(workstream.project_id),
           title: typeof workstream.title === "string" ? workstream.title : null,
-          status: workstream.status,
+          status: typeof workstream.status === "string" ? workstream.status : null,
           prefundingRequired: project.prefunding_required === true,
           prefunded: project.prefunded === true,
           prefundingReviewPending: project.prefunding_review_pending === true,
