@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ToolRegistry, MemoryOwnerApprovalConsumptionStore } from "../src/tool_registry.ts";
-import { registerPeoplePerHourTools } from "../src/peopleperhour_tools.ts";
+import { PeoplePerHourClient, registerPeoplePerHourTools } from "../src/peopleperhour_tools.ts";
 
 const canonical = value => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -293,6 +293,18 @@ test("sandbox mode obtains a sandbox token and never falls back to the live API"
   assert.equal(result.ok, true);
   assert.equal(result.data.environment, "sandbox");
   assert.equal(paths.every(path => path.startsWith("/v3/sandbox/")), true);
+});
+
+test("PeoplePerHour upload rejects a provider-returned filename that differs from the reviewed artifact", async () => {
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
+    assert.equal(new URL(url).pathname, "/v3/uploads");
+    assert.equal(options.method, "POST");
+    return json({ id: "upload-test-002", purpose: "message", name: "different.csv" }, 201);
+  });
+  await assert.rejects(
+    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1"),
+    /could not be safely confirmed/i,
+  );
 });
 
 test("WorkStream read separates safe delivery from invoice eligibility", async () => {
