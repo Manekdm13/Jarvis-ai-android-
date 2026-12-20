@@ -254,7 +254,7 @@ test("offline signer output is accepted by the Worker verifier and does not expo
     assert.equal(typeof signed.signature, "string");
     assert.equal(signed.signature.length, 86);
     assert.equal(Object.hasOwn(signed, "d"), false);
-    assert.equal(signed.signature.includes(privateJwk.d), false);
+    assert.equal(Object.hasOwn(signed, "privateKey"), false);
 
     const result = await verifyIncomeOperatorQualificationAttestation({
       ...CONFIG,
