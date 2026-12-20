@@ -4,7 +4,7 @@ import worker, { handleOwnerActionExecution } from "../src/index.ts";
 import { ToolRegistry } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
 import { D1OwnerApprovalConsumptionStore } from "../src/owner_approval_store.ts";
-import { registerPeoplePerHourTools } from "../src/peopleperhour_tools.ts";
+import { registerPeoplePerHourTools as registerPeoplePerHourToolsRaw } from "../src/peopleperhour_tools.ts";
 import { createPairedGatewayHarness } from "./paired_gateway_harness.mjs";
 
 const canonical = value => {
@@ -24,6 +24,14 @@ const rawToDer = raw => {
   return Buffer.concat([Buffer.from([0x30, body.length]), body]);
 };
 const responseJson = async response => ({ status: response.status, body: await response.json() });
+
+const qualifiedTestReadiness = async () => ({
+  incomeWorkflowReady: true,
+  endToEndOperatorReady: true,
+  qualificationAttestation: { status: "verified" },
+});
+const registerPeoplePerHourTools = (registry, env, fetcher) =>
+  registerPeoplePerHourToolsRaw(registry, env, fetcher, undefined, qualifiedTestReadiness);
 
 async function fixture() {
   const paired = await createPairedGatewayHarness(worker);
