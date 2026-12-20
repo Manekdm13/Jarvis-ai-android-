@@ -71,6 +71,7 @@ export type IncomeOperatorCapabilitySummary = {
 export type IncomeOperatorReadiness = {
   checkedAt: string;
   incomeWorkflowReady: boolean;
+  businessResearchCsvReady: boolean;
   businessResearchReady: boolean;
   appInstallationReady: boolean;
   endToEndOperatorReady: boolean;
@@ -132,7 +133,8 @@ const REQUIREMENTS: Array<{
     label: "Publish verified JARVIS service offers under the owner-owned profile where platform rules permit",
     requiredTools: ["marketplace.services.listings.publish"],
     qualification: "serviceListingPublishingQualified",
-    incomeCritical: true,
+    // An owner-owned service listing is an alternative acquisition channel, not a prerequisite for fulfilling an already-authorized contract.
+    incomeCritical: false,
   },
   {
     id: "business_research_delivery",
@@ -146,7 +148,8 @@ const REQUIREMENTS: Array<{
     label: "Create and populate the client-required Google Sheet, then provide a shareable deliverable",
     requiredTools: ["google.sheets.create", "google.sheets.write", "google.sheets.share"],
     qualification: "googleSheetsIntegrationQualified",
-    incomeCritical: true,
+    // Google Sheets is an optional deliverable format; a qualified CSV workflow must not depend on it.
+    incomeCritical: false,
   },
   {
     id: "owner_authenticated_session",
@@ -236,6 +239,10 @@ export function assessIncomeOperatorReadiness(
   const incomeWorkflowReady = capabilities
     .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
     .every((capability) => capability.status === "qualified");
+  const businessResearchCsvReady =
+    capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+    capabilities.find((capability) => capability.id === "owner_delegation_policy")?.status === "qualified";
   const businessResearchReady =
     capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
     capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
@@ -247,9 +254,11 @@ export function assessIncomeOperatorReadiness(
   return {
     checkedAt,
     incomeWorkflowReady,
+    businessResearchCsvReady,
     businessResearchReady,
     appInstallationReady,
-    endToEndOperatorReady: incomeWorkflowReady && appInstallationReady,
+    // App installation is a separate phone capability, not a prerequisite for earning-work execution.
+    endToEndOperatorReady: incomeWorkflowReady,
     capabilities,
     qualificationAttestation,
     limitations: [
@@ -409,6 +418,11 @@ export function registerIncomeOperatorReadinessTool(
       output.incomeWorkflowReady === output.capabilities
         .filter((capability) => REQUIREMENTS.find((item) => item.id === capability.id)?.incomeCritical)
         .every((capability) => capability.status === "qualified") &&
+      output.businessResearchCsvReady === (
+        output.capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "owner_authenticated_session")?.status === "qualified" &&
+        output.capabilities.find((capability) => capability.id === "owner_delegation_policy")?.status === "qualified"
+      ) &&
       output.businessResearchReady === (
         output.capabilities.find((capability) => capability.id === "business_research_delivery")?.status === "qualified" &&
         output.capabilities.find((capability) => capability.id === "google_sheets_delivery")?.status === "qualified" &&
@@ -418,7 +432,7 @@ export function registerIncomeOperatorReadinessTool(
       ) &&
       output.appInstallationReady === (output.capabilities.find((capability) =>
         capability.id === "android_app_installation")?.status === "qualified") &&
-      output.endToEndOperatorReady === (output.incomeWorkflowReady && output.appInstallationReady) &&
+      output.endToEndOperatorReady === output.incomeWorkflowReady &&
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
