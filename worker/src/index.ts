@@ -10,6 +10,7 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
 import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
@@ -36,6 +37,11 @@ export interface Env {
   GROK_ENABLED?: string;
   GROK_MODEL?: string;
   JARVIS_PUBLIC_ORIGIN?: string;
+  INCOME_OPERATOR_QUALIFICATION_ATTESTATION?: string;
+  INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK?: string;
+  INCOME_OPERATOR_OWNER_ID?: string;
+  INCOME_OPERATOR_QUALIFICATION_ISSUER_ID?: string;
+  INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID?: string;
   GEMINI_MODEL?: string;
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
@@ -1647,7 +1653,15 @@ export default {
       registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
       registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
     }
-    registerIncomeOperatorReadinessTool(coreToolRegistry);
+    registerIncomeOperatorReadinessTool(coreToolRegistry, () =>
+      verifyIncomeOperatorQualificationAttestation({
+        attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
+        publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
+        expectedOwnerId: env.INCOME_OPERATOR_OWNER_ID,
+        expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
+        expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
+      }),
+    );
     registerIncomeDelegationPolicyTool(coreToolRegistry);
     if (env.BROWSER && publicSearch) {
       const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || url.origin;
