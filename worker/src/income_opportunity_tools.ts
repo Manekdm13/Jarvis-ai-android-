@@ -200,7 +200,7 @@ export function registerIncomeOpportunityTools(
       };
     },
     verify: (input, output) =>
-      isValidIncomeOperatorCapabilitySummary(output.capabilitySummary) &&
+      isValidIncomeOperatorCapabilitySummary(output.capabilitySummary, output.checkedAt) &&
       output.query === buildQuery(input, output.capabilitySummary) &&
       output.country === input.country.trim() &&
       output.verification === "candidate_unverified" &&
