@@ -6,9 +6,9 @@ JARVIS uses the official PeoplePerHour v3 API as its first real marketplace adap
 
 The Worker implements:
 - Read-only member status and API-limit checks.
-- Project search and project detail reads.
-- Exact-action, biometric-approved proposal submission with project-state checks, a caller-supplied idempotency key and a read-back postcondition.
-- WorkStream listing and read-only invoice/earnings/balance views.
+- Broad project search, account-profile recommended-project discovery and project detail reads.
+- Proposal reconciliation against the connected member's existing proposals, plus exact-action, biometric-approved proposal submission with live project-state checks, a caller-supplied idempotency key and a read-back postcondition.
+- WorkStream listing and detail reads that report funded delivery readiness separately from invoice eligibility, plus read-only invoice/earnings/balance views.
 - Exact-action, biometric-approved invoice creation for a WorkStream that is already in progress, followed by a read-back of the invoice and its line items.
 - Exact-action, biometric-approved delivery of a protected JARVIS CSV artifact as a WorkStream attachment, followed by a read-back of the message and attachment.
 
@@ -30,7 +30,7 @@ The adapter deliberately does not initiate payments, buyer-side checkout, refund
 
 A proposal is an external commitment from the account owner. Before the owner sees the biometric approval dialog, JARVIS must research the project, compare its requested deliverables with capabilities it has actually demonstrated, check eligibility/location/terms and payout suitability, calculate the price and timeline, draft a truthful response, and identify any assumptions or owner-only facts.
 
-The exact project ID, proposal body, amount, deposit, currency, unit, line items and idempotency key are included in the owner-signed input. The Worker re-reads the project immediately before submission and stops if the project is closed, the pricing unit or currency changed, or the amount exceeds the published fixed-price budget. The Worker sends the proposal once and reads it back to verify the exact project, description, amount, currency and unit.
+The exact project ID, proposal body, amount, deposit, currency, unit, line items and idempotency key are included in the owner-signed input. Both preparation and submission re-read the project and inspect existing proposals for that project; an existing pending, accepted or processing proposal blocks a duplicate. The Worker also checks the current proposal-credit balance and commission estimate before presenting the command. Immediately before submission it stops if the project is closed, the pricing unit or currency changed, required prefunding is not confirmed, or the amount exceeds the published fixed-price budget. The Worker sends the proposal once and reads it back to verify the exact project, description, amount, currency and unit.
 
 JARVIS must not claim that a proposal was accepted, a contract was awarded, or work was funded merely because a proposal was created. It must read the actual proposal and WorkStream state. Work may start only after an award/active WorkStream is present and any required prefunding/deposit has been confirmed in PeoplePerHour. A buyer's escrow and platform rules take precedence over assumptions made by JARVIS.
 
@@ -38,9 +38,9 @@ JARVIS must not claim that a proposal was accepted, a contract was awarded, or w
 
 The current Worker has a source-linked business research tool that creates a time-limited CSV artifact in D1. The delivery tool reads that artifact through an internal owner-side reader that checks expiry, content type, size and SHA-256 integrity; the client-facing bearer download token is not used for platform upload.
 
-Before delivery, JARVIS must have an active WorkStream and a completed artifact that has passed the job-specific acceptance checklist and any required human review. The owner approves the exact WorkStream ID, artifact ID and message. The Worker stages the CSV under the PeoplePerHour `message` upload purpose, sends one WorkStream message with the same idempotency key, then reads the created message and verifies the WorkStream, exact message text and attachment. If the result is ambiguous or an API timeout occurs, do not generate a new key or resend blindly; reconcile the WorkStream first.
+Before delivery, JARVIS must have an active funded WorkStream and a completed artifact that has passed the job-specific acceptance checklist and any required human review. Delivery readiness is not the same as invoice eligibility: the WorkStream does not need to appear in the invoiceable-project list before an agreed deliverable can be sent. The owner approves the exact WorkStream ID, artifact ID and message. The Worker stages the CSV under the PeoplePerHour `message` upload purpose, sends one WorkStream message with the same idempotency key, then reads the created message and verifies the WorkStream, exact message text and attachment. If the result is ambiguous or an API timeout occurs, do not generate a new key or resend blindly; reconcile the WorkStream first.
 
-Invoice creation is allowed only for completed work in an active WorkStream and requires a separate exact biometric approval. The Worker checks the WorkStream, validates dates and line items, uses one unit type for the invoice, sends the invoice once and reads it back to verify the project, amount and exact line items. Never raise an invoice before the agreed work has actually been completed. Do not ask a buyer to pay outside PeoplePerHour.
+Invoice creation is allowed only for completed work in an active funded WorkStream that PeoplePerHour explicitly lists as invoiceable for the connected member; the Worker checks that provider state before preparation and again immediately before creation. It requires a separate exact biometric approval. The Worker checks the WorkStream, validates dates and line items, uses one unit type for the invoice, sends the invoice once and reads it back to verify the project, amount and exact line items. Never raise an invoice before the agreed work has actually been completed. Do not ask a buyer to pay outside PeoplePerHour.
 
 ## Earnings and payout
 
