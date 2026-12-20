@@ -153,7 +153,7 @@ export async function createCanonicalMission(db: D1DatabaseLike, input: MissionC
   }
   return { ...existing, tasks: taskRows.results };
 }
-const TASK_STATES = new Set(["pending", "assigned", "running", "validating", "completed", "failed", "blocked", "cancelled"]);
+const TASK_STATES = new Set(["pending", "ready", "assigned", "running", "validating", "completed", "failed", "blocked", "cancelled"]);
 
 function parseMissionJson(value: unknown, field: string): unknown {
   if (typeof value !== "string") throw new MissionContractError(`Canonical mission ${field} is missing or malformed.`);
