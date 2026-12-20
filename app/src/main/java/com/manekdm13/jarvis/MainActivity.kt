@@ -696,10 +696,18 @@ private fun JarvisApp(
                     val toolName = rawApproval.substring(0, separator).trim()
                     val inputJson = rawApproval.substring(separator + 1).trim()
                     val actionInput = runCatching { org.json.JSONObject(inputJson) }.getOrNull()
-                    if (actionInput == null) {
-                        record(question, "The action input must be a valid JSON object. Nothing was approved or sent.")
+                    val canonicalInput = actionInput?.let { candidate ->
+                        runCatching {
+                            JarvisOwnerApprovalCanonicalizer.canonical(
+                                JarvisOwnerApprovalCanonicalizer.toPlainObject(candidate)
+                            )
+                        }.getOrNull()
+                    }
+                    if (canonicalInput == null ||
+                        canonicalInput.toByteArray(Charsets.UTF_8).size > 12_000) {
+                        record(question, "The action input must be a bounded JSON object with safe integer values. Nothing was approved or sent.")
                     } else {
-                        pendingOwnerApproval = toolName to actionInput
+                        pendingOwnerApproval = toolName to actionInput!!
                         record(question, "Review the exact tool and input in the approval dialog. Nothing has been sent yet.")
                     }
                 }
