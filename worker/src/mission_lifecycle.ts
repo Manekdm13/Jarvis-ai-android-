@@ -91,6 +91,10 @@ export function validateMissionInput(input: MissionCreateInput): void {
       input.allowed_paths.some((path) => typeof path !== "string" || !path || path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "." || part === "") || path.includes("\\") || path.length > 200)) {
     throw new MissionContractError("Allowed paths must be bounded repository-relative paths.");
   }
+  const allowedPathKeys = input.allowed_paths.map((path) => path.toLowerCase());
+  if (new Set(allowedPathKeys).size !== allowedPathKeys.length) {
+    throw new MissionContractError("Allowed paths must be unique and cannot collide by case.");
+  }
   const limits = input.resource_limits;
   if (!limits || !Number.isInteger(limits.max_attempts) || limits.max_attempts < 1 || limits.max_attempts > 5 ||
       !Number.isInteger(limits.max_wall_seconds) || limits.max_wall_seconds < 1 || limits.max_wall_seconds > 3600 ||
