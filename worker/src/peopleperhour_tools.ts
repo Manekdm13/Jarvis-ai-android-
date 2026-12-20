@@ -375,7 +375,10 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
 function extractPageItems(value: unknown): PphRecord[] {
   if (Array.isArray(value)) return value.filter(isRecord);
   if (!isRecord(value)) return [];
-  for (const key of ["items", "results", "records"]) {
+  for (const key of [
+    "items", "results", "records", "projects", "proposals", "workstreams",
+    "messages", "invoice_projects", "invoiceable_projects",
+  ]) {
     if (Array.isArray(value[key])) return (value[key] as unknown[]).filter(isRecord);
   }
   return [];
