@@ -6,7 +6,7 @@
 export interface OwnerApprovalD1 {
   prepare(query: string): {
     bind(...values: unknown[]): {
-      run(): Promise<{ meta?: { changes?: number } }>;
+      run(): Promise<unknown>;
     };
   };
 }
@@ -34,7 +34,8 @@ export class D1OwnerApprovalConsumptionStore {
       approval.expiresAt,
       now,
     ).run();
-    return result.meta?.changes === 1;
+    const changes = (result as { meta?: { changes?: number } } | null)?.meta?.changes;
+    return changes === 1;
   }
 }
 
