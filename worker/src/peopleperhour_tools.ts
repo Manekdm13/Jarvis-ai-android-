@@ -95,7 +95,7 @@ export class PeoplePerHourClient {
     content: string,
     signal?: AbortSignal,
   ): Promise<{ uploadId: string; filename: string }> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\\.csv$/i.test(filename)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(filename)) {
       throw new ToolExecutionError("PeoplePerHour delivery filename is invalid.", false);
     }
     const bytes = new TextEncoder().encode(content);
