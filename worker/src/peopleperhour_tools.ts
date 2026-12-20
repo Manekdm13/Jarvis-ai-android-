@@ -204,6 +204,12 @@ type SearchInput = {
   feature?: "urgent" | "no_proposals" | "prefunded" | "featured" | "high_value";
 };
 
+type ProposalListInput = {
+  project_id?: number;
+  status?: "pending" | "accepted" | "declined" | "cancelled" | "processing";
+  limit?: number;
+  page?: number;
+};
 type WorkstreamsInput = { limit?: number; page?: number };
 type InvoiceReadInput = { invoice_id: number };
 type DeliverableInput = {
@@ -276,6 +282,21 @@ function validateProposalInput(value: unknown): value is ProposalInput {
     }
     if (Math.round(total * 100) !== Math.round(Number(value.amount) * 100)) return false;
   } else if (value.items !== undefined) return false;
+  return true;
+}
+
+function validateProposalListInput(value: unknown): value is ProposalListInput {
+  if (!isRecord(value) || Object.keys(value).some(key => ![
+    "project_id", "status", "limit", "page",
+  ].includes(key))) return false;
+  if (value.project_id !== undefined &&
+      (!Number.isSafeInteger(value.project_id) || Number(value.project_id) < 1)) return false;
+  if (value.status !== undefined &&
+      !["pending", "accepted", "declined", "cancelled", "processing"].includes(String(value.status))) return false;
+  if (value.limit !== undefined &&
+      (!Number.isInteger(value.limit) || Number(value.limit) < 1 || Number(value.limit) > 100)) return false;
+  if (value.page !== undefined &&
+      (!Number.isInteger(value.page) || Number(value.page) < 1 || Number(value.page) > 1000)) return false;
   return true;
 }
 
@@ -616,6 +637,39 @@ export function registerPeoplePerHourTools(
       output.projectId === input.project_id && output.amount === input.amount &&
       output.currency === input.currency && output.unit === input.unit &&
       output.idempotencyKey === input.idempotency_key,
+  });
+
+  registry.register<ProposalListInput, JsonValue>({
+    name: "marketplace.peopleperhour.proposals.list",
+    version: "1.0.0",
+    description: "Read proposals submitted by the connected PeoplePerHour member, optionally filtered by project and status. Use to reconcile pending/accepted proposals and avoid duplicate submissions.",
+    requiredScopes: [],
+    timeoutMs: 15_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: validateProposalListInput,
+    execute: async (input, context) => {
+      const result = await client.request("GET", "/me/proposals", {
+        signal: context.signal,
+        query: {
+          project_id: input.project_id,
+          status: input.status,
+          page: input.page ?? 1,
+          limit: input.limit ?? 20,
+        },
+      });
+      const payload = isRecord(result.data) ? result.data : { items: result.data };
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        proposals: (Array.isArray(payload.items) ? payload.items :
+          Array.isArray(result.data) ? result.data : []) as JsonValue[],
+        pagination: (payload.pagination ?? payload.links ?? null) as JsonValue,
+        requestId: result.requestId,
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      Array.isArray(output.proposals),
   });
 
   registry.register<{ limit?: number; page?: number }, JsonValue>({
