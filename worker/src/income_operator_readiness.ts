@@ -111,6 +111,7 @@ const REQUIREMENTS: Array<{
       "marketplace.peopleperhour.projects.search",
       "marketplace.peopleperhour.projects.read",
       "marketplace.peopleperhour.proposals.submit",
+      "marketplace.peopleperhour.proposals.list",
       "marketplace.peopleperhour.workstreams.list",
     ],
     qualification: "peoplePerHourMarketplaceQualified",
