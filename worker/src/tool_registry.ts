@@ -60,6 +60,20 @@ export interface IdempotencyStore {
   put(key: string, value: IdempotencyRecord): Promise<void>;
 }
 
+/** Atomically consumes an owner approval before any consequential side effect. */
+export interface OwnerApprovalConsumptionStore {
+  consume(approval: OwnerActionApproval): Promise<boolean>;
+}
+
+export class MemoryOwnerApprovalConsumptionStore implements OwnerApprovalConsumptionStore {
+  private readonly consumed = new Set<string>();
+  async consume(approval: OwnerActionApproval): Promise<boolean> {
+    if (this.consumed.has(approval.approvalId)) return false;
+    this.consumed.add(approval.approvalId);
+    return true;
+  }
+}
+
 export class MemoryIdempotencyStore implements IdempotencyStore {
   private readonly records = new Map<string, IdempotencyRecord>();
   private readonly maxEntries: number;
@@ -194,9 +208,14 @@ function safeMessage(error: unknown): string {
 export class ToolRegistry {
   private readonly definitions = new Map<string, ToolDefinition>();
   private readonly idempotencyStore: IdempotencyStore;
+  private readonly ownerApprovalStore?: OwnerApprovalConsumptionStore;
 
-  constructor(idempotencyStore: IdempotencyStore = new MemoryIdempotencyStore()) {
+  constructor(
+    idempotencyStore: IdempotencyStore = new MemoryIdempotencyStore(),
+    ownerApprovalStore?: OwnerApprovalConsumptionStore,
+  ) {
     this.idempotencyStore = idempotencyStore;
+    this.ownerApprovalStore = ownerApprovalStore;
   }
 
   register<I extends JsonValue, O extends JsonValue>(definition: ToolDefinition<I, O>): void {
@@ -306,6 +325,22 @@ export class ToolRegistry {
     }
     const approvalError = validateOwnerActionApproval(name, input, options);
     if (approvalError) return fail(approvalError);
+
+    // Consume only after all local validation/authorization checks, but before
+    // idempotency reads or tool execution. Missing/unavailable durable storage
+    // fails closed. A failed downstream action still consumes the approval.
+    if (requiresOwnerApprovalScope(name)) {
+      if (!this.ownerApprovalStore || !options.ownerApproval) {
+        return fail("Durable one-time owner approval storage is unavailable; consequential execution is blocked.");
+      }
+      try {
+        const consumed = await this.ownerApprovalStore.consume(options.ownerApproval);
+        if (!consumed) return fail("Owner approval was already consumed; obtain a fresh approval.");
+      } catch {
+        return fail("Owner approval storage is unavailable; consequential execution was not started.");
+      }
+      if (options.signal?.aborted) return fail("Tool execution was cancelled.");
+    }
 
     const maxAttempts = definition.idempotent ? (definition.maxAttempts ?? 1) : 1;
     const idempotencyKey = options.idempotencyKey;
