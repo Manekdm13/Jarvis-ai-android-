@@ -167,11 +167,11 @@ export class PeoplePerHourClient {
     try {
       response = await this.fetcher(origin + "/uploads", {
         method: "POST",
-        headers: {
+        headers: new Headers({
           "Accept": "application/json",
           "Authorization": "Bearer " + token,
           "Idempotency-Key": idempotencyKey,
-        },
+        }),
         body: form,
         ...(signal ? { signal } : {}),
         redirect: "error",
