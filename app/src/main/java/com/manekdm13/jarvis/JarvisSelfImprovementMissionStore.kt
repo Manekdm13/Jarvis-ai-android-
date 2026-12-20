@@ -61,9 +61,17 @@ internal class JarvisSelfImprovementMissionStore(context: Context) :
     fun save(mission: JarvisSelfImprovementMission) = synchronized(LOCK) {
         JarvisSelfImprovementMissionPersistencePolicy.requireLocalSaveAllowed(mission)
         val existing = loadForMutation()
-        val updated = existing.filterNot { it.id == mission.id } + mission
-        require(updated.size <= MAX_MISSIONS) { "The mission ledger is full; archive an old mission first." }
-        write(updated)
+        val previous = existing.firstOrNull { it.id == mission.id }
+        if (previous != null) {
+            require(previous == mission) {
+                "Mission IDs are immutable. Replacing an authorization envelope requires a new mission ID."
+            }
+            // Re-saving an identical envelope is retry-safe; it never changes the
+            // approved goal, lifetime, limits, paths, or domains under the same ID.
+            return@synchronized
+        }
+        require(existing.size < MAX_MISSIONS) { "The mission ledger is full; archive an old mission first." }
+        write(existing + mission)
     }
 
     /** Revocation is durable and does not erase the mission's audit record. */
