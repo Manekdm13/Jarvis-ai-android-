@@ -175,9 +175,15 @@ export async function verifyOwnerActionApprovalEnvelope(
   } catch {
     return fail("Pinned owner approval public key could not be imported.");
   }
+  // Copy into owned ArrayBuffers so TypeScript and Web Crypto cannot treat the
+  // backing storage as SharedArrayBuffer-backed ArrayBufferLike views.
+  const signatureBuffer = new ArrayBuffer(p1363.byteLength);
+  new Uint8Array(signatureBuffer).set(p1363);
+  const signingBuffer = new ArrayBuffer(signingBytes.byteLength);
+  new Uint8Array(signingBuffer).set(signingBytes);
   let valid = false;
   try {
-    valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, p1363, signingBytes);
+    valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, signatureBuffer, signingBuffer);
   } catch {
     valid = false;
   }
