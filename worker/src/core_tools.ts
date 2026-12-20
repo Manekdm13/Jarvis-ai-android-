@@ -231,6 +231,7 @@ function evaluateFreelanceFit(input: FreelanceFitInput, registeredTools: Array<{
       "business lead research", "company leads", "public contact research",
       "prospect list", "lead list", "business directory research",
     ],
+    "marketplace.peopleperhour.projects.recommended": ["peopleperhour recommended projects", "people per hour recommended jobs", "recommended freelance projects"],
     "marketplace.peopleperhour.projects.search": ["peopleperhour project search", "people per hour project search"],
     "marketplace.peopleperhour.projects.read": ["peopleperhour project review", "people per hour project review"],
   };
