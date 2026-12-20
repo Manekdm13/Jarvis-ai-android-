@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ToolRegistry, MemoryIdempotencyStore, ToolExecutionError } from "../src/tool_registry.ts";
+import { ToolRegistry, MemoryIdempotencyStore, MemoryOwnerApprovalConsumptionStore, ToolExecutionError } from "../src/tool_registry.ts";
 
 const numberInput = (value) => value && typeof value === "object" &&
   !Array.isArray(value) && typeof value.value === "number" && Number.isFinite(value.value);
@@ -209,7 +209,7 @@ test("private research preparation remains available without an owner approval s
 
 test("owner approval must match the exact consequential tool and canonical input", async () => {
   let calls = 0;
-  const registry = new ToolRegistry();
+  const registry = new ToolRegistry(new MemoryIdempotencyStore(), new MemoryOwnerApprovalConsumptionStore());
   registry.register(definition({
     name: "marketplace.upwork.proposal.submit",
     requiredScopes: ["owner:approval", "marketplace:write"],
@@ -255,4 +255,35 @@ test("owner approval must match the exact consequential tool and canonical input
   );
   assert.equal(approved.ok, true);
   assert.equal(calls, 1);
+
+  const replay = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: approval }
+  );
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/);
+  assert.equal(calls, 1);
+});
+
+test("consequential execution fails closed without durable approval consumption storage", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    name: "marketplace.upwork.proposal.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const approval = {
+    approvalId: "approval-no-store-123",
+    toolName: "marketplace.upwork.proposal.submit",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 60_000,
+  };
+  const result = await registry.execute(approval.toolName, { value: 1 }, {
+    grantedScopes: ["owner:approval", "marketplace:write"],
+    ownerApproval: approval,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /storage is unavailable/);
+  assert.equal(calls, 0);
 });
