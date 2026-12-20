@@ -368,6 +368,19 @@ test("PeoplePerHour upload rejects a provider-returned filename that differs fro
   );
 });
 
+test("PeoplePerHour request refuses every POST that lacks a stable idempotency key", async () => {
+  let providerCalls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    providerCalls += 1;
+    return json({});
+  });
+  await assert.rejects(
+    client.request("POST", "/workstreams/301/messages", { body: { text: "message" } }),
+    /Every PeoplePerHour POST must use a stable per-operation idempotency key/i,
+  );
+  assert.equal(providerCalls, 0);
+});
+
 test("PeoplePerHour API responses are byte-bounded when Content-Length is absent", async () => {
   const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
     const bytes = new TextEncoder().encode("x".repeat(1_048_577));
