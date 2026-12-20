@@ -1,0 +1,526 @@
+import { ToolExecutionError, type JsonValue, type ToolContext, type ToolRegistry } from "./tool_registry.ts";
+
+export interface PeoplePerHourEnv {
+  PPH_API_KEY?: string;
+  PPH_SANDBOX_ENABLED?: string;
+}
+
+type PphRecord = Record<string, unknown>;
+type PphResult = { status: number; data: unknown; requestId: string | null };
+type FetchLike = typeof fetch;
+
+const LIVE_ORIGIN = "https://www.peopleperhour.com/v3";
+const SANDBOX_ORIGIN = "https://www.peopleperhour.com/v3/sandbox";
+const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._-]{8,128}$/;
+const CURRENCY_PATTERN = /^[A-Z]{3}$/;
+
+function isRecord(value: unknown): value is PphRecord {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function cleanText(value: unknown, min: number, max: number): value is string {
+  return typeof value === "string" && value.trim().length >= min &&
+    value.trim().length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value);
+}
+
+function validMoney(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) &&
+    value >= 0 && Math.round(value * 100) === value * 100;
+}
+
+function getData(payload: unknown): unknown {
+  if (!isRecord(payload) || !Object.hasOwn(payload, "data")) return payload;
+  return payload.data;
+}
+
+function getRequestId(headers: Headers): string | null {
+  return headers.get("X-Request-Id") || headers.get("Request-Id") || null;
+}
+
+function toSafeProviderError(status: number, payload: unknown, retryAfter: string | null): ToolExecutionError {
+  const record = isRecord(payload) ? payload : {};
+  const title = cleanText(record.title, 1, 160) ? record.title :
+    cleanText(record.error, 1, 160) ? record.error : "PeoplePerHour API request failed.";
+  const requestId = cleanText(record.request_id, 1, 128) ? " Request ID: " + record.request_id : "";
+  const retry = status === 429 && retryAfter ? " Retry after " + retryAfter + " seconds." : "";
+  return new ToolExecutionError(title.slice(0, 180) + requestId + retry, false);
+}
+
+export class PeoplePerHourClient {
+  private readonly apiKey: string | undefined;
+  private readonly sandboxEnabled: boolean;
+  private readonly fetcher: FetchLike;
+  private sandboxToken: string | null = null;
+  private sandboxTokenExpiresAt = 0;
+
+  constructor(env: PeoplePerHourEnv, fetcher: FetchLike = fetch) {
+    this.apiKey = env.PPH_API_KEY?.trim() || undefined;
+    this.sandboxEnabled = env.PPH_SANDBOX_ENABLED === "true";
+    this.fetcher = fetcher;
+  }
+
+  get configured(): boolean {
+    return Boolean(this.apiKey || this.sandboxEnabled);
+  }
+
+  get mode(): "live" | "sandbox" | "not_configured" {
+    return this.apiKey ? "live" : this.sandboxEnabled ? "sandbox" : "not_configured";
+  }
+
+  private async getBearerToken(signal?: AbortSignal): Promise<string> {
+    if (this.apiKey) return this.apiKey;
+    if (!this.sandboxEnabled) {
+      throw new ToolExecutionError("PeoplePerHour is not connected. Add PPH_API_KEY as a Worker secret or explicitly enable sandbox mode.", false);
+    }
+    if (this.sandboxToken && Date.now() < this.sandboxTokenExpiresAt) return this.sandboxToken;
+    const response = await this.fetcher(SANDBOX_ORIGIN + "/credentials", {
+      method: "POST",
+      headers: { "Accept": "application/json" },
+      signal,
+    });
+    const text = await response.text();
+    let body: unknown = null;
+    try { body = text ? JSON.parse(text) : null; } catch { /* handled below */ }
+    const data = getData(body);
+    if (!response.ok || !isRecord(data) || !cleanText(data.token, 8, 4096)) {
+      throw toSafeProviderError(response.status, body, response.headers.get("Retry-After"));
+    }
+    this.sandboxToken = data.token;
+    this.sandboxTokenExpiresAt = Date.now() + 8 * 60 * 1000;
+    return data.token;
+  }
+
+  async request(
+    method: "GET" | "POST",
+    path: string,
+    options: { query?: Record<string, string | number | boolean | undefined>; body?: PphRecord; idempotencyKey?: string; signal?: AbortSignal } = {},
+  ): Promise<PphResult> {
+    if (!/^\/[a-z0-9_./-]{1,180}$/i.test(path) || path.includes("..")) {
+      throw new ToolExecutionError("PeoplePerHour request path is invalid.", false);
+    }
+    if (options.idempotencyKey && !IDEMPOTENCY_PATTERN.test(options.idempotencyKey)) {
+      throw new ToolExecutionError("PeoplePerHour idempotency key is invalid.", false);
+    }
+    const token = await this.getBearerToken(options.signal);
+    const origin = this.apiKey ? LIVE_ORIGIN : SANDBOX_ORIGIN;
+    const url = new URL(origin + path);
+    for (const [key, value] of Object.entries(options.query || {})) {
+      if (value !== undefined) url.searchParams.set(key, String(value));
+    }
+    if (url.origin !== "https://www.peopleperhour.com" || !url.pathname.startsWith("/v3/")) {
+      throw new ToolExecutionError("PeoplePerHour API destination failed its origin check.", false);
+    }
+    const headers = new Headers({
+      "Accept": "application/json",
+      "Authorization": "Bearer " + token,
+    });
+    if (options.body) headers.set("Content-Type", "application/json; charset=utf-8");
+    if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
+    let response: Response;
+    try {
+      response = await this.fetcher(url.toString(), {
+        method,
+        headers,
+        ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        redirect: "error",
+      });
+    } catch (error) {
+      if (options.signal?.aborted) throw new ToolExecutionError("PeoplePerHour request was cancelled.", false);
+      throw new ToolExecutionError("PeoplePerHour network outcome is unknown. Reconcile the resource before retrying; do not create a new idempotency key.", false);
+    }
+    const text = response.status === 204 ? "" : await response.text();
+    if (text.length > 1_048_576) throw new ToolExecutionError("PeoplePerHour response exceeded the 1 MiB limit.", false);
+    let payload: unknown = null;
+    try { payload = text ? JSON.parse(text) : null; } catch {
+      throw new ToolExecutionError("PeoplePerHour returned a non-JSON response.", false);
+    }
+    if (!response.ok) {
+      throw toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+    }
+    return { status: response.status, data: getData(payload), requestId: getRequestId(response.headers) };
+  }
+}
+
+type SearchInput = {
+  q: string;
+  limit?: number;
+  page?: number;
+  sort?: "relevance" | "popularity" | "latest" | "ending" | "budget";
+  pricing?: "fixed_price" | "hourly";
+  open?: boolean;
+  location_type?: "remote" | "onsite";
+  feature?: "urgent" | "no_proposals" | "prefunded" | "featured" | "high_value";
+};
+
+type ProposalItem = { description: string; cost: number };
+type ProposalInput = {
+  project_id: number;
+  description: string;
+  amount: number;
+  deposit: number;
+  currency: string;
+  unit: "fixed" | "hour";
+  items?: ProposalItem[];
+  idempotency_key: string;
+};
+
+function validateSearchInput(value: unknown): value is SearchInput {
+  if (!isRecord(value) || !cleanText(value.q, 1, 160)) return false;
+  if (value.limit !== undefined && (!Number.isInteger(value.limit) || Number(value.limit) < 1 || Number(value.limit) > 50)) return false;
+  if (value.page !== undefined && (!Number.isInteger(value.page) || Number(value.page) < 1 || Number(value.page) > 1000)) return false;
+  if (value.sort !== undefined && !["relevance", "popularity", "latest", "ending", "budget"].includes(String(value.sort))) return false;
+  if (value.pricing !== undefined && !["fixed_price", "hourly"].includes(String(value.pricing))) return false;
+  if (value.open !== undefined && typeof value.open !== "boolean") return false;
+  if (value.location_type !== undefined && !["remote", "onsite"].includes(String(value.location_type))) return false;
+  if (value.feature !== undefined && !["urgent", "no_proposals", "prefunded", "featured", "high_value"].includes(String(value.feature))) return false;
+  return true;
+}
+
+function validateProposalInput(value: unknown): value is ProposalInput {
+  if (!isRecord(value) || !Number.isSafeInteger(value.project_id) || Number(value.project_id) < 1 ||
+      !cleanText(value.description, 1, 10_000) || !validMoney(value.amount) || value.amount <= 0 ||
+      !validMoney(value.deposit) || value.deposit > value.amount ||
+      typeof value.currency !== "string" || !CURRENCY_PATTERN.test(value.currency) ||
+      !["fixed", "hour"].includes(String(value.unit)) ||
+      typeof value.idempotency_key !== "string" || !IDEMPOTENCY_PATTERN.test(value.idempotency_key)) return false;
+  if (value.unit === "fixed") {
+    if (!Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50) return false;
+    let total = 0;
+    for (const raw of value.items) {
+      if (!isRecord(raw) || !cleanText(raw.description, 1, 40) || !validMoney(raw.cost) || raw.cost <= 0) return false;
+      total += Number(raw.cost);
+    }
+    if (Math.round(total * 100) !== Math.round(Number(value.amount) * 100)) return false;
+  } else if (value.items !== undefined) return false;
+  return true;
+}
+
+function validateInvoiceInput(value: unknown): value is {
+  workstream_id: number; message?: string; items: Array<Record<string, unknown>>; idempotency_key: string;
+} {
+  if (!isRecord(value) || !Number.isSafeInteger(value.workstream_id) || Number(value.workstream_id) < 1 ||
+      !Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50 ||
+      typeof value.idempotency_key !== "string" || !IDEMPOTENCY_PATTERN.test(value.idempotency_key) ||
+      (value.message !== undefined && !cleanText(value.message, 1, 5000))) return false;
+  for (const raw of value.items) {
+    if (!isRecord(raw) || !cleanText(raw.description, 1, 255) || !validMoney(raw.net_amount) ||
+        typeof raw.from_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.from_date) ||
+        typeof raw.to_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.to_date) ||
+        !["fixed", "hour"].includes(String(raw.unit))) return false;
+    if (raw.unit === "hour" && (!validMoney(raw.hours) || Number(raw.hours) <= 0 ||
+        !validMoney(raw.unit_price) || Number(raw.unit_price) <= 0)) return false;
+    if (raw.unit === "fixed" && (raw.hours !== undefined || raw.unit_price !== undefined)) return false;
+  }
+  return true;
+}
+
+function positiveId(value: unknown): number | null {
+  return Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null;
+}
+
+function isProjectOpen(value: unknown): value is PphRecord {
+  return isRecord(value) && value.open_for_proposals === true &&
+    (value.status === undefined || value.status === "open");
+}
+
+function stableIdempotencyKey(namespace: string, supplied: string): string {
+  return namespace + "-" + supplied;
+}
+
+export function registerPeoplePerHourTools(
+  registry: ToolRegistry,
+  env: PeoplePerHourEnv,
+  fetcher: FetchLike = fetch,
+): boolean {
+  const client = new PeoplePerHourClient(env, fetcher);
+  if (!client.configured) return false;
+
+  registry.register<Record<string, never>, JsonValue>({
+    name: "marketplace.peopleperhour.account.status",
+    version: "1.0.0",
+    description: "Verify the connected PeoplePerHour member identity and API limits. Read-only; never exposes credentials.",
+    requiredScopes: [],
+    timeoutMs: 12_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value): value is Record<string, never> => isRecord(value) && Object.keys(value).length === 0,
+    execute: async (_input, context) => {
+      const [profile, limits] = await Promise.all([
+        client.request("GET", "/me", { signal: context.signal }),
+        client.request("GET", "/me/limits", { signal: context.signal }),
+      ]);
+      if (!isRecord(profile.data)) throw new ToolExecutionError("PeoplePerHour /me response did not contain a member profile.", false);
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        connected: true,
+        memberId: positiveId(profile.data.id),
+        displayName: cleanText(profile.data.name, 1, 160) ? profile.data.name : null,
+        currency: typeof profile.data.currency === "string" ? profile.data.currency : null,
+        limits: limits.data as JsonValue,
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.connected === true &&
+      output.provider === "peopleperhour" && (output.environment === "live" || output.environment === "sandbox"),
+  });
+
+  registry.register<SearchInput, JsonValue>({
+    name: "marketplace.peopleperhour.projects.search",
+    version: "1.0.0",
+    description: "Search published PeoplePerHour projects using the official v3 API. Read-only discovery; project eligibility must be reviewed before proposing.",
+    requiredScopes: [],
+    timeoutMs: 20_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: validateSearchInput,
+    execute: async (input, context) => {
+      const result = await client.request("GET", "/projects", {
+        signal: context.signal,
+        query: {
+          q: input.q,
+          limit: input.limit ?? 20,
+          page: input.page ?? 1,
+          sort: input.sort,
+          pricing: input.pricing,
+          open: input.open ?? true,
+          location_type: input.location_type,
+          feature: input.feature,
+        },
+      });
+      const payload = isRecord(result.data) ? result.data : { items: result.data };
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        status: result.status,
+        projects: (Array.isArray(payload.items) ? payload.items : Array.isArray(result.data) ? result.data : []) as JsonValue[],
+        pagination: (payload.pagination ?? payload.links ?? null) as JsonValue,
+        requestId: result.requestId,
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      Array.isArray(output.projects),
+  });
+
+  registry.register<{ project_id: number }, JsonValue>({
+    name: "marketplace.peopleperhour.projects.read",
+    version: "1.0.0",
+    description: "Read a published PeoplePerHour project and its current open-for-proposals, budget, currency and scope fields.",
+    requiredScopes: [],
+    timeoutMs: 12_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value): value is { project_id: number } =>
+      isRecord(value) && Number.isSafeInteger(value.project_id) && Number(value.project_id) > 0 &&
+      Object.keys(value).every(key => key === "project_id"),
+    execute: async (input, context) => {
+      const result = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
+      if (!isRecord(result.data)) throw new ToolExecutionError("PeoplePerHour project response was malformed.", false);
+      return { provider: "peopleperhour", environment: client.mode, project: result.data as JsonValue, requestId: result.requestId };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" && isRecord(output.project),
+  });
+
+  registry.register<ProposalInput, JsonValue>({
+    name: "marketplace.peopleperhour.proposals.submit",
+    version: "1.0.0",
+    description: "Submit one owner-reviewed proposal to an open PeoplePerHour project. Requires exact Android biometric approval; checks project status/currency/unit, sends a platform idempotency key, and re-reads the created proposal before confirming.",
+    requiredScopes: ["owner:approval"],
+    timeoutMs: 35_000,
+    idempotent: false,
+    maxAttempts: 1,
+    validate: validateProposalInput,
+    execute: async (input, context) => {
+      const projectResult = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
+      const project = projectResult.data;
+      if (!isProjectOpen(project)) {
+        throw new ToolExecutionError("PeoplePerHour project is no longer open for proposals; nothing was submitted.", false);
+      }
+      if (String(project.currency || "").toUpperCase() !== input.currency) {
+        throw new ToolExecutionError("Proposal currency does not match the current project currency; nothing was submitted.", false);
+      }
+      const projectUnit = project.pricing === "hourly" ? "hour" :
+        project.pricing === "fixed_price" ? "fixed" : null;
+      if (!projectUnit || projectUnit !== input.unit) {
+        throw new ToolExecutionError("Proposal unit does not match the current project pricing; nothing was submitted.", false);
+      }
+      if (input.unit === "fixed" && validMoney(project.budget) && input.amount > Number(project.budget)) {
+        throw new ToolExecutionError("Proposal amount exceeds the published project budget; nothing was submitted.", false);
+      }
+      const body: PphRecord = {
+        description: input.description,
+        amount: input.amount,
+        deposit: input.deposit,
+        unit: input.unit,
+      };
+      if (input.items) body.items = input.items;
+      const submitted = await client.request("POST", "/projects/" + input.project_id + "/proposals", {
+        body,
+        idempotencyKey: input.idempotency_key,
+        signal: context.signal,
+      });
+      if (!isRecord(submitted.data)) {
+        throw new ToolExecutionError("PeoplePerHour accepted the proposal request but returned no proposal record. Reconcile the project before retrying.", false);
+      }
+      const proposalId = positiveId(submitted.data.id);
+      if (!proposalId) throw new ToolExecutionError("PeoplePerHour proposal submission outcome is not yet verifiable. Reconcile the project before retrying.", false);
+      const confirmed = await client.request("GET", "/proposals/" + proposalId, { signal: context.signal });
+      const proposal = confirmed.data;
+      if (!isRecord(proposal) || positiveId(proposal.id) !== proposalId ||
+          positiveId(proposal.project_id) !== input.project_id ||
+          proposal.description !== input.description ||
+          Number(proposal.amount) !== input.amount ||
+          String(proposal.currency || "").toUpperCase() !== input.currency ||
+          proposal.unit !== input.unit) {
+        throw new ToolExecutionError("PeoplePerHour proposal was created but its exact postcondition could not be verified. Do not submit again until the account is reconciled.", false);
+      }
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        submitted: true,
+        proposalId,
+        projectId: input.project_id,
+        amount: input.amount,
+        currency: input.currency,
+        unit: input.unit,
+        status: typeof proposal.status === "string" ? proposal.status : "unknown",
+        url: "https://www.peopleperhour.com/proposals/" + proposalId,
+        idempotencyKey: input.idempotency_key,
+        requestId: confirmed.requestId || submitted.requestId,
+      };
+    },
+    verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      output.submitted === true && positiveId(output.proposalId) !== null &&
+      output.projectId === input.project_id && output.amount === input.amount &&
+      output.currency === input.currency && output.unit === input.unit &&
+      output.idempotencyKey === input.idempotency_key,
+  });
+
+  registry.register<{ limit?: number; page?: number }, JsonValue>({
+    name: "marketplace.peopleperhour.workstreams.list",
+    version: "1.0.0",
+    description: "List the connected member's PeoplePerHour WorkStreams; read-only.",
+    requiredScopes: [],
+    timeoutMs: 15_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: value => isRecord(value) && Object.keys(value).every(key => key === "limit" || key === "page") &&
+      (value.limit === undefined || (Number.isInteger(value.limit) && Number(value.limit) >= 1 && Number(value.limit) <= 50)) &&
+      (value.page === undefined || (Number.isInteger(value.page) && Number(value.page) >= 1 && Number(value.page) <= 1000)),
+    execute: async (input, context) => {
+      const result = await client.request("GET", "/workstreams", {
+        signal: context.signal,
+        query: { limit: input.limit ?? 20, page: input.page ?? 1 },
+      });
+      return { provider: "peopleperhour", environment: client.mode, workstreams: result.data as JsonValue, requestId: result.requestId };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      (Array.isArray(output.workstreams) || isRecord(output.workstreams)),
+  });
+
+  registry.register<{ invoice_id: number }, JsonValue>({
+    name: "marketplace.peopleperhour.invoices.read",
+    version: "1.0.0",
+    description: "Read a PeoplePerHour invoice, including status, amount, paid and released timestamps; does not initiate payment or withdrawal.",
+    requiredScopes: [],
+    timeoutMs: 12_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: value => isRecord(value) && Object.keys(value).length === 1 &&
+      Number.isSafeInteger(value.invoice_id) && Number(value.invoice_id) > 0,
+    execute: async (input, context) => {
+      const result = await client.request("GET", "/invoices/" + input.invoice_id, { signal: context.signal });
+      if (!isRecord(result.data)) throw new ToolExecutionError("PeoplePerHour invoice response was malformed.", false);
+      return { provider: "peopleperhour", environment: client.mode, invoice: result.data as JsonValue, requestId: result.requestId };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" && isRecord(output.invoice),
+  });
+
+  registry.register<Record<string, never>, JsonValue>({
+    name: "marketplace.peopleperhour.earnings.read",
+    version: "1.0.0",
+    description: "Read PeoplePerHour invoice totals, earned amounts and available platform balances. Does not verify a Pakistani withdrawal destination or initiate a withdrawal.",
+    requiredScopes: [],
+    timeoutMs: 18_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: value => isRecord(value) && Object.keys(value).length === 0,
+    execute: async (_input, context) => {
+      const [statistics, balances] = await Promise.all([
+        client.request("GET", "/me/invoice-statistics", { signal: context.signal }),
+        client.request("GET", "/me/balances", { signal: context.signal }),
+      ]);
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        invoiceStatistics: statistics.data as JsonValue,
+        availableBalances: balances.data as JsonValue,
+        payoutDestinationVerified: false,
+        withdrawalsEnabled: false,
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      isRecord(output.invoiceStatistics) && Object.hasOwn(output, "availableBalances") &&
+      output.payoutDestinationVerified === false && output.withdrawalsEnabled === false,
+  });
+
+  registry.register<{
+    workstream_id: number; message?: string;
+    items: Array<{ unit: "fixed" | "hour"; description: string; net_amount: number; from_date: string; to_date: string; hours?: number; unit_price?: number }>;
+    idempotency_key: string;
+  }, JsonValue>({
+    name: "marketplace.peopleperhour.invoices.raise",
+    version: "1.0.0",
+    description: "Raise one owner-approved PeoplePerHour invoice for completed WorkStream work. Requires Android biometric approval and a platform idempotency key; re-reads the invoice before confirmation.",
+    requiredScopes: ["owner:approval"],
+    timeoutMs: 35_000,
+    idempotent: false,
+    maxAttempts: 1,
+    validate: validateInvoiceInput,
+    execute: async (input, context) => {
+      const workstreamResult = await client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal });
+      const workstream = workstreamResult.data;
+      if (!isRecord(workstream) || workstream.status !== "in_progress") {
+        throw new ToolExecutionError("PeoplePerHour WorkStream is not in progress; invoice was not raised.", false);
+      }
+      const body: PphRecord = { items: input.items };
+      if (input.message) body.message = input.message;
+      const created = await client.request("POST", "/workstreams/" + input.workstream_id + "/invoices", {
+        body,
+        idempotencyKey: input.idempotency_key,
+        signal: context.signal,
+      });
+      if (!isRecord(created.data) || !positiveId(created.data.id)) {
+        throw new ToolExecutionError("PeoplePerHour accepted the invoice request but returned no invoice ID. Reconcile the WorkStream before retrying.", false);
+      }
+      const invoiceId = positiveId(created.data.id)!;
+      const confirmed = await client.request("GET", "/invoices/" + invoiceId, { signal: context.signal });
+      const invoice = confirmed.data;
+      if (!isRecord(invoice) || positiveId(invoice.id) !== invoiceId ||
+          positiveId(invoice.project_id) === null || Number(invoice.amount) !== input.items.reduce((sum, item) => sum + item.net_amount, 0)) {
+        throw new ToolExecutionError("PeoplePerHour invoice was created but exact postconditions could not be verified. Reconcile before retrying.", false);
+      }
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        raised: true,
+        invoiceId,
+        workstreamId: input.workstream_id,
+        amount: Number(invoice.amount),
+        currency: typeof invoice.currency === "string" ? invoice.currency : null,
+        status: typeof invoice.status === "string" ? invoice.status : "unknown",
+        paidAt: typeof invoice.paid_at === "string" ? invoice.paid_at : null,
+        releasedAt: typeof invoice.released_at === "string" ? invoice.released_at : null,
+        idempotencyKey: input.idempotency_key,
+        requestId: confirmed.requestId || created.requestId,
+      };
+    },
+    verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      output.raised === true && positiveId(output.invoiceId) !== null &&
+      output.workstreamId === input.workstream_id &&
+      output.amount === input.items.reduce((sum, item) => sum + item.net_amount, 0) &&
+      output.idempotencyKey === input.idempotency_key,
+  });
+
+  return true;
+}
