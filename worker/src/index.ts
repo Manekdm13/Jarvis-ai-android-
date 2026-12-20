@@ -1107,8 +1107,8 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
     ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
     : undefined;
   registerCoreTools(registry, publicSearch);
-  const loadIncomeQualification = () =>
-    verifyIncomeOperatorQualificationAttestation({
+  const loadIncomeQualification = async () => {
+    const qualification = await verifyIncomeOperatorQualificationAttestation({
       attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
       publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
       expectedOwnerId: env.INCOME_OPERATOR_OWNER_ID,
@@ -1116,6 +1116,14 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
       expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
       expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
     });
+    // A signed capability attestation cannot turn a sandbox or disconnected
+    // marketplace into live income execution. Live PPH tools need the secret.
+    if (!env.PPH_API_KEY?.trim()) {
+      delete qualification.evidence.peoplePerHourMarketplaceQualified;
+      delete qualification.evidence.peoplePerHourEarningsQualified;
+    }
+    return qualification;
+  };
   if (publicSearch) {
     registerIncomeOpportunityTools(registry, publicSearch, loadIncomeQualification);
     registerIncomeSourceVerificationTool(registry, publicSearch, (target, signal) => readPublicOfficialPage(env, target, signal));
