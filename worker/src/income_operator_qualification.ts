@@ -115,6 +115,7 @@ export async function verifyIncomeOperatorQualificationAttestation(input: {
   attestationJson?: string;
   publicKeyJwkJson?: string;
   expectedOwnerId?: string;
+  authenticatedDeviceId?: string;
   expectedIssuerId?: string;
   expectedSigningKeyId?: string;
   nowMs?: number;
@@ -123,6 +124,7 @@ export async function verifyIncomeOperatorQualificationAttestation(input: {
     input.attestationJson,
     input.publicKeyJwkJson,
     input.expectedOwnerId,
+    input.authenticatedDeviceId,
     input.expectedIssuerId,
     input.expectedSigningKeyId,
   ];
@@ -149,10 +151,14 @@ export async function verifyIncomeOperatorQualificationAttestation(input: {
     if (manifest.schema_version !== 1 || typeof manifest.schema_version !== "number") {
       throw new Error("Qualification attestation schema version is invalid.");
     }
-    if (manifest.owner_id !== input.expectedOwnerId ||
+    if (typeof input.expectedOwnerId !== "string" ||
+        typeof input.authenticatedDeviceId !== "string" ||
+        input.expectedOwnerId !== input.authenticatedDeviceId ||
+        manifest.owner_id !== input.expectedOwnerId ||
+        manifest.owner_id !== input.authenticatedDeviceId ||
         manifest.issuer_id !== input.expectedIssuerId ||
         manifest.signing_key_id !== input.expectedSigningKeyId) {
-      throw new Error("Qualification attestation identity does not match the pinned owner and issuer.");
+      throw new Error("Qualification attestation owner does not match the authenticated primary device and pinned issuer.");
     }
     if (typeof manifest.owner_id !== "string" || !IDENTIFIER.test(manifest.owner_id) ||
         typeof manifest.issuer_id !== "string" || !IDENTIFIER.test(manifest.issuer_id) ||
