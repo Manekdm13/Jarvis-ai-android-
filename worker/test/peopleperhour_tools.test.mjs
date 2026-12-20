@@ -464,6 +464,51 @@ test("PeoplePerHour API response Content-Length is rejected before opening an ov
   assert.equal(bodyOpened, false);
 });
 
+test("PeoplePerHour non-JSON or server-error POST responses require same-key reconciliation", async () => {
+  const cases = [
+    {
+      name: "non-JSON accepted response",
+      response: () => new Response("accepted-but-not-json", { status: 201 }),
+    },
+    {
+      name: "server error after a possible side effect",
+      response: () => json({ error: "upstream timeout" }, 500),
+    },
+  ];
+  for (const item of cases) {
+    let calls = 0;
+    const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+      calls += 1;
+      assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-proposal-operation-0001");
+      return item.response();
+    });
+    await assert.rejects(
+      client.request("POST", "/projects/201/proposals", {
+        body: { description: "reviewed proposal" },
+        idempotencyKey: "jarvis-pph-proposal-operation-0001",
+      }),
+      /outcome is unknown.*same idempotency key/i,
+      item.name,
+    );
+    assert.equal(calls, 1, item.name + " must not trigger an automatic retry");
+  }
+});
+
+test("PeoplePerHour upload non-JSON accepted response requires same stable upload-key reconciliation", async () => {
+  let calls = 0;
+  const uploadKey = "jarvis-upload-nonjson-operation-0001";
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+    calls += 1;
+    assert.equal(options.headers.get("Idempotency-Key"), uploadKey);
+    return new Response("upload accepted but body invalid", { status: 201 });
+  });
+  await assert.rejects(
+    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", uploadKey),
+    /upload outcome is unknown.*same stable upload idempotency key/i,
+  );
+  assert.equal(calls, 1);
+});
+
 test("PeoplePerHour write responses that cannot be safely read require same-key reconciliation without blocking", async () => {
   const neverCompletingCancelBody = () => ({
     async cancel() {
