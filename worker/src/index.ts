@@ -1257,7 +1257,11 @@ async function readBoundedUtf8Body(request: Request, maxBytes: number): Promise<
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
+        // Request.clone() tees the body. Awaiting cancellation of only this
+        // branch can block until the other branch is consumed, even though
+        // this request is already being rejected. Make cancellation best-
+        // effort and return the 413 path immediately.
+        void reader.cancel().catch(() => undefined);
         throw new RangeError("Request body is too large.");
       }
       chunks.push(value);
