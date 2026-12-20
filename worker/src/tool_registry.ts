@@ -153,9 +153,10 @@ function requiresOwnerApprovalScope(name: string): boolean {
   const action = parts[parts.length - 1];
   if (OWNER_APPROVAL_ACTIONS.has(action)) return true;
   const namespace = parts[0];
-  return OWNER_APPROVAL_NAMESPACES.has(namespace) &&
-    (action === "create" || action === "update" || action === "delete" || action === "link") ||
-    (namespace === "google" && action === "write");
+  return (OWNER_APPROVAL_NAMESPACES.has(namespace) &&
+    (action === "create" || action === "update" || action === "delete" || action === "link")) ||
+    (namespace === "google" && action === "write") ||
+    (namespace === "device" && action === "change");
 }
 
 function stableStringify(value: JsonValue): string {
@@ -199,7 +200,7 @@ export class ToolRegistry {
   }
 
   register<I extends JsonValue, O extends JsonValue>(definition: ToolDefinition<I, O>): void {
-    if (!/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(definition.name)) {
+    if (!/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,4}$/.test(definition.name)) {
       throw new TypeError("Tool names must use a lowercase dotted identifier.");
     }
     if (this.definitions.has(definition.name)) {
