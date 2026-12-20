@@ -4,6 +4,7 @@ import worker, { handleOwnerActionExecution } from "../src/index.ts";
 import { ToolRegistry } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
 import { D1OwnerApprovalConsumptionStore } from "../src/owner_approval_store.ts";
+import { registerPeoplePerHourTools } from "../src/peopleperhour_tools.ts";
 import { createPairedGatewayHarness } from "./paired_gateway_harness.mjs";
 
 const canonical = value => {
@@ -190,6 +191,102 @@ test("owner action route executes one exact signed action and blocks replay with
   assert.equal(replay.status, 403);
   assert.match(replay.body.error, /already consumed/i);
   assert.equal(sideEffectCount, 1);
+});
+
+test("owner action route executes a real PeoplePerHour adapter through biometric approval and durable replay protection", async () => {
+  const { env, envelope, sign } = await fixture();
+  env.PPH_API_KEY = "pph-route-test-key";
+  const toolName = "marketplace.peopleperhour.proposals.submit";
+  const description = "I will review the food label against the agreed checklist and provide a cited issue log.";
+  const exactInput = {
+    project_id: 201,
+    description,
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    items: [{ description: "Food label compliance review", cost: 120 }],
+    idempotency_key: "jarvis-pph-route-0001",
+  };
+  const signed = await sign({ ...envelope, tool_name: toolName, input: exactInput });
+  const proposal = {
+    id: 401,
+    project_id: 201,
+    description,
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    status: "pending",
+    items: exactInput.items,
+  };
+  let submissionCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return new Response(JSON.stringify({ data: {
+        id: 201, status: "open", open_for_proposals: true,
+        pricing: "fixed_price", budget: 150, currency: "USD",
+        prefunding_required: false, prefunded: false,
+      } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") {
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return new Response(JSON.stringify({ data: { proposal_credits: 5 } }), { status: 200 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/projects/201/proposals") {
+      submissionCount += 1;
+      assert.deepEqual(JSON.parse(options.body), {
+        description,
+        amount: 120,
+        deposit: 30,
+        unit: "fixed",
+        items: exactInput.items,
+      });
+      assert.equal(options.headers.get("Idempotency-Key"), exactInput.idempotency_key);
+      return new Response(JSON.stringify({ data: proposal }), { status: 201 });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/proposals/401") {
+      return new Response(JSON.stringify({ data: proposal }), { status: 200 });
+    }
+    throw new Error("Unexpected PPH route request: " + options.method + " " + parsed.pathname);
+  };
+  const routerFactory = bindings => {
+    const registry = new ToolRegistry(
+      undefined,
+      new D1OwnerApprovalConsumptionStore(bindings.DEVICE_DB),
+    );
+    registerPeoplePerHourTools(registry, bindings, fetcher);
+    return { registry, router: new BrainToolRouter(registry, [toolName]) };
+  };
+  const send = () => handleOwnerActionExecution(
+    new Request("https://jarvis.example/v1/owner/actions/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(signed),
+    }),
+    env,
+    "paired-device-ci",
+    "https://jarvis.example",
+    routerFactory,
+  );
+
+  const first = await responseJson(await send());
+  assert.equal(first.status, 200);
+  assert.equal(first.body.ok, true);
+  assert.equal(first.body.approvalId, signed.approval_id);
+  assert.equal(first.body.tool, toolName);
+  assert.equal(first.body.result.ok, true);
+  assert.equal(first.body.result.data.submitted, true);
+  assert.equal(first.body.result.data.proposalId, 401);
+  assert.equal(submissionCount, 1);
+
+  const replay = await responseJson(await send());
+  assert.equal(replay.status, 403);
+  assert.match(replay.body.error, /already consumed/i);
+  assert.equal(submissionCount, 1);
 });
 
 test("owner action route never manufactures additional tool scopes", async () => {
