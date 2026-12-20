@@ -762,7 +762,7 @@ export function registerPeoplePerHourTools(
           Number(proposal.deposit) !== input.deposit ||
           String(proposal.currency || "").toUpperCase() !== input.currency ||
           proposal.unit !== input.unit || !exactItems) {
-        throw new ToolExecutionError("PeoplePerHour proposal was created but its exact postcondition (project, text, amount, deposit, currency, unit or line items) could not be verified. Do not submit again until the account is reconciled.", false);
+        throw new ToolExecutionError("PeoplePerHour proposal was created but the postcondition could not be verified (project, text, amount, deposit, currency, unit or line items). Do not submit again until the account is reconciled.", false);
       }
       return {
         provider: "peopleperhour",
