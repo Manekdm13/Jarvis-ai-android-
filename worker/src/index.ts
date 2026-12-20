@@ -1649,11 +1649,7 @@ export default {
       ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
       : undefined;
     registerCoreTools(coreToolRegistry, publicSearch);
-    if (publicSearch) {
-      registerIncomeOpportunityTools(coreToolRegistry, publicSearch);
-      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
-    }
-    registerIncomeOperatorReadinessTool(coreToolRegistry, () =>
+    const loadIncomeQualification = () =>
       verifyIncomeOperatorQualificationAttestation({
         attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
         publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
@@ -1661,8 +1657,12 @@ export default {
         authenticatedDeviceId: authentication.deviceId,
         expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
         expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
-      }),
-    );
+      });
+    if (publicSearch) {
+      registerIncomeOpportunityTools(coreToolRegistry, publicSearch, loadIncomeQualification);
+      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
+    }
+    registerIncomeOperatorReadinessTool(coreToolRegistry, loadIncomeQualification);
     registerIncomeDelegationPolicyTool(coreToolRegistry);
     if (env.BROWSER && publicSearch) {
       const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || url.origin;
