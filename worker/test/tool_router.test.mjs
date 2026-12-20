@@ -388,7 +388,7 @@ test("cross-specialist output references reject missing paths without invoking t
     execute: async () => ({ available: 17 }),
   });
   registry.register({
-    name: "consumer.accept",
+    name: "consumer.consume",
     version: "1.0.0",
     description: "Counts consumer invocations.",
     requiredScopes: [],
@@ -401,7 +401,7 @@ test("cross-specialist output references reject missing paths without invoking t
   const mission = await router.routeMission({
     steps: [
       { tool: "source.lookup", input: {} },
-      { tool: "consumer.accept", input: { value: { "$ref": { step: 0, path: ["missing"] } } } },
+      { tool: "consumer.consume", input: { value: { "$ref": { step: 0, path: ["missing"] } } } },
     ],
   }, { grantedScopes: [], requestId: "invalid-handoff-acceptance" });
 
