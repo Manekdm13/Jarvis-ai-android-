@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createCsvArtifact, readCsvArtifact } from "../src/income_artifact_store.ts";
+import { createCsvArtifact, readCsvArtifact, readCsvArtifactForOwner } from "../src/income_artifact_store.ts";
 
 class MemoryD1 {
   row = null;
@@ -76,4 +76,25 @@ test("CSV artifact rejects tampered content and oversized or insecure creation r
     createCsvArtifact(db, "https://jarvis.example", "Leads", "x".repeat(50_001), now),
     /50 KB/,
   );
+});
+
+test("authenticated Worker owner path can read a verified CSV artifact without exposing its public bearer token", async () => {
+  const db = new MemoryD1();
+  const now = Date.parse("2026-12-19T00:00:00.000Z");
+  const artifact = await createCsvArtifact(db, "https://jarvis.example", "Verified leads", "company,website\\r\\nAcme,https://acme.example", now);
+  const stored = await readCsvArtifactForOwner(db, artifact.id, now + 1000);
+  assert.equal(stored.filename, artifact.filename);
+  assert.equal(stored.content, "company,website\\r\\nAcme,https://acme.example");
+  assert.equal(Object.hasOwn(stored, "downloadUrl"), false);
+  assert.equal(Object.hasOwn(stored, "token"), false);
+});
+
+test("owner artifact reader rejects expired and tampered content", async () => {
+  const db = new MemoryD1();
+  const now = Date.parse("2026-12-19T00:00:00.000Z");
+  const artifact = await createCsvArtifact(db, "https://jarvis.example", "Verified leads", "company,website", now);
+  assert.equal(await readCsvArtifactForOwner(db, artifact.id, now + 7 * 24 * 60 * 60 * 1000), null);
+  const second = await createCsvArtifact(db, "https://jarvis.example", "Verified leads", "company,website", now);
+  db.row.content = "tampered";
+  assert.equal(await readCsvArtifactForOwner(db, second.id, now), null);
 });
