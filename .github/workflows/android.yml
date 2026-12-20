@@ -64,7 +64,7 @@ jobs:
         run: npm test
       - name: Verify PeoplePerHour official simulated sandbox contract
         working-directory: worker
-        run: node --experimental-strip-types --experimental-loader ./test/cloudflare-workers-loader.mjs test/peopleperhour_sandbox_smoke.mjs
+        run: node --experimental-strip-types --experimental-loader ./test/cloudflare-workers-loader.mjs scripts/peopleperhour-sandbox-smoke.mjs
       - name: Validate every D1 migration against a fresh local database
         working-directory: worker
         run: npx wrangler d1 migrations apply jarvis-device-bridge --local --config wrangler.toml
