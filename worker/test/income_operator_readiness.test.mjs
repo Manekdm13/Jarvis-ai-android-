@@ -151,6 +151,7 @@ test("business research is not ready for a Google Sheets client brief without Sh
   const result = assessIncomeOperatorReadiness(
     allRequiredTools.filter((name) => !name.startsWith("google.sheets.")),
     allQualifications,
+    allQualificationsAttestation,
   );
   assert.equal(result.businessResearchReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status, "qualified");
@@ -161,6 +162,7 @@ test("Google Sheets business research is not ready without authenticated owner s
   const result = assessIncomeOperatorReadiness(
     allRequiredTools.filter((name) => name !== "owner.session.verify"),
     allQualifications,
+    allQualificationsAttestation,
   );
   assert.equal(result.businessResearchReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "qualified");
