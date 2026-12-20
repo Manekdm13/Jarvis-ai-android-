@@ -49,6 +49,12 @@ function canonicalJson(value: unknown): string {
   throw new Error("Unsupported qualification attestation value.");
 }
 
+function copyToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 function decodeCanonicalSignature(value: unknown): Uint8Array {
   if (typeof value !== "string" || value.length !== SIGNATURE_TEXT_LENGTH ||
       !BASE64URL.test(value)) throw new Error("Qualification signature encoding is invalid.");
@@ -211,7 +217,10 @@ export async function verifyIncomeOperatorQualificationAttestation(input: {
     );
     const payload = new TextEncoder().encode(canonicalJson(unsigned));
     const signatureValid = await crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" }, publicKey, signatureBytes, payload
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
+      copyToArrayBuffer(signatureBytes),
+      copyToArrayBuffer(payload),
     );
     if (!signatureValid) throw new Error("Qualification attestation signature verification failed.");
 
