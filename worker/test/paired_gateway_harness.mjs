@@ -3,6 +3,7 @@ export async function createPairedGatewayHarness(worker) {
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const publicJwk = await crypto.subtle.exportKey("jwk", keys.publicKey);
   const nonces = new Set();
+  const consumedOwnerApprovals = new Set();
   const db = {
     prepare(sql) {
       let values = [];
@@ -19,7 +20,13 @@ export async function createPairedGatewayHarness(worker) {
             if (nonces.has(key)) throw new Error("duplicate nonce");
             nonces.add(key);
           }
-          return { success: true };
+          if (sql.includes("INSERT OR IGNORE INTO owner_action_approvals")) {
+            const approvalId = values[0];
+            if (consumedOwnerApprovals.has(approvalId)) return { meta: { changes: 0 } };
+            consumedOwnerApprovals.add(approvalId);
+            return { meta: { changes: 1 } };
+          }
+          return { success: true, meta: { changes: 1 } };
         },
       };
     },
@@ -30,7 +37,7 @@ export async function createPairedGatewayHarness(worker) {
     env(extra = {}) { return { DEVICE_DB: db, CHAT_LIMITER: { limit: async () => ({ success: true }) }, ...extra }; },
     async fetch(request, bindings = {}) {
       const url = new URL(request.url);
-      if (["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate"].includes(url.pathname)) {
+      if (["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/owner/actions/execute"].includes(url.pathname)) {
         const body = request.method === "GET" ? "" : await request.clone().text();
         const timestamp = String(Date.now());
         const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");

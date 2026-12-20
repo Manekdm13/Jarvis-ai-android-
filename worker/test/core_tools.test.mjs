@@ -514,3 +514,26 @@ test("every registered production core specialist declares a postcondition verif
     assert.deepEqual(missing, []);
   }
 });
+
+test("freelance fit recognizes JARVIS's source-linked business research CSV capability", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "business.research.deliver",
+    version: "test",
+    description: "Test inventory entry for the real public business research CSV specialist.",
+    requiredScopes: [],
+    timeoutMs: 1000,
+    idempotent: true,
+    validate: value => value !== null && typeof value === "object" && !Array.isArray(value),
+    execute: async () => ({ status: "research_candidates_unverified" }),
+  });
+  registerCoreTools(registry);
+  const result = await registry.execute("freelance.evaluate", {
+    jobTitle: "Research public business contacts and build a company lead list",
+    jobDescription: "Create a source-linked CSV with public business contacts, company websites and evidence excerpts for a target market.",
+  }, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.ok(result.data.matchedCapabilities.includes("business.research.deliver"));
+  assert.equal(result.data.status, "screened_not_verified");
+  assert.ok(result.data.reviewWarnings.some(item => /end-to-end delivery/i.test(item)));
+});

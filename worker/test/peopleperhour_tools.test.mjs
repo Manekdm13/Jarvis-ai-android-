@@ -1,0 +1,875 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ToolRegistry, MemoryOwnerApprovalConsumptionStore } from "../src/tool_registry.ts";
+import { PeoplePerHourClient, registerPeoplePerHourTools as registerPeoplePerHourToolsRaw } from "../src/peopleperhour_tools.ts";
+
+const canonical = value => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+};
+const json = (data, status = 200) => new Response(JSON.stringify({ data }), {
+  status, headers: { "Content-Type": "application/json", "X-Request-Id": "pph-test-request" },
+});
+
+const qualifiedTestReadiness = async () => ({
+  incomeWorkflowReady: true,
+  endToEndOperatorReady: true,
+  qualificationAttestation: { status: "verified" },
+});
+const registerPeoplePerHourTools = (registry, env, fetcher = fetch, artifactReader) =>
+  registerPeoplePerHourToolsRaw(registry, env, fetcher, artifactReader, qualifiedTestReadiness);
+
+function ownerApproval(toolName, input) {
+  return {
+    approvalId: "owner-approval-pph-test-0001",
+    toolName,
+    inputCanonical: canonical(input),
+    expiresAt: Date.now() + 60_000,
+  };
+}
+
+test("PeoplePerHour tools remain unavailable without a member key or explicit sandbox switch", () => {
+  const registry = new ToolRegistry();
+  assert.equal(registerPeoplePerHourTools(registry, {}), false);
+  assert.equal(registry.list().length, 0);
+});
+
+
+test("live PeoplePerHour consequential actions fail closed without independent end-to-end qualification", async () => {
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  let providerCalls = 0;
+  const fetcher = async () => { providerCalls += 1; return json({}); };
+  registerPeoplePerHourToolsRaw(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "A sufficiently detailed and specific proposal.",
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    items: [{ description: "Review", cost: 120 }],
+    idempotency_key: "jarvis-pph-unqualified-001",
+  };
+  const toolName = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(toolName, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(toolName, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /independently signed end-to-end income workflow qualification/i);
+  assert.equal(providerCalls, 0, "an unqualified live action must not contact PeoplePerHour");
+});
+
+test("project discovery uses the fixed official HTTPS origin and never exposes the bearer key", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return json({
+      items: [{ id: 201, title: "Food product label review", currency: "USD", open_for_proposals: true }],
+      pagination: { next: null },
+    });
+  };
+  const registry = new ToolRegistry();
+  assert.equal(registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-secret-test-value" }, fetcher), true);
+  const result = await registry.execute(
+    "marketplace.peopleperhour.projects.search",
+    { q: "food label", limit: 10, open: true, location_type: "remote" },
+    { grantedScopes: [], requestId: "pph-search-test" },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.data.environment, "live");
+  assert.equal(result.data.projects[0].id, 201);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0].url).origin, "https://www.peopleperhour.com");
+  assert.equal(new URL(calls[0].url).pathname, "/v3/projects");
+  assert.equal(new URL(calls[0].url).searchParams.get("q"), "food label");
+  assert.equal(calls[0].options.headers.get("Authorization"), "Bearer pph-secret-test-value");
+  assert.equal(JSON.stringify(result).includes("pph-secret-test-value"), false);
+});
+
+test("account-recommended projects use the connected seller profile feed", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, query: parsed.searchParams, method: options.method });
+    return json({
+      items: [{
+        id: 202,
+        title: "Food label compliance research",
+        status: "open",
+        open_for_proposals: true,
+        prefunded: true,
+        currency: "GBP",
+        pricing: "fixed_price",
+      }],
+      links: { next: null },
+    });
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const result = await registry.execute(
+    "marketplace.peopleperhour.projects.recommended",
+    {},
+    { grantedScopes: [] },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.data.projects[0].id, 202);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/v3/me/recommended-projects");
+  assert.equal(calls[0].query.get("page"), "1");
+  assert.equal(calls[0].query.get("limit"), "20");
+});
+
+test("proposal submission consumes exact owner approval, checks open project and currency, then reads exact postcondition", async () => {
+  const calls = [];
+  const proposal = {
+    id: 401,
+    project_id: 201,
+    description: "I will check the product label against the agreed regulatory checklist.",
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    status: "pending",
+    items: [{ description: "Label compliance review", cost: 120 }],
+  };
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ url: parsed, options });
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 5, featured_proposal_credits: 1 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/projects/201/proposals") {
+      return json(proposal, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/proposals/401") {
+      return json(proposal);
+    }
+    throw new Error("Unexpected provider request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: proposal.description,
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    items: [{ description: "Label compliance review", cost: 120 }],
+    idempotency_key: "jarvis-pph-operation-0001",
+  };
+  const toolName = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(toolName, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(toolName, input),
+    requestId: "owner-approval-pph-test-0001",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.submitted, true);
+  assert.equal(result.data.proposalId, 401);
+  assert.equal(result.data.projectId, 201);
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+  const post = calls.find(call => call.options.method === "POST");
+  assert.equal(post.options.headers.get("Idempotency-Key"), input.idempotency_key);
+  assert.deepEqual(JSON.parse(post.options.body), {
+    description: proposal.description,
+    amount: 120,
+    deposit: 30,
+    unit: "fixed",
+    items: input.items,
+  });
+  const replay = await registry.execute(toolName, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(toolName, input),
+    requestId: "owner-approval-pph-test-0001",
+  });
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/i);
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+});
+
+test("proposal is not submitted after the project closes or changes currency", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "POST") postCount++;
+    return json({ id: 201, status: "closed", open_for_proposals: false, pricing: "fixed_price", budget: 150, currency: "USD" });
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201, description: "A sufficiently detailed and specific proposal.", amount: 120,
+    deposit: 30, currency: "USD", unit: "fixed",
+    items: [{ description: "Review", cost: 120 }], idempotency_key: "jarvis-pph-operation-0002",
+  };
+  const name = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"], ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no longer open/i);
+  assert.equal(postCount, 0);
+});
+
+test("proposal POST is not repeated when provider reconciliation cannot confirm its exact outcome", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 5, featured_proposal_credits: 1 });
+    }
+    if (options.method === "POST") {
+      postCount++;
+      return json({ id: 401, project_id: 201 }, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/proposals/401") {
+      return json({
+        id: 401,
+        project_id: 201,
+        description: "A sufficiently detailed and specific proposal.",
+        amount: 120,
+        deposit: 30,
+        currency: "USD",
+        unit: "fixed",
+        items: [{ description: "Review", cost: 119 }],
+      });
+    }
+    throw new Error("Unexpected provider request");
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201, description: "A sufficiently detailed and specific proposal.", amount: 120,
+    deposit: 30, currency: "USD", unit: "fixed",
+    items: [{ description: "Review", cost: 120 }], idempotency_key: "jarvis-pph-operation-0003",
+  };
+  const name = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"], ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /postcondition could not be verified/i);
+  assert.equal(postCount, 1);
+});
+
+test("proposal submission refuses an existing pending or accepted proposal for the same project", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") {
+      return json([{ id: 402, project_id: 201, status: "pending" }]);
+    }
+    if (options.method === "POST") postCount++;
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "A specific, truthful proposal for the reviewed project.",
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    items: [{ description: "Food label review", cost: 120 }],
+    idempotency_key: "jarvis-pph-operation-0008",
+  };
+  const name = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /already has a pending proposal/i);
+  assert.equal(postCount, 0);
+});
+
+test("proposal submission requires owner approval even when a PPH key is configured", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    if (options.method === "POST") postCount++;
+    return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201, description: "A sufficiently detailed and specific proposal.", amount: 120,
+    deposit: 30, currency: "USD", unit: "fixed",
+    items: [{ description: "Review", cost: 120 }], idempotency_key: "jarvis-pph-operation-0004",
+  };
+  const result = await registry.execute("marketplace.peopleperhour.proposals.submit", input, {
+    grantedScopes: [],
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /permission is not granted/i);
+  assert.equal(postCount, 0);
+});
+
+test("sandbox mode obtains a sandbox token and never falls back to the live API", async () => {
+  const paths = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    paths.push(parsed.pathname);
+    if (parsed.pathname === "/v3/sandbox/credentials") return json({ token: "sandbox-token-only" });
+    if (parsed.pathname === "/v3/sandbox/me") return json({ id: 101, name: "Sandbox Member", currency: "USD" });
+    if (parsed.pathname === "/v3/sandbox/me/limits") return json({ requests: 100 });
+    if (parsed.pathname === "/v3/sandbox/me/credits") return json({ proposal_credits: 10, featured_proposal_credits: 2 });
+    throw new Error("Unexpected sandbox path " + parsed.pathname);
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_SANDBOX_ENABLED: "true" }, fetcher);
+  const result = await registry.execute("marketplace.peopleperhour.account.status", {}, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.environment, "sandbox");
+  assert.equal(paths.every(path => path.startsWith("/v3/sandbox/")), true);
+});
+
+test("sandbox upload accepts its documented simulated filename while preserving the reviewed artifact name", async () => {
+  const paths = [];
+  const client = new PeoplePerHourClient({ PPH_SANDBOX_ENABLED: "true" }, async (url, options) => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    if (path === "/v3/sandbox/credentials") return json({ token: "sandbox-token-123" });
+    if (path === "/v3/sandbox/uploads") {
+      return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg" }, 201);
+    }
+    throw new Error("Unexpected sandbox upload request: " + path);
+  });
+  const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1");
+  assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv" });
+  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads"]);
+});
+
+test("PeoplePerHour upload rejects a provider-returned filename that differs from the reviewed artifact", async () => {
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
+    assert.equal(new URL(url).pathname, "/v3/uploads");
+    assert.equal(options.method, "POST");
+    return json({ id: "upload-test-002", purpose: "message", name: "different.csv" }, 201);
+  });
+  await assert.rejects(
+    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1"),
+    /could not be safely confirmed/i,
+  );
+});
+
+test("WorkStream read separates safe delivery from invoice eligibility", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([]);
+    }
+    throw new Error("Unexpected WorkStream read request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const result = await registry.execute("marketplace.peopleperhour.workstreams.read", {
+    workstream_id: 301,
+  }, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.safeToStartOrDeliver, true);
+  assert.equal(result.data.invoiceable, false);
+  assert.equal(result.data.safeToInvoice, false);
+  assert.deepEqual(calls.map(call => call.path), [
+    "/v3/workstreams/301",
+    "/v3/projects/201",
+    "/v3/me/invoice-projects",
+  ]);
+});
+
+test("owner-approved WorkStream delivery uploads the verified CSV artifact and reconciles the attached message", async () => {
+  const calls = [];
+  const messageText = "The verified CSV deliverable is attached for review.";
+  const filename = "verified-food-business-leads.csv";
+  const attachment = { id: "upload-test-001", name: filename };
+  const message = { id: 311, workstream_id: 301, text: messageText, attachments: [attachment] };
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, options });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false, prefunding_review_pending: false });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/uploads") {
+      assert.equal(options.body.get("purpose"), "message");
+      const file = options.body.get("file");
+      assert.equal(file.name, filename);
+      assert.equal(file.type, "text/csv");
+      assert.equal(await file.text(), "company,website\\r\\nAcme,https://acme.example");
+      return json({ id: attachment.id, purpose: "message", name: filename }, 201);
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") {
+      assert.deepEqual(JSON.parse(options.body), { text: messageText, upload_ids: [attachment.id] });
+      assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-delivery-0001");
+      return json(message, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301/messages") {
+      return json([message]);
+    }
+    throw new Error("Unexpected delivery request: " + options.method + " " + parsed.pathname);
+  };
+  const artifactReader = async id => {
+    assert.equal(id, "01234567-89ab-4cde-8f01-23456789abcd");
+    return {
+      filename,
+      content: "company,website\\r\\nAcme,https://acme.example",
+      contentType: "text/csv; charset=utf-8",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader);
+  const input = {
+    workstream_id: 301,
+    artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
+    message: messageText,
+    idempotency_key: "jarvis-pph-delivery-0001",
+  };
+  const name = "marketplace.peopleperhour.deliverables.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.delivered, true);
+  assert.equal(result.data.messageId, 311);
+  assert.equal(result.data.filename, filename);
+  assert.equal(calls.filter(call => call.path === "/v3/uploads").length, 1);
+  assert.equal(calls.filter(call => call.path === "/v3/workstreams/301/messages" && call.options.method === "POST").length, 1);
+});
+
+test("WorkStream delivery does not upload or send when the artifact is missing or the WorkStream is closed", async () => {
+  let uploadCount = 0;
+  let messageCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, status: "completed", project_id: 201 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/uploads") uploadCount++;
+    if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") messageCount++;
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, async () => null);
+  const input = {
+    workstream_id: 301,
+    artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
+    message: "The CSV is attached.",
+    idempotency_key: "jarvis-pph-delivery-0002",
+  };
+  const name = "marketplace.peopleperhour.deliverables.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"], ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /WorkStream is not in progress/i);
+  assert.equal(uploadCount, 0);
+  assert.equal(messageCount, 0);
+});
+
+test("invoice creation requires an active WorkStream, exact owner approval, idempotency and read-back of every line item", async () => {
+  const calls = [];
+  const invoice = {
+    id: 501,
+    project_id: 201,
+    amount: 120,
+    currency: "GBP",
+    status: "unpaid",
+    paid_at: null,
+    released_at: null,
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+  };
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, options });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([{ project_id: 201 }]);
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/invoices") {
+      assert.deepEqual(JSON.parse(options.body), {
+        message: "Completed the agreed CSV research.",
+        items: [{
+          description: "Food label review",
+          unit: "fixed",
+          net_amount: 120,
+          from_date: "2026-12-01",
+          to_date: "2026-12-05",
+        }],
+      });
+      assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-invoice-0001");
+      return json(invoice, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/invoices/501") return json(invoice);
+    throw new Error("Unexpected invoice request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    message: "Completed the agreed CSV research.",
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0001",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.raised, true);
+  assert.equal(result.data.invoiceId, 501);
+  assert.equal(result.data.amount, 120);
+  assert.equal(result.data.status, "unpaid");
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+
+  const replay = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/i);
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+});
+
+test("invoice creation is blocked until the active funded WorkStream is provider-confirmed invoiceable", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "POST") postCount++;
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") return json([]);
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    items: [{
+      description: "Completed food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0009",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /not list this project as invoiceable/i);
+  assert.equal(postCount, 0);
+});
+
+test("invoice creation stops when the WorkStream is not active and never submits an invoice", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "POST") postCount++;
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "completed" });
+    }
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0002",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /WorkStream is not in progress/i);
+  assert.equal(postCount, 0);
+});
+
+test("invoice creation rejects invalid dates, mixed line units and arithmetic before owner execution", async () => {
+  const fetcher = async () => { throw new Error("No network should be called."); };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const base = {
+    workstream_id: 301,
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0003",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const invalidDates = await registry.execute(name, {
+    ...base, items: [{ ...base.items[0], from_date: "2026-02-30" }],
+  }, { grantedScopes: ["owner:approval"] });
+  assert.equal(invalidDates.ok, false);
+  assert.match(invalidDates.error, /schema validation/i);
+
+  const mixedUnits = await registry.execute(name, {
+    ...base, items: [
+      base.items[0],
+      { description: "Hourly support", unit: "hour", net_amount: 10, from_date: "2026-12-01",
+        to_date: "2026-12-05", hours: 1, unit_price: 10 },
+    ],
+  }, { grantedScopes: ["owner:approval"] });
+  assert.equal(mixedUnits.ok, false);
+  assert.match(mixedUnits.error, /schema validation/i);
+
+  const incorrectHourlyMath = await registry.execute(name, {
+    ...base, items: [{ description: "Hourly support", unit: "hour", net_amount: 10,
+      from_date: "2026-12-01", to_date: "2026-12-05", hours: 2, unit_price: 10 }],
+  }, { grantedScopes: ["owner:approval"] });
+  assert.equal(incorrectHourlyMath.ok, false);
+  assert.match(incorrectHourlyMath.error, /schema validation/i);
+});
+
+test("proposal preparation creates a review command but performs no external write", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({
+        id: 201, title: "Food label compliance review", status: "open",
+        open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP",
+      });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 3, featured_proposal_credits: 1 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      assert.deepEqual(JSON.parse(options.body), { project_id: 201, amount: 120, with_vat: true });
+      return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
+    }
+    throw new Error("Preparation must not perform write requests.");
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "I can review the label against the agreed checklist and provide a cited issue log.",
+    amount: 120,
+    deposit: 30,
+    currency: "GBP",
+    unit: "fixed",
+    items: [{ description: "Label review", cost: 120 }],
+  };
+  const result = await registry.execute("marketplace.peopleperhour.proposals.prepare", input, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.status, "ready_for_owner_review");
+  assert.equal(result.data.externalActionPerformed, false);
+  assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.proposals\.submit /);
+  const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
+  assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
+  assert.match(commandInput.idempotency_key, /^jarvis-pph-[0-9a-f-]{36}$/i);
+  assert.deepEqual(calls, [
+    { path: "/v3/projects/201", method: "GET" },
+    { path: "/v3/me/proposals", method: "GET" },
+    { path: "/v3/me/credits", method: "GET" },
+    { path: "/v3/commission-estimates", method: "POST" },
+  ]);
+});
+
+test("invoice preparation creates an owner-approval command only for a live completed-work WorkStream", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, title: "Completed research", status: "in_progress", currency: "GBP" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([{ project_id: 201, label: "Completed research" }]);
+    }
+    throw new Error("Invoice preparation must not create an invoice.");
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    message: "Completed the agreed research deliverable.",
+    items: [{
+      description: "Source-linked business research CSV",
+      unit: "fixed",
+      net_amount: 85,
+      from_date: "2026-12-01",
+      to_date: "2026-12-04",
+    }],
+  };
+  const result = await registry.execute("marketplace.peopleperhour.invoices.prepare", input, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.status, "ready_for_owner_review");
+  assert.equal(result.data.externalActionPerformed, false);
+  assert.equal(result.data.expectedNetAmount, 85);
+  assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.invoices\.create /);
+  const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
+  assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
+  assert.deepEqual(calls, [
+    { path: "/v3/workstreams/301", method: "GET" },
+    { path: "/v3/projects/201", method: "GET" },
+    { path: "/v3/me/invoice-projects", method: "GET" },
+  ]);
+});
+
+test("delivery preparation checks the protected CSV and active WorkStream but never uploads or sends", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, title: "Food lead research", status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    throw new Error("Delivery preparation must not upload or send.");
+  };
+  const artifactReader = async () => ({
+    filename: "verified-food-leads.csv",
+    content: "company,website\\r\\nAcme,https://acme.example",
+    contentType: "text/csv; charset=utf-8",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader);
+  const input = {
+    workstream_id: 301,
+    artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
+    message: "The completed source-linked CSV is attached for your review.",
+  };
+  const result = await registry.execute("marketplace.peopleperhour.deliverables.prepare", input, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.status, "ready_for_owner_review");
+  assert.equal(result.data.externalActionPerformed, false);
+  assert.equal(result.data.artifact.filename, "verified-food-leads.csv");
+  assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.deliverables\.submit /);
+  const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
+  assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
+  assert.deepEqual(calls, [
+    { path: "/v3/workstreams/301", method: "GET" },
+    { path: "/v3/projects/201", method: "GET" },
+  ]);
+});
+
+test("proposal submission refuses a depleted proposal-credit balance before external POST", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 0, featured_proposal_credits: 0 });
+    }
+    if (options.method === "POST") postCount++;
+    throw new Error("Unexpected request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201, description: "A sufficiently detailed and specific proposal.", amount: 120,
+    deposit: 30, currency: "USD", unit: "fixed",
+    items: [{ description: "Review", cost: 120 }], idempotency_key: "jarvis-pph-operation-0005",
+  };
+  const name = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"], ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no remaining proposal credits/i);
+  assert.equal(postCount, 0);
+});
+
+test("proposal preparation refuses to create an approval command when credits are depleted", async () => {
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 0, featured_proposal_credits: 0 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
+    }
+    throw new Error("Unexpected request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const result = await registry.execute("marketplace.peopleperhour.proposals.prepare", {
+    project_id: 201,
+    description: "I can review the label against the agreed checklist and provide a cited issue log.",
+    amount: 120, deposit: 30, currency: "GBP", unit: "fixed",
+    items: [{ description: "Label review", cost: 120 }],
+  }, { grantedScopes: [] });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no confirmed proposal credits/i);
+});

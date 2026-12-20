@@ -15,6 +15,8 @@ export const INCOME_OPERATOR_QUALIFICATION_KEYS = [
   "payoutDestinationVerified",
   "androidInstallerQualified",
   "fiverrApiScopesQualified",
+  "peoplePerHourMarketplaceQualified",
+  "peoplePerHourEarningsQualified",
 ] as const;
 
 export type IncomeOperatorQualificationKey = typeof INCOME_OPERATOR_QUALIFICATION_KEYS[number];
@@ -105,13 +107,16 @@ const REQUIREMENTS: Array<{
     id: "marketplace_access",
     label: "Official marketplace authorization, job access and proposal/contract actions",
     requiredTools: [
-      "marketplace.upwork.oauth.status",
-      "marketplace.upwork.jobs.search",
-      "marketplace.upwork.proposals.submit",
-      "marketplace.upwork.contracts.read",
-      "marketplace.upwork.contracts.accept",
+      "marketplace.peopleperhour.account.status",
+      "marketplace.peopleperhour.projects.search",
+      "marketplace.peopleperhour.projects.recommended",
+      "marketplace.peopleperhour.projects.read",
+      "marketplace.peopleperhour.proposals.submit",
+      "marketplace.peopleperhour.proposals.list",
+      "marketplace.peopleperhour.workstreams.list",
+      "marketplace.peopleperhour.workstreams.read",
     ],
-    qualification: "marketplaceOAuthScopesQualified",
+    qualification: "peoplePerHourMarketplaceQualified",
     incomeCritical: true,
   },
   {
@@ -174,20 +179,23 @@ const REQUIREMENTS: Array<{
   },
   {
     id: "artifact_quality_and_delivery",
-    label: "Create, quality-check and deliver contract artifacts",
+    label: "Create source-linked research CSVs, validate them and deliver the exact artifact through an active PeoplePerHour WorkStream",
     requiredTools: [
-      "artifacts.create",
-      "artifacts.validate",
-      "marketplace.deliverables.submit",
+      "business.research.deliver",
+      "marketplace.peopleperhour.deliverables.submit",
     ],
     qualification: "artifactDeliveryQualified",
     incomeCritical: true,
   },
   {
     id: "earnings_and_payout_tracking",
-    label: "Read contract earnings and payout status",
-    requiredTools: ["marketplace.earnings.read", "marketplace.payouts.read"],
-    qualification: "payoutAdapterQualified",
+    label: "Read PeoplePerHour invoice earnings and platform balances, and raise owner-approved completion invoices",
+    requiredTools: [
+      "marketplace.peopleperhour.earnings.read",
+      "marketplace.peopleperhour.invoices.read",
+      "marketplace.peopleperhour.invoices.create",
+    ],
+    qualification: "peoplePerHourEarningsQualified",
     incomeCritical: true,
   },
   {
@@ -262,12 +270,12 @@ export function assessIncomeOperatorReadiness(
     capabilities,
     qualificationAttestation,
     limitations: [
-      "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
+      "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions. PeoplePerHour sandbox responses and synthetic provider records never qualify live execution.",
       "The official-source tool reads same-provider public pages and returns excerpts as evidence candidates only; it does not establish legal authority, completeness, freshness or eligibility.",
       "Business research outputs are source-linked candidates, not independently verified businesses or permission to contact them; a human must review the data and applicable outreach rules. The current Worker produces an import-ready CSV, not a Google Sheet, until an authorized Sheets integration is connected.",
       "Service offers remain drafts until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
       "The current chat endpoint is rate-limited but does not establish an authenticated owner principal; account linking, external sharing and privileged marketplace actions must remain disabled until owner authentication and per-action approvals are qualified.",
-      "Marketplace actions must use an official, authorized API/MCP integration and obey provider terms. Do not scrape pages or automate prohibited UI interactions.",
+      "PeoplePerHour live operation requires a member API key provisioned as a Worker secret; the key can act as the account. Sandbox records are simulated and never qualify live income execution. Proposal and invoice creation are exact-action biometric approvals; ambiguous POST outcomes must be reconciled with the existing idempotency key before another attempt.",
       "Fiverr API access requires an approved confidential OAuth client and user consent with PKCE; there is no self-service client registration. Current documented seller Gig endpoints are read-only, so publishing a Gig, accepting orders, submitting deliveries and reading payouts require separately verified supported routes.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",

@@ -86,6 +86,40 @@ export async function createCsvArtifact(
   };
 }
 
+/** Read a CSV artifact from inside the authenticated Worker after its owner-approved
+ * action has passed the registry gate. The public bearer token is intentionally
+ * not needed or returned; integrity, type and expiry checks remain mandatory.
+ */
+export async function readCsvArtifactForOwner(
+  db: D1ArtifactDatabase,
+  id: string,
+  nowMs = Date.now(),
+): Promise<StoredCsvArtifact | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return null;
+  const row = await db.prepare(
+    "SELECT filename, content_type, content, content_sha256, expires_at FROM income_artifacts WHERE artifact_id = ?"
+  ).bind(id).first();
+  if (!row) return null;
+  const expiresAt = String(row.expires_at || "");
+  const expiry = Date.parse(expiresAt);
+  if (!Number.isFinite(expiry) || expiry <= nowMs) {
+    await db.prepare("DELETE FROM income_artifacts WHERE artifact_id = ?").bind(id).run();
+    return null;
+  }
+  const content = String(row.content || "");
+  if (new TextEncoder().encode(content).byteLength > MAX_CSV_BYTES ||
+      await sha256Hex(content) !== String(row.content_sha256 || "") ||
+      row.content_type !== "text/csv; charset=utf-8") {
+    return null;
+  }
+  return {
+    filename: safeFilename(String(row.filename || "business-leads")),
+    content,
+    contentType: "text/csv; charset=utf-8",
+    expiresAt,
+  };
+}
+
 export async function readCsvArtifact(
   db: D1ArtifactDatabase,
   id: string,

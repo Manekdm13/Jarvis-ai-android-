@@ -226,6 +226,14 @@ function evaluateFreelanceFit(input: FreelanceFitInput, registeredTools: Array<{
     "food.calculate": ["food science", "food formulation", "nutrition calculation", "food calculation"],
     "freelance.evaluate": ["freelance project screening", "job listing evaluation"],
     "freelance.proposal.draft": ["proposal drafting", "freelance proposal"],
+    "business.research.deliver": [
+      "business research", "company contact research", "public business research",
+      "business lead research", "company leads", "public contact research",
+      "prospect list", "lead list", "business directory research",
+    ],
+    "marketplace.peopleperhour.projects.recommended": ["peopleperhour recommended projects", "people per hour recommended jobs", "recommended freelance projects"],
+    "marketplace.peopleperhour.projects.search": ["peopleperhour project search", "people per hour project search"],
+    "marketplace.peopleperhour.projects.read": ["peopleperhour project review", "people per hour project review"],
   };
   const matchedCapabilities = registeredTools
     .filter((tool) => (aliases[tool.name] || []).some((term) =>

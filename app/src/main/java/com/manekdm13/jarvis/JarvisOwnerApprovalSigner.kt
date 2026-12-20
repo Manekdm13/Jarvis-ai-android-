@@ -63,6 +63,79 @@ internal class JarvisOwnerApprovalSigner {
         )
     }
 
+    /** Signs one exact registered Worker tool and input after a fresh biometric prompt. */
+    fun signToolActionWithBiometric(
+        activity: Activity,
+        toolName: String,
+        input: JSONObject,
+        onSigned: (JSONObject) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            onError("Owner approval signing requires Android 9 or later biometric crypto support.")
+            return
+        }
+        try {
+            val registration = registration()
+            check(registration.hardwareBacked) {
+                "This device did not report hardware-backed owner key storage; signing is disabled."
+            }
+            val inputValues = JarvisOwnerApprovalCanonicalizer.toPlainObject(input)
+            val unsignedValues = JarvisOwnerActionApprovalEnvelope.create(
+                ownerId = registration.ownerId,
+                signingKeyId = registration.signingKeyId,
+                toolName = toolName,
+                input = inputValues
+            )
+            val unsigned = JSONObject().apply {
+                unsignedValues.forEach { (key, value) ->
+                    put(key, if (key == "input") input else value)
+                }
+            }
+            val approvalBytes = JarvisOwnerApprovalCanonicalizer.approvalBytes(unsignedValues)
+            val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
+            signature.initSign(getOrCreateKeyPair().private)
+
+            val executor: Executor = activity.mainExecutor
+            val prompt = BiometricPrompt.Builder(activity)
+                .setTitle("Approve JARVIS tool action")
+                .setSubtitle("Authenticate to approve this exact action: $toolName")
+                .setNegativeButton("Cancel", executor) { _: DialogInterface, _: Int ->
+                    onError("Owner approval signing was cancelled. No action was sent.")
+                }
+                .build()
+            prompt.authenticate(
+                BiometricPrompt.CryptoObject(signature),
+                CancellationSignal(),
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        onError("Owner authentication failed: $errString")
+                    }
+
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        try {
+                            val authenticatedSignature = result.cryptoObject?.signature
+                                ?: error("Android did not return the authenticated signing operation.")
+                            val signedBytes = JarvisOwnerApprovalSignatureOperation.signAfterAuthentication(
+                                authenticatedSignature,
+                                approvalBytes
+                            )
+                            onSigned(
+                                JSONObject(unsigned.toString())
+                                    .put("signature", JarvisOwnerApprovalSignatureEncoding.encodeDerEcdsa(signedBytes))
+                            )
+                        } catch (error: Exception) {
+                            onError("Owner approval could not be signed: ${error.message ?: "unknown error"}")
+                        }
+                    }
+                }
+            )
+        } catch (error: Exception) {
+            onError("Owner action approval is unavailable: ${error.message ?: "unknown error"}")
+        }
+    }
+
     /**
      * Starts a one-use biometric operation. The callback receives the complete
      * owner-signed approval object; callers must persist it before dispatch.

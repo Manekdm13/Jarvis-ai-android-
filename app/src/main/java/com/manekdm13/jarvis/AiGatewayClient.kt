@@ -256,6 +256,48 @@ internal object AiGatewayClient {
         }
     }
 
+    /** Sends an owner-signed exact tool action over the already paired Android device channel. */
+    fun executeOwnerApprovedAction(baseUrl: String, signedApproval: JSONObject): JSONObject {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val payload = JSONObject(signedApproval.toString())
+        val endpoint = "$cleanBase/v1/owner/actions/execute"
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            instanceFollowRedirects = false
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/owner/actions/execute", payload.toString())
+                .forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val response = runCatching { JSONObject(responseText) }.getOrNull()
+            if (status !in 200..299) {
+                throw AiGatewayHttpException(
+                    status,
+                    response?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Owner-approved tool execution returned HTTP $status."
+                )
+            }
+            val confirmed = response
+                ?: throw IllegalStateException("Gateway returned an unreadable owner-action response.")
+            require(confirmed.optBoolean("ok", false) &&
+                confirmed.optString("tool") == signedApproval.optString("tool_name") &&
+                confirmed.optString("approvalId") == signedApproval.optString("approval_id")) {
+                "Gateway did not confirm the exact owner-approved tool action."
+            }
+            return confirmed
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Returns model-generated PCM audio while keeping the Gemini key on the Worker. */
     fun synthesizeSpeech(baseUrl: String, text: String, voice: String = "Kore"): Pair<ByteArray, Int> {
         val cleanBase = baseUrl.trim().trimEnd('/')

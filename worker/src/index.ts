@@ -3,6 +3,7 @@ import { createCanonicalMission, loadCanonicalMission, MissionContractError, typ
 export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
 import { D1OwnerApprovalConsumptionStore } from "./owner_approval_store.ts";
+import { verifyOwnerActionApprovalEnvelope } from "./owner_action_approval.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
@@ -10,11 +11,12 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
-import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
+import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
-import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
+import { createCsvArtifact, readCsvArtifact, readCsvArtifactForOwner } from "./income_artifact_store.ts";
 import {
   classifyProviderFailure,
   providerCanAttempt,
@@ -30,6 +32,11 @@ export interface Env {
   DEVICE_DB?: D1Like;
   MISSION_WORKFLOW?: { create(options: { id: string; params: { missionId: string; ownerDeviceId: string } }): Promise<{ id: string }>; get(id: string): Promise<unknown> };
   JARVIS_DEVICE_TOKEN?: string;
+  PPH_API_KEY?: string;
+  PPH_SANDBOX_ENABLED?: string;
+  JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK?: string;
+  JARVIS_OWNER_APPROVAL_OWNER_ID?: string;
+  JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
   BROWSER?: any;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
@@ -1091,6 +1098,161 @@ function providerOrder(message: string, env: Env): Provider[] {
   return preferred.filter((provider) => enabled.has(provider));
 }
 
+function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string): { registry: ToolRegistry; router: BrainToolRouter } {
+  const registry = new ToolRegistry(
+    undefined,
+    env.DEVICE_DB ? new D1OwnerApprovalConsumptionStore(env.DEVICE_DB) : undefined,
+  );
+  const publicSearch = env.BROWSER
+    ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
+    : undefined;
+  registerCoreTools(registry, publicSearch);
+  const loadIncomeQualification = async () => {
+    const qualification = await verifyIncomeOperatorQualificationAttestation({
+      attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
+      publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
+      expectedOwnerId: env.INCOME_OPERATOR_OWNER_ID,
+      authenticatedDeviceId: deviceId,
+      expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
+      expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
+    });
+    // A signed capability attestation cannot turn a sandbox or disconnected
+    // marketplace into live income execution. Live PPH tools need the secret.
+    if (!env.PPH_API_KEY?.trim()) {
+      delete qualification.evidence.peoplePerHourMarketplaceQualified;
+      delete qualification.evidence.peoplePerHourEarningsQualified;
+    }
+    return qualification;
+  };
+  if (publicSearch) {
+    registerIncomeOpportunityTools(registry, publicSearch, loadIncomeQualification);
+    registerIncomeSourceVerificationTool(registry, publicSearch, (target, signal) => readPublicOfficialPage(env, target, signal));
+  }
+  registerIncomeOperatorReadinessTool(registry, loadIncomeQualification);
+  registerIncomeDelegationPolicyTool(registry);
+  registerPeoplePerHourTools(
+    registry,
+    env,
+    fetch,
+    env.DEVICE_DB ? (artifactId) => readCsvArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined,
+    async () => {
+      const qualification = await loadIncomeQualification();
+      // The PPH adapter checks this immediately before each consequential live
+      // submission. Readiness sees the complete registry, including tools
+      // registered below, because the callback runs only during execution.
+      return assessIncomeOperatorReadiness(
+        registry.list().map((tool) => tool.name),
+        qualification.evidence,
+        qualification.attestation,
+      );
+    },
+  );
+  if (env.BROWSER && publicSearch) {
+    const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
+    registerBusinessResearchDeliveryTool(
+      registry,
+      publicSearch,
+      (target, signal) => readPublicOfficialPage(env, target, signal),
+      env.DEVICE_DB && artifactOrigin
+        ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, artifactOrigin, filename, content)
+        : undefined,
+      artifactOrigin || undefined,
+    );
+  }
+  registerFoodScienceTools(registry);
+  registerServiceBusinessTools(registry);
+  return { registry, router: new BrainToolRouter(registry, registry.list().map(tool => tool.name)) };
+}
+
+async function readBoundedUtf8Body(request: Request, maxBytes: number): Promise<string> {
+  const declaredLength = request.headers.get("Content-Length");
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) {
+      throw new TypeError("Invalid Content-Length.");
+    }
+    if (parsedLength > maxBytes) throw new RangeError("Request body is too large.");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new RangeError("Request body is too large.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+export async function handleOwnerActionExecution(
+  request: Request,
+  env: Env,
+  deviceId: string,
+  requestOrigin: string,
+  routerFactory: typeof createBrainToolRouter = createBrainToolRouter,
+): Promise<Response> {
+  if (!env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK ||
+      !env.JARVIS_OWNER_APPROVAL_OWNER_ID ||
+      !env.JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID) {
+    return json({ error: "Pinned owner approval verification is not configured." }, 503);
+  }
+  let raw: string;
+  try { raw = await readBoundedUtf8Body(request, 24_000); }
+  catch (error) {
+    if (error instanceof RangeError) return json({ error: "Owner approval request is too large." }, 413);
+    return json({ error: "Owner approval request body is invalid or unreadable." }, 400);
+  }
+  let envelope: unknown;
+  try { envelope = JSON.parse(raw); }
+  catch { return json({ error: "Owner approval request is not valid JSON." }, 400); }
+  let approval;
+  try {
+    approval = await verifyOwnerActionApprovalEnvelope(env, envelope);
+  } catch (error) {
+    return json({
+      error: error instanceof Error ? error.message : "Owner approval verification failed.",
+    }, 401);
+  }
+  const record = envelope as Record<string, unknown>;
+  const { registry, router } = routerFactory(env, deviceId, requestOrigin);
+  const definition = registry.list().find(tool => tool.name === approval.toolName);
+  if (!definition || !definition.requiredScopes.includes("owner:approval")) {
+    return json({ error: "This tool is not registered as an owner-approval-gated consequential action." }, 403);
+  }
+  const routed = await router.route(
+    { tool: approval.toolName, input: record.input },
+    {
+      grantedScopes: ["owner:approval"],
+      ownerApproval: approval,
+      requestId: approval.approvalId,
+    },
+  );
+  if (!routed.routed) return json({ error: routed.reason }, 403);
+  if (!routed.result.ok) {
+    const error = routed.result.error;
+    const status = /storage is unavailable|not configured/i.test(error) ? 503 :
+      /permission is not granted|approval/i.test(error) ? 403 : 409;
+    return json({ ok: false, tool: approval.toolName, error }, status);
+  }
+  return json({ ok: true, approvalId: approval.approvalId, tool: approval.toolName, result: routed.result });
+}
+
 const JARVIS_PATCH_RESPONSE_SCHEMA = {
   type: "object",
   properties: { summary: { type: "string" }, patch: { type: "string" } },
@@ -1497,7 +1659,7 @@ export default {
       });
     }
     const protectedPost = request.method === "POST" &&
-      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/create", "/v1/missions/status"].includes(url.pathname);
+      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/create", "/v1/missions/status", "/v1/owner/actions/execute"].includes(url.pathname);
     if (!protectedPost) return json({ error: "Not found" }, 404);
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const edgeRate = await env.CHAT_LIMITER.limit({ key: "auth-ip:" + clientIp });
@@ -1507,6 +1669,7 @@ export default {
     const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
     if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
     if (url.pathname === "/v1/missions/create") return handleMissionCreate(request, env, authentication.deviceId);
+    if (url.pathname === "/v1/owner/actions/execute") return handleOwnerActionExecution(request, env, authentication.deviceId, url.origin);
     if (url.pathname === "/v1/missions/status") return handleMissionStatus(request, env, authentication.deviceId);
     if (url.pathname === "/v1/tts") return handleTts(request, env);
     if (url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
@@ -1645,47 +1808,7 @@ export default {
     }
     // Build a request-scoped registry: browser access exists only when the trusted
     // Cloudflare Browser binding is present for this Worker request.
-    const coreToolRegistry = new ToolRegistry(
-      undefined,
-      env.DEVICE_DB ? new D1OwnerApprovalConsumptionStore(env.DEVICE_DB) : undefined,
-    );
-    const publicSearch = env.BROWSER
-      ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
-      : undefined;
-    registerCoreTools(coreToolRegistry, publicSearch);
-    const loadIncomeQualification = () =>
-      verifyIncomeOperatorQualificationAttestation({
-        attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
-        publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
-        expectedOwnerId: env.INCOME_OPERATOR_OWNER_ID,
-        authenticatedDeviceId: authentication.deviceId,
-        expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
-        expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
-      });
-    if (publicSearch) {
-      registerIncomeOpportunityTools(coreToolRegistry, publicSearch, loadIncomeQualification);
-      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
-    }
-    registerIncomeOperatorReadinessTool(coreToolRegistry, loadIncomeQualification);
-    registerIncomeDelegationPolicyTool(coreToolRegistry);
-    if (env.BROWSER && publicSearch) {
-      const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || url.origin;
-      registerBusinessResearchDeliveryTool(
-        coreToolRegistry,
-        publicSearch,
-        (sourceUrl, signal) => readPublicOfficialPage(env, sourceUrl, signal),
-        env.DEVICE_DB && artifactOrigin
-          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, artifactOrigin, filename, content)
-          : undefined,
-        artifactOrigin || undefined,
-      );
-    }
-    registerFoodScienceTools(coreToolRegistry);
-    registerServiceBusinessTools(coreToolRegistry);
-    const brainToolRouter = new BrainToolRouter(
-      coreToolRegistry,
-      coreToolRegistry.list().map((tool) => tool.name),
-    );
+    const { registry: coreToolRegistry, router: brainToolRouter } = createBrainToolRouter(env, authentication.deviceId, url.origin);
     // The public chat endpoint has no authenticated permission principal yet.
     // Expose only this deterministic, no-scope calculator until that exists.
     const mathExpression = extractExplicitMathExpression(message);
@@ -1757,7 +1880,7 @@ export default {
     // Brain plans at most four sequential registered-tool steps. The router
     // preflights every tool name, resolves only prior-step output references,
     // and stops at the first failed step.
-    const maybeToolTask = !jsonPatchMode && !shouldUseCouncil(message) && /\b(?:calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|improv|capabilit|install|download|play store|account|register|freelance|client|upwork|fiverr|freelancer|project listing|apply for|application|proposal|contract|submit|deliver|upload|payment|payout|withdraw|bank|earn|earning|earnings|income|microtask|adsense|monetiz|google opinion|youtube partner|online work|make money|job|jobs|work on its own|autonomous worker|complete work|deliver work)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
+    const maybeToolTask = !jsonPatchMode && !shouldUseCouncil(message) && /\b(?:peopleperhour|people per hour|pph|workstream|calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|improv|capabilit|install|download|play store|account|register|freelance|client|upwork|fiverr|freelancer|project listing|apply for|application|proposal|contract|submit|deliver|upload|payment|payout|withdraw|bank|earn|earning|earnings|income|microtask|adsense|monetiz|google opinion|youtube partner|online work|make money|job|jobs|work on its own|autonomous worker|complete work|deliver work)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
     const toolCatalog = coreToolRegistry.list();
     if (maybeToolTask && toolCatalog.length > 0) {
       const selectionSystem = [
@@ -1770,6 +1893,7 @@ export default {
         "For scholarship screening, use scholarships.evaluate only with structured opportunity facts supplied by the user or a prior trusted result; treat missing criteria as unknown and never invent eligibility or deadlines.",
         "For scholarship searches, use scholarships.discover first to find public candidate links; label them unverified and never infer official status, eligibility, funding coverage, or deadlines from snippets. Use scholarships.evaluate only when structured criteria are explicitly present in trusted source content or supplied facts.",
         "When the owner asks what JARVIS can sell as services, use business.services.discover with ownerName Faizan and the requested target market. Advertise only offers backed by registered specialist tools; distinguish a narrow implemented tool from proven end-to-end delivery. Keep every listing as a draft for owner review. Never publish, message clients, accept contracts or move money.",
+        "For PeoplePerHour income discovery, first use marketplace.peopleperhour.projects.recommended to retrieve account-profile matched opportunities, then use marketplace.peopleperhour.projects.search for broader matching and marketplace.peopleperhour.projects.read for each shortlisted project. Evaluate the exact title and description with freelance.evaluate; this matches only registered JARVIS capabilities and remains screened_not_verified, never a promise of competence. Only offer a practical-test path for tasks matched to a genuinely registered tool such as business.research.deliver; never promise generic writing, coding, design or consulting work based on keyword overlap. Treat listings as candidates, check country/remote eligibility, required skills, scope, budget, currency, prefunding and terms, and compare each requirement with capabilities JARVIS has actually demonstrated. Never invent owner experience, credentials, portfolio or availability. Before proposing, check marketplace.peopleperhour.account.status for account identity, API limits and proposal credits, and inspect existing submissions with marketplace.peopleperhour.proposals.list. For an application, call marketplace.peopleperhour.proposals.prepare with the exact reviewed project ID, proposal text, amount, deposit, currency, unit and fixed-price line items. Preparation checks the live project, account proposal credits and the provider commission estimate; display these before review. For completed work, use marketplace.peopleperhour.invoices.prepare or marketplace.peopleperhour.deliverables.prepare. These prepare tools do not perform external actions; they return the exact command for owner review. Never invoke owner-gated proposal, invoice or delivery tools inside Brain missions because the planner has no owner:approval scope. Present the complete approvalCommand for the owner to send back to Android; Android displays the full exact input and requires fresh biometrics. A proposal is not an award: do not begin work until the proposal is accepted, an active WorkStream exists and required prefunding/deposit is confirmed. Never ask for or expose the PeoplePerHour API key.",
         "For freelance job discovery, use freelance.discover with the user's supplied skills and concise experience summary. Treat results only as unverified public leads from Upwork or Freelancer; never claim a client is legitimate or a job is active from a search snippet. Do not sign in, contact clients, accept contracts, or submit proposals.",
                 "When evaluating a specific freelance listing, use freelance.evaluate with the exact supplied job title and description plus only the user-provided skills and experience. Explain its score as text overlap only, surface extracted requirements and warnings, and never treat it as proof of ability or client legitimacy.",
                 "When the owner asks whether JARVIS can complete paid work end-to-end, or asks it to do work autonomously, call income.operator.readiness first. Distinguish missing, wired-but-unqualified and independently qualified capabilities. Never infer a live marketplace, execution host, deliverable, payout or Android installer from tool names or CI tests. State blockers and do not claim end-to-end readiness unless the readiness tool reports every required capability qualified. ",
@@ -1856,6 +1980,134 @@ export default {
                   lines.push(item.url);
                 });
                 lines.push(String(discovery.limitation || "Verify every criterion on the awarding body's official page."));
+              } else if (step.tool === "marketplace.peopleperhour.projects.search" && data !== null &&
+                  typeof data === "object" && !Array.isArray(data)) {
+                const pph = data as { projects?: unknown; pagination?: unknown; environment?: unknown };
+                const projects = Array.isArray(pph.projects) ? pph.projects : [];
+                lines.push("PeoplePerHour published project search (" + String(pph.environment || "unknown") + "):");
+                projects.slice(0, 20).forEach((item: any) => {
+                  if (!item || typeof item.id !== "number" || typeof item.title !== "string") return;
+                  lines.push("\nProject " + item.id + ": " + item.title);
+                  lines.push("Status: " + String(item.status || "unknown") + " | proposals open: " + String(item.open_for_proposals === true));
+                  lines.push("Budget: " + String(item.budget ?? "not stated") + " " + String(item.currency || "currency unknown") +
+                    " | pricing: " + String(item.pricing || "unknown") + " | location: " + String(item.location_type || "unknown"));
+                  if (typeof item.expires_at === "string") lines.push("Closes: " + item.expires_at);
+                  if (typeof item.description === "string") lines.push(item.description.slice(0, 1000));
+                  lines.push("Verify scope, eligibility, prefunding and owner capability before preparing a proposal.");
+                });
+                if (!projects.length) lines.push("No PPH projects were returned for this search.");
+                if (pph.pagination) lines.push("Pagination: " + JSON.stringify(pph.pagination).slice(0, 800));
+              } else if (step.tool === "marketplace.peopleperhour.proposals.list" && data !== null &&
+                  typeof data === "object" && !Array.isArray(data)) {
+                const pph = data as { proposals?: unknown; pagination?: unknown; environment?: unknown };
+                const proposals = Array.isArray(pph.proposals) ? pph.proposals : [];
+                lines.push("PeoplePerHour proposals submitted by this account (" + String(pph.environment || "unknown") + "):");
+                proposals.slice(0, 30).forEach((item: any) => {
+                  if (!item || typeof item.id !== "number" || typeof item.project_id !== "number") return;
+                  lines.push("Proposal " + item.id + " | Project " + item.project_id + " | " +
+                    String(item.status || "unknown") + " | " + String(item.amount ?? "unknown") + " " +
+                    String(item.currency || "") + " | " + String(item.unit || "unknown"));
+                  if (typeof item.description === "string") lines.push(item.description.slice(0, 600));
+                  lines.push("Accepted proposals still require an active WorkStream and funding check before work begins.");
+                });
+                if (!proposals.length) lines.push("No proposals were returned for the selected filters.");
+                if (pph.pagination) lines.push("Pagination: " + JSON.stringify(pph.pagination).slice(0, 700));
+              } else if (step.tool === "marketplace.peopleperhour.projects.recommended" && data !== null &&
+                  typeof data === "object" && !Array.isArray(data)) {
+                const pph = data as { projects?: unknown; environment?: unknown; pagination?: unknown };
+                const projects = Array.isArray(pph.projects) ? pph.projects : [];
+                lines.push("PeoplePerHour account-profile recommended projects (" + String(pph.environment || "unknown") + "):");
+                projects.slice(0, 25).forEach((item: any) => {
+                  if (!item || typeof item.id !== "number" || typeof item.title !== "string") return;
+                  lines.push("\nProject " + item.id + ": " + item.title);
+                  lines.push("Status: " + String(item.status || "unknown") +
+                    " | open: " + String(item.open_for_proposals === true) +
+                    " | prefunded: " + String(item.prefunded === true) +
+                    " | prefunding required: " + String(item.prefunding_required === true));
+                  lines.push("Budget: " + String(item.budget ?? "not stated") + " " + String(item.currency || "unknown") +
+                    " | pricing: " + String(item.pricing || "unknown") +
+                    " | location: " + String(item.location_type || "unknown"));
+                  lines.push("Duration: " + String(item.duration || "not stated") +
+                    " | experience level: " + String(item.experience ?? "not stated") +
+                    " | expires: " + String(item.expires_at || "not stated"));
+                  if (typeof item.description === "string") lines.push(item.description.slice(0, 1400));
+                  lines.push("Next: read this project and run JARVIS capability screening. A recommendation is not proof of eligibility or an award.");
+                });
+                if (!projects.length) lines.push("The connected PPH profile returned no recommended projects.");
+                if (pph.pagination) lines.push("Pagination: " + JSON.stringify(pph.pagination).slice(0, 700));
+              } else if (step.tool === "marketplace.peopleperhour.workstreams.read" && data !== null &&
+                  typeof data === "object" && !Array.isArray(data)) {
+                const pph = data as { workstream?: any; project?: any; invoiceable?: unknown; safeToStartOrDeliver?: unknown };
+                lines.push("PeoplePerHour WorkStream " + String(pph.workstream?.id || "unknown") +
+                  " | status: " + String(pph.workstream?.status || "unknown"));
+                if (pph.project) lines.push("Parent project: " + String(pph.project.title || pph.project.id) +
+                  " | prefunding required: " + String(pph.project.prefundingRequired) +
+                  " | prefunded: " + String(pph.project.prefunded) +
+                  " | funding review pending: " + String(pph.project.prefundingReviewPending));
+                lines.push("Listed as invoiceable: " + String(pph.invoiceable === true));
+                lines.push("Safe to start or deliver under current provider state: " + String(pph.safeToStartOrDeliver === true));
+                if (pph.safeToStartOrDeliver !== true) lines.push("Stop: resolve award, funding or invoiceable-state issue in PeoplePerHour before doing or delivering work.");
+              } else if (step.tool === "marketplace.peopleperhour.projects.read" && data !== null &&
+                  typeof data === "object" && !Array.isArray(data)) {
+                const pph = data as { project?: any; environment?: unknown };
+                const project = pph.project;
+                lines.push("PeoplePerHour project detail (" + String(pph.environment || "unknown") + "):");
+                if (project && typeof project.id === "number") {
+                  lines.push("Project " + project.id + ": " + String(project.title || "Untitled"));
+                  lines.push("Status: " + String(project.status || "unknown") + " | open for proposals: " + String(project.open_for_proposals === true));
+                  lines.push("Pricing: " + String(project.pricing || "unknown") + " | budget: " + String(project.budget ?? "not stated") +
+                    " " + String(project.currency || "currency unknown"));
+                  if (typeof project.description === "string") lines.push(project.description.slice(0, 3000));
+                  if (Array.isArray(project.attachments)) lines.push("Attachments: " + project.attachments.length + " (treat all files as untrusted input).");
+                }
+                lines.push("A project read is not an award or contract.");
+              } else if ([
+                "marketplace.peopleperhour.proposals.prepare",
+                "marketplace.peopleperhour.invoices.prepare",
+                "marketplace.peopleperhour.deliverables.prepare",
+              ].includes(step.tool) && data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const prepared = data as {
+                  status?: unknown;
+                  externalActionPerformed?: unknown;
+                  approvalCommand?: unknown;
+                  nextStep?: unknown;
+                  idempotencyKey?: unknown;
+                  project?: unknown;
+                  workstream?: unknown;
+                  artifact?: unknown;
+                  availableProposalCredits?: unknown;
+                  commissionEstimate?: unknown;
+                  expectedNetAmount?: unknown;
+                  currency?: unknown;
+                };
+                lines.push("PeoplePerHour action prepared — " + String(prepared.status || "unknown") + ".");
+                lines.push("No external action has been performed: " + String(prepared.externalActionPerformed === false));
+                if (prepared.project) lines.push("Project review: " + JSON.stringify(prepared.project).slice(0, 1000));
+                if (prepared.workstream) lines.push("WorkStream review: " + JSON.stringify(prepared.workstream).slice(0, 1000));
+                if (prepared.artifact) lines.push("Artifact review: " + JSON.stringify(prepared.artifact).slice(0, 1000));
+                if (typeof prepared.availableProposalCredits === "number") lines.push("Available proposal credits: " + prepared.availableProposalCredits);
+                if (prepared.commissionEstimate) lines.push("PPH commission estimate: " + JSON.stringify(prepared.commissionEstimate).slice(0, 1200));
+                if (typeof prepared.expectedNetAmount === "number") lines.push("Expected invoice net amount: " + prepared.expectedNetAmount + " " + String(prepared.currency || ""));
+                if (typeof prepared.idempotencyKey === "string") lines.push("Provider idempotency key: " + prepared.idempotencyKey);
+                if (typeof prepared.approvalCommand === "string") {
+                  lines.push("Exact owner-review command (copy it unchanged, inspect the Android dialog, then complete biometrics):");
+                  lines.push(prepared.approvalCommand);
+                }
+                lines.push(String(prepared.nextStep || "Review all terms and approve only the exact action you intend."));
+              } else if (step.tool === "income.operator.readiness" && data !== null &&
+                  typeof data === "object" && !Array.isArray(data)) {
+                const readiness = data as { incomeWorkflowReady?: unknown; endToEndOperatorReady?: unknown; capabilities?: unknown; limitations?: unknown; qualificationAttestation?: any };
+                lines.push("JARVIS income-operator production qualification: " + (readiness.incomeWorkflowReady === true ? "qualified" : "NOT READY"));
+                lines.push("End-to-end operator ready: " + String(readiness.endToEndOperatorReady === true));
+                if (readiness.qualificationAttestation) lines.push("Independent qualification attestation: " + String(readiness.qualificationAttestation.status || "unknown"));
+                if (Array.isArray(readiness.capabilities)) readiness.capabilities.forEach((item: any) => {
+                  if (!item || typeof item.label !== "string") return;
+                  lines.push("- " + item.label + ": " + String(item.status || "unknown") +
+                    (Array.isArray(item.missingTools) && item.missingTools.length ? " | missing tools: " + item.missingTools.join(", ") : ""));
+                });
+                if (Array.isArray(readiness.limitations)) readiness.limitations.forEach((item: unknown) => {
+                  if (typeof item === "string") lines.push("Limitation: " + item);
+                });
               } else if (step.tool === "income.opportunities.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const income = data as { country?: unknown; checkedAt?: unknown; verification?: unknown; results?: unknown; limitations?: unknown };
                 const candidates = Array.isArray(income.results) ? income.results : [];
