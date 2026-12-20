@@ -112,6 +112,14 @@ test("mission rejects path traversal and excessive resource budgets", () => {
   const excessive = structuredClone(valid);
   excessive.resource_limits.max_parallel_tasks = 99;
   assert.throws(() => validateMissionInput(excessive), MissionContractError);
+
+  const duplicatePaths = structuredClone(valid);
+  duplicatePaths.allowed_paths = ["worker/src", "worker/src"];
+  assert.throws(() => validateMissionInput(duplicatePaths), /unique and cannot collide by case/);
+
+  const caseCollidingPaths = structuredClone(valid);
+  caseCollidingPaths.allowed_paths = ["worker/src", "WORKER/SRC"];
+  assert.throws(() => validateMissionInput(caseCollidingPaths), /unique and cannot collide by case/);
 });
 test("canonical mission reads reconcile the immutable contract and every persisted task row", async () => {
   const ledger = await makeStoredLedger();
