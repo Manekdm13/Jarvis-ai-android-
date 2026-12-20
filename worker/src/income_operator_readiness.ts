@@ -176,11 +176,10 @@ const REQUIREMENTS: Array<{
   },
   {
     id: "artifact_quality_and_delivery",
-    label: "Create, quality-check and deliver contract artifacts",
+    label: "Create source-linked research CSVs, validate them and deliver the exact artifact through an active PeoplePerHour WorkStream",
     requiredTools: [
-      "artifacts.create",
-      "artifacts.validate",
-      "marketplace.deliverables.submit",
+      "business.research.deliver",
+      "marketplace.peopleperhour.deliverables.submit",
     ],
     qualification: "artifactDeliveryQualified",
     incomeCritical: true,
@@ -268,7 +267,7 @@ export function assessIncomeOperatorReadiness(
     capabilities,
     qualificationAttestation,
     limitations: [
-      "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions.",
+      "A registered tool is only wiring evidence; production readiness requires independent live qualification of credentials, permissions, provider health and postconditions. PeoplePerHour sandbox responses and synthetic provider records never qualify live execution.",
       "The official-source tool reads same-provider public pages and returns excerpts as evidence candidates only; it does not establish legal authority, completeness, freshness or eligibility.",
       "Business research outputs are source-linked candidates, not independently verified businesses or permission to contact them; a human must review the data and applicable outreach rules. The current Worker produces an import-ready CSV, not a Google Sheet, until an authorized Sheets integration is connected.",
       "Service offers remain drafts until an authorized platform adapter can publish capability-backed listings under the owner-owned profile where AI-assisted service providers are permitted.",
