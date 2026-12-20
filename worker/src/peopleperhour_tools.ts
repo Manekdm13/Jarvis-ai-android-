@@ -47,11 +47,11 @@ async function readPphResponseTextLimited(response: Response, maxBytes: number, 
   const declaredLength = response.headers.get("Content-Length");
   if (declaredLength !== null) {
     if (!/^\d+$/.test(declaredLength) || !Number.isSafeInteger(Number(declaredLength))) {
-      await response.body?.cancel().catch(() => undefined);
+      void response.body?.cancel().catch(() => undefined);
       throw new ToolExecutionError("PeoplePerHour " + label + " response had an invalid Content-Length.", false);
     }
     if (Number(declaredLength) > maxBytes) {
-      await response.body?.cancel().catch(() => undefined);
+      void response.body?.cancel().catch(() => undefined);
       throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
     }
   }
@@ -66,7 +66,7 @@ async function readPphResponseTextLimited(response: Response, maxBytes: number, 
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
-        try { await reader.cancel(); } catch { /* already closed */ }
+        void reader.cancel().catch(() => undefined);
         throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
       }
       chunks.push(value);
@@ -152,7 +152,15 @@ export class PeoplePerHourClient {
         false,
       );
     }
-    const text = await readPphResponseTextLimited(response, 64 * 1024, "sandbox credentials");
+    let text: string;
+    try {
+      text = await readPphResponseTextLimited(response, 64 * 1024, "sandbox credentials");
+    } catch {
+      throw new ToolExecutionError(
+        "PeoplePerHour sandbox credential request outcome is unknown. Retry the same credential operation; its idempotency key is retained.",
+        false,
+      );
+    }
     let body: unknown = null;
     try { body = text ? JSON.parse(text) : null; } catch { /* handled below */ }
     const data = getData(body);
@@ -204,7 +212,15 @@ export class PeoplePerHourClient {
     } catch {
       throw new ToolExecutionError("PeoplePerHour upload outcome is unknown. Reconcile it using the same stable idempotency key before retrying; never create a new key for this delivery.", false);
     }
-    const text = await readPphResponseTextLimited(response, 64 * 1024, "upload");
+    let text: string;
+    try {
+      text = await readPphResponseTextLimited(response, 64 * 1024, "upload");
+    } catch {
+      throw new ToolExecutionError(
+        "PeoplePerHour upload outcome is unknown because its response could not be safely read. Reconcile it using the same stable upload idempotency key before retrying; never create a new key for this delivery.",
+        false,
+      );
+    }
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
       throw new ToolExecutionError("PeoplePerHour upload returned a non-JSON response.", false);
@@ -283,7 +299,20 @@ export class PeoplePerHourClient {
       if (options.signal?.aborted) throw new ToolExecutionError("PeoplePerHour request was cancelled.", false);
       throw new ToolExecutionError("PeoplePerHour network outcome is unknown. Reconcile the resource before retrying; do not create a new idempotency key.", false);
     }
-    const text = response.status === 204 ? "" : await readPphResponseTextLimited(response, 1_048_576, "API");
+    let text = "";
+    if (response.status !== 204) {
+      try {
+        text = await readPphResponseTextLimited(response, 1_048_576, "API");
+      } catch (error) {
+        if (method === "POST") {
+          throw new ToolExecutionError(
+            "PeoplePerHour POST outcome is unknown because its response could not be safely read. Reconcile it using the same idempotency key before retrying; do not use a new key.",
+            false,
+          );
+        }
+        throw error;
+      }
+    }
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
       throw new ToolExecutionError("PeoplePerHour returned a non-JSON response.", false);
