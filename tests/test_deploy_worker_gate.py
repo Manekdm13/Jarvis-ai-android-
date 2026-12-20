@@ -92,6 +92,26 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
 
+    def test_worker_deploy_is_blocked_until_all_migrated_tables_exist(self):
+        migration = self.source.index("wrangler d1 migrations apply")
+        schema_check = self.source.index("Verify migrated D1 schema before deploying gateway")
+        deployment = self.source.index("npx wrangler deploy")
+        self.assertLess(migration, schema_check)
+        self.assertLess(schema_check, deployment)
+        for table in (
+            "income_artifacts",
+            "jarvis_missions",
+            "jarvis_mission_tasks",
+            "jarvis_mission_events",
+            "jarvis_mission_attempts",
+            "jarvis_capabilities",
+            "jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence",
+            "owner_action_approvals",
+        ):
+            with self.subTest(table=table):
+                self.assertIn("'" + table + "'", self.source)
+
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
         for name in ("android.yml", "direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
