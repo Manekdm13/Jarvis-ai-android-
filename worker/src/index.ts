@@ -1172,11 +1172,12 @@ async function readBoundedUtf8Body(request: Request, maxBytes: number): Promise<
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-async function handleOwnerActionExecution(
+export async function handleOwnerActionExecution(
   request: Request,
   env: Env,
   deviceId: string,
   requestOrigin: string,
+  routerFactory: typeof createBrainToolRouter = createBrainToolRouter,
 ): Promise<Response> {
   if (!env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK ||
       !env.JARVIS_OWNER_APPROVAL_OWNER_ID ||
@@ -1201,7 +1202,7 @@ async function handleOwnerActionExecution(
     }, 401);
   }
   const record = envelope as Record<string, unknown>;
-  const { registry, router } = createBrainToolRouter(env, deviceId, requestOrigin);
+  const { registry, router } = routerFactory(env, deviceId, requestOrigin);
   const definition = registry.list().find(tool => tool.name === approval.toolName);
   if (!definition || !definition.requiredScopes.includes("owner:approval")) {
     return json({ error: "This tool is not registered as an owner-approval-gated consequential action." }, 403);
