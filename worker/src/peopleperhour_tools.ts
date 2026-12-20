@@ -1,4 +1,4 @@
-import { ToolExecutionError, type JsonValue, type ToolContext, type ToolRegistry } from "./tool_registry.ts";
+import { ToolExecutionError, type JsonValue, type ToolRegistry } from "./tool_registry.ts";
 
 export interface PeoplePerHourEnv {
   PPH_API_KEY?: string;
@@ -222,10 +222,6 @@ function positiveId(value: unknown): number | null {
 function isProjectOpen(value: unknown): value is PphRecord {
   return isRecord(value) && value.open_for_proposals === true &&
     (value.status === undefined || value.status === "open");
-}
-
-function stableIdempotencyKey(namespace: string, supplied: string): string {
-  return namespace + "-" + supplied;
 }
 
 export function registerPeoplePerHourTools(
@@ -469,7 +465,7 @@ export function registerPeoplePerHourTools(
     items: Array<{ unit: "fixed" | "hour"; description: string; net_amount: number; from_date: string; to_date: string; hours?: number; unit_price?: number }>;
     idempotency_key: string;
   }, JsonValue>({
-    name: "marketplace.peopleperhour.invoices.raise",
+    name: "marketplace.peopleperhour.invoices.create",
     version: "1.0.0",
     description: "Raise one owner-approved PeoplePerHour invoice for completed WorkStream work. Requires Android biometric approval and a platform idempotency key; re-reads the invoice before confirmation.",
     requiredScopes: ["owner:approval"],
