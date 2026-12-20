@@ -1000,9 +1000,9 @@ export function registerPeoplePerHourTools(
           .find(item => positiveId(item.id) === messageId);
         const attachments = message && Array.isArray(message.attachments) ? message.attachments : [];
         const attachmentConfirmed = attachments.some(raw => {
-          if (!isRecord(raw)) return false;
+          if (!isRecord(raw) || raw.id !== staged.uploadId) return false;
           const name = raw.name ?? raw.filename ?? raw.file_name;
-          return name === artifact.filename || raw.id === staged.uploadId;
+          return name === undefined || name === artifact.filename;
         });
         if (!message || positiveId(message.id) !== messageId ||
             positiveId(message.workstream_id) !== input.workstream_id ||
