@@ -6,6 +6,8 @@ This mechanism is a draft integration. Do not enable consequential production ex
 
 The Android private key is generated and retained by Android Keystore. It must never be copied to Cloudflare, GitHub, logs, chat, or a file. The Worker receives only the public JWK and exact identity values.
 
+**Current capability boundary:** the Worker registry in this branch currently contains no consequential external-action adapter registered with `owner:approval`. The owner-action route therefore rejects all currently registered tools with HTTP 403. This is intentional fail-closed behavior, not a completed end-to-end action feature. Do not describe biometric approval as production-enabled until a real provider adapter is added, its side effects and postconditions are tested, and the full route has a positive end-to-end test. Read-only discovery and proposal drafting do not constitute submission or delivery.
+
 ## 1. Obtain the public registration from the owner's Android device
 
 On the authenticated owner's JARVIS installation, run:
