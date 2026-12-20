@@ -227,6 +227,38 @@ test("sandbox mode obtains a sandbox token and never falls back to the live API"
   assert.equal(paths.every(path => path.startsWith("/v3/sandbox/")), true);
 });
 
+test("WorkStream read separates safe delivery from invoice eligibility", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([]);
+    }
+    throw new Error("Unexpected WorkStream read request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const result = await registry.execute("marketplace.peopleperhour.workstreams.read", {
+    workstream_id: 301,
+  }, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.safeToStartOrDeliver, true);
+  assert.equal(result.data.invoiceable, false);
+  assert.equal(result.data.safeToInvoice, false);
+  assert.deepEqual(calls.map(call => call.path), [
+    "/v3/workstreams/301",
+    "/v3/projects/201",
+    "/v3/me/invoice-projects",
+  ]);
+});
+
 test("owner-approved WorkStream delivery uploads the verified CSV artifact and reconciles the attached message", async () => {
   const calls = [];
   const messageText = "The verified CSV deliverable is attached for review.";
