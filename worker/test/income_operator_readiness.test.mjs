@@ -43,7 +43,7 @@ const allRequiredTools = [
 const allQualifications = {
   incomeSearchProviderHealth: true,
   incomeSourceReaderQualified: true,
-  marketplaceOAuthScopesQualified: true,
+  peoplePerHourMarketplaceQualified: true,
   fiverrApiScopesQualified: true,
   serviceListingPublishingQualified: true,
   businessResearchDeliveryQualified: true,
@@ -52,7 +52,7 @@ const allQualifications = {
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
   artifactDeliveryQualified: true,
-  payoutAdapterQualified: true,
+  peoplePerHourEarningsQualified: true,
   payoutDestinationVerified: true,
   androidInstallerQualified: true,
 };
@@ -138,7 +138,7 @@ test("all required capabilities qualify only when tools and independent evidence
 
 test("a missing tool or missing qualification blocks the whole income workflow", () => {
   const result = assessIncomeOperatorReadiness(
-    allRequiredTools.filter((name) => name !== "marketplace.deliverables.submit"),
+    allRequiredTools.filter((name) => name !== "marketplace.peopleperhour.deliverables.submit"),
     allQualifications,
     allQualificationsAttestation,
   );
