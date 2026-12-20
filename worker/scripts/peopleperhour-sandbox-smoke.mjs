@@ -96,8 +96,17 @@ const message = await client.request("POST", "/workstreams/301/messages", {
 });
 assert.equal(message.status, 201);
 const messageId = requireId(requireRecord(message.data, "created sandbox message").id, "message");
-const messageRead = await client.request("GET", "/messages/" + messageId);
-const messageRecord = requireRecord(messageRead.data, "read-back message");
+const messageRead = await client.request("GET", "/workstreams/301/messages", {
+  query: { limit: 100 },
+});
+const messageCollection = Array.isArray(messageRead.data)
+  ? messageRead.data
+  : requireRecord(messageRead.data, "read-back WorkStream message collection").items;
+assert.ok(Array.isArray(messageCollection), "WorkStream message read must return a message collection");
+const messageRecord = requireRecord(
+  messageCollection.find(item => item && item.id === messageId),
+  "read-back message",
+);
 assert.equal(messageRecord.id, messageId);
 assert.equal(messageRecord.workstream_id, 301);
 assert.equal(messageRecord.text, "Sandbox-only file attachment contract-shape verification.");
