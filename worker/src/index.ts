@@ -508,7 +508,12 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
       const raw = await readBoundedUtf8Body(request.clone(), 128_000);
       const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) authBody = parsed as Record<string, unknown>;
-    } catch { /* Route handlers return the precise malformed-body response. */ }
+    } catch (error) {
+      if (error instanceof RangeError) {
+        return json({ error: "Device bridge request body is too large." }, 413);
+      }
+      return json({ error: "Device bridge request body is invalid or unreadable." }, 400);
+    }
   }
   const authDeviceId = request.method === "GET"
     ? (url.searchParams.get("device_id") || "")
