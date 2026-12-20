@@ -11,7 +11,7 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
-import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
+import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
 import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
@@ -1130,7 +1130,23 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   }
   registerIncomeOperatorReadinessTool(registry, loadIncomeQualification);
   registerIncomeDelegationPolicyTool(registry);
-  registerPeoplePerHourTools(registry, env, fetch, env.DEVICE_DB ? (artifactId) => readCsvArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined);
+  registerPeoplePerHourTools(
+    registry,
+    env,
+    fetch,
+    env.DEVICE_DB ? (artifactId) => readCsvArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined,
+    async () => {
+      const qualification = await loadIncomeQualification();
+      // The PPH adapter checks this immediately before each consequential live
+      // submission. Readiness sees the complete registry, including tools
+      // registered below, because the callback runs only during execution.
+      return assessIncomeOperatorReadiness(
+        registry.list().map((tool) => tool.name),
+        qualification.evidence,
+        qualification.attestation,
+      );
+    },
+  );
   if (env.BROWSER && publicSearch) {
     const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
     registerBusinessResearchDeliveryTool(
