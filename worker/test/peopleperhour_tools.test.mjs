@@ -54,6 +54,39 @@ test("project discovery uses the fixed official HTTPS origin and never exposes t
   assert.equal(JSON.stringify(result).includes("pph-secret-test-value"), false);
 });
 
+test("account-recommended projects use the connected seller profile feed", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, query: parsed.searchParams, method: options.method });
+    return json({
+      items: [{
+        id: 202,
+        title: "Food label compliance research",
+        status: "open",
+        open_for_proposals: true,
+        prefunded: true,
+        currency: "GBP",
+        pricing: "fixed_price",
+      }],
+      links: { next: null },
+    });
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const result = await registry.execute(
+    "marketplace.peopleperhour.projects.recommended",
+    {},
+    { grantedScopes: [] },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.data.projects[0].id, 202);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/v3/me/recommended-projects");
+  assert.equal(calls[0].query.get("page"), "1");
+  assert.equal(calls[0].query.get("limit"), "20");
+});
+
 test("proposal submission consumes exact owner approval, checks open project and currency, then reads exact postcondition", async () => {
   const calls = [];
   const proposal = {
