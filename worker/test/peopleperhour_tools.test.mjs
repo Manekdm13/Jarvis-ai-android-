@@ -576,3 +576,57 @@ test("delivery preparation checks the protected CSV and active WorkStream but ne
   assert.deepEqual(calls, [{ path: "/v3/workstreams/301", method: "GET" }]);
 });
 
+test("proposal submission refuses a depleted proposal-credit balance before external POST", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 0, featured_proposal_credits: 0 });
+    }
+    if (options.method === "POST") postCount++;
+    throw new Error("Unexpected request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201, description: "A sufficiently detailed and specific proposal.", amount: 120,
+    deposit: 30, currency: "USD", unit: "fixed",
+    items: [{ description: "Review", cost: 120 }], idempotency_key: "jarvis-pph-operation-0005",
+  };
+  const name = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"], ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no remaining proposal credits/i);
+  assert.equal(postCount, 0);
+});
+
+test("proposal preparation refuses to create an approval command when credits are depleted", async () => {
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 0, featured_proposal_credits: 0 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
+    }
+    throw new Error("Unexpected request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const result = await registry.execute("marketplace.peopleperhour.proposals.prepare", {
+    project_id: 201,
+    description: "I can review the label against the agreed checklist and provide a cited issue log.",
+    amount: 120, deposit: 30, currency: "GBP", unit: "fixed",
+    items: [{ description: "Label review", cost: 120 }],
+  }, { grantedScopes: [] });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no confirmed proposal credits/i);
+});
