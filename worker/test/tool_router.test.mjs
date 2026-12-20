@@ -676,3 +676,46 @@ test("cancellation while persisting a verified result cannot be reported as miss
   assert.equal(result.ok, false);
   assert.match(result.error, /cancelled/i);
 });
+
+test("router accepts only trusted action-bound owner approval context, never model-supplied approval fields", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "marketplace.upwork.proposal.submit",
+    version: "1.0.0",
+    description: "Owner-approved proposal submission fixture.",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    timeoutMs: 500,
+    idempotent: false,
+    validate: (input) => Boolean(input && typeof input === "object" && !Array.isArray(input)),
+    execute: async () => ({ submitted: true }),
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const input = { proposalId: "proposal-1" };
+  const approval = {
+    approvalId: "approval-123456",
+    toolName: "marketplace.upwork.proposal.submit",
+    inputCanonical: '{"proposalId":"proposal-1"}',
+    expiresAt: Date.now() + 120_000,
+  };
+  const untrusted = await router.route({
+    tool: "marketplace.upwork.proposal.submit",
+    input,
+    ownerApproval: approval,
+  }, { grantedScopes: ["owner:approval", "marketplace:write"] });
+  assert.equal(untrusted.routed, false);
+
+  const noApproval = await router.route({
+    tool: "marketplace.upwork.proposal.submit",
+    input,
+  }, { grantedScopes: ["owner:approval", "marketplace:write"] });
+  assert.equal(noApproval.routed, true);
+  assert.equal(noApproval.result.ok, false);
+
+  const approved = await router.route({
+    tool: "marketplace.upwork.proposal.submit",
+    input,
+  }, { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: approval });
+  assert.equal(approved.routed, true);
+  assert.equal(approved.result.ok, true);
+  assert.deepEqual(approved.result.data, { submitted: true });
+});
