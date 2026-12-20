@@ -134,11 +134,23 @@ export class PeoplePerHourClient {
     }
     if (!response.ok) throw toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
     const data = getData(payload);
-    if (!isRecord(data) || !cleanText(data.id, 8, 128) ||
-        data.purpose !== "message" || (data.name !== undefined && data.name !== filename)) {
-      throw new ToolExecutionError("PeoplePerHour did not confirm the staged message attachment.", false);
+    const uploadId = isRecord(data)
+      ? (cleanText(data.id, 8, 128) ? data.id :
+        cleanText(data.upload_id, 8, 128) ? data.upload_id : null)
+      : null;
+    const confirmedFilename = isRecord(data) && data.name !== undefined ? data.name : filename;
+    if (!uploadId || !isRecord(data) ||
+        (data.purpose !== undefined && data.purpose !== "message") ||
+        !isSafeCsvFilename(confirmedFilename)) {
+      const keys = isRecord(data) ? Object.keys(data).sort().join(",") : "non-object";
+      const purpose = isRecord(data) && typeof data.purpose === "string" ? data.purpose : "not-returned";
+      throw new ToolExecutionError(
+        "PeoplePerHour upload response could not be safely confirmed (fields: " + keys +
+        "; purpose: " + purpose + "). No WorkStream message was sent.",
+        false,
+      );
     }
-    return { uploadId: data.id, filename };
+    return { uploadId, filename: confirmedFilename };
   }
 
   async request(
