@@ -72,6 +72,8 @@ test("proposal submission consumes exact owner approval, checks open project and
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+
     if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
       return json({ proposal_credits: 5, featured_proposal_credits: 1 });
     }
@@ -155,6 +157,8 @@ test("proposal POST is not repeated when provider reconciliation cannot confirm 
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+
     if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
       return json({ proposal_credits: 5, featured_proposal_credits: 1 });
     }
@@ -234,6 +238,12 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
     calls.push({ path: parsed.pathname, options });
     if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
       return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false, prefunding_review_pending: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([{ project_id: 201, label: "Food research" }]);
     }
     if (options.method === "POST" && parsed.pathname === "/v3/uploads") {
       assert.equal(options.body.get("purpose"), "message");
@@ -472,6 +482,7 @@ test("proposal preparation creates a review command but performs no external wri
         id: 201, title: "Food label compliance review", status: "open",
         open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP",
       });
+      if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
     }
     if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
       return json({ proposal_credits: 3, featured_proposal_credits: 1 });
@@ -503,6 +514,7 @@ test("proposal preparation creates a review command but performs no external wri
   assert.match(commandInput.idempotency_key, /^jarvis-pph-[0-9a-f-]{36}$/i);
   assert.deepEqual(calls, [
     { path: "/v3/projects/201", method: "GET" },
+    { path: "/v3/me/proposals", method: "GET" },
     { path: "/v3/me/credits", method: "GET" },
     { path: "/v3/commission-estimates", method: "POST" },
   ]);
@@ -516,6 +528,11 @@ test("invoice preparation creates an owner-approval command only for a live comp
     if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
       return json({ id: 301, project_id: 201, title: "Completed research", status: "in_progress", currency: "GBP" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([{ project_id: 201, label: "Completed research" }]);
     throw new Error("Invoice preparation must not create an invoice.");
   };
   const registry = new ToolRegistry();
@@ -539,7 +556,11 @@ test("invoice preparation creates an owner-approval command only for a live comp
   assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.invoices\.create /);
   const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
   assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
-  assert.deepEqual(calls, [{ path: "/v3/workstreams/301", method: "GET" }]);
+  assert.deepEqual(calls, [
+    { path: "/v3/workstreams/301", method: "GET" },
+    { path: "/v3/projects/201", method: "GET" },
+    { path: "/v3/me/invoice-projects", method: "GET" },
+  ]);
 });
 
 test("delivery preparation checks the protected CSV and active WorkStream but never uploads or sends", async () => {
@@ -550,6 +571,11 @@ test("delivery preparation checks the protected CSV and active WorkStream but ne
     if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
       return json({ id: 301, project_id: 201, title: "Food lead research", status: "in_progress" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
+      return json([{ project_id: 201, label: "Food research" }]);
     throw new Error("Delivery preparation must not upload or send.");
   };
   const artifactReader = async () => ({
@@ -573,7 +599,11 @@ test("delivery preparation checks the protected CSV and active WorkStream but ne
   assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.deliverables\.submit /);
   const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
   assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
-  assert.deepEqual(calls, [{ path: "/v3/workstreams/301", method: "GET" }]);
+  assert.deepEqual(calls, [
+    { path: "/v3/workstreams/301", method: "GET" },
+    { path: "/v3/projects/201", method: "GET" },
+    { path: "/v3/me/invoice-projects", method: "GET" },
+  ]);
 });
 
 test("proposal submission refuses a depleted proposal-credit balance before external POST", async () => {
@@ -583,6 +613,8 @@ test("proposal submission refuses a depleted proposal-credit balance before exte
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+
     if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
       return json({ proposal_credits: 0, featured_proposal_credits: 0 });
     }
