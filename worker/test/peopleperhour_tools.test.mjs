@@ -242,9 +242,6 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", prefunding_required: false, prefunded: false, prefunding_review_pending: false });
     }
-    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
-      return json([{ project_id: 201, label: "Food research" }]);
-    }
     if (options.method === "POST" && parsed.pathname === "/v3/uploads") {
       assert.equal(options.body.get("purpose"), "message");
       const file = options.body.get("file");
@@ -258,8 +255,8 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
       assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-delivery-0001");
       return json(message, 201);
     }
-    if (options.method === "GET" && parsed.pathname === "/v3/messages/311") {
-      return json(message);
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301/messages") {
+      return json([message]);
     }
     throw new Error("Unexpected delivery request: " + options.method + " " + parsed.pathname);
   };
@@ -559,7 +556,6 @@ test("invoice preparation creates an owner-approval command only for a live comp
   assert.deepEqual(calls, [
     { path: "/v3/workstreams/301", method: "GET" },
     { path: "/v3/projects/201", method: "GET" },
-    { path: "/v3/me/invoice-projects", method: "GET" },
   ]);
 });
 
@@ -574,8 +570,6 @@ test("delivery preparation checks the protected CSV and active WorkStream but ne
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
     }
-    if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
-      return json([{ project_id: 201, label: "Food research" }]);
     throw new Error("Delivery preparation must not upload or send.");
   };
   const artifactReader = async () => ({
