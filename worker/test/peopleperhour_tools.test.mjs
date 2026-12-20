@@ -320,6 +320,28 @@ test("proposal submission requires owner approval even when a PPH key is configu
   assert.equal(postCount, 0);
 });
 
+test("sandbox credential retries reuse the same idempotency key after an unknown network outcome", async () => {
+  const credentialKeys = [];
+  let credentialAttempts = 0;
+  const client = new PeoplePerHourClient({ PPH_SANDBOX_ENABLED: "true" }, async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === "/v3/sandbox/credentials") {
+      credentialAttempts += 1;
+      credentialKeys.push(options.headers.get("Idempotency-Key"));
+      if (credentialAttempts === 1) throw new Error("simulated timeout after request dispatch");
+      return json({ token: "sandbox-token-reconciled" });
+    }
+    if (path === "/v3/sandbox/me") return json({ id: 101, name: "Sandbox Member", currency: "USD" });
+    throw new Error("Unexpected sandbox request: " + path);
+  });
+  await assert.rejects(client.request("GET", "/me"), /idempotency key is retained/i);
+  const result = await client.request("GET", "/me");
+  assert.equal(result.data.name, "Sandbox Member");
+  assert.equal(credentialAttempts, 2);
+  assert.equal(credentialKeys[0], credentialKeys[1]);
+  assert.match(credentialKeys[0], /^jarvis-pph-[0-9a-f-]{36}$/i);
+});
+
 test("sandbox mode obtains a sandbox token and never falls back to the live API", async () => {
   const paths = [];
   const fetcher = async (url, options) => {
@@ -344,7 +366,10 @@ test("sandbox upload accepts its documented simulated filename while preserving 
   const client = new PeoplePerHourClient({ PPH_SANDBOX_ENABLED: "true" }, async (url, options) => {
     const path = new URL(url).pathname;
     paths.push(path);
-    if (path === "/v3/sandbox/credentials") return json({ token: "sandbox-token-123" });
+    if (path === "/v3/sandbox/credentials") {
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-[0-9a-f-]{36}$/i);
+      return json({ token: "sandbox-token-123" });
+    }
     if (path === "/v3/sandbox/uploads") {
       return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg" }, 201);
     }
