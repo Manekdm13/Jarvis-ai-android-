@@ -127,6 +127,7 @@ test("owner action route rejects oversized request bodies after authenticating t
     expires_at_ms: Date.now() + 60_000, signature: "A".repeat(64),
   }));
   assert.equal(result.status, 413);
+});
 
 test("owner action route executes one exact signed action and blocks replay with durable D1 consumption", async () => {
   const { env, envelope, sign } = await fixture();
