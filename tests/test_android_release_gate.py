@@ -16,7 +16,7 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertIn('"v*"', self.source)
         self.assertIn("workflow_dispatch:", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
-        self.assertNotIn("\\n  pull_request:", self.source)
+        self.assertNotIn("\n  pull_request:", self.source)
 
     def test_release_source_must_be_a_tag_merged_into_main(self):
         self.assertIn("TAG_NAME", self.source)
@@ -43,6 +43,16 @@ class AndroidReleaseGateTests(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn('"' + check + '"', self.source)
         self.assertIn('latest.conclusion !== "success"', self.source)
+
+    def test_release_verifies_signature_and_package_identity_before_publishing(self):
+        verify = self.source.index("Verify APK signature and package identity")
+        publish = self.source.index("Publish APK as a GitHub release")
+        self.assertLess(verify, publish)
+        self.assertIn('find "$ANDROID_HOME/build-tools" -type f -name aapt', self.source)
+        self.assertIn('find "$ANDROID_HOME/build-tools" -type f -name apksigner', self.source)
+        self.assertIn('verify --verbose --print-certs', self.source)
+        self.assertIn("package: name='com.manekdm13.jarvis'", self.source)
+        self.assertIn('test "$VERSION_CODE" -ge 302', self.source)
 
     def test_release_workflow_has_only_required_read_and_release_permissions(self):
         self.assertIn("contents: write", self.source)
