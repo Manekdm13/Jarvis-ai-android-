@@ -100,6 +100,15 @@ export function canonicalDerEcdsaToP1363(der: Uint8Array): Uint8Array {
   return raw;
 }
 
+function isCanonicalP256Coordinate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) return false;
+  try {
+    return decodeCanonicalBase64Url(value).byteLength === 32;
+  } catch {
+    return false;
+  }
+}
+
 function safeString(value: unknown, pattern: RegExp, label: string): string {
   if (typeof value !== "string" || !pattern.test(value)) return fail("Owner approval " + label + " is invalid.");
   return value;
@@ -151,13 +160,21 @@ export async function verifyOwnerActionApprovalEnvelope(
   } catch {
     return fail("Pinned owner approval public key configuration is invalid JSON.");
   }
-  const keyRecord = jwk as JsonWebKey & { kid?: string; alg?: string; use?: string; d?: string };
-  if (keyRecord.kty !== "EC" || keyRecord.crv !== "P-256" ||
-      typeof keyRecord.x !== "string" || typeof keyRecord.y !== "string" ||
-      keyRecord.d !== undefined || (keyRecord.kid !== undefined && keyRecord.kid !== signingKeyId) ||
-      (keyRecord.alg !== undefined && keyRecord.alg !== "ES256") ||
-      (keyRecord.use !== undefined && keyRecord.use !== "sig")) {
-    return fail("Pinned owner approval key must be a public P-256 ES256 verification key.");
+  const keyRecord = jwk as JsonWebKey & {
+    kid?: string; alg?: string; use?: string; d?: string;
+    ext?: boolean; key_ops?: unknown;
+  };
+  const allowedJwkFields = new Set(["kty", "crv", "x", "y", "kid", "alg", "use", "ext", "key_ops"]);
+  const hasUnsupportedJwkField = Object.keys(keyRecord).some(field => !allowedJwkFields.has(field));
+  const keyOperationsValid = keyRecord.key_ops === undefined ||
+    (Array.isArray(keyRecord.key_ops) && keyRecord.key_ops.length === 1 && keyRecord.key_ops[0] === "verify");
+  if (hasUnsupportedJwkField ||
+      keyRecord.kty !== "EC" || keyRecord.crv !== "P-256" ||
+      !isCanonicalP256Coordinate(keyRecord.x) || !isCanonicalP256Coordinate(keyRecord.y) ||
+      keyRecord.kid !== signingKeyId || keyRecord.alg !== "ES256" || keyRecord.use !== "sig" ||
+      keyRecord.d !== undefined || (keyRecord.ext !== undefined && keyRecord.ext !== true) ||
+      !keyOperationsValid) {
+    return fail("Pinned owner approval key must be the exact public P-256 ES256 verification key for the pinned signing-key ID.");
   }
 
   const signatureText = safeString(value.signature, /^[A-Za-z0-9_-]{16,128}$/, "signature");
