@@ -92,6 +92,23 @@ test("paired-device authentication rejects oversized signed bodies before route 
   assert.match(body.error, /Request too large/i);
 });
 
+test("paired-device authentication rejects malformed Content-Length before dispatch", async () => {
+  const { paired, env } = await fixture();
+  const request = new Request("https://jarvis.example/v1/owner/actions/execute", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Content-Length": "2.0",
+      "CF-Connecting-IP": "203.0.113.20",
+    },
+    body: "{}",
+  });
+  const response = await paired.fetch(request, env);
+  assert.equal(response.status, 400);
+  const body = await response.json();
+  assert.match(body.error, /invalid|unreadable/i);
+});
+
 test("owner action route requires paired-device authentication before owner signature handling", async () => {
   const { env } = await fixture();
   const response = await worker.fetch(new Request("https://jarvis.example/v1/owner/actions/execute", {
