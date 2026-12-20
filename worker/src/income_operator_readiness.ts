@@ -199,6 +199,17 @@ const REQUIREMENTS: Array<{
     incomeCritical: true,
   },
   {
+    id: "payout_adapter",
+    label: "Provider-supported withdrawal adapter: inspect payout options, submit an owner-approved withdrawal and reconcile its final settlement status",
+    requiredTools: [
+      "payout.adapter.destination.read",
+      "payout.adapter.withdrawal.submit",
+      "payout.adapter.withdrawal.read",
+    ],
+    qualification: "payoutAdapterQualified",
+    incomeCritical: true,
+  },
+  {
     id: "user_payout_destination",
     label: "Verify a user-owned payout destination through a secure provider flow",
     requiredTools: ["payout.destination.verify"],
@@ -278,6 +289,7 @@ export function assessIncomeOperatorReadiness(
       "PeoplePerHour live operation requires a member API key provisioned as a Worker secret; the key can act as the account. Sandbox records are simulated and never qualify live income execution. Proposal and invoice creation are exact-action biometric approvals; ambiguous POST outcomes must be reconciled with the existing idempotency key before another attempt.",
       "Fiverr API access requires an approved confidential OAuth client and user consent with PKCE; there is no self-service client registration. Current documented seller Gig endpoints are read-only, so publishing a Gig, accepting orders, submitting deliveries and reading payouts require separately verified supported routes.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
+      "Invoice totals and platform balances are not proof of cleared or withdrawable earnings. End-to-end readiness requires a separately qualified provider payout adapter that can inspect options, submit only owner-approved withdrawals and reconcile final settlement, plus independent verification of the user-owned destination.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
       "App installation must use Android's package installer and preserve OS confirmation and per-source install permission prompts.",
       "No capability is considered production-qualified merely because a unit test, mock adapter or GitHub Actions run passed.",
@@ -444,7 +456,7 @@ export function registerIncomeOperatorReadinessTool(
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 12 &&
+      output.limitations.length === 13 &&
       validQualificationAttestationSummary(output.qualificationAttestation, output.checkedAt) &&
       (output.qualificationAttestation.status === "verified" ||
         output.capabilities.every((capability) => capability.status !== "qualified")),
