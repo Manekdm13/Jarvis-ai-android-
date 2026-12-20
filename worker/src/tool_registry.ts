@@ -113,11 +113,21 @@ export type ToolDefinition<I extends JsonValue = JsonValue, O extends JsonValue 
   retryOn?(error: unknown): boolean;
 };
 
+export type OwnerActionApproval = {
+  approvalId: string;
+  toolName: string;
+  /** Canonical JSON for the exact input reviewed and signed by the owner. */
+  inputCanonical: string;
+  expiresAt: number;
+};
+
 export type ExecuteToolOptions = {
   grantedScopes?: Iterable<string>;
   requestId?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** Set only by a trusted Worker route after verifying the owner's biometric signature. */
+  ownerApproval?: OwnerActionApproval;
 };
 
 const OWNER_APPROVAL_SCOPE = "owner:approval";
@@ -155,6 +165,24 @@ function stableStringify(value: JsonValue): string {
   return "{" + Object.keys(object).sort().map((key) =>
     JSON.stringify(key) + ":" + stableStringify(object[key])
   ).join(",") + "}";
+}
+
+function validateOwnerActionApproval(
+  name: string,
+  input: unknown,
+  options: ExecuteToolOptions,
+): string | null {
+  if (!requiresOwnerApprovalScope(name)) return null;
+  const approval = options.ownerApproval;
+  if (!approval || approval.toolName !== name ||
+      approval.inputCanonical !== stableStringify(input as JsonValue) ||
+      !/^[A-Za-z0-9._:-]{8,96}$/.test(approval.approvalId) ||
+      !Number.isSafeInteger(approval.expiresAt) ||
+      approval.expiresAt <= Date.now() ||
+      approval.expiresAt > Date.now() + 5 * 60 * 1000) {
+    return "A fresh owner approval bound to this exact tool and input is required.";
+  }
+  return null;
 }
 
 function safeMessage(error: unknown): string {
@@ -240,6 +268,8 @@ export class ToolRegistry {
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return { ok: false, error: "Tool authorization denied: required permission is not granted." };
     }
+    const approvalError = validateOwnerActionApproval(name, input, options);
+    if (approvalError) return { ok: false, error: approvalError };
     return { ok: true };
   }
 
@@ -273,6 +303,8 @@ export class ToolRegistry {
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return fail("Tool authorization denied: required permission is not granted.");
     }
+    const approvalError = validateOwnerActionApproval(name, input, options);
+    if (approvalError) return fail(approvalError);
 
     const maxAttempts = definition.idempotent ? (definition.maxAttempts ?? 1) : 1;
     const idempotencyKey = options.idempotencyKey;
