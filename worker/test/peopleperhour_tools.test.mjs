@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ToolRegistry, MemoryOwnerApprovalConsumptionStore } from "../src/tool_registry.ts";
-import { PeoplePerHourClient, registerPeoplePerHourTools } from "../src/peopleperhour_tools.ts";
+import { PeoplePerHourClient, registerPeoplePerHourTools as registerPeoplePerHourToolsRaw } from "../src/peopleperhour_tools.ts";
 
 const canonical = value => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -11,6 +11,14 @@ const canonical = value => {
 const json = (data, status = 200) => new Response(JSON.stringify({ data }), {
   status, headers: { "Content-Type": "application/json", "X-Request-Id": "pph-test-request" },
 });
+
+const qualifiedTestReadiness = async () => ({
+  incomeWorkflowReady: true,
+  endToEndOperatorReady: true,
+  qualificationAttestation: { status: "verified" },
+});
+const registerPeoplePerHourTools = (registry, env, fetcher = fetch, artifactReader) =>
+  registerPeoplePerHourToolsRaw(registry, env, fetcher, artifactReader, qualifiedTestReadiness);
 
 function ownerApproval(toolName, input) {
   return {
@@ -25,6 +33,32 @@ test("PeoplePerHour tools remain unavailable without a member key or explicit sa
   const registry = new ToolRegistry();
   assert.equal(registerPeoplePerHourTools(registry, {}), false);
   assert.equal(registry.list().length, 0);
+});
+
+
+test("live PeoplePerHour consequential actions fail closed without independent end-to-end qualification", async () => {
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  let providerCalls = 0;
+  const fetcher = async () => { providerCalls += 1; return json({}); };
+  registerPeoplePerHourToolsRaw(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "A sufficiently detailed and specific proposal.",
+    amount: 120,
+    deposit: 30,
+    currency: "USD",
+    unit: "fixed",
+    items: [{ description: "Review", cost: 120 }],
+    idempotency_key: "jarvis-pph-unqualified-001",
+  };
+  const toolName = "marketplace.peopleperhour.proposals.submit";
+  const result = await registry.execute(toolName, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(toolName, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /independently signed end-to-end income workflow qualification/i);
+  assert.equal(providerCalls, 0, "an unqualified live action must not contact PeoplePerHour");
 });
 
 test("project discovery uses the fixed official HTTPS origin and never exposes the bearer key", async () => {
