@@ -25,6 +25,7 @@ const allRequiredTools = [
   "marketplace.peopleperhour.projects.search",
   "marketplace.peopleperhour.projects.read",
   "marketplace.peopleperhour.proposals.submit",
+  "marketplace.peopleperhour.proposals.list",
   "marketplace.peopleperhour.workstreams.list",
   "marketplace.peopleperhour.earnings.read",
   "marketplace.peopleperhour.invoices.read",
