@@ -883,7 +883,9 @@ export function registerPeoplePerHourTools(
     },
     verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
       isRecord(output.workstream) && isRecord(output.project) &&
-      typeof output.invoiceable === "boolean" && typeof output.safeToStartOrDeliver === "boolean",
+      typeof output.invoiceable === "boolean" &&
+      typeof output.safeToStartOrDeliver === "boolean" &&
+      typeof output.safeToInvoice === "boolean",
   });
 
   if (artifactReader) {
