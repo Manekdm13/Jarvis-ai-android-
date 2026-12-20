@@ -727,7 +727,7 @@ export function registerPeoplePerHourTools(
         deposit: input.deposit,
         currency: input.currency,
         unit: input.unit,
-        availableProposalCredits: creditResult.data.proposal_credits,
+        availableProposalCredits: Number(creditResult.data.proposal_credits),
         commissionEstimate: commissionResult.data as JsonValue,
         idempotencyKey: approvedInput.idempotency_key,
         externalActionPerformed: false,
