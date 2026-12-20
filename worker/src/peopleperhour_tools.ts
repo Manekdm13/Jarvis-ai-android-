@@ -177,7 +177,7 @@ export class PeoplePerHourClient {
         redirect: "error",
       });
     } catch {
-      throw new ToolExecutionError("PeoplePerHour upload outcome is unknown. Check the WorkStream/account before creating another upload.", false);
+      throw new ToolExecutionError("PeoplePerHour upload outcome is unknown. Reconcile it using the same stable idempotency key before retrying; never create a new key for this delivery.", false);
     }
     const text = await readPphResponseTextLimited(response, 64 * 1024, "upload");
     let payload: unknown = null;
@@ -223,6 +223,9 @@ export class PeoplePerHourClient {
   ): Promise<PphResult> {
     if (!/^\/[a-z0-9_./-]{1,180}$/i.test(path) || path.includes("..")) {
       throw new ToolExecutionError("PeoplePerHour request path is invalid.", false);
+    }
+    if (method === "POST" && !options.idempotencyKey) {
+      throw new ToolExecutionError("Every PeoplePerHour POST must use a stable per-operation idempotency key.", false);
     }
     if (options.idempotencyKey && !IDEMPOTENCY_PATTERN.test(options.idempotencyKey)) {
       throw new ToolExecutionError("PeoplePerHour idempotency key is invalid.", false);
