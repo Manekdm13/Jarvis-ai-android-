@@ -196,8 +196,8 @@ const REQUIREMENTS: Array<{
 
 /**
  * A tool name alone is not proof of a working integration. Production readiness
- * also requires independently supplied qualification evidence. The live Worker
- * currently supplies no such evidence, so it cannot claim production readiness.
+ * also requires a short-lived independent attestation verified by the pinned key.
+ * With no valid attestation configured, every wired capability remains unqualified.
  */
 export function assessIncomeOperatorReadiness(
   availableToolNames: string[],
@@ -320,7 +320,7 @@ export function registerIncomeOperatorReadinessTool(
     version: "1.0.0",
     description: "Report whether JARVIS is actually qualified to discover, verify, apply for, execute, deliver and receive earnings from work. Distinguishes registered tool wiring from independent production qualification; never claims readiness from mocks or CI alone.",
     requiredScopes: [],
-    timeoutMs: 500,
+    timeoutMs: 5_000,
     idempotent: true,
     maxAttempts: 1,
     validate: (value: unknown): value is Record<string, never> => Boolean(value && typeof value === "object" &&
