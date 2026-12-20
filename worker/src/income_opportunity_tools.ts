@@ -95,11 +95,13 @@ function safeResults(value: unknown): IncomeLead[] {
     if (typeof item.title !== "string" || typeof item.url !== "string") continue;
     try {
       const url = new URL(item.url);
-      if (url.protocol !== "https:" || url.username || url.password || seen.has(url.href)) continue;
+      const title = item.title.trim();
+      if (url.protocol !== "https:" || url.username || url.password ||
+          url.href.length > 2048 || !title || title.length > 240 || seen.has(url.href)) continue;
       seen.add(url.href);
       output.push({
-        title: item.title.trim().slice(0, 240),
-        url: url.href.slice(0, 2048),
+        title,
+        url: url.href,
         snippet: typeof item.snippet === "string" ? item.snippet.replace(/\s+/g, " ").trim().slice(0, 600) : "",
         channel: classifyLead(url),
       });
