@@ -204,11 +204,17 @@ export function assessIncomeOperatorReadiness(
   evidence: IncomeOperatorQualificationEvidence = {},
   qualificationAttestation: IncomeOperatorQualificationAttestationSummary = NO_ATTESTATION,
 ): IncomeOperatorReadiness {
+  const checkedAt = new Date().toISOString();
+  const attestationValid = validQualificationAttestationSummary(qualificationAttestation, checkedAt);
+  const attestedKeys = new Set(
+    attestationValid ? qualificationAttestation.qualifiedCapabilities : [],
+  );
   const available = new Set(availableToolNames);
   const capabilities = REQUIREMENTS.map((requirement): IncomeOperatorCapability => {
     const missingTools = requirement.requiredTools.filter((name) => !available.has(name));
     const qualified = missingTools.length === 0 &&
-      qualificationAttestation.status === "verified" &&
+      attestationValid &&
+      attestedKeys.has(requirement.qualification) &&
       evidence[requirement.qualification] === true;
     return {
       id: requirement.id,
@@ -230,7 +236,7 @@ export function assessIncomeOperatorReadiness(
   const appInstallationReady = capabilities.find((capability) =>
     capability.id === "android_app_installation")?.status === "qualified";
   return {
-    checkedAt: new Date().toISOString(),
+    checkedAt,
     incomeWorkflowReady,
     businessResearchReady,
     appInstallationReady,
