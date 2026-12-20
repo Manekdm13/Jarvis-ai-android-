@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ToolRegistry } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
 import { registerIncomeOpportunityTools } from "../src/income_opportunity_tools.ts";
+import { registerIncomeSourceVerificationTool } from "../src/income_source_verification_tool.ts";
 
 function createRouter(search) {
   const registry = new ToolRegistry();
@@ -37,6 +38,11 @@ test("Income Operator searches multiple earning channels and marks every lead un
   assert.match(query, /Google Opinion Rewards/);
   assert.match(query, /Execution operator: JARVIS/);
   assert.match(query, /not the account owner.s education, CV, employment history or personal skill list/i);
+  assert.match(query, /No JARVIS execution capability is currently independently qualified/);
+  assert.match(query, /Registered but unqualified capabilities; these are self-improvement targets only/i);
+  assert.doesNotMatch(query, /Current independently qualified JARVIS execution capabilities:/);
+  assert.equal(result.result.data.capabilitySummary.attestationStatus, "not_configured");
+  assert.deepEqual(result.result.data.capabilitySummary.qualified, []);
   assert.doesNotMatch(query, /Microsoft Excel|food safety|Entry-level research/);
   assert.match(query, /withdrawal|payment methods/i);
   assert.equal(result.result.data.verification, "candidate_unverified");
@@ -45,6 +51,53 @@ test("Income Operator searches multiple earning channels and marks every lead un
   ]);
   assert.equal(result.result.data.limitations.length, 4);
   assert.equal(result.result.provenance.requestId, "income-1");
+});
+
+test("Income discovery labels only capabilities covered by a fresh owner-bound attestation as existing ability", async () => {
+  const now = Date.now();
+  const qualification = {
+    evidence: { incomeSearchProviderHealth: true },
+    attestation: {
+      status: "verified",
+      issuerId: "independent-qualification-authority",
+      signingKeyId: "income-qualification-p256-v1",
+      issuedAt: new Date(now - 1_000).toISOString(),
+      expiresAt: new Date(now + 60_000).toISOString(),
+      qualifiedCapabilities: ["incomeSearchProviderHealth"],
+      evidenceReferences: [{
+        qualification: "incomeSearchProviderHealth",
+        evidenceId: "provider-health-live-probe",
+        evidenceSha256: "a".repeat(64),
+        qualifiedAt: new Date(now - 2_000).toISOString(),
+      }],
+    },
+  };
+  const search = async (query) => ({ query, results: [
+    { title: "Potential project", url: "https://www.upwork.com/jobs/example", snippet: "Read-only candidate" },
+  ] });
+  const registry = new ToolRegistry();
+  registerIncomeOpportunityTools(registry, search, async () => qualification);
+  registerIncomeSourceVerificationTool(
+    registry,
+    search,
+    async (url) => ({ finalUrl: url, httpStatus: 200, title: "Official terms", text: "Public provider terms and country payout guidance." }),
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-attested-capabilities" },
+  );
+
+  assert.equal(result.result.ok, true);
+  const query = result.result.data.query;
+  assert.match(query, /Current independently qualified JARVIS execution capabilities: Global opportunity discovery/);
+  assert.match(query, /Registered but unqualified capabilities; these are self-improvement targets only: Read official eligibility/);
+  assert.doesNotMatch(query, /Current independently qualified JARVIS execution capabilities: Read official eligibility/);
+  assert.deepEqual(result.result.data.capabilitySummary.qualified, ["Global opportunity discovery"]);
+  assert.ok(result.result.data.capabilitySummary.wiredUnqualified.includes(
+    "Read official eligibility, fees, terms and payout pages; retain human verification gate"
+  ));
+  assert.equal(result.result.data.capabilitySummary.attestationStatus, "verified");
 });
 
 test("Income Operator rejects malformed inputs before searching", async () => {
