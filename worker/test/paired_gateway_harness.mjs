@@ -30,7 +30,7 @@ export async function createPairedGatewayHarness(worker) {
     env(extra = {}) { return { DEVICE_DB: db, CHAT_LIMITER: { limit: async () => ({ success: true }) }, ...extra }; },
     async fetch(request, bindings = {}) {
       const url = new URL(request.url);
-      if (["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate"].includes(url.pathname)) {
+      if (["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/owner/actions/execute"].includes(url.pathname)) {
         const body = request.method === "GET" ? "" : await request.clone().text();
         const timestamp = String(Date.now());
         const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
