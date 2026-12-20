@@ -47,7 +47,7 @@ function parseProposal(value: unknown): ModelToolProposal | null {
   const record = parseJsonObject(value, 8_000);
   if (!record || Object.keys(record).some((key) => key !== "tool" && key !== "input") ||
       typeof record.tool !== "string" ||
-      !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(record.tool) ||
+      !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,4}$/.test(record.tool) ||
       !Object.hasOwn(record, "input")) return null;
   return { tool: record.tool, input: record.input };
 }
@@ -68,7 +68,7 @@ function parseMissionProposal(value: unknown): ModelMissionProposal | null {
     const step = raw as Record<string, unknown>;
     if (Object.keys(step).some((key) => key !== "tool" && key !== "input") ||
         typeof step.tool !== "string" ||
-        !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(step.tool) ||
+        !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,4}$/.test(step.tool) ||
         !Object.hasOwn(step, "input")) return null;
     steps.push({ tool: step.tool, input: step.input });
   }
