@@ -90,6 +90,50 @@ export class PeoplePerHourClient {
     return data.token;
   }
 
+  async uploadMessageFile(
+    filename: string,
+    content: string,
+    signal?: AbortSignal,
+  ): Promise<{ uploadId: string; filename: string }> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\\.csv$/i.test(filename)) {
+      throw new ToolExecutionError("PeoplePerHour delivery filename is invalid.", false);
+    }
+    const bytes = new TextEncoder().encode(content);
+    if (bytes.byteLength < 1 || bytes.byteLength > 50_000) {
+      throw new ToolExecutionError("Only non-empty CSV deliverables up to 50 KB can be uploaded by this workflow.", false);
+    }
+    const token = await this.getBearerToken(signal);
+    const origin = this.apiKey ? LIVE_ORIGIN : SANDBOX_ORIGIN;
+    const form = new FormData();
+    form.set("purpose", "message");
+    form.set("file", new Blob([bytes], { type: "text/csv" }), filename);
+    let response: Response;
+    try {
+      response = await this.fetcher(origin + "/uploads", {
+        method: "POST",
+        headers: { "Accept": "application/json", "Authorization": "Bearer " + token },
+        body: form,
+        ...(signal ? { signal } : {}),
+        redirect: "error",
+      });
+    } catch {
+      throw new ToolExecutionError("PeoplePerHour upload outcome is unknown. Check the WorkStream/account before creating another upload.", false);
+    }
+    const text = await response.text();
+    if (text.length > 64 * 1024) throw new ToolExecutionError("PeoplePerHour upload response exceeded its size limit.", false);
+    let payload: unknown = null;
+    try { payload = text ? JSON.parse(text) : null; } catch {
+      throw new ToolExecutionError("PeoplePerHour upload returned a non-JSON response.", false);
+    }
+    if (!response.ok) throw toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+    const data = getData(payload);
+    if (!isRecord(data) || !cleanText(data.id, 8, 128) ||
+        data.purpose !== "message" || (data.name !== undefined && data.name !== filename)) {
+      throw new ToolExecutionError("PeoplePerHour did not confirm the staged message attachment.", false);
+    }
+    return { uploadId: data.id, filename };
+  }
+
   async request(
     method: "GET" | "POST",
     path: string,
@@ -236,6 +280,7 @@ export function registerPeoplePerHourTools(
   registry: ToolRegistry,
   env: PeoplePerHourEnv,
   fetcher: FetchLike = fetch,
+  artifactReader?: (artifactId: string) => Promise<{ filename: string; content: string; contentType: string; expiresAt: string } | null>,
 ): boolean {
   const client = new PeoplePerHourClient(env, fetcher);
   if (!client.configured) return false;
@@ -420,6 +465,85 @@ export function registerPeoplePerHourTools(
     verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
       (Array.isArray(output.workstreams) || isRecord(output.workstreams)),
   });
+
+  if (artifactReader) {
+    registry.register<{
+      workstream_id: number;
+      artifact_id: string;
+      message: string;
+      idempotency_key: string;
+    }, JsonValue>({
+      name: "marketplace.peopleperhour.deliverables.submit",
+      version: "1.0.0",
+      description: "Deliver a verified JARVIS CSV artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the file as a message attachment, sends one idempotent WorkStream message, and re-reads the message/attachment before confirming.",
+      requiredScopes: ["owner:approval"],
+      timeoutMs: 45_000,
+      idempotent: false,
+      maxAttempts: 1,
+      validate: value => isRecord(value) &&
+        Object.keys(value).length === 4 &&
+        Number.isSafeInteger(value.workstream_id) && Number(value.workstream_id) > 0 &&
+        typeof value.artifact_id === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.artifact_id) &&
+        cleanText(value.message, 1, 10_000) &&
+        typeof value.idempotency_key === "string" && IDEMPOTENCY_PATTERN.test(value.idempotency_key),
+      execute: async (input, context) => {
+        const [workstreamResult, artifact] = await Promise.all([
+          client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal }),
+          artifactReader(input.artifact_id),
+        ]);
+        const workstream = workstreamResult.data;
+        if (!isRecord(workstream) || workstream.status !== "in_progress") {
+          throw new ToolExecutionError("PeoplePerHour WorkStream is not active; nothing was delivered.", false);
+        }
+        if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
+            !cleanText(artifact.filename, 1, 120) ||
+            !Number.isFinite(Date.parse(artifact.expiresAt)) ||
+            Date.parse(artifact.expiresAt) <= Date.now()) {
+          throw new ToolExecutionError("The requested JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
+        }
+        const staged = await client.uploadMessageFile(artifact.filename, artifact.content, context.signal);
+        const sent = await client.request("POST", "/workstreams/" + input.workstream_id + "/messages", {
+          body: { text: input.message, upload_ids: [staged.uploadId] },
+          idempotencyKey: input.idempotency_key,
+          signal: context.signal,
+        });
+        if (!isRecord(sent.data) || !positiveId(sent.data.id)) {
+          throw new ToolExecutionError("The attachment was staged but PPH did not confirm a message ID. Reconcile this WorkStream before retrying.", false);
+        }
+        const messageId = positiveId(sent.data.id)!;
+        const confirmed = await client.request("GET", "/messages/" + messageId, { signal: context.signal });
+        const message = confirmed.data;
+        const attachments = isRecord(message) && Array.isArray(message.attachments) ? message.attachments : [];
+        const attachmentConfirmed = attachments.some(raw => {
+          if (!isRecord(raw)) return false;
+          const name = raw.name ?? raw.filename ?? raw.file_name;
+          return name === artifact.filename || raw.id === staged.uploadId;
+        });
+        if (!isRecord(message) || positiveId(message.id) !== messageId ||
+            positiveId(message.workstream_id) !== input.workstream_id ||
+            message.text !== input.message || !attachmentConfirmed) {
+          throw new ToolExecutionError("The delivery message exists but its exact attachment/content postcondition could not be verified. Reconcile before retrying.", false);
+        }
+        return {
+          provider: "peopleperhour",
+          environment: client.mode,
+          delivered: true,
+          workstreamId: input.workstream_id,
+          messageId,
+          filename: artifact.filename,
+          artifactId: input.artifact_id,
+          attachmentCount: attachments.length,
+          idempotencyKey: input.idempotency_key,
+          requestId: confirmed.requestId || sent.requestId,
+        };
+      },
+      verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+        output.delivered === true && output.workstreamId === input.workstream_id &&
+        positiveId(output.messageId) !== null && output.artifactId === input.artifact_id &&
+        typeof output.filename === "string" && output.idempotencyKey === input.idempotency_key,
+    });
+  }
 
   registry.register<{ invoice_id: number }, JsonValue>({
     name: "marketplace.peopleperhour.invoices.read",
