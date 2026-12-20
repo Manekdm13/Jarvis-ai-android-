@@ -339,6 +339,22 @@ test("sandbox mode obtains a sandbox token and never falls back to the live API"
   assert.equal(paths.every(path => path.startsWith("/v3/sandbox/")), true);
 });
 
+test("sandbox upload accepts its documented simulated filename while preserving the reviewed artifact name", async () => {
+  const paths = [];
+  const client = new PeoplePerHourClient({ PPH_SANDBOX_ENABLED: "true" }, async (url, options) => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    if (path === "/v3/sandbox/credentials") return json({ token: "sandbox-token-123" });
+    if (path === "/v3/sandbox/uploads") {
+      return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg" }, 201);
+    }
+    throw new Error("Unexpected sandbox upload request: " + path);
+  });
+  const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1");
+  assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv" });
+  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads"]);
+});
+
 test("PeoplePerHour upload rejects a provider-returned filename that differs from the reviewed artifact", async () => {
   const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
     assert.equal(new URL(url).pathname, "/v3/uploads");
