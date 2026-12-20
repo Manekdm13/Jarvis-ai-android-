@@ -33,7 +33,7 @@ An authorized Worker administrator must configure these three Worker variables f
 - `JARVIS_OWNER_APPROVAL_OWNER_ID`: exact `owner_id` displayed by that device.
 - `JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID`: exact `signing_key_id` displayed by that device.
 
-The public JWK should contain only the public EC P-256 coordinates and public metadata (`kty`, `crv`, `x`, `y`, optionally `use`, `alg`, and `kid`). Never include a private `d` member. The configured `kid`, when present, must equal the configured signing-key ID.
+The public JWK must be pinned as the exact public registration displayed by Android. It must be a P-256 EC verification key with canonical 32-byte `x` and `y` coordinates, `kid` exactly equal to the configured signing-key ID, `alg: "ES256"`, and `use: "sig"`. Optional `ext` must be `true`; optional `key_ops` must be exactly `["verify"]`. Unsupported JWK fields are rejected. Never include a private `d` member or add private/unknown metadata. Do not strip the public `kid`, `alg`, or `use` properties when copying the value into Cloudflare.
 
 Do not enable the route until all three values have been independently verified. Missing configuration intentionally returns service unavailable and blocks execution. This documentation does not authorize or perform any remote configuration change.
 
