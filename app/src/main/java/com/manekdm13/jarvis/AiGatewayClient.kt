@@ -27,6 +27,33 @@ internal class AiGatewayHttpException(
         get() = statusCode == 408 || statusCode == 425 || statusCode == 429 || statusCode in 500..599
 }
 
+/**
+ * Read a response with a strict byte cap. An oversized reply after a
+ * consequential action requires reconciliation, not an unbounded read/retry.
+ */
+internal fun readBoundedGatewayResponse(stream: InputStream?, maxBytes: Int): String {
+    require(maxBytes > 0) { "Gateway response limit must be positive." }
+    if (stream == null) return ""
+    val output = ByteArrayOutputStream(minOf(maxBytes, 4096))
+    stream.use { input ->
+        val buffer = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            if (read > maxBytes - total) {
+                throw IllegalStateException(
+                    "Gateway response exceeded the $maxBytes-byte safety limit. Reconcile the action before retrying."
+                )
+            }
+            output.write(buffer, 0, read)
+            total += read
+        }
+    }
+    return String(output.toByteArray(), Charsets.UTF_8)
+}
+
 internal object AiGatewayClient {
     private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
     @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
