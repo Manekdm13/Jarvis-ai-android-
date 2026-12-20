@@ -8,7 +8,7 @@ function registerCapability(registry, name) {
     name,
     version: "1.0.0",
     description: "Acceptance fixture for an implemented capability.",
-    requiredScopes: /^(?:google|marketplace)\\./.test(name) && /\\.(?:create|write|share|submit)$/.test(name)
+    requiredScopes: /^(?:google|marketplace)\./.test(name) && /\.(?:create|write|share|submit)$/.test(name)
       ? ["owner:approval"] : [],
     timeoutMs: 500,
     idempotent: true,
