@@ -14,6 +14,7 @@ import { registerIncomeSourceVerificationTool } from "./income_source_verificati
 import { registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
+import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
 import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
 import {
@@ -31,6 +32,8 @@ export interface Env {
   DEVICE_DB?: D1Like;
   MISSION_WORKFLOW?: { create(options: { id: string; params: { missionId: string; ownerDeviceId: string } }): Promise<{ id: string }>; get(id: string): Promise<unknown> };
   JARVIS_DEVICE_TOKEN?: string;
+  PPH_API_KEY?: string;
+  PPH_SANDBOX_ENABLED?: string;
   JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK?: string;
   JARVIS_OWNER_APPROVAL_OWNER_ID?: string;
   JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
@@ -1119,6 +1122,7 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   }
   registerIncomeOperatorReadinessTool(registry, loadIncomeQualification);
   registerIncomeDelegationPolicyTool(registry);
+  registerPeoplePerHourTools(registry, env);
   if (env.BROWSER && publicSearch) {
     const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
     registerBusinessResearchDeliveryTool(
