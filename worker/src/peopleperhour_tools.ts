@@ -961,18 +961,24 @@ export function registerPeoplePerHourTools(
           throw new ToolExecutionError("The attachment was staged but PPH did not confirm a message ID. Reconcile this WorkStream before retrying.", false);
         }
         const messageId = positiveId(sent.data.id)!;
-        const confirmed = await client.request("GET", "/messages/" + messageId, { signal: context.signal });
-        const message = confirmed.data;
-        const attachments = isRecord(message) && Array.isArray(message.attachments) ? message.attachments : [];
+        // The documented API exposes messages as a WorkStream collection, not
+        // through a standalone GET /messages/{id} endpoint.
+        const messagePage = await client.request("GET", "/workstreams/" + input.workstream_id + "/messages", {
+          query: { limit: 100 },
+          signal: context.signal,
+        });
+        const message = extractPageItems(messagePage.data)
+          .find(item => positiveId(item.id) === messageId);
+        const attachments = message && Array.isArray(message.attachments) ? message.attachments : [];
         const attachmentConfirmed = attachments.some(raw => {
           if (!isRecord(raw)) return false;
           const name = raw.name ?? raw.filename ?? raw.file_name;
           return name === artifact.filename || raw.id === staged.uploadId;
         });
-        if (!isRecord(message) || positiveId(message.id) !== messageId ||
+        if (!message || positiveId(message.id) !== messageId ||
             positiveId(message.workstream_id) !== input.workstream_id ||
             message.text !== input.message || !attachmentConfirmed) {
-          throw new ToolExecutionError("The delivery message exists but its exact attachment/content postcondition could not be verified. Reconcile before retrying.", false);
+          throw new ToolExecutionError("The delivery message exists but its exact attachment/content postcondition could not be verified. Reconcile the WorkStream before retrying.", false);
         }
         return {
           provider: "peopleperhour",
@@ -984,7 +990,7 @@ export function registerPeoplePerHourTools(
           artifactId: input.artifact_id,
           attachmentCount: attachments.length,
           idempotencyKey: input.idempotency_key,
-          requestId: confirmed.requestId || sent.requestId,
+          requestId: messagePage.requestId || sent.requestId,
         };
       },
       verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
