@@ -105,10 +105,14 @@ export class PeoplePerHourClient {
   async uploadMessageFile(
     filename: string,
     content: string,
+    idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<{ uploadId: string; filename: string }> {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(filename)) {
       throw new ToolExecutionError("PeoplePerHour delivery filename is invalid.", false);
+    }
+    if (!IDEMPOTENCY_PATTERN.test(idempotencyKey)) {
+      throw new ToolExecutionError("PeoplePerHour upload idempotency key is invalid.", false);
     }
     const bytes = new TextEncoder().encode(content);
     if (bytes.byteLength < 1 || bytes.byteLength > 50_000) {
@@ -125,7 +129,11 @@ export class PeoplePerHourClient {
     try {
       response = await this.fetcher(origin + "/uploads", {
         method: "POST",
-        headers: { "Accept": "application/json", "Authorization": "Bearer " + token },
+        headers: {
+          "Accept": "application/json",
+          "Authorization": "Bearer " + token,
+          "Idempotency-Key": idempotencyKey,
+        },
         body: form,
         ...(signal ? { signal } : {}),
         redirect: "error",
@@ -478,6 +486,17 @@ function isSafeCsvFilename(value: unknown): value is string {
 
 function newPphIdempotencyKey(): string {
   return "jarvis-pph-" + crypto.randomUUID();
+}
+
+/** Derive a stable, endpoint-specific provider key for the one-use upload handle. */
+async function uploadIdempotencyKey(deliveryKey: string): Promise<string> {
+  if (!IDEMPOTENCY_PATTERN.test(deliveryKey)) {
+    throw new ToolExecutionError("PeoplePerHour delivery idempotency key is invalid.", false);
+  }
+  const bytes = new TextEncoder().encode("jarvis:peopleperhour:upload:v1:" + deliveryKey);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "jarvis-upload-" + hex;
 }
 
 function ownerApprovalCommand(toolName: string, input: PphRecord): string {
@@ -1027,7 +1046,13 @@ export function registerPeoplePerHourTools(
             Date.parse(artifact.expiresAt) <= Date.now()) {
           throw new ToolExecutionError("The requested JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
         }
-        const staged = await client.uploadMessageFile(artifact.filename, artifact.content, context.signal);
+        const uploadKey = await uploadIdempotencyKey(input.idempotency_key);
+        const staged = await client.uploadMessageFile(
+          artifact.filename,
+          artifact.content,
+          uploadKey,
+          context.signal,
+        );
         const sent = await client.request("POST", "/workstreams/" + input.workstream_id + "/messages", {
           body: { text: input.message, upload_ids: [staged.uploadId] },
           idempotencyKey: input.idempotency_key,
