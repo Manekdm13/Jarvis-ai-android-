@@ -201,7 +201,16 @@ test("proposal POST is not repeated when provider reconciliation cannot confirm 
       return json({ id: 401, project_id: 201 }, 201);
     }
     if (options.method === "GET" && parsed.pathname === "/v3/proposals/401") {
-      return json({ id: 401, project_id: 999, description: "different", amount: 120, currency: "USD", unit: "fixed" });
+      return json({
+        id: 401,
+        project_id: 201,
+        description: "A sufficiently detailed and specific proposal.",
+        amount: 120,
+        deposit: 30,
+        currency: "USD",
+        unit: "fixed",
+        items: [{ description: "Review", cost: 119 }],
+      });
     }
     throw new Error("Unexpected provider request");
   };
