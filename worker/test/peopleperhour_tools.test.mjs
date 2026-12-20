@@ -367,7 +367,7 @@ test("sandbox upload accepts its documented simulated filename while preserving 
     const path = new URL(url).pathname;
     paths.push(path);
     if (path === "/v3/sandbox/credentials") {
-      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-[0-9a-f-]{36}$/i);
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-commission-[0-9a-f]{64}$/);
       return json({ token: "sandbox-token-123" });
     }
     if (path === "/v3/sandbox/uploads") {
@@ -828,6 +828,61 @@ test("proposal preparation creates a review command but performs no external wri
     { path: "/v3/me/proposals", method: "GET" },
     { path: "/v3/me/credits", method: "GET" },
     { path: "/v3/commission-estimates", method: "POST" },
+  ]);
+});
+
+test("proposal preparation reuses commission estimate idempotency for the same payload", async () => {
+  const keys = [];
+  const payloads = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({
+        id: 201, title: "Food label compliance review", status: "open",
+        open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP",
+      });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/proposals") return json([]);
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 3, featured_proposal_credits: 1 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      keys.push(options.headers.get("Idempotency-Key"));
+      payloads.push(JSON.parse(options.body));
+      return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
+    }
+    throw new Error("Unexpected proposal preparation request: " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "I can review the label against the agreed checklist and provide a cited issue log.",
+    amount: 120,
+    deposit: 30,
+    currency: "GBP",
+    unit: "fixed",
+    items: [{ description: "Label review", cost: 120 }],
+  };
+  const first = await registry.execute("marketplace.peopleperhour.proposals.prepare", input, { grantedScopes: [] });
+  const retry = await registry.execute("marketplace.peopleperhour.proposals.prepare", input, { grantedScopes: [] });
+  const changed = await registry.execute(
+    "marketplace.peopleperhour.proposals.prepare",
+    { ...input, amount: 130, items: [{ description: "Label review", cost: 130 }] },
+    { grantedScopes: [] },
+  );
+
+  assert.equal(first.ok, true);
+  assert.equal(retry.ok, true);
+  assert.equal(changed.ok, true);
+  assert.equal(keys.length, 3);
+  assert.equal(keys[0], keys[1], "identical commission-estimate requests must reuse their provider key");
+  assert.notEqual(keys[1], keys[2], "a changed commission-estimate payload must use a different provider key");
+  assert.match(keys[0], /^jarvis-pph-commission-[0-9a-f]{64}$/);
+  assert.deepEqual(payloads, [
+    { project_id: 201, amount: 120, with_vat: true },
+    { project_id: 201, amount: 120, with_vat: true },
+    { project_id: 201, amount: 130, with_vat: true },
   ]);
 });
 
