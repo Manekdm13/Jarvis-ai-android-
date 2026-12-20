@@ -1136,6 +1136,42 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   return { registry, router: new BrainToolRouter(registry, registry.list().map(tool => tool.name)) };
 }
 
+async function readBoundedUtf8Body(request: Request, maxBytes: number): Promise<string> {
+  const declaredLength = request.headers.get("Content-Length");
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) {
+      throw new TypeError("Invalid Content-Length.");
+    }
+    if (parsedLength > maxBytes) throw new RangeError("Request body is too large.");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new RangeError("Request body is too large.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
 async function handleOwnerActionExecution(
   request: Request,
   env: Env,
@@ -1148,10 +1184,10 @@ async function handleOwnerActionExecution(
     return json({ error: "Pinned owner approval verification is not configured." }, 503);
   }
   let raw: string;
-  try { raw = await request.text(); }
-  catch { return json({ error: "Unable to read owner approval request." }, 400); }
-  if (new TextEncoder().encode(raw).byteLength > 24_000) {
-    return json({ error: "Owner approval request is too large." }, 413);
+  try { raw = await readBoundedUtf8Body(request, 24_000); }
+  catch (error) {
+    if (error instanceof RangeError) return json({ error: "Owner approval request is too large." }, 413);
+    return json({ error: "Owner approval request body is invalid or unreadable." }, 400);
   }
   let envelope: unknown;
   try { envelope = JSON.parse(raw); }
