@@ -306,3 +306,151 @@ test("WorkStream delivery does not upload or send when the artifact is missing o
   assert.equal(messageCount, 0);
 });
 
+test("invoice creation requires an active WorkStream, exact owner approval, idempotency and read-back of every line item", async () => {
+  const calls = [];
+  const invoice = {
+    id: 501,
+    project_id: 201,
+    amount: 120,
+    currency: "GBP",
+    status: "unpaid",
+    paid_at: null,
+    released_at: null,
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+  };
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, options });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/invoices") {
+      assert.deepEqual(JSON.parse(options.body), {
+        message: "Completed the agreed CSV research.",
+        items: [{
+          description: "Food label review",
+          unit: "fixed",
+          net_amount: 120,
+          from_date: "2026-12-01",
+          to_date: "2026-12-05",
+        }],
+      });
+      assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-invoice-0001");
+      return json(invoice, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/invoices/501") return json(invoice);
+    throw new Error("Unexpected invoice request " + options.method + " " + parsed.pathname);
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    message: "Completed the agreed CSV research.",
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0001",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.raised, true);
+  assert.equal(result.data.invoiceId, 501);
+  assert.equal(result.data.amount, 120);
+  assert.equal(result.data.status, "unpaid");
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+
+  const replay = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/i);
+  assert.equal(calls.filter(call => call.options.method === "POST").length, 1);
+});
+
+test("invoice creation stops when the WorkStream is not active and never submits an invoice", async () => {
+  let postCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "POST") postCount++;
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "completed" });
+    }
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0002",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /WorkStream is not in progress/i);
+  assert.equal(postCount, 0);
+});
+
+test("invoice creation rejects invalid dates, mixed line units and arithmetic before owner execution", () => {
+  const fetcher = async () => { throw new Error("No network should be called."); };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const base = {
+    workstream_id: 301,
+    items: [{
+      description: "Food label review",
+      unit: "fixed",
+      net_amount: 120,
+      from_date: "2026-12-01",
+      to_date: "2026-12-05",
+    }],
+    idempotency_key: "jarvis-pph-invoice-0003",
+  };
+  const name = "marketplace.peopleperhour.invoices.create";
+  const invalidDates = await registry.execute(name, {
+    ...base, items: [{ ...base.items[0], from_date: "2026-02-30" }],
+  }, { grantedScopes: ["owner:approval"] });
+  assert.equal(invalidDates.ok, false);
+  assert.match(invalidDates.error, /schema validation/i);
+
+  const mixedUnits = await registry.execute(name, {
+    ...base, items: [
+      base.items[0],
+      { description: "Hourly support", unit: "hour", net_amount: 10, from_date: "2026-12-01",
+        to_date: "2026-12-05", hours: 1, unit_price: 10 },
+    ],
+  }, { grantedScopes: ["owner:approval"] });
+  assert.equal(mixedUnits.ok, false);
+  assert.match(mixedUnits.error, /schema validation/i);
+
+  const incorrectHourlyMath = await registry.execute(name, {
+    ...base, items: [{ description: "Hourly support", unit: "hour", net_amount: 10,
+      from_date: "2026-12-01", to_date: "2026-12-05", hours: 2, unit_price: 10 }],
+  }, { grantedScopes: ["owner:approval"] });
+  assert.equal(incorrectHourlyMath.ok, false);
+  assert.match(incorrectHourlyMath.error, /schema validation/i);
+});
