@@ -32,8 +32,9 @@ test("D1 owner approval store atomically accepts an approval ID only once", asyn
     expiresAt: Date.now() + 60_000,
   };
 
-  assert.equal(await store.consume(approval), true);
-  assert.equal(await store.consume(approval), false);
+  const concurrentResults = await Promise.all(Array.from({ length: 12 }, () => store.consume(approval)));
+  assert.equal(concurrentResults.filter(Boolean).length, 1);
+  assert.equal(concurrentResults.filter((value) => !value).length, 11);
   assert.match(capturedSql, /^INSERT OR IGNORE INTO owner_action_approvals/);
   assert.equal(capturedValues[0], approval.approvalId);
   assert.equal(capturedValues[1], approval.toolName);
@@ -61,4 +62,21 @@ test("D1 owner approval store rejects expired and malformed IDs without touching
     expiresAt: Date.now() + 60_000,
   }), false);
   assert.equal(writes, 0);
+});
+
+test("D1 owner approval store propagates database failures so callers can fail closed", async () => {
+  const store = new D1OwnerApprovalConsumptionStore({
+    prepare() {
+      return { bind() { return { async run() { throw new Error("D1 unavailable"); } }; } };
+    },
+  });
+  await assert.rejects(
+    store.consume({
+      approvalId: "approval-d1-failure-123",
+      toolName: "marketplace.upwork.proposal.submit",
+      inputCanonical: '{"proposal":"reviewed"}',
+      expiresAt: Date.now() + 60_000,
+    }),
+    /D1 unavailable/,
+  );
 });
