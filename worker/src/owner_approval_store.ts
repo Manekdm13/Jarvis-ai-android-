@@ -12,7 +12,11 @@ export interface OwnerApprovalD1 {
 }
 
 export class D1OwnerApprovalConsumptionStore {
-  constructor(private readonly db: OwnerApprovalD1) {}
+  private readonly db: OwnerApprovalD1;
+
+  constructor(db: OwnerApprovalD1) {
+    this.db = db;
+  }
 
   async consume(approval: {
     approvalId: string;
