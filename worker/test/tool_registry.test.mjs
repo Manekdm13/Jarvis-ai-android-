@@ -156,3 +156,52 @@ test("registry rejects duplicate and unsafe tool definitions", () => {
   assert.throws(() => new ToolRegistry().register(definition({ name: "math;delete" })), /dotted identifier/);
   assert.throws(() => new ToolRegistry().register(definition({ timeoutMs: 1 })), /timeout/);
 });
+
+test("consequential marketplace and payment tools cannot register without owner approval scope", () => {
+  const sensitiveNames = [
+    "marketplace.upwork.proposals.submit",
+    "marketplace.fiverr.inbox.message.send",
+    "google.sheets.share",
+    "payout.destination.update",
+    "payment.transfer",
+    "device.apps.install",
+  ];
+  for (const name of sensitiveNames) {
+    assert.throws(
+      () => new ToolRegistry().register(definition({ name, requiredScopes: ["marketplace:write"] })),
+      /owner:approval scope/
+    );
+  }
+});
+
+test("consequential tools with owner approval scope still fail closed for public chat's empty scope set", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    name: "marketplace.upwork.proposals.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const publicChatAttempt = await registry.execute(
+    "marketplace.upwork.proposals.submit", { value: 1 }, { grantedScopes: [] }
+  );
+  assert.equal(publicChatAttempt.ok, false);
+  assert.match(publicChatAttempt.error, /authorization denied/);
+  assert.equal(calls, 0);
+
+  const partialAttempt = await registry.execute(
+    "marketplace.upwork.proposals.submit", { value: 1 },
+    { grantedScopes: ["marketplace:write"] }
+  );
+  assert.equal(partialAttempt.ok, false);
+  assert.equal(calls, 0);
+});
+
+test("private research preparation remains available without an owner approval scope", () => {
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    name: "business.research.deliver",
+    requiredScopes: [],
+  }));
+  assert.equal(registry.list()[0].name, "business.research.deliver");
+});
