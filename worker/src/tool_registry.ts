@@ -144,7 +144,8 @@ function requiresOwnerApprovalScope(name: string): boolean {
   if (OWNER_APPROVAL_ACTIONS.has(action)) return true;
   const namespace = parts[0];
   return OWNER_APPROVAL_NAMESPACES.has(namespace) &&
-    (action === "create" || action === "update" || action === "delete" || action === "link");
+    (action === "create" || action === "update" || action === "delete" || action === "link") ||
+    (namespace === "google" && action === "write");
 }
 
 function stableStringify(value: JsonValue): string {
