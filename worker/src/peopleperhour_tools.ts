@@ -662,7 +662,6 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateProposalPreparationInput,
     execute: async (input, context) => {
-      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
       const projectResult = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
       const project = projectResult.data;
       if (!isProjectOpen(project)) throw new ToolExecutionError("PeoplePerHour project is no longer open for proposals; no approval command was prepared.", false);
@@ -737,6 +736,7 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateProposalInput,
     execute: async (input, context) => {
+      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
       const projectResult = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
       const project = projectResult.data;
       if (!isProjectOpen(project)) {
@@ -949,7 +949,6 @@ export function registerPeoplePerHourTools(
       maxAttempts: 1,
       validate: validateDeliverablePreparationInput,
       execute: async (input, context) => {
-        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
         const [workstreamContext, artifact] = await Promise.all([
           requireFundedWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
@@ -1002,6 +1001,7 @@ export function registerPeoplePerHourTools(
       maxAttempts: 1,
       validate: validateDeliverableInput,
       execute: async (input, context) => {
+        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
         const [workstreamContext, artifact] = await Promise.all([
           requireFundedWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
