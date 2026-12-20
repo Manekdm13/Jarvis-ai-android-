@@ -61,6 +61,15 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         deployment = self.source.index("npx wrangler deploy")
         self.assertLess(migration, deployment)
 
+    def test_time_travel_recovery_bookmark_is_captured_before_remote_migrations(self):
+        backup = self.source.index("Capture pre-migration D1 Time Travel bookmark")
+        migration = self.source.index("wrangler d1 migrations apply")
+        self.assertLess(backup, migration)
+        self.assertIn("wrangler d1 time-travel info jarvis-device-bridge", self.source)
+        self.assertIn("BOOKMARK", self.source)
+        self.assertIn("GITHUB_STEP_SUMMARY", self.source)
+        self.assertIn("time-travel restore jarvis-device-bridge --bookmark=", self.source)
+
     def test_owner_approval_income_and_pph_bindings_are_verified_before_remote_migrations(self):
         preflight = self.source.index("Verify owner approval, income qualification and PPH bindings")
         migration = self.source.index("wrangler d1 migrations apply")
