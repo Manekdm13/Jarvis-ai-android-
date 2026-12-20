@@ -44,6 +44,37 @@ class AndroidReleaseGateTests(unittest.TestCase):
                 self.assertIn('"' + check + '"', self.source)
         self.assertIn('latest.conclusion !== "success"', self.source)
 
+    def test_release_requires_live_worker_bindings_and_migrated_schema_before_signing(self):
+        production = self.source.index("Verify live Worker bindings and D1 schema")
+        signing = self.source.index("Validate signing secrets and prepare keystore")
+        self.assertLess(production, signing)
+        for binding in (
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+            "PPH_API_KEY",
+        ):
+            with self.subTest(binding=binding):
+                self.assertIn('"' + binding + '"', self.source)
+        for table in (
+            "income_artifacts",
+            "jarvis_missions",
+            "jarvis_mission_tasks",
+            "jarvis_mission_events",
+            "jarvis_mission_attempts",
+            "jarvis_capabilities",
+            "jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence",
+            "owner_action_approvals",
+        ):
+            with self.subTest(table=table):
+                self.assertIn("'" + table + "'", self.source)
+
     def test_release_verifies_signature_and_package_identity_before_publishing(self):
         verify = self.source.index("Verify APK signature and package identity")
         publish = self.source.index("Publish APK as a GitHub release")
