@@ -467,7 +467,7 @@ test("Brain preflights every downstream permission before executing the mission"
     name: "device.change",
     version: "1.0.0",
     description: "Permission-gated device change fixture.",
-    requiredScopes: ["device:write"],
+    requiredScopes: ["device:write", "owner:approval"],
     timeoutMs: 500,
     idempotent: false,
     validate: (input) => input && typeof input === "object",
