@@ -39,6 +39,9 @@ const allRequiredTools = [
   "marketplace.peopleperhour.deliverables.submit",
   "marketplace.earnings.read",
   "marketplace.payouts.read",
+  "payout.adapter.destination.read",
+  "payout.adapter.withdrawal.submit",
+  "payout.adapter.withdrawal.read",
   "payout.destination.verify",
   "android.apps.install",
 ];
@@ -56,6 +59,7 @@ const allQualifications = {
   dedicatedHostAttested: true,
   artifactDeliveryQualified: true,
   peoplePerHourEarningsQualified: true,
+  payoutAdapterQualified: true,
   payoutDestinationVerified: true,
   androidInstallerQualified: true,
 };
@@ -137,6 +141,28 @@ test("all required capabilities qualify only when tools and independent evidence
   assert.equal(result.appInstallationReady, true);
   assert.equal(result.endToEndOperatorReady, true);
   assert.ok(result.capabilities.every((item) => item.status === "qualified"));
+});
+
+test("end-to-end income readiness requires a qualified payout adapter separately from destination verification", () => {
+  const withoutAdapter = assessIncomeOperatorReadiness(
+    allRequiredTools.filter(name => !name.startsWith("payout.adapter.")),
+    allQualifications,
+    allQualificationsAttestation,
+  );
+  assert.equal(withoutAdapter.incomeWorkflowReady, false);
+  assert.equal(withoutAdapter.endToEndOperatorReady, false);
+  assert.equal(withoutAdapter.capabilities.find(item => item.id === "payout_adapter")?.status, "missing");
+  assert.equal(withoutAdapter.capabilities.find(item => item.id === "user_payout_destination")?.status, "qualified");
+
+  const toolsWithoutQualification = { ...allQualifications };
+  delete toolsWithoutQualification.payoutAdapterQualified;
+  const unqualifiedAdapter = assessIncomeOperatorReadiness(
+    allRequiredTools,
+    toolsWithoutQualification,
+    attestationFor(toolsWithoutQualification),
+  );
+  assert.equal(unqualifiedAdapter.incomeWorkflowReady, false);
+  assert.equal(unqualifiedAdapter.capabilities.find(item => item.id === "payout_adapter")?.status, "wired_unqualified");
 });
 
 test("a missing tool or missing qualification blocks the whole income workflow", () => {
