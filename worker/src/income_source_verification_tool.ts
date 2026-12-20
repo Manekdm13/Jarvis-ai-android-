@@ -77,18 +77,16 @@ type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "s
 
 function reviewSignals(country: string, excerpt: string): VerificationSource["reviewSignals"] {
   const text = excerpt.toLocaleLowerCase();
-  const escapedCountry = country.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;");
-  const countryPattern = escapedCountry ? new RegExp("(^|[^\\p{L}\\p{N}])" + escapedCountry + "([^\\p{L}\\p{N}]|$)", "iu") : null;
+  const normalizedCountry = country.trim().toLocaleLowerCase();
   return {
     // These are keyword-presence hints for a human reviewer, never eligibility conclusions.
-    countryMentioned: countryPattern ? countryPattern.test(excerpt) : false,
-    eligibilityLanguageFound: /\\b(eligib(?:le|ility)|available|availability|residen(?:t|ts|cy)|supported countries|country restrictions)\\b/i.test(text),
-    payoutLanguageFound: /\\b(payout|withdraw(?:al|als)|payment method|bank transfer|paypal|payoneer|wise)\\b/i.test(text),
-    feeLanguageFound: /\\b(fee|fees|commission|commissions|charges)\\b/i.test(text),
-    termsLanguageFound: /\\b(terms|conditions|agreement|policy)\\b/i.test(text),
+    countryMentioned: normalizedCountry.length > 0 && text.includes(normalizedCountry),
+    eligibilityLanguageFound: /\b(eligib(?:le|ility)|available|availability|residen(?:t|ts|cy)|supported countries|country restrictions)\b/i.test(text),
+    payoutLanguageFound: /\b(payout|withdraw(?:al|als)|payment method|bank transfer|paypal|payoneer|wise)\b/i.test(text),
+    feeLanguageFound: /\b(fee|fees|commission|commissions|charges)\b/i.test(text),
+    termsLanguageFound: /\b(terms|conditions|agreement|policy)\b/i.test(text),
   };
 }
-
 function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSourceCandidate[] {
   if (!value || typeof value !== "object" ||
       !Array.isArray((value as {results?: unknown}).results)) return [];
