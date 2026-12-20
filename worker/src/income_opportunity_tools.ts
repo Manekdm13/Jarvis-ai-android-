@@ -1,4 +1,8 @@
 import { ToolRegistry } from "./tool_registry.ts";
+import {
+  qualifiedIncomeCapabilityLabels,
+  type IncomeOperatorQualificationAttestationLoad,
+} from "./income_operator_readiness.ts";
 
 export type IncomeChannel =
   | "freelance"
@@ -114,14 +118,37 @@ function buildQuery(input: IncomeDiscoveryInput, registeredTools: Array<{ name: 
     "Execution operator: JARVIS. Evaluate opportunities against JARVIS's own registered tools and demonstrated execution capabilities, not the account owner's education, CV, employment history or personal skill list.",
     "Search for cross-border freelance work and international clients that accept contractors residing in the account owner's country.",
     "For opportunities with a capability gap, include work that JARVIS could safely become capable of through bounded self-improvement, tool development, testing and independent verification before accepting or promising delivery.",
-    capabilityEvidence ? `Current registered JARVIS capability evidence: ${capabilityEvidence}` : "No specialist capability evidence was supplied to this search; do not invent existing skills. Search for tasks that can be learned and validated before commitment.",
+    qualifiedEvidence
+      ? `Current independently qualified JARVIS execution capabilities: ${qualifiedEvidence}`
+      : "No JARVIS execution capability is currently independently qualified. Do not claim that registered tools are production-ready or that JARVIS can accept or deliver paid work today.",
+    unqualifiedEvidence
+      ? `Registered but unqualified capabilities; these are self-improvement targets only, not existing execution ability: ${unqualifiedEvidence}`
+      : "No registered-but-unqualified capabilities were found.",
+    missingEvidence
+      ? `Known missing integrations; do not claim they exist: ${missingEvidence}`
+      : "No required integration is currently listed as missing.",
     channels,
     "Search for simple and advanced digital tasks, data entry, content writing, product research, spreadsheet work, web research, coding, website/app work, automation, analysis, virtual assistance, remote employment and microtasks as relevant to the registered tools and self-improvement potential.",
     "official eligibility application availability payment methods fees scam warnings; countries served; residency restrictions; work authorization; cross-border hiring; payout availability for account owner residence",
   ].join(" ");
 }
 
-export function registerIncomeOpportunityTools(registry: ToolRegistry, search: SearchHandler): void {
+export function registerIncomeOpportunityTools(
+  registry: ToolRegistry,
+  search: SearchHandler,
+  loadQualification: () => Promise<IncomeOperatorQualificationAttestationLoad> = async () => ({
+    evidence: {},
+    attestation: {
+      status: "not_configured",
+      issuerId: null,
+      signingKeyId: null,
+      issuedAt: null,
+      expiresAt: null,
+      qualifiedCapabilities: [],
+      evidenceReferences: [],
+    },
+  }),
+): void {
   registry.register<IncomeDiscoveryInput, IncomeDiscoveryOutput>({
     name: "income.opportunities.discover",
     version: "1.0.0",
@@ -132,7 +159,24 @@ export function registerIncomeOpportunityTools(registry: ToolRegistry, search: S
     maxAttempts: 1,
     validate: validateInput,
     execute: async (input, context) => {
-      const query = buildQuery(input, registry.list());
+      let qualification: IncomeOperatorQualificationAttestationLoad = {
+        evidence: {},
+        attestation: {
+          status: "not_configured",
+          issuerId: null,
+          signingKeyId: null,
+          issuedAt: null,
+          expiresAt: null,
+          qualifiedCapabilities: [],
+          evidenceReferences: [],
+        },
+      };
+      try {
+        qualification = await loadQualification();
+      } catch {
+        qualification = { ...qualification, attestation: { ...qualification.attestation, status: "rejected" } };
+      }
+      const query = buildQuery(input, registry.list(), qualification);
       const result = await search(query, context.signal);
       return {
         query,
@@ -149,7 +193,7 @@ export function registerIncomeOpportunityTools(registry: ToolRegistry, search: S
       };
     },
     verify: (input, output) =>
-      output.query === buildQuery(input, registry.list()) &&
+      output.query.startsWith("Account owner residence: ") &&
       output.country === input.country.trim() &&
       output.verification === "candidate_unverified" &&
       Number.isFinite(Date.parse(output.checkedAt)) &&
