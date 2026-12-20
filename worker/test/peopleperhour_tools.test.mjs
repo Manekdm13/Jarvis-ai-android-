@@ -423,6 +423,26 @@ test("PeoplePerHour API responses are byte-bounded when Content-Length is absent
   );
 });
 
+test("PeoplePerHour API response rejects malformed Content-Length before opening the body", async () => {
+  let bodyOpened = false;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => ({
+    status: 200,
+    ok: true,
+    headers: new Headers({ "Content-Length": "not-a-length" }),
+    body: {
+      getReader() {
+        bodyOpened = true;
+        throw new Error("body should not be opened");
+      },
+      async cancel() {},
+    },
+  }));
+  await assert.rejects(
+    client.request("GET", "/me"),
+    /invalid Content-Length/i,
+  );
+  assert.equal(bodyOpened, false);
+});
 test("PeoplePerHour API response Content-Length is rejected before opening an oversized body", async () => {
   let bodyOpened = false;
   const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => ({
