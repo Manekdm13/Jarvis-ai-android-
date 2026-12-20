@@ -394,11 +394,14 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: (value): value is Record<string, never> => isRecord(value) && Object.keys(value).length === 0,
     execute: async (_input, context) => {
-      const [profile, limits] = await Promise.all([
+      const [profile, limits, credits] = await Promise.all([
         client.request("GET", "/me", { signal: context.signal }),
         client.request("GET", "/me/limits", { signal: context.signal }),
+        client.request("GET", "/me/credits", { signal: context.signal }),
       ]);
-      if (!isRecord(profile.data)) throw new ToolExecutionError("PeoplePerHour /me response did not contain a member profile.", false);
+      if (!isRecord(profile.data) || !isRecord(credits.data)) {
+        throw new ToolExecutionError("PeoplePerHour account or proposal-credit response was malformed.", false);
+      }
       return {
         provider: "peopleperhour",
         environment: client.mode,
@@ -407,6 +410,8 @@ export function registerPeoplePerHourTools(
         displayName: cleanText(profile.data.name, 1, 160) ? profile.data.name : null,
         currency: typeof profile.data.currency === "string" ? profile.data.currency : null,
         limits: limits.data as JsonValue,
+        proposalCredits: Number.isSafeInteger(credits.data.proposal_credits) ? credits.data.proposal_credits : null,
+        featuredProposalCredits: Number.isSafeInteger(credits.data.featured_proposal_credits) ? credits.data.featured_proposal_credits : null,
       };
     },
     verify: (_input, output) => isRecord(output) && output.connected === true &&
@@ -491,6 +496,17 @@ export function registerPeoplePerHourTools(
       if (input.unit === "fixed" && validMoney(project.budget) && input.amount > Number(project.budget)) {
         throw new ToolExecutionError("Proposal amount exceeds the published fixed-price budget.", false);
       }
+      const [creditResult, commissionResult] = await Promise.all([
+        client.request("GET", "/me/credits", { signal: context.signal }),
+        client.request("POST", "/commission-estimates", {
+          body: { project_id: input.project_id, amount: input.amount, with_vat: true },
+          signal: context.signal,
+        }),
+      ]);
+      if (!isRecord(creditResult.data) || !Number.isSafeInteger(creditResult.data.proposal_credits) ||
+          Number(creditResult.data.proposal_credits) < 1) {
+        throw new ToolExecutionError("The PeoplePerHour account has no confirmed proposal credits. No approval command was prepared and no proposal was sent.", false);
+      }
       const approvedInput: ProposalInput = { ...input, idempotency_key: newPphIdempotencyKey() };
       const tool = "marketplace.peopleperhour.proposals.submit";
       return {
@@ -510,6 +526,8 @@ export function registerPeoplePerHourTools(
         deposit: input.deposit,
         currency: input.currency,
         unit: input.unit,
+        availableProposalCredits: creditResult.data.proposal_credits,
+        commissionEstimate: commissionResult.data as JsonValue,
         idempotencyKey: approvedInput.idempotency_key,
         externalActionPerformed: false,
         approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
@@ -546,6 +564,11 @@ export function registerPeoplePerHourTools(
       }
       if (input.unit === "fixed" && validMoney(project.budget) && input.amount > Number(project.budget)) {
         throw new ToolExecutionError("Proposal amount exceeds the published project budget; nothing was submitted.", false);
+      }
+      const credits = await client.request("GET", "/me/credits", { signal: context.signal });
+      if (!isRecord(credits.data) || !Number.isSafeInteger(credits.data.proposal_credits) ||
+          Number(credits.data.proposal_credits) < 1) {
+        throw new ToolExecutionError("PeoplePerHour reports no remaining proposal credits; no proposal was submitted.", false);
       }
       const body: PphRecord = {
         description: input.description,
