@@ -59,6 +59,13 @@ export type IncomeOperatorCapability = {
   qualificationRequired: IncomeOperatorQualificationKey;
 };
 
+export type IncomeOperatorCapabilitySummary = {
+  attestationStatus: "not_configured" | "rejected" | "verified";
+  qualified: string[];
+  wiredUnqualified: string[];
+  missing: string[];
+};
+
 export type IncomeOperatorReadiness = {
   checkedAt: string;
   incomeWorkflowReady: boolean;
@@ -265,13 +272,27 @@ export function qualifiedIncomeCapabilityLabels(
   availableToolNames: string[],
   evidence: IncomeOperatorQualificationEvidence,
   attestation: IncomeOperatorQualificationAttestationSummary,
-): { qualified: string[]; wiredUnqualified: string[]; missing: string[] } {
+): IncomeOperatorCapabilitySummary {
   const readiness = assessIncomeOperatorReadiness(availableToolNames, evidence, attestation);
   return {
+    attestationStatus: readiness.qualificationAttestation.status,
     qualified: readiness.capabilities.filter((item) => item.status === "qualified").map((item) => item.label),
     wiredUnqualified: readiness.capabilities.filter((item) => item.status === "wired_unqualified").map((item) => item.label),
     missing: readiness.capabilities.filter((item) => item.status === "missing").map((item) => item.label),
   };
+}
+
+export function isValidIncomeOperatorCapabilitySummary(value: unknown): value is IncomeOperatorCapabilitySummary {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const summary = value as Record<string, unknown>;
+  if (!["not_configured", "rejected", "verified"].includes(String(summary.attestationStatus))) return false;
+  const groups = [summary.qualified, summary.wiredUnqualified, summary.missing];
+  if (!groups.every((group) => Array.isArray(group) && group.every((label) =>
+    typeof label === "string" && REQUIREMENTS.some((item) => item.label === label)))) return false;
+  const flattened = groups.flat() as string[];
+  return flattened.length === REQUIREMENTS.length &&
+    new Set(flattened).size === REQUIREMENTS.length &&
+    (summary.attestationStatus === "verified" || (summary.qualified as string[]).length === 0);
 }
 
 function validQualificationAttestationSummary(
