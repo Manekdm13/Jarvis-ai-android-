@@ -553,6 +553,32 @@ function newPphIdempotencyKey(): string {
 }
 
 /** Derive a stable, endpoint-specific provider key for the one-use upload handle. */
+function canonicalPphJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) throw new ToolExecutionError("PeoplePerHour operation input is not JSON-serializable.", false);
+    return encoded;
+  }
+  if (Array.isArray(value)) {
+    return "[" + value.map(canonicalPphJson).join(",") + "]";
+  }
+  const record = value as PphRecord;
+  return "{" + Object.keys(record).sort().map(key =>
+    JSON.stringify(key) + ":" + canonicalPphJson(record[key])
+  ).join(",") + "}";
+}
+
+/** Stable across retries of the same preparation request; distinct for changed inputs. */
+async function pphPreparationIdempotencyKey(operation: string, input: PphRecord): Promise<string> {
+  if (!/^[a-z][a-z0-9-]{1,40}$/.test(operation)) {
+    throw new ToolExecutionError("PeoplePerHour operation name is invalid.", false);
+  }
+  const material = "jarvis:peopleperhour:" + operation + ":v1:" + canonicalPphJson(input);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "jarvis-pph-" + operation + "-" + hex;
+}
+
 async function uploadIdempotencyKey(deliveryKey: string): Promise<string> {
   if (!IDEMPOTENCY_PATTERN.test(deliveryKey)) {
     throw new ToolExecutionError("PeoplePerHour delivery idempotency key is invalid.", false);
@@ -779,11 +805,20 @@ export function registerPeoplePerHourTools(
           false,
         );
       }
+      const commissionPayload = {
+        project_id: input.project_id,
+        amount: input.amount,
+        with_vat: true,
+      };
+      const commissionKey = await pphPreparationIdempotencyKey(
+        "commission",
+        input as unknown as PphRecord,
+      );
       const [creditResult, commissionResult] = await Promise.all([
         client.request("GET", "/me/credits", { signal: context.signal }),
         client.request("POST", "/commission-estimates", {
-          body: { project_id: input.project_id, amount: input.amount, with_vat: true },
-          idempotencyKey: newPphIdempotencyKey(),
+          body: commissionPayload,
+          idempotencyKey: commissionKey,
           signal: context.signal,
         }),
       ]);
