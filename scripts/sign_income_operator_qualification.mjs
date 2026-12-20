@@ -132,9 +132,13 @@ async function main() {
   if (output.signature.length !== 86) {
     throw new Error("Signer returned an unexpected P-256 signature encoding.");
   }
+  const serializedOutput = JSON.stringify(output) + "\n";
+  if (Buffer.byteLength(serializedOutput, "utf8") > MAX_INPUT_BYTES) {
+    throw new Error("Signed qualification manifest exceeds the Worker's 4 KB verification limit.");
+  }
   // Exclusive creation and owner-only permissions avoid silently replacing
   // previously signed evidence or making the signed file world-readable.
-  await writeFile(outputPath, JSON.stringify(output, null, 2) + "\n", {
+  await writeFile(outputPath, serializedOutput, {
     flag: "wx",
     mode: 0o600,
   });
