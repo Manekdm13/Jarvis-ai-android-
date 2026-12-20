@@ -877,7 +877,9 @@ export function registerPeoplePerHourTools(
         safeToStartOrDeliver: workstream.status === "in_progress" &&
           !project.prefunding_review_pending &&
           (!prefundingRequired || prefunded),
-        safeToInvoice: invoiceable,
+        safeToInvoice: invoiceable && workstream.status === "in_progress" &&
+          !project.prefunding_review_pending &&
+          (!prefundingRequired || prefunded),
         requestId: projectResult.requestId || workstreamResult.requestId,
       };
     },
