@@ -530,6 +530,7 @@ test("invoice preparation creates an owner-approval command only for a live comp
     }
     if (options.method === "GET" && parsed.pathname === "/v3/me/invoice-projects") {
       return json([{ project_id: 201, label: "Completed research" }]);
+    }
     throw new Error("Invoice preparation must not create an invoice.");
   };
   const registry = new ToolRegistry();
@@ -556,6 +557,7 @@ test("invoice preparation creates an owner-approval command only for a live comp
   assert.deepEqual(calls, [
     { path: "/v3/workstreams/301", method: "GET" },
     { path: "/v3/projects/201", method: "GET" },
+    { path: "/v3/me/invoice-projects", method: "GET" },
   ]);
 });
 
@@ -596,7 +598,6 @@ test("delivery preparation checks the protected CSV and active WorkStream but ne
   assert.deepEqual(calls, [
     { path: "/v3/workstreams/301", method: "GET" },
     { path: "/v3/projects/201", method: "GET" },
-    { path: "/v3/me/invoice-projects", method: "GET" },
   ]);
 });
 
