@@ -477,8 +477,12 @@ function derEcdsaToRaw(der: Uint8Array): Uint8Array | null {
 }
 
 async function readSmallJson(request: Request, maxBytes = 12000): Promise<Record<string, unknown> | null> {
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > maxBytes) return null;
+  let raw: string;
+  try {
+    raw = await readBoundedUtf8Body(request, maxBytes);
+  } catch {
+    return null;
+  }
   try {
     const parsed: unknown = JSON.parse(raw);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
@@ -499,7 +503,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   let authBody: Record<string, unknown> = {};
   if (request.method !== "GET") {
     try {
-      const parsed: unknown = await request.clone().json();
+      // Derive the device identity from a bounded clone; never buffer an
+      // attacker-controlled request body without a byte limit before auth.
+      const raw = await readBoundedUtf8Body(request.clone(), 128_000);
+      const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) authBody = parsed as Record<string, unknown>;
     } catch { /* Route handlers return the precise malformed-body response. */ }
   }
