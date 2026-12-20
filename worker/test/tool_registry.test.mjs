@@ -317,3 +317,50 @@ test("failed consequential action consumes its owner approval and requires a fre
   assert.match(replay.error, /already consumed/);
   assert.equal(calls, 1);
 });
+
+
+test("every explicitly owner-approval-scoped tool requires exact approval and durable one-time consumption", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry(new MemoryIdempotencyStore(), new MemoryOwnerApprovalConsumptionStore());
+  registry.register(definition({
+    name: "internal.workflow.prepare",
+    requiredScopes: ["owner:approval", "internal:prepare"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const approval = {
+    approvalId: "approval-explicit-scope-123",
+    toolName: "internal.workflow.prepare",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 60_000,
+  };
+  const scopes = ["owner:approval", "internal:prepare"];
+
+  const preflightWithoutApproval = registry.preflight(
+    approval.toolName, { value: 1 }, { grantedScopes: scopes },
+  );
+  assert.equal(preflightWithoutApproval.ok, false);
+  assert.match(preflightWithoutApproval.error, /exact tool and input/);
+
+  const missing = await registry.execute(approval.toolName, { value: 1 }, { grantedScopes: scopes });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /exact tool and input/);
+
+  const wrongInput = await registry.execute(approval.toolName, { value: 2 }, {
+    grantedScopes: scopes, ownerApproval: approval,
+  });
+  assert.equal(wrongInput.ok, false);
+  assert.equal(calls, 0);
+
+  const first = await registry.execute(approval.toolName, { value: 1 }, {
+    grantedScopes: scopes, ownerApproval: approval,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(calls, 1);
+
+  const replay = await registry.execute(approval.toolName, { value: 1 }, {
+    grantedScopes: scopes, ownerApproval: approval,
+  });
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/);
+  assert.equal(calls, 1);
+});
