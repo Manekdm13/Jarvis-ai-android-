@@ -24,6 +24,14 @@ class AiGatewayClientResponseLimitTest {
     }
 
     @Test
+    fun rejectsMalformedUtf8ResponseInsteadOfReplacingBytes() {
+        val malformed = byteArrayOf(0xC3.toByte(), 0x28)
+        assertThrows(IllegalStateException::class.java) {
+            readBoundedGatewayResponse(ByteArrayInputStream(malformed), 64)
+        }
+    }
+
+    @Test
     fun acceptsEmptyResponseStream() {
         assertEquals("", readBoundedGatewayResponse(null, 64))
     }
