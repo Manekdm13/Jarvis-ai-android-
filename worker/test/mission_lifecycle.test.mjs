@@ -16,6 +16,66 @@ const valid = {
   retry_budget: 2
 };
 
+async function digest(value) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function makeStoredLedger(input = valid, missionOverrides = {}) {
+  const objectiveHash = await digest(input.objective);
+  const contractHash = await digest(JSON.stringify({
+    objective: input.objective,
+    plan: input.plan,
+    capability_requirements: input.capability_requirements || [],
+    resource_limits: input.resource_limits,
+    allowed_paths: [...new Set(input.allowed_paths)],
+    retry_budget: input.retry_budget
+  }));
+  return {
+    mission: {
+      mission_id: input.mission_id,
+      owner_device_id: "redmi-owner",
+      objective: input.objective,
+      objective_sha256: objectiveHash,
+      contract_sha256: contractHash,
+      state: "created",
+      revision: 1,
+      plan_json: JSON.stringify(input.plan),
+      capability_requirements_json: JSON.stringify(input.capability_requirements || []),
+      resource_limits_json: JSON.stringify(input.resource_limits),
+      allowed_paths_json: JSON.stringify([...new Set(input.allowed_paths)]),
+      retry_budget: input.retry_budget,
+      ...missionOverrides
+    },
+    tasks: input.plan.map((task) => ({
+      task_id: task.id,
+      specialist_id: task.specialist_id,
+      depends_on_json: JSON.stringify(task.depends_on || []),
+      input_schema_json: JSON.stringify(task.input_schema),
+      postcondition: task.postcondition,
+      risk: task.risk,
+      state: "pending",
+      attempts: 0
+    }))
+  };
+}
+
+function makeLedgerDb(ledger, stateProvider = () => ledger.mission.state) {
+  return {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          return sql.includes("SELECT * FROM jarvis_missions")
+            ? { ...ledger.mission, state: stateProvider() }
+            : null;
+        },
+        async all() { return { results: ledger.tasks }; }
+      };
+    }
+  };
+}
+
 test("canonical mission accepts bounded acyclic plans", () => {
   assert.doesNotThrow(() => validateMissionInput(valid));
 });
@@ -52,43 +112,75 @@ test("mission rejects path traversal and excessive resource budgets", () => {
   const excessive = structuredClone(valid);
   excessive.resource_limits.max_parallel_tasks = 99;
   assert.throws(() => validateMissionInput(excessive), MissionContractError);
+
+  const duplicatePaths = structuredClone(valid);
+  duplicatePaths.allowed_paths = ["worker/src", "worker/src"];
+  assert.throws(() => validateMissionInput(duplicatePaths), /unique and cannot collide by case/);
+
+  const caseCollidingPaths = structuredClone(valid);
+  caseCollidingPaths.allowed_paths = ["worker/src", "WORKER/SRC"];
+  assert.throws(() => validateMissionInput(caseCollidingPaths), /unique and cannot collide by case/);
 });
+test("canonical mission reads reconcile the immutable contract and every persisted task row", async () => {
+  const ledger = await makeStoredLedger();
+  const db = makeLedgerDb(ledger);
+  const loaded = await loadCanonicalMission(db, valid.mission_id, "redmi-owner");
+  assert.equal(loaded.tasks.length, valid.plan.length);
+
+  ledger.tasks[1].specialist_id = "attacker.specialist";
+  await assert.rejects(loadCanonicalMission(db, valid.mission_id, "redmi-owner"), /differs from its immutable plan/);
+
+  const missing = await makeStoredLedger();
+  missing.tasks.pop();
+  await assert.rejects(loadCanonicalMission(makeLedgerDb(missing), valid.mission_id, "redmi-owner"), /does not match the immutable plan/);
+
+  const alteredContract = await makeStoredLedger();
+  alteredContract.mission.plan_json = JSON.stringify(alteredContract.tasks.map((row, index) => ({
+    ...valid.plan[index],
+    postcondition: "A substituted postcondition that is not in the digest."
+  })));
+  await assert.rejects(loadCanonicalMission(makeLedgerDb(alteredContract), valid.mission_id, "redmi-owner"), /digest does not match/);
+});
+
+test("mission reads allow bounded mutable progress but reject invalid task state and attempt counters", async () => {
+  const ledger = await makeStoredLedger();
+  ledger.tasks[0].state = "completed";
+  ledger.tasks[0].attempts = 1;
+  const loaded = await loadCanonicalMission(makeLedgerDb(ledger), valid.mission_id, "redmi-owner");
+  assert.equal(loaded.tasks[0].state, "completed");
+
+  const readyState = await makeStoredLedger();
+  readyState.tasks[0].state = "ready";
+  assert.equal((await loadCanonicalMission(makeLedgerDb(readyState), valid.mission_id, "redmi-owner")).tasks[0].state, "ready");
+
+  const invalidState = await makeStoredLedger();
+  invalidState.tasks[0].state = "forged-complete";
+  await assert.rejects(loadCanonicalMission(makeLedgerDb(invalidState), valid.mission_id, "redmi-owner"), /state or attempt counter/);
+
+  const excessAttempts = await makeStoredLedger();
+  excessAttempts.tasks[0].attempts = valid.resource_limits.max_attempts + 1;
+  await assert.rejects(loadCanonicalMission(makeLedgerDb(excessAttempts), valid.mission_id, "redmi-owner"), /state or attempt counter/);
+});
+
 test("specialist scheduler exposes only dependency-ready tasks after execution authorization", async () => {
-  const tasks = [
-    { task_id: "research", specialist_id: "research.specialist", depends_on_json: "[]", postcondition: "Evidence is traceable.", risk: "low", state: "completed" },
-    { task_id: "implement", specialist_id: "coding.specialist", depends_on_json: "[\"research\"]", postcondition: "Patch passes review.", risk: "high", state: "pending" },
-    { task_id: "validate", specialist_id: "validation.specialist", depends_on_json: "[\"implement\"]", postcondition: "Independent tests pass.", risk: "high", state: "pending" }
-  ];
+  const ledger = await makeStoredLedger();
+  ledger.tasks[0].state = "completed";
   let missionState = "awaiting_approval";
-  const db = {
-    prepare(sql) {
-      return {
-        bind() { this.sql = sql; return this; },
-        async first() {
-          return this.sql.includes("SELECT * FROM jarvis_missions")
-            ? { mission_id: valid.mission_id, owner_device_id: "redmi-owner", state: missionState, revision: 4 }
-            : null;
-        },
-        async all() { return { results: tasks }; }
-      };
-    }
-  };
+  const db = makeLedgerDb(ledger, () => missionState);
   assert.deepEqual(await listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), []);
   missionState = "running";
   assert.deepEqual(await listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), [
-    { taskId: "implement", specialistId: "coding.specialist", dependsOn: ["research"], postcondition: "Patch passes review.", risk: "high" }
+    { taskId: "implement", specialistId: "coding.specialist", dependsOn: ["research"], postcondition: "Implementation passes independent validation.", risk: "medium" }
   ]);
-  tasks[0].state = "pending";
-  tasks[0].depends_on_json = "{";
-  await assert.rejects(listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), MissionContractError);
+  ledger.tasks[1].depends_on_json = "{";
+  await assert.rejects(listReadyMissionTasks(db, valid.mission_id, "redmi-owner"), /differs from its immutable plan/);
 });
 
 test("attempt issuance enforces completed dependencies, bounded retries and atomic task claim", async () => {
-  const tasks = [
-    { task_id: "research", specialist_id: "research.specialist", postcondition: "Research evidence recorded.", risk: "low", state: "pending", attempts: 0, depends_on_json: "[]" },
-    { task_id: "implement", specialist_id: "coding.specialist", postcondition: "Source and regression test validated.", risk: "medium", state: "pending", attempts: 0, depends_on_json: "[\"research\"]" }
-  ];
-  let missionState = "running";
+  const input = structuredClone(valid);
+  input.resource_limits = { ...input.resource_limits, max_attempts: 2, max_wall_seconds: 60 };
+  const ledger = await makeStoredLedger(input, { state: "running", revision: 5 });
+  const tasks = ledger.tasks;
   const statements = [];
   const db = {
     prepare(sql) {
@@ -96,10 +188,7 @@ test("attempt issuance enforces completed dependencies, bounded retries and atom
         sql, values: [],
         bind(...values) { this.values = values; statements.push(this); return this; },
         async first() {
-          return this.sql.includes("SELECT * FROM jarvis_missions")
-            ? { mission_id: valid.mission_id, owner_device_id: "redmi-owner", state: missionState,
-                revision: 5, resource_limits_json: JSON.stringify({ max_attempts: 2, max_wall_seconds: 60 }) }
-            : null;
+          return this.sql.includes("SELECT * FROM jarvis_missions") ? ledger.mission : null;
         },
         async all() { return { results: tasks }; }
       };
@@ -271,6 +360,7 @@ test("mission transitions are scoped to the authenticated owner in both ledger w
 test("durable workflow reaches owner approval and remains fail-closed without host attestation", async () => {
   let state = "created";
   let revision = 1;
+  const ledger = await makeStoredLedger();
   const db = {
     prepare(sql) {
       return {
@@ -280,18 +370,11 @@ test("durable workflow reaches owner approval and remains fail-closed without ho
         async first() {
           if (sql.includes("SELECT e.event_type")) return null;
           if (sql.includes("SELECT * FROM jarvis_missions")) {
-            return {
-              mission_id: valid.mission_id,
-              owner_device_id: "redmi-owner",
-              state,
-              revision,
-              objective_sha256: "a".repeat(64),
-              contract_sha256: "b".repeat(64)
-            };
+            return { ...ledger.mission, state, revision };
           }
           return null;
         },
-        async all() { return { results: [] }; }
+        async all() { return { results: ledger.tasks }; }
       };
     },
     async batch(statements) {
@@ -400,66 +483,29 @@ test("mission transition retry rejects a conflicting event at the same revision"
 });
 
 
-test("mission creation rejects a persisted task ledger that diverges from the immutable plan", async () => {
-  const digest = async (value) => Array.from(new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-  ), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  const objectiveHash = await digest(valid.objective);
-  const contractHash = await digest(JSON.stringify({
-    objective: valid.objective,
-    plan: valid.plan,
-    capability_requirements: valid.capability_requirements,
-    resource_limits: valid.resource_limits,
-    allowed_paths: [...new Set(valid.allowed_paths)],
-    retry_budget: valid.retry_budget
-  }));
-  const persistedTasks = valid.plan.map((task) => ({
-    task_id: task.id,
-    specialist_id: task.specialist_id,
-    depends_on_json: JSON.stringify(task.depends_on || []),
-    input_schema_json: JSON.stringify(task.input_schema),
-    postcondition: task.postcondition,
-    risk: task.risk,
-    state: "pending",
-    attempts: 0
-  }));
-  const makeDb = (rows) => ({
-    prepare(sql) {
-      return {
-        sql,
-        bind() { return this; },
-        async first() {
-          return sql.includes("SELECT * FROM jarvis_missions")
-            ? {
-                mission_id: valid.mission_id,
-                owner_device_id: "redmi-owner",
-                objective_sha256: objectiveHash,
-                contract_sha256: contractHash,
-                state: "created",
-                revision: 1
-              }
-            : null;
-        },
-        async all() { return { results: rows }; }
-      };
-    },
+test("mission creation uses the shared verifier and rejects divergent persisted task ledgers", async () => {
+  const makeDb = (ledger) => ({
+    ...makeLedgerDb(ledger),
     async batch(statements) {
       return statements.map(() => ({ success: true, meta: { changes: 1 } }));
     }
   });
 
-  const accepted = await createCanonicalMission(makeDb(structuredClone(persistedTasks)), valid, "redmi-owner");
+  const validLedger = await makeStoredLedger();
+  const accepted = await createCanonicalMission(makeDb(validLedger), valid, "redmi-owner");
   assert.equal(accepted.tasks.length, valid.plan.length);
 
-  const tampered = structuredClone(persistedTasks);
-  tampered[1].postcondition = "Unrelated completion claim.";
+  const tampered = await makeStoredLedger();
+  tampered.tasks[1].postcondition = "Unrelated completion claim.";
   await assert.rejects(
     createCanonicalMission(makeDb(tampered), valid, "redmi-owner"),
     /differs from its immutable plan/
   );
 
+  const incomplete = await makeStoredLedger();
+  incomplete.tasks.pop();
   await assert.rejects(
-    createCanonicalMission(makeDb(persistedTasks.slice(0, 1)), valid, "redmi-owner"),
+    createCanonicalMission(makeDb(incomplete), valid, "redmi-owner"),
     /does not match the immutable plan/
   );
 });

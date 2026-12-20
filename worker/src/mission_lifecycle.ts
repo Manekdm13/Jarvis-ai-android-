@@ -91,6 +91,10 @@ export function validateMissionInput(input: MissionCreateInput): void {
       input.allowed_paths.some((path) => typeof path !== "string" || !path || path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "." || part === "") || path.includes("\\") || path.length > 200)) {
     throw new MissionContractError("Allowed paths must be bounded repository-relative paths.");
   }
+  const allowedPathKeys = input.allowed_paths.map((path) => path.toLowerCase());
+  if (new Set(allowedPathKeys).size !== allowedPathKeys.length) {
+    throw new MissionContractError("Allowed paths must be unique and cannot collide by case.");
+  }
   const limits = input.resource_limits;
   if (!limits || !Number.isInteger(limits.max_attempts) || limits.max_attempts < 1 || limits.max_attempts > 5 ||
       !Number.isInteger(limits.max_wall_seconds) || limits.max_wall_seconds < 1 || limits.max_wall_seconds > 3600 ||
@@ -125,22 +129,89 @@ export async function createCanonicalMission(db: D1DatabaseLike, input: MissionC
     "INSERT OR IGNORE INTO jarvis_mission_events (mission_id, sequence, event_type, from_state, to_state, payload_json, created_at_ms) SELECT ?, 1, 'mission.created', NULL, 'created', ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ? AND objective_sha256 = ? AND contract_sha256 = ?)"
   ).bind(input.mission_id, json({ objective_sha256: objectiveHash, contract_sha256: contractHash, task_count: input.plan.length }), now, input.mission_id, ownerDeviceId, objectiveHash, contractHash));
   await db.batch(statements);
-  const existing = await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?").bind(input.mission_id, ownerDeviceId).first<Record<string, unknown>>();
-  if (!existing || existing.owner_device_id !== ownerDeviceId || existing.objective_sha256 !== objectiveHash || existing.contract_sha256 !== contractHash) throw new MissionContractError("Mission ID already exists with a different immutable objective or mission contract.");
-  const taskRows = await db.prepare(
-    "SELECT task_id, specialist_id, depends_on_json, input_schema_json, postcondition, risk, state, attempts FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id"
-  ).bind(input.mission_id).all();
-  // INSERT OR IGNORE makes mission creation retry-safe, but it must not hide
-  // a partial, stale, or tampered task ledger for an existing mission ID.
-  // Reconcile every persisted task against the immutable contract before
-  // allowing the Workflow instance to be treated as created.
-  if (taskRows.results.length !== input.plan.length) {
+  // Use the exact same verifier for creation read-back and every later consumer.
+  // INSERT OR IGNORE may encounter an existing row, so never trust the insert result.
+  const persisted = await loadCanonicalMission(db, input.mission_id, ownerDeviceId);
+  if (!persisted || persisted.objective_sha256 !== objectiveHash || persisted.contract_sha256 !== contractHash) {
+    throw new MissionContractError("Mission ID already exists with a different immutable objective or mission contract.");
+  }
+  return persisted;
+}
+const TASK_STATES = new Set(["pending", "ready", "assigned", "running", "validating", "completed", "failed", "blocked", "cancelled"]);
+
+function parseMissionJson(value: unknown, field: string): unknown {
+  if (typeof value !== "string") throw new MissionContractError(`Canonical mission ${field} is missing or malformed.`);
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new MissionContractError(`Canonical mission ${field} is not valid JSON.`);
+  }
+}
+
+/**
+ * Every consumer revalidates the persisted immutable contract and its task rows.
+ * Task state/checkpoint/attempt counters are mutable, but they are validated
+ * independently and can never rewrite the specialist, dependencies or postcondition.
+ */
+export async function loadCanonicalMission(db: D1DatabaseLike, missionId: string, ownerDeviceId: string): Promise<Record<string, unknown> | null> {
+  if (typeof missionId !== "string" || !ID.test(missionId)) throw new MissionContractError("Mission ID is invalid.");
+  if (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId)) throw new MissionContractError("Authenticated owner device identity is invalid.");
+  const mission = await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?").bind(missionId, ownerDeviceId).first<Record<string, unknown>>();
+  if (!mission) return null;
+  if (mission.mission_id !== missionId || mission.owner_device_id !== ownerDeviceId ||
+      !STATES.has(String(mission.state) as MissionState) ||
+      typeof mission.revision !== "number" || !Number.isSafeInteger(mission.revision) || mission.revision < 1 ||
+      typeof mission.objective !== "string" || typeof mission.objective_sha256 !== "string" ||
+      typeof mission.contract_sha256 !== "string" || !SHA256.test(mission.objective_sha256) || !SHA256.test(mission.contract_sha256) ||
+      typeof mission.retry_budget !== "number" || !Number.isSafeInteger(mission.retry_budget)) {
+    throw new MissionContractError("Canonical mission identity, state, revision or integrity metadata is malformed.");
+  }
+
+  const plan = parseMissionJson(mission.plan_json, "plan") as MissionTaskInput[];
+  const capabilityRequirements = parseMissionJson(mission.capability_requirements_json, "capability requirements") as string[];
+  const resourceLimits = parseMissionJson(mission.resource_limits_json, "resource limits") as MissionCreateInput["resource_limits"];
+  const allowedPaths = parseMissionJson(mission.allowed_paths_json, "allowed paths") as string[];
+  const contractInput: MissionCreateInput = {
+    mission_id: missionId,
+    objective: mission.objective,
+    plan,
+    capability_requirements: capabilityRequirements,
+    resource_limits: resourceLimits,
+    allowed_paths: allowedPaths,
+    retry_budget: mission.retry_budget
+  };
+  try {
+    validateMissionInput(contractInput);
+  } catch {
+    throw new MissionContractError("Canonical mission immutable contract is malformed.");
+  }
+  const objectiveHash = await sha256(contractInput.objective);
+  const contractHash = await sha256(json({
+    objective: contractInput.objective,
+    plan: contractInput.plan,
+    capability_requirements: contractInput.capability_requirements || [],
+    resource_limits: contractInput.resource_limits,
+    allowed_paths: [...new Set(contractInput.allowed_paths)],
+    retry_budget: contractInput.retry_budget
+  }));
+  if (mission.objective_sha256 !== objectiveHash || mission.contract_sha256 !== contractHash) {
+    throw new MissionContractError("Canonical mission immutable contract digest does not match persisted mission data.");
+  }
+
+  const taskRows = await db.prepare("SELECT * FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id").bind(missionId).all();
+  if (!Array.isArray(taskRows.results) || taskRows.results.length !== contractInput.plan.length) {
     throw new MissionContractError("Canonical mission task ledger does not match the immutable plan.");
   }
-  const persistedById = new Map(
-    taskRows.results.map((row: Record<string, unknown>) => [String(row.task_id), row])
-  );
-  for (const task of input.plan) {
+  const persistedById = new Map<string, Record<string, unknown>>();
+  for (const value of taskRows.results) {
+    if (!value || typeof value !== "object") throw new MissionContractError("Canonical mission task record is malformed.");
+    const row = value as Record<string, unknown>;
+    if (typeof row.task_id !== "string" || persistedById.has(row.task_id)) {
+      throw new MissionContractError("Canonical mission task identifiers are missing or duplicated.");
+    }
+    persistedById.set(row.task_id, row);
+  }
+  for (const task of contractInput.plan) {
     const persisted = persistedById.get(task.id);
     if (!persisted ||
         persisted.specialist_id !== task.specialist_id ||
@@ -148,18 +219,15 @@ export async function createCanonicalMission(db: D1DatabaseLike, input: MissionC
         persisted.input_schema_json !== json(task.input_schema) ||
         persisted.postcondition !== task.postcondition ||
         persisted.risk !== task.risk) {
-      throw new MissionContractError("Persisted mission task differs from its immutable plan; workflow creation is blocked.");
+      throw new MissionContractError("Persisted mission task differs from its immutable plan; mission access is blocked.");
+    }
+    if (typeof persisted.state !== "string" || !TASK_STATES.has(persisted.state) ||
+        typeof persisted.attempts !== "number" || !Number.isSafeInteger(persisted.attempts) ||
+        persisted.attempts < 0 || persisted.attempts > contractInput.resource_limits.max_attempts) {
+      throw new MissionContractError("Canonical mission task state or attempt counter is outside its allowed bounds.");
     }
   }
-  return { ...existing, tasks: taskRows.results };
-}
-export async function loadCanonicalMission(db: D1DatabaseLike, missionId: string, ownerDeviceId: string): Promise<Record<string, unknown> | null> {
-  if (typeof missionId !== "string" || !ID.test(missionId)) throw new MissionContractError("Mission ID is invalid.");
-  if (typeof ownerDeviceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(ownerDeviceId)) throw new MissionContractError("Authenticated owner device identity is invalid.");
-  const mission = await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?").bind(missionId, ownerDeviceId).first<Record<string, unknown>>();
-  if (!mission) return null;
-  const tasks = await db.prepare("SELECT * FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id").bind(missionId).all();
-  return { ...mission, tasks: tasks.results };
+  return { ...mission, tasks: taskRows.results };
 }
 /**
  * Returns only dependency-satisfied pending tasks from an already-authorized

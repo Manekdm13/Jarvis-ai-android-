@@ -7,8 +7,11 @@ on:
       - main
       - feat/jarvis-direct-provider-routing-20261219
   pull_request:
+    # Stacked fix PRs must run the same host qualification suite as feature branches.
     branches:
       - main
+      - feat/**
+      - fix/**
       - feat/fiverr-seller-mcp-readiness-20261219
       - feat/three-engine-integrated-acceptance-20261217
       - feat/firecracker-fixed-python-compile-profile-20261218
@@ -16,8 +19,16 @@ on:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
       - "tests/test_firecracker_*.py"
+      - "tests/test_jarvis_firecracker_*.py"
+      - "tests/test_jarvis_mission_execution_approval.py"
+      - "tests/test_jarvis_trust_providers.py"
       - "worker/src/**"
-      - "worker/test/specialist_execution.integration.test.mjs"
+      - "worker/test/**"
+      - "app/src/main/java/com/manekdm13/jarvis/JarvisOwnerApproval*.kt"
+      - "app/src/main/java/com/manekdm13/jarvis/JarvisDevicePairingClient.kt"
+      - "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementMission*.kt"
+      - "app/src/androidTest/java/com/manekdm13/jarvis/*Approval*.kt"
+      - "app/src/androidTest/java/com/manekdm13/jarvis/JarvisSelfImprovementMissionStoreTest.kt"
       - ".github/workflows/firecracker-kvm-qualification.yml"
 
 permissions:
