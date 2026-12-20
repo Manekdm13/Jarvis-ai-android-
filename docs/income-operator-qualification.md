@@ -57,7 +57,7 @@ Configure these values in the intended Worker environment after the issuer and q
 
 - `INCOME_OPERATOR_QUALIFICATION_ATTESTATION`: the complete signed JSON manifest.
 - `INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK`: public-only P-256 JWK JSON.
-- `INCOME_OPERATOR_OWNER_ID`: exact owner ID expected in the manifest.
+- `INCOME_OPERATOR_OWNER_ID`: exact primary paired-device ID expected in the manifest; on each authenticated chat request, the Worker also checks that it equals the P-256-authenticated requesting device ID.
 - `INCOME_OPERATOR_QUALIFICATION_ISSUER_ID`: exact independent issuer ID.
 - `INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID`: exact pinned key ID.
 
