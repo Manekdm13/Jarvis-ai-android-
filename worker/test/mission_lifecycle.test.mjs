@@ -141,6 +141,10 @@ test("mission reads allow bounded mutable progress but reject invalid task state
   const loaded = await loadCanonicalMission(makeLedgerDb(ledger), valid.mission_id, "redmi-owner");
   assert.equal(loaded.tasks[0].state, "completed");
 
+  const readyState = await makeStoredLedger();
+  readyState.tasks[0].state = "ready";
+  assert.equal((await loadCanonicalMission(makeLedgerDb(readyState), valid.mission_id, "redmi-owner")).tasks[0].state, "ready");
+
   const invalidState = await makeStoredLedger();
   invalidState.tasks[0].state = "forged-complete";
   await assert.rejects(loadCanonicalMission(makeLedgerDb(invalidState), valid.mission_id, "redmi-owner"), /state or attempt counter/);
