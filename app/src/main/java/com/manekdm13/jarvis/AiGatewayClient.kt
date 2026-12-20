@@ -266,6 +266,7 @@ internal object AiGatewayClient {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 30_000
+            instanceFollowRedirects = false
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             signedHeaders("POST", "/v1/owner/actions/execute", payload.toString())
@@ -287,7 +288,8 @@ internal object AiGatewayClient {
             val confirmed = response
                 ?: throw IllegalStateException("Gateway returned an unreadable owner-action response.")
             require(confirmed.optBoolean("ok", false) &&
-                confirmed.optString("tool") == signedApproval.optString("tool_name")) {
+                confirmed.optString("tool") == signedApproval.optString("tool_name") &&
+                confirmed.optString("approvalId") == signedApproval.optString("approval_id")) {
                 "Gateway did not confirm the exact owner-approved tool action."
             }
             return confirmed
