@@ -501,19 +501,24 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   const provided = authorization.startsWith("Bearer ") ? cleanSecret(authorization.slice(7)) : "";
   const isBootstrapToken = tokenMatches(provided, cleanSecret(env.JARVIS_DEVICE_TOKEN));
   let authBody: Record<string, unknown> = {};
-  if (request.method !== "GET") {
+  let rawBody = "";
+  if (request.method !== "GET" && request.method !== "HEAD") {
     try {
-      // Derive the device identity from a bounded clone; never buffer an
-      // attacker-controlled request body without a byte limit before auth.
-      const raw = await readBoundedUtf8Body(request.clone(), 128_000);
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) authBody = parsed as Record<string, unknown>;
+      // Consume the incoming body once under the pre-auth byte cap; the route
+      // receives a fresh Request rebuilt from the validated bytes below.
+      rawBody = await readBoundedUtf8Body(request, 128_000);
+      const parsed: unknown = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return json({ error: "Device bridge request body must be a JSON object." }, 400);
+      }
+      authBody = parsed as Record<string, unknown>;
     } catch (error) {
       if (error instanceof RangeError) {
         return json({ error: "Device bridge request body is too large." }, 413);
       }
       return json({ error: "Device bridge request body is invalid or unreadable." }, 400);
     }
+    request = new Request(request, { body: rawBody });
   }
   const authDeviceId = request.method === "GET"
     ? (url.searchParams.get("device_id") || "")
@@ -909,7 +914,10 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
   return json({ error: "Not found" }, 404);
 }
 
-async function authenticatePairedGatewayRequest(request: Request, env: Env): Promise<{ ok: true; deviceId: string } | { ok: false; status: number; error: string }> {
+async function authenticatePairedGatewayRequest(request: Request, env: Env): Promise<
+  { ok: true; deviceId: string; bodyText: string } |
+  { ok: false; status: number; error: string }
+> {
   if (!env.DEVICE_DB) return { ok: false, status: 503, error: "Paired-device authentication is not configured." };
   const deviceId = request.headers.get("X-Jarvis-Device-Id") || "";
   const timestamp = request.headers.get("X-Jarvis-Timestamp") || "";
@@ -931,9 +939,10 @@ async function authenticatePairedGatewayRequest(request: Request, env: Env): Pro
   let rawBody = "";
   if (request.method !== "GET" && request.method !== "HEAD") {
     try {
-      // Authentication runs before route dispatch, so its copy of the body
-      // must be bounded too; otherwise a later route cap is too late.
-      rawBody = await readBoundedUtf8Body(request.clone(), 24_000);
+      // Consume the original body once under the byte limit. The caller
+      // reconstructs a fresh Request from this validated text for its route,
+      // avoiding an unread Request.clone() tee branch buffering the source.
+      rawBody = await readBoundedUtf8Body(request, 24_000);
     } catch (error) {
       return {
         ok: false,
@@ -971,7 +980,7 @@ async function authenticatePairedGatewayRequest(request: Request, env: Env): Pro
   } catch {
     return { ok: false, status: 409, error: "This signed request has already been used." };
   }
-  return { ok: true, deviceId };
+  return { ok: true, deviceId, bodyText: rawBody };
 }
 
 const cors = {
@@ -1759,6 +1768,10 @@ export default {
     if (!edgeRate.success) return json({ error: "Too many gateway requests from this network. Please wait and try again." }, 429);
     const authentication = await authenticatePairedGatewayRequest(request, env);
     if (!authentication.ok) return json({ error: authentication.error }, authentication.status);
+    // The original POST body was consumed by the bounded authenticator.
+    // Rebuild it from those exact signed bytes so route parsers get a fresh
+    // stream without a cloned tee retaining an unconsumed branch.
+    request = new Request(request, { body: authentication.bodyText });
     const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
     if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
     if (url.pathname === "/v1/missions/create") return handleMissionCreate(request, env, authentication.deviceId);
