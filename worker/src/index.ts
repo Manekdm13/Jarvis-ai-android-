@@ -1185,7 +1185,7 @@ async function handleOwnerActionExecution(
       /permission is not granted|approval/i.test(error) ? 403 : 409;
     return json({ ok: false, tool: approval.toolName, error }, status);
   }
-  return json({ ok: true, tool: approval.toolName, result: routed.result });
+  return json({ ok: true, approvalId: approval.approvalId, tool: approval.toolName, result: routed.result });
 }
 
 const JARVIS_PATCH_RESPONSE_SCHEMA = {
