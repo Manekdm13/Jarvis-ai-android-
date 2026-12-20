@@ -231,3 +231,67 @@ test("owner action route never manufactures additional tool scopes", async () =>
   assert.equal(sideEffectCount, 0);
 });
 
+test("owner action route fails closed when durable D1 approval storage is unavailable", async () => {
+  const { env, envelope, sign } = await fixture();
+  const toolName = "marketplace.test.proposals.submit";
+  const signed = await sign({ ...envelope, tool_name: toolName, input: { proposal: "reviewed" } });
+  let sideEffectCount = 0;
+  const routerFactory = () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: toolName,
+      version: "test-1",
+      description: "Test-only tool requiring durable owner approval consumption.",
+      requiredScopes: ["owner:approval"],
+      timeoutMs: 1000,
+      idempotent: false,
+      validate: value => value !== null && typeof value === "object" && !Array.isArray(value),
+      execute: async () => { sideEffectCount += 1; return { submitted: true }; },
+    });
+    return { registry, router: new BrainToolRouter(registry, [toolName]) };
+  };
+  const response = await responseJson(await handleOwnerActionExecution(
+    new Request("https://jarvis.example/v1/owner/actions/execute", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(signed),
+    }),
+    env, "paired-device-ci", "https://jarvis.example", routerFactory,
+  ));
+  assert.equal(response.status, 503);
+  assert.match(response.body.error, /durable one-time owner approval storage is unavailable/i);
+  assert.equal(sideEffectCount, 0);
+});
+
+test("owner action route does not report success when the provider postcondition fails", async () => {
+  const { env, envelope, sign } = await fixture();
+  const toolName = "marketplace.test.proposals.submit";
+  const signed = await sign({ ...envelope, tool_name: toolName, input: { proposal: "reviewed" } });
+  let sideEffectCount = 0;
+  const routerFactory = bindings => {
+    const registry = new ToolRegistry(
+      undefined,
+      new D1OwnerApprovalConsumptionStore(bindings.DEVICE_DB),
+    );
+    registry.register({
+      name: toolName,
+      version: "test-1",
+      description: "Test-only provider whose claimed receipt does not match the requested action.",
+      requiredScopes: ["owner:approval"],
+      timeoutMs: 1000,
+      idempotent: false,
+      validate: value => value !== null && typeof value === "object" && !Array.isArray(value),
+      execute: async () => { sideEffectCount += 1; return { submitted: true, proposal: "different payload" }; },
+      verify: (input, output) => output.submitted === true && output.proposal === input.proposal,
+    });
+    return { registry, router: new BrainToolRouter(registry, [toolName]) };
+  };
+  const response = await responseJson(await handleOwnerActionExecution(
+    new Request("https://jarvis.example/v1/owner/actions/execute", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(signed),
+    }),
+    env, "paired-device-ci", "https://jarvis.example", routerFactory,
+  ));
+  assert.equal(response.status, 409);
+  assert.match(response.body.error, /output failed verification/i);
+  assert.equal(response.body.ok, false);
+  assert.equal(sideEffectCount, 1);
+});
