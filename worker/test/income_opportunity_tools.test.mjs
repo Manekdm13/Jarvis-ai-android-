@@ -158,6 +158,22 @@ test("Income Operator rejects malformed inputs before searching", async () => {
   assert.equal(calls, 0);
 });
 
+test("Income Operator rejects destination-changing URL truncation and blank titles", async () => {
+  const oversized = "https://example.com/" + "x".repeat(2100);
+  const router = createRouter(async (query) => ({ query, results: [
+    { title: "Oversized URL", url: oversized, snippet: "must be rejected" },
+    { title: "   ", url: "https://example.com/blank-title", snippet: "must be rejected" },
+    { title: "Valid candidate", url: "https://www.upwork.com/jobs/valid", snippet: "kept" },
+  ] }));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-safe-destination" },
+  );
+  assert.equal(result.result.ok, true);
+  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Valid candidate"]);
+  assert.equal(result.result.data.results[0].url, "https://www.upwork.com/jobs/valid");
+});
+
 test("Income Operator bounds results, deduplicates links and rejects unsafe URLs", async () => {
   const router = createRouter(async (query) => ({ query, results: [
     { title: "One", url: "https://example.com/a", snippet: "safe" },
