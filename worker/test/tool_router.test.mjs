@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ToolRegistry, ToolExecutionError } from "../src/tool_registry.ts";
+import { ToolRegistry, ToolExecutionError, MemoryOwnerApprovalConsumptionStore } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
 
 const numberInput = (value) => value && typeof value === "object" &&
@@ -675,7 +675,7 @@ test("cancellation while persisting a verified result cannot be reported as miss
 });
 
 test("router accepts only trusted action-bound owner approval context, never model-supplied approval fields", async () => {
-  const registry = new ToolRegistry();
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
   registry.register({
     name: "marketplace.upwork.proposal.submit",
     version: "1.0.0",
