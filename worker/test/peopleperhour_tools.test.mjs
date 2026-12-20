@@ -98,6 +98,7 @@ test("proposal submission consumes exact owner approval, checks open project and
     currency: "USD",
     unit: "fixed",
     status: "pending",
+    items: [{ description: "Label compliance review", cost: 120 }],
   };
   const fetcher = async (url, options) => {
     const parsed = new URL(url);
