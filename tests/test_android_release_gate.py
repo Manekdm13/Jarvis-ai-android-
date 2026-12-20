@@ -1,0 +1,55 @@
+from pathlib import Path
+import unittest
+
+
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml"
+
+
+class AndroidReleaseGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_release_is_only_tag_push_or_manual_dispatch_from_main(self):
+        self.assertIn("push:", self.source)
+        self.assertIn('tags:', self.source)
+        self.assertIn('"v*"', self.source)
+        self.assertIn("workflow_dispatch:", self.source)
+        self.assertIn("github.ref == 'refs/heads/main'", self.source)
+        self.assertNotIn("\\n  pull_request:", self.source)
+
+    def test_release_source_must_be_a_tag_merged_into_main(self):
+        self.assertIn("TAG_NAME", self.source)
+        self.assertIn("git check-ref-format", self.source)
+        self.assertIn("git merge-base --is-ancestor", self.source)
+        self.assertIn("origin/main", self.source)
+        self.assertIn("SOURCE_SHA", self.source)
+
+    def test_current_production_checks_must_pass_before_signing_or_publishing(self):
+        gate = self.source.index("Verify exact release source is merged and fully CI-qualified")
+        signing = self.source.index("Validate signing secrets and prepare keystore")
+        publishing = self.source.index("Publish APK as a GitHub release")
+        self.assertLess(gate, signing)
+        self.assertLess(signing, publishing)
+        for check in (
+            "worker-typecheck",
+            "build",
+            "emulator-smoke-test",
+            "live-self-improvement-integration",
+            "firecracker-unit-tests",
+            "guest-image-build",
+            "firecracker-kvm-vsock-smoke",
+        ):
+            with self.subTest(check=check):
+                self.assertIn('"' + check + '"', self.source)
+        self.assertIn('latest.conclusion !== "success"', self.source)
+
+    def test_release_workflow_has_only_required_read_and_release_permissions(self):
+        self.assertIn("contents: write", self.source)
+        self.assertIn("checks: read", self.source)
+        self.assertIn("actions: read", self.source)
+        self.assertNotIn("secrets: write", self.source)
+
+
+if __name__ == "__main__":
+    unittest.main()
