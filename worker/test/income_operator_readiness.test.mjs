@@ -56,6 +56,27 @@ const allQualifications = {
   androidInstallerQualified: true,
 };
 
+function attestationFor(qualifications) {
+  const keys = Object.keys(qualifications).sort();
+  const issuedAt = Date.now() - 1_000;
+  return {
+    status: "verified",
+    issuerId: "independent-qualification-authority",
+    signingKeyId: "income-qualification-p256-v1",
+    issuedAt: new Date(issuedAt).toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    qualifiedCapabilities: keys,
+    evidenceReferences: keys.map((qualification, index) => ({
+      qualification,
+      evidenceId: "evidence-" + index,
+      evidenceSha256: String(index).padStart(64, "0"),
+      qualifiedAt: new Date(issuedAt - 500).toISOString(),
+    })),
+  };
+}
+
+const allQualificationsAttestation = attestationFor(allQualifications);
+
 test("current JARVIS income tools are not mistaken for end-to-end work capability", () => {
   const result = assessIncomeOperatorReadiness([
     "income.opportunities.discover",
@@ -105,7 +126,7 @@ test("tool names without independent production qualification never enable readi
 });
 
 test("all required capabilities qualify only when tools and independent evidence are both present", () => {
-  const result = assessIncomeOperatorReadiness(allRequiredTools, allQualifications);
+  const result = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, allQualificationsAttestation);
 
   assert.equal(result.incomeWorkflowReady, true);
   assert.equal(result.businessResearchReady, true);
@@ -118,6 +139,7 @@ test("a missing tool or missing qualification blocks the whole income workflow",
   const result = assessIncomeOperatorReadiness(
     allRequiredTools.filter((name) => name !== "marketplace.deliverables.submit"),
     allQualifications,
+    allQualificationsAttestation,
   );
 
   assert.equal(result.incomeWorkflowReady, false);
@@ -257,8 +279,31 @@ test("Fiverr API access requires all documented scope adapters and independent l
   ];
   const wired = assessIncomeOperatorReadiness(tools);
   assert.equal(wired.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "wired_unqualified");
-  const qualified = assessIncomeOperatorReadiness(tools, { fiverrApiScopesQualified: true });
+  const fiverrEvidence = { fiverrApiScopesQualified: true };
+  const qualified = assessIncomeOperatorReadiness(tools, fiverrEvidence, attestationFor(fiverrEvidence));
   assert.equal(qualified.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "qualified");
-  const incomplete = assessIncomeOperatorReadiness(tools.filter((name) => name !== "marketplace.fiverr.inbox.message.send"), { fiverrApiScopesQualified: true });
+  const incomplete = assessIncomeOperatorReadiness(
+    tools.filter((name) => name !== "marketplace.fiverr.inbox.message.send"),
+    fiverrEvidence,
+    attestationFor(fiverrEvidence),
+  );
   assert.equal(incomplete.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "missing");
+});
+
+test("qualification flags without a verified attestation cannot promote wired tools", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools,
+    allQualifications,
+    {
+      status: "rejected",
+      issuerId: null,
+      signingKeyId: null,
+      issuedAt: null,
+      expiresAt: null,
+      qualifiedCapabilities: [],
+      evidenceReferences: [],
+    },
+  );
+  assert.equal(result.incomeWorkflowReady, false);
+  assert.ok(result.capabilities.every((item) => item.status !== "qualified"));
 });
