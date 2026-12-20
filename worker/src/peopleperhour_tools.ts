@@ -754,13 +754,23 @@ export function registerPeoplePerHourTools(
       if (!proposalId) throw new ToolExecutionError("PeoplePerHour proposal submission outcome is not yet verifiable. Reconcile the project before retrying.", false);
       const confirmed = await client.request("GET", "/proposals/" + proposalId, { signal: context.signal });
       const proposal = confirmed.data;
+      const actualItems = isRecord(proposal) && Array.isArray(proposal.items) ? proposal.items : [];
+      const expectedItems = input.items || [];
+      const exactItems = actualItems.length === expectedItems.length &&
+        expectedItems.every((expected, index) => {
+          const actual = actualItems[index];
+          return isRecord(actual) &&
+            actual.description === expected.description &&
+            Number(actual.cost) === expected.cost;
+        });
       if (!isRecord(proposal) || positiveId(proposal.id) !== proposalId ||
           positiveId(proposal.project_id) !== input.project_id ||
           proposal.description !== input.description ||
           Number(proposal.amount) !== input.amount ||
+          Number(proposal.deposit) !== input.deposit ||
           String(proposal.currency || "").toUpperCase() !== input.currency ||
-          proposal.unit !== input.unit) {
-        throw new ToolExecutionError("PeoplePerHour proposal was created but its exact postcondition could not be verified. Do not submit again until the account is reconciled.", false);
+          proposal.unit !== input.unit || !exactItems) {
+        throw new ToolExecutionError("PeoplePerHour proposal was created but its exact postcondition (project, text, amount, deposit, currency, unit or line items) could not be verified. Do not submit again until the account is reconciled.", false);
       }
       return {
         provider: "peopleperhour",
