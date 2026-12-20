@@ -197,12 +197,12 @@ jobs:
         run: |
           set -euo pipefail
           SQL="SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('income_artifacts','jarvis_missions','jarvis_mission_tasks','jarvis_mission_events','jarvis_mission_attempts','jarvis_capabilities','jarvis_mission_handoffs','jarvis_mission_capability_evidence','owner_action_approvals')"
-          BODY="$(node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))' )"
-          RESPONSE="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))' | curl --fail --silent --show-error \
+          BODY="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))')"
+          RESPONSE="$(curl --fail --silent --show-error \
             -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query" \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             -H "Content-Type: application/json" \
-            --data @-)"
+            --data "$BODY")"
           export RESPONSE
           node <<'NODE'
           const response = JSON.parse(process.env.RESPONSE || "{}");
