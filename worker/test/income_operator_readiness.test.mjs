@@ -56,6 +56,27 @@ const allQualifications = {
   androidInstallerQualified: true,
 };
 
+function attestationFor(qualifications) {
+  const keys = Object.keys(qualifications).sort();
+  const issuedAt = Date.now() - 1_000;
+  return {
+    status: "verified",
+    issuerId: "independent-qualification-authority",
+    signingKeyId: "income-qualification-p256-v1",
+    issuedAt: new Date(issuedAt).toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    qualifiedCapabilities: keys,
+    evidenceReferences: keys.map((qualification, index) => ({
+      qualification,
+      evidenceId: "evidence-" + index,
+      evidenceSha256: String(index).padStart(64, "0"),
+      qualifiedAt: new Date(issuedAt - 500).toISOString(),
+    })),
+  };
+}
+
+const allQualificationsAttestation = attestationFor(allQualifications);
+
 test("current JARVIS income tools are not mistaken for end-to-end work capability", () => {
   const result = assessIncomeOperatorReadiness([
     "income.opportunities.discover",
@@ -105,7 +126,7 @@ test("tool names without independent production qualification never enable readi
 });
 
 test("all required capabilities qualify only when tools and independent evidence are both present", () => {
-  const result = assessIncomeOperatorReadiness(allRequiredTools, allQualifications);
+  const result = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, allQualificationsAttestation);
 
   assert.equal(result.incomeWorkflowReady, true);
   assert.equal(result.businessResearchReady, true);
@@ -118,6 +139,7 @@ test("a missing tool or missing qualification blocks the whole income workflow",
   const result = assessIncomeOperatorReadiness(
     allRequiredTools.filter((name) => name !== "marketplace.deliverables.submit"),
     allQualifications,
+    allQualificationsAttestation,
   );
 
   assert.equal(result.incomeWorkflowReady, false);
@@ -129,6 +151,7 @@ test("business research is not ready for a Google Sheets client brief without Sh
   const result = assessIncomeOperatorReadiness(
     allRequiredTools.filter((name) => !name.startsWith("google.sheets.")),
     allQualifications,
+    allQualificationsAttestation,
   );
   assert.equal(result.businessResearchReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status, "qualified");
@@ -139,6 +162,7 @@ test("Google Sheets business research is not ready without authenticated owner s
   const result = assessIncomeOperatorReadiness(
     allRequiredTools.filter((name) => name !== "owner.session.verify"),
     allQualifications,
+    allQualificationsAttestation,
   );
   assert.equal(result.businessResearchReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "qualified");
@@ -173,6 +197,79 @@ test("Brain can request an honest live readiness inventory", async () => {
 });
 
 
+test("readiness tool consumes only the loaded signed-qualification evidence", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "income.opportunities.discover",
+    version: "1.0.0",
+    description: "Opportunity discovery wiring for attestation integration test",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value) => Boolean(value && typeof value === "object" && !Array.isArray(value)),
+    execute: async () => ({ ok: true }),
+    verify: (_input, output) => output.ok === true,
+  });
+  const attestation = {
+    status: "verified",
+    issuerId: "independent-qualification-authority",
+    signingKeyId: "income-qualification-p256-v1",
+    issuedAt: new Date(Date.now() - 1_000).toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    qualifiedCapabilities: ["incomeSearchProviderHealth"],
+    evidenceReferences: [{
+      qualification: "incomeSearchProviderHealth",
+      evidenceId: "provider-health-live-probe",
+      evidenceSha256: "a".repeat(64),
+      qualifiedAt: new Date(Date.now() - 2_000).toISOString(),
+    }],
+  };
+  registerIncomeOperatorReadinessTool(registry, async () => ({
+    evidence: { incomeSearchProviderHealth: true },
+    attestation,
+  }));
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.operator.readiness", input: {} },
+    { grantedScopes: [], requestId: "income-readiness-attested" },
+  );
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.qualificationAttestation.status, "verified");
+  assert.equal(result.result.data.capabilities.find((item) => item.id === "opportunity_discovery")?.status, "qualified");
+  assert.equal(result.result.data.incomeWorkflowReady, false);
+});
+
+test("a failing attestation loader cannot qualify tools", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "income.opportunities.discover",
+    version: "1.0.0",
+    description: "Opportunity discovery wiring for rejected attestation test",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value) => Boolean(value && typeof value === "object" && !Array.isArray(value)),
+    execute: async () => ({ ok: true }),
+    verify: (_input, output) => output.ok === true,
+  });
+  registerIncomeOperatorReadinessTool(registry, async () => {
+    throw new Error("Untrusted qualification service unavailable.");
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.operator.readiness", input: {} },
+    { grantedScopes: [], requestId: "income-readiness-loader-failure" },
+  );
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.qualificationAttestation.status, "rejected");
+  assert.equal(result.result.data.capabilities.find((item) => item.id === "opportunity_discovery")?.status, "wired_unqualified");
+});
+
 test("Fiverr API access requires all documented scope adapters and independent live qualification", () => {
   const tools = [
     "marketplace.fiverr.oauth.status",
@@ -184,8 +281,60 @@ test("Fiverr API access requires all documented scope adapters and independent l
   ];
   const wired = assessIncomeOperatorReadiness(tools);
   assert.equal(wired.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "wired_unqualified");
-  const qualified = assessIncomeOperatorReadiness(tools, { fiverrApiScopesQualified: true });
+  const fiverrEvidence = { fiverrApiScopesQualified: true };
+  const qualified = assessIncomeOperatorReadiness(tools, fiverrEvidence, attestationFor(fiverrEvidence));
   assert.equal(qualified.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "qualified");
-  const incomplete = assessIncomeOperatorReadiness(tools.filter((name) => name !== "marketplace.fiverr.inbox.message.send"), { fiverrApiScopesQualified: true });
+  const incomplete = assessIncomeOperatorReadiness(
+    tools.filter((name) => name !== "marketplace.fiverr.inbox.message.send"),
+    fiverrEvidence,
+    attestationFor(fiverrEvidence),
+  );
   assert.equal(incomplete.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "missing");
+});
+
+test("expired or incomplete signed evidence cannot promote capabilities in the pure evaluator", () => {
+  const expired = {
+    ...allQualificationsAttestation,
+    expiresAt: new Date(Date.now() - 1).toISOString(),
+  };
+  const expiredResult = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, expired);
+  assert.equal(expiredResult.incomeWorkflowReady, false);
+  assert.ok(expiredResult.capabilities.every((item) => item.status !== "qualified"));
+
+  const incomplete = {
+    ...allQualificationsAttestation,
+    evidenceReferences: allQualificationsAttestation.evidenceReferences.slice(1),
+  };
+  const incompleteResult = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, incomplete);
+  assert.equal(incompleteResult.incomeWorkflowReady, false);
+  assert.ok(incompleteResult.capabilities.every((item) => item.status !== "qualified"));
+
+  const mismatched = {
+    ...allQualificationsAttestation,
+    qualifiedCapabilities: ["incomeSearchProviderHealth"],
+    evidenceReferences: allQualificationsAttestation.evidenceReferences.filter(
+      (item) => item.qualification === "incomeSearchProviderHealth"
+    ),
+  };
+  const mismatchedResult = assessIncomeOperatorReadiness(allRequiredTools, allQualifications, mismatched);
+  assert.equal(mismatchedResult.capabilities.find((item) => item.id === "opportunity_discovery")?.status, "qualified");
+  assert.equal(mismatchedResult.capabilities.find((item) => item.id === "official_source_verification")?.status, "wired_unqualified");
+});
+
+test("qualification flags without a verified attestation cannot promote wired tools", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools,
+    allQualifications,
+    {
+      status: "rejected",
+      issuerId: null,
+      signingKeyId: null,
+      issuedAt: null,
+      expiresAt: null,
+      qualifiedCapabilities: [],
+      evidenceReferences: [],
+    },
+  );
+  assert.equal(result.incomeWorkflowReady, false);
+  assert.ok(result.capabilities.every((item) => item.status !== "qualified"));
 });

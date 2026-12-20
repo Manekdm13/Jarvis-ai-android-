@@ -2,7 +2,7 @@ import { ToolRegistry } from "./tool_registry.ts";
 
 type VerificationCandidate = { title: string; url: string };
 type VerificationInput = { country: string; candidates: VerificationCandidate[] };
-type VerificationSource = { title: string; url: string; snippet: string; pageRead: "read" | "unavailable" | "rejected_redirect"; httpStatus: number | null; pageTitle: string; evidenceExcerpt: string };
+type VerificationSource = { title: string; url: string; snippet: string; pageRead: "read" | "unavailable" | "rejected_redirect"; httpStatus: number | null; pageTitle: string; evidenceExcerpt: string; reviewSignals: { countryMentioned: boolean; eligibilityLanguageFound: boolean; payoutLanguageFound: boolean; feeLanguageFound: boolean; termsLanguageFound: boolean } };
 type CandidateAssessment = {
   title: string;
   url: string;
@@ -75,6 +75,18 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
 
 type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
 
+function reviewSignals(country: string, excerpt: string): VerificationSource["reviewSignals"] {
+  const text = excerpt.toLocaleLowerCase();
+  const normalizedCountry = country.trim().toLocaleLowerCase();
+  return {
+    // These are keyword-presence hints for a human reviewer, never eligibility conclusions.
+    countryMentioned: normalizedCountry.length > 0 && text.includes(normalizedCountry),
+    eligibilityLanguageFound: /\b(eligib(?:le|ility)|available|availability|residen(?:t|ts|cy)|supported countries|country restrictions)\b/i.test(text),
+    payoutLanguageFound: /\b(payout|withdraw(?:al|als)|payment method|bank transfer|paypal|payoneer|wise)\b/i.test(text),
+    feeLanguageFound: /\b(fee|fees|commission|commissions|charges)\b/i.test(text),
+    termsLanguageFound: /\b(terms|conditions|agreement|policy)\b/i.test(text),
+  };
+}
 function officialSourceCandidates(candidateUrl: string, value: unknown): VerificationSourceCandidate[] {
   if (!value || typeof value !== "object" ||
       !Array.isArray((value as {results?: unknown}).results)) return [];
@@ -127,9 +139,15 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
                 httpStatus: page.httpStatus,
                 pageTitle: sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300 ? page.title.slice(0, 240) : "",
                 evidenceExcerpt: sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300 ? page.text.replace(/\s+/g, " ").trim().slice(0, 1800) : "",
+                reviewSignals: reviewSignals(
+                  input.country,
+                  sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300
+                    ? page.text.replace(/\s+/g, " ").trim().slice(0, 1800)
+                    : "",
+                ),
               };
             } catch {
-              return { ...source, pageRead: "unavailable", httpStatus: null, pageTitle: "", evidenceExcerpt: "" };
+              return { ...source, pageRead: "unavailable", httpStatus: null, pageTitle: "", evidenceExcerpt: "", reviewSignals: reviewSignals(input.country, "") };
             }
           }));
           const readable = sources.some((source) => source.pageRead === "read" && source.evidenceExcerpt.length >= 80);
@@ -155,6 +173,7 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
         candidates,
         limitations: [
           "Pages are read from public URLs and excerpts are evidence candidates only; automated extraction cannot establish legal authority, completeness, freshness or eligibility.",
+          "Review signals report keyword presence in the bounded excerpt only. A country mention or payout/fee/terms keyword does not mean the country is supported or that a payout method is available.",
           "A human/account owner must confirm country eligibility, age requirements, supported payout methods, fees and current terms before external commitments.",
           "A provider domain match does not prove that a specific listing, client, recruiter or earning claim is genuine.",
           "No account was created, application submitted, customer contacted, advertisement published, contract accepted or money moved.",
@@ -186,10 +205,13 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
                 ["read", "unavailable", "rejected_redirect"].includes(source.pageRead) &&
                 (source.httpStatus === null || (Number.isInteger(source.httpStatus) && source.httpStatus >= 100 && source.httpStatus <= 599)) &&
                 source.pageTitle.length <= 240 && source.evidenceExcerpt.length <= 1800 &&
+                source.reviewSignals && Object.keys(source.reviewSignals).length === 5 &&
+                Object.values(source.reviewSignals).every((signal) => typeof signal === "boolean") &&
+                JSON.stringify(source.reviewSignals) === JSON.stringify(reviewSignals(input.country, source.evidenceExcerpt)) &&
                 (source.pageRead === "read" ? source.httpStatus !== null && source.httpStatus >= 200 && source.httpStatus < 300 && source.evidenceExcerpt.length > 0 : source.evidenceExcerpt.length === 0);
             } catch { return false; }
           });
       }) &&
-      output.limitations.length === 4,
+      output.limitations.length === 5,
   });
 }
