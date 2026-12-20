@@ -100,14 +100,16 @@ jobs:
           SECRETS_JSON="$(curl --fail --silent --show-error \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "$BASE/secrets")"
-          export SETTINGS_JSON SECRETS_JSON
+          BINDINGS_META="$(printf '%s' "$SETTINGS_JSON" | jq -ce '{success, bindings: [.result.bindings[]? | {name, type}]}')"
+          SECRET_META="$(printf '%s' "$SECRETS_JSON" | jq -ce '{success, secrets: [.result[]? | {name, type}]}')"
+          export BINDINGS_META SECRET_META
           node <<'NODE'
-          const settings = JSON.parse(process.env.SETTINGS_JSON || "{}");
-          const secretResponse = JSON.parse(process.env.SECRETS_JSON || "{}");
+          const settings = JSON.parse(process.env.BINDINGS_META || "{}");
+          const secretResponse = JSON.parse(process.env.SECRET_META || "{}");
           if (settings.success !== true || secretResponse.success !== true) {
             throw new Error("Release blocked: live Worker binding names/types could not be verified.");
           }
-          const bindings = settings.result?.bindings || [];
+          const bindings = settings.bindings || [];
           const byName = new Map(bindings.map(binding => [binding.name, binding]));
           const required = [
             "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
@@ -125,7 +127,7 @@ jobs:
               throw new Error("Release blocked: live Worker binding '" + name + "' is missing.");
             }
           }
-          const secretNames = new Set((secretResponse.result || []).map(item => item.name));
+          const secretNames = new Set((secretResponse.secrets || []).map(item => item.name));
           for (const name of [
             "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
             "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
