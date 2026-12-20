@@ -464,6 +464,62 @@ test("PeoplePerHour API response Content-Length is rejected before opening an ov
   assert.equal(bodyOpened, false);
 });
 
+test("PeoplePerHour write responses that cannot be safely read require same-key reconciliation without blocking", async () => {
+  const neverCompletingCancelBody = () => ({
+    async cancel() {
+      return new Promise(() => {});
+    },
+    getReader() {
+      throw new Error("Oversized declared body must be rejected before opening its stream.");
+    },
+  });
+
+  let requestCalls = 0;
+  const requestClient = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    requestCalls += 1;
+    return {
+      status: 200,
+      ok: true,
+      headers: new Headers({ "Content-Length": "1048577" }),
+      body: neverCompletingCancelBody(),
+    };
+  });
+  const requestOutcome = await Promise.race([
+    requestClient.request("POST", "/workstreams/301/messages", {
+      body: { text: "reviewed message" },
+      idempotencyKey: "jarvis-pph-message-0001",
+    }).then(() => ({ kind: "success" })).catch(error => ({ kind: "error", message: error.message })),
+    new Promise(resolve => setTimeout(() => resolve({ kind: "blocked" }), 100)),
+  ]);
+  assert.equal(requestOutcome.kind, "error");
+  assert.match(requestOutcome.message, /outcome is unknown/i);
+  assert.match(requestOutcome.message, /same idempotency key/i);
+  assert.equal(requestCalls, 1);
+
+  let uploadCalls = 0;
+  const uploadClient = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    uploadCalls += 1;
+    return {
+      status: 201,
+      ok: true,
+      headers: new Headers({ "Content-Length": "65537" }),
+      body: neverCompletingCancelBody(),
+    };
+  });
+  const uploadOutcome = await Promise.race([
+    uploadClient.uploadMessageFile(
+      "reviewed-artifact.csv",
+      "name,value\\r\\nexample,1",
+      "jarvis-upload-operation-0001",
+    ).then(() => ({ kind: "success" })).catch(error => ({ kind: "error", message: error.message })),
+    new Promise(resolve => setTimeout(() => resolve({ kind: "blocked" }), 100)),
+  ]);
+  assert.equal(uploadOutcome.kind, "error");
+  assert.match(uploadOutcome.message, /upload outcome is unknown/i);
+  assert.match(uploadOutcome.message, /same stable upload idempotency key/i);
+  assert.equal(uploadCalls, 1);
+});
+
 test("WorkStream read separates safe delivery from invoice eligibility", async () => {
   const calls = [];
   const fetcher = async (url, options) => {
