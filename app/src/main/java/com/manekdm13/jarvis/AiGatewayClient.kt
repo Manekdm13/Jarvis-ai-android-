@@ -384,7 +384,7 @@ internal object AiGatewayClient {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = readBoundedGatewayResponse(stream, MAX_OWNER_ACTION_RESPONSE_BYTES)
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 val message = response?.optString("error")?.takeIf { it.isNotBlank() }
