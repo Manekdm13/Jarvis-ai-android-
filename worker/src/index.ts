@@ -16,7 +16,7 @@ import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
 import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
-import { createCsvArtifact, readCsvArtifact } from "./income_artifact_store.ts";
+import { createCsvArtifact, readCsvArtifact, readCsvArtifactForOwner } from "./income_artifact_store.ts";
 import {
   classifyProviderFailure,
   providerCanAttempt,
@@ -1130,7 +1130,7 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   }
   registerIncomeOperatorReadinessTool(registry, loadIncomeQualification);
   registerIncomeDelegationPolicyTool(registry);
-  registerPeoplePerHourTools(registry, env);
+  registerPeoplePerHourTools(registry, env, fetch, env.DEVICE_DB ? (artifactId) => readCsvArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined);
   if (env.BROWSER && publicSearch) {
     const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
     registerBusinessResearchDeliveryTool(
