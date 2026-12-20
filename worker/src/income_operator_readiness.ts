@@ -260,6 +260,20 @@ export function assessIncomeOperatorReadiness(
   };
 }
 
+/** Only capabilities whose complete tool set and signed evidence pass readiness may be treated as available execution ability. */
+export function qualifiedIncomeCapabilityLabels(
+  availableToolNames: string[],
+  evidence: IncomeOperatorQualificationEvidence,
+  attestation: IncomeOperatorQualificationAttestationSummary,
+): { qualified: string[]; wiredUnqualified: string[]; missing: string[] } {
+  const readiness = assessIncomeOperatorReadiness(availableToolNames, evidence, attestation);
+  return {
+    qualified: readiness.capabilities.filter((item) => item.status === "qualified").map((item) => item.label),
+    wiredUnqualified: readiness.capabilities.filter((item) => item.status === "wired_unqualified").map((item) => item.label),
+    missing: readiness.capabilities.filter((item) => item.status === "missing").map((item) => item.label),
+  };
+}
+
 function validQualificationAttestationSummary(
   value: unknown,
   checkedAt: string,
