@@ -164,8 +164,21 @@ export class PeoplePerHourClient {
     let body: unknown = null;
     try { body = text ? JSON.parse(text) : null; } catch { /* handled below */ }
     const data = getData(body);
-    if (!response.ok || !isRecord(data) || !cleanText(data.token, 8, 4096)) {
-      throw toSafeProviderError(response.status, body, response.headers.get("Retry-After"));
+    if (!response.ok) {
+      const providerError = toSafeProviderError(response.status, body, response.headers.get("Retry-After"));
+      if (response.status >= 500) {
+        throw new ToolExecutionError(
+          "PeoplePerHour sandbox credential request outcome is unknown. Retry the same credential operation; its idempotency key is retained.",
+          false,
+        );
+      }
+      throw providerError;
+    }
+    if (!isRecord(data) || !cleanText(data.token, 8, 4096)) {
+      throw new ToolExecutionError(
+        "PeoplePerHour sandbox credential response could not be safely confirmed. Retry the same credential operation; its idempotency key is retained.",
+        false,
+      );
     }
     this.sandboxToken = data.token;
     this.sandboxTokenExpiresAt = Date.now() + 8 * 60 * 1000;
@@ -223,9 +236,21 @@ export class PeoplePerHourClient {
     }
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
-      throw new ToolExecutionError("PeoplePerHour upload returned a non-JSON response.", false);
+      throw new ToolExecutionError(
+        "PeoplePerHour upload outcome is unknown because the provider returned a non-JSON response. Reconcile it using the same stable upload idempotency key before retrying; never create a new key.",
+        false,
+      );
     }
-    if (!response.ok) throw toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+    if (!response.ok) {
+      const providerError = toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+      if (response.status >= 500) {
+        throw new ToolExecutionError(
+          "PeoplePerHour upload outcome is unknown after a server error. Reconcile it using the same stable upload idempotency key before retrying; never create a new key.",
+          false,
+        );
+      }
+      throw providerError;
+    }
     const data = getData(payload);
     const uploadId = isRecord(data)
       ? (cleanText(data.id, 8, 128) ? data.id :
@@ -315,10 +340,23 @@ export class PeoplePerHourClient {
     }
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
+      if (method === "POST") {
+        throw new ToolExecutionError(
+          "PeoplePerHour POST outcome is unknown because the provider returned a non-JSON response. Reconcile it using the same idempotency key before retrying; do not use a new key.",
+          false,
+        );
+      }
       throw new ToolExecutionError("PeoplePerHour returned a non-JSON response.", false);
     }
     if (!response.ok) {
-      throw toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+      const providerError = toSafeProviderError(response.status, payload, response.headers.get("Retry-After"));
+      if (method === "POST" && response.status >= 500) {
+        throw new ToolExecutionError(
+          "PeoplePerHour POST outcome is unknown after a server error. Reconcile it using the same idempotency key before retrying; do not use a new key.",
+          false,
+        );
+      }
+      throw providerError;
     }
     return { status: response.status, data: getData(payload), requestId: getRequestId(response.headers) };
   }
