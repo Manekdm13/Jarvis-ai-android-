@@ -127,7 +127,30 @@ export async function createCanonicalMission(db: D1DatabaseLike, input: MissionC
   await db.batch(statements);
   const existing = await db.prepare("SELECT * FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?").bind(input.mission_id, ownerDeviceId).first<Record<string, unknown>>();
   if (!existing || existing.owner_device_id !== ownerDeviceId || existing.objective_sha256 !== objectiveHash || existing.contract_sha256 !== contractHash) throw new MissionContractError("Mission ID already exists with a different immutable objective or mission contract.");
-  const taskRows = await db.prepare("SELECT task_id, specialist_id, depends_on_json, state, attempts FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id").bind(input.mission_id).all();
+  const taskRows = await db.prepare(
+    "SELECT task_id, specialist_id, depends_on_json, input_schema_json, postcondition, risk, state, attempts FROM jarvis_mission_tasks WHERE mission_id = ? ORDER BY task_id"
+  ).bind(input.mission_id).all();
+  // INSERT OR IGNORE makes mission creation retry-safe, but it must not hide
+  // a partial, stale, or tampered task ledger for an existing mission ID.
+  // Reconcile every persisted task against the immutable contract before
+  // allowing the Workflow instance to be treated as created.
+  if (taskRows.results.length !== input.plan.length) {
+    throw new MissionContractError("Canonical mission task ledger does not match the immutable plan.");
+  }
+  const persistedById = new Map(
+    taskRows.results.map((row: Record<string, unknown>) => [String(row.task_id), row])
+  );
+  for (const task of input.plan) {
+    const persisted = persistedById.get(task.id);
+    if (!persisted ||
+        persisted.specialist_id !== task.specialist_id ||
+        persisted.depends_on_json !== json(task.depends_on || []) ||
+        persisted.input_schema_json !== json(task.input_schema) ||
+        persisted.postcondition !== task.postcondition ||
+        persisted.risk !== task.risk) {
+      throw new MissionContractError("Persisted mission task differs from its immutable plan; workflow creation is blocked.");
+    }
+  }
   return { ...existing, tasks: taskRows.results };
 }
 export async function loadCanonicalMission(db: D1DatabaseLike, missionId: string, ownerDeviceId: string): Promise<Record<string, unknown> | null> {
