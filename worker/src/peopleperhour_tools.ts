@@ -39,8 +39,13 @@ function getRequestId(headers: Headers): string | null {
 
 function toSafeProviderError(status: number, payload: unknown, retryAfter: string | null): ToolExecutionError {
   const record = isRecord(payload) ? payload : {};
+  const firstFieldError = Array.isArray(record.errors)
+    ? record.errors.find(item => isRecord(item) && cleanText(item.detail, 1, 180))
+    : null;
   const title = cleanText(record.title, 1, 160) ? record.title :
-    cleanText(record.error, 1, 160) ? record.error : "PeoplePerHour API request failed.";
+    cleanText(record.error, 1, 160) ? record.error :
+    isRecord(firstFieldError) && cleanText(firstFieldError.detail, 1, 180)
+      ? firstFieldError.detail : "PeoplePerHour API request failed.";
   const requestId = cleanText(record.request_id, 1, 128) ? " Request ID: " + record.request_id : "";
   const retry = status === 429 && retryAfter ? " Retry after " + retryAfter + " seconds." : "";
   return new ToolExecutionError(title.slice(0, 180) + requestId + retry, false);
@@ -104,9 +109,11 @@ export class PeoplePerHourClient {
     }
     const token = await this.getBearerToken(signal);
     const origin = this.apiKey ? LIVE_ORIGIN : SANDBOX_ORIGIN;
+    const ownedFileBuffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(ownedFileBuffer).set(bytes);
     const form = new FormData();
     form.set("purpose", "message");
-    form.set("file", new Blob([bytes], { type: "text/csv" }), filename);
+    form.set("file", new Blob([ownedFileBuffer], { type: "text/csv" }), filename);
     let response: Response;
     try {
       response = await this.fetcher(origin + "/uploads", {
@@ -695,7 +702,7 @@ export function registerPeoplePerHourTools(
     verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
       output.raised === true && positiveId(output.invoiceId) !== null &&
       output.workstreamId === input.workstream_id &&
-      output.amount === input.items.reduce((sum, item) => sum + item.net_amount, 0) &&
+      output.amount === Math.round(input.items.reduce((sum, item) => sum + item.net_amount, 0) * 100) / 100 &&
       output.idempotencyKey === input.idempotency_key,
   });
 
