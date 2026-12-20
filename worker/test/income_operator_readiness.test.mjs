@@ -164,13 +164,16 @@ test("optional Sheets, Fiverr and service-listing integrations do not block a qu
   const tools = allRequiredTools.filter((name) =>
     !name.startsWith("google.sheets.") &&
     !name.startsWith("marketplace.fiverr.") &&
-    name !== "marketplace.services.listings.publish"
+    name !== "marketplace.services.listings.publish" &&
+    name !== "android.apps.install"
   );
   const result = assessIncomeOperatorReadiness(tools, allQualifications, allQualificationsAttestation);
 
   assert.equal(result.incomeWorkflowReady, true);
   assert.equal(result.businessResearchCsvReady, true);
   assert.equal(result.businessResearchReady, false);
+  assert.equal(result.appInstallationReady, false);
+  assert.equal(result.endToEndOperatorReady, true);
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "missing");
   assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status, "missing");
   assert.equal(result.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "missing");
