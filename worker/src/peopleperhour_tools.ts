@@ -5,6 +5,13 @@ export interface PeoplePerHourEnv {
   PPH_SANDBOX_ENABLED?: string;
 }
 
+type IncomeWorkflowQualification = {
+  incomeWorkflowReady: boolean;
+  endToEndOperatorReady: boolean;
+  qualificationAttestation: { status: "not_configured" | "rejected" | "verified" };
+};
+type IncomeWorkflowQualificationReader = () => Promise<IncomeWorkflowQualification>;
+
 type PphRecord = Record<string, unknown>;
 type PphResult = { status: number; data: unknown; requestId: string | null };
 type FetchLike = typeof fetch;
@@ -483,6 +490,37 @@ function positiveId(value: unknown): number | null {
   return Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null;
 }
 
+async function requireQualifiedLiveIncomeWorkflow(
+  mode: "live" | "sandbox" | "not_configured",
+  readQualification?: IncomeWorkflowQualificationReader,
+): Promise<void> {
+  // Sandbox writes are fictional/non-persistent and never qualify live execution.
+  if (mode === "sandbox") return;
+  if (mode !== "live" || !readQualification) {
+    throw new ToolExecutionError(
+      "Live PeoplePerHour actions are disabled until the independently signed end-to-end income workflow qualification is available. No marketplace action was sent.",
+      false,
+    );
+  }
+  let readiness: IncomeWorkflowQualification;
+  try {
+    readiness = await readQualification();
+  } catch {
+    throw new ToolExecutionError(
+      "Live PeoplePerHour actions are disabled because the independent income qualification could not be verified. No marketplace action was sent.",
+      false,
+    );
+  }
+  if (readiness.incomeWorkflowReady !== true ||
+      readiness.endToEndOperatorReady !== true ||
+      readiness.qualificationAttestation?.status !== "verified") {
+    throw new ToolExecutionError(
+      "Live PeoplePerHour actions are disabled because one or more critical income capabilities remain unqualified. No marketplace action was sent.",
+      false,
+    );
+  }
+}
+
 function isProjectOpen(value: unknown): value is PphRecord {
   return isRecord(value) && value.open_for_proposals === true &&
     (value.status === undefined || value.status === "open");
@@ -493,6 +531,7 @@ export function registerPeoplePerHourTools(
   env: PeoplePerHourEnv,
   fetcher: FetchLike = fetch,
   artifactReader?: (artifactId: string) => Promise<{ filename: string; content: string; contentType: string; expiresAt: string } | null>,
+  readQualification?: IncomeWorkflowQualificationReader,
 ): boolean {
   const client = new PeoplePerHourClient(env, fetcher);
   if (!client.configured) return false;
@@ -623,6 +662,7 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateProposalPreparationInput,
     execute: async (input, context) => {
+      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
       const projectResult = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
       const project = projectResult.data;
       if (!isProjectOpen(project)) throw new ToolExecutionError("PeoplePerHour project is no longer open for proposals; no approval command was prepared.", false);
@@ -909,6 +949,7 @@ export function registerPeoplePerHourTools(
       maxAttempts: 1,
       validate: validateDeliverablePreparationInput,
       execute: async (input, context) => {
+        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
         const [workstreamContext, artifact] = await Promise.all([
           requireFundedWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
@@ -1116,6 +1157,7 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateInvoiceInput,
     execute: async (input, context) => {
+      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
       const { workstream, project } = await requireInvoiceableWorkstream(client, input.workstream_id, context.signal);
       const body: PphRecord = { items: input.items };
       if (input.message) body.message = input.message;
