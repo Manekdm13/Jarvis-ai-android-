@@ -149,9 +149,11 @@ export class PeoplePerHourClient {
       ? data.name ?? data.filename ?? data.file_name
       : undefined;
     const confirmedFilename = returnedFilename === undefined ? filename : returnedFilename;
+    const sandboxUsesSimulatedFilename = this.mode === "sandbox";
     if (!uploadId || !isRecord(data) ||
         (data.purpose !== undefined && data.purpose !== "message") ||
-        !isSafeCsvFilename(confirmedFilename) || confirmedFilename !== filename) {
+        (!sandboxUsesSimulatedFilename &&
+          (!isSafeCsvFilename(confirmedFilename) || confirmedFilename !== filename))) {
       const keys = isRecord(data) ? Object.keys(data).sort().join(",") : "non-object";
       const purpose = isRecord(data) && typeof data.purpose === "string" ? data.purpose : "not-returned";
       throw new ToolExecutionError(
@@ -160,7 +162,10 @@ export class PeoplePerHourClient {
         false,
       );
     }
-    return { uploadId, filename: confirmedFilename };
+    // The sandbox may return a fixed fixture filename instead of the multipart
+    // name supplied by the client. Preserve the requested name only for that
+    // non-persistent simulation; live uploads still require exact read-back.
+    return { uploadId, filename: sandboxUsesSimulatedFilename ? filename : confirmedFilename };
   }
 
   async request(
