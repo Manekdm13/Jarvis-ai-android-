@@ -72,6 +72,9 @@ test("proposal submission consumes exact owner approval, checks open project and
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 5, featured_proposal_credits: 1 });
+    }
     if (options.method === "POST" && parsed.pathname === "/v3/projects/201/proposals") {
       return json(proposal, 201);
     }
@@ -152,6 +155,9 @@ test("proposal POST is not repeated when provider reconciliation cannot confirm 
     if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
       return json({ id: 201, status: "open", open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "USD" });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 5, featured_proposal_credits: 1 });
+    }
     if (options.method === "POST") {
       postCount++;
       return json({ id: 401, project_id: 201 }, 201);
@@ -206,6 +212,7 @@ test("sandbox mode obtains a sandbox token and never falls back to the live API"
     if (parsed.pathname === "/v3/sandbox/credentials") return json({ token: "sandbox-token-only" });
     if (parsed.pathname === "/v3/sandbox/me") return json({ id: 101, name: "Sandbox Member", currency: "USD" });
     if (parsed.pathname === "/v3/sandbox/me/limits") return json({ requests: 100 });
+    if (parsed.pathname === "/v3/sandbox/me/credits") return json({ proposal_credits: 10, featured_proposal_credits: 2 });
     throw new Error("Unexpected sandbox path " + parsed.pathname);
   };
   const registry = new ToolRegistry();
@@ -466,6 +473,13 @@ test("proposal preparation creates a review command but performs no external wri
         open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP",
       });
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/me/credits") {
+      return json({ proposal_credits: 3, featured_proposal_credits: 1 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      assert.deepEqual(JSON.parse(options.body), { project_id: 201, amount: 120, with_vat: true });
+      return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
+    }
     throw new Error("Preparation must not perform write requests.");
   };
   const registry = new ToolRegistry();
@@ -487,7 +501,11 @@ test("proposal preparation creates a review command but performs no external wri
   const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
   assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
   assert.match(commandInput.idempotency_key, /^jarvis-pph-[0-9a-f-]{36}$/i);
-  assert.deepEqual(calls, [{ path: "/v3/projects/201", method: "GET" }]);
+  assert.deepEqual(calls, [
+    { path: "/v3/projects/201", method: "GET" },
+    { path: "/v3/me/credits", method: "GET" },
+    { path: "/v3/commission-estimates", method: "POST" },
+  ]);
 });
 
 test("invoice preparation creates an owner-approval command only for a live completed-work WorkStream", async () => {
