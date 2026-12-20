@@ -2006,6 +2006,9 @@ export default {
                 if (prepared.project) lines.push("Project review: " + JSON.stringify(prepared.project).slice(0, 1000));
                 if (prepared.workstream) lines.push("WorkStream review: " + JSON.stringify(prepared.workstream).slice(0, 1000));
                 if (prepared.artifact) lines.push("Artifact review: " + JSON.stringify(prepared.artifact).slice(0, 1000));
+                if (typeof prepared.availableProposalCredits === "number") lines.push("Available proposal credits: " + prepared.availableProposalCredits);
+                if (prepared.commissionEstimate) lines.push("PPH commission estimate: " + JSON.stringify(prepared.commissionEstimate).slice(0, 1200));
+                if (typeof prepared.expectedNetAmount === "number") lines.push("Expected invoice net amount: " + prepared.expectedNetAmount + " " + String(prepared.currency || ""));
                 if (typeof prepared.idempotencyKey === "string") lines.push("Provider idempotency key: " + prepared.idempotencyKey);
                 if (typeof prepared.approvalCommand === "string") {
                   lines.push("Exact owner-review command (copy it unchanged, inspect the Android dialog, then complete biometrics):");
