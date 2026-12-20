@@ -45,7 +45,8 @@ function parseJsonObject(value: unknown, maxLength = 12_000): Record<string, unk
 
 function parseProposal(value: unknown): ModelToolProposal | null {
   const record = parseJsonObject(value, 8_000);
-  if (!record || typeof record.tool !== "string" ||
+  if (!record || Object.keys(record).some((key) => key !== "tool" && key !== "input") ||
+      typeof record.tool !== "string" ||
       !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(record.tool) ||
       !Object.hasOwn(record, "input")) return null;
   return { tool: record.tool, input: record.input };
