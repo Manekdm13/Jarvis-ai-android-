@@ -1,12 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   canonicalIncomeOperatorQualificationPayload,
   verifyIncomeOperatorQualificationAttestation,
 } from "../src/income_operator_qualification.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
-const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
+const NOW = Date.now();
+const execFileAsync = promisify(execFile);
+const SIGNER_PATH = fileURLToPath(new URL("../../scripts/sign_income_operator_qualification.mjs", import.meta.url));
 const CONFIG = {
   expectedOwnerId: "jarvis-owner-01",
   expectedIssuerId: "independent-qualification-authority",
@@ -203,4 +211,65 @@ test("missing configuration is explicitly unconfigured and never grants evidence
   });
   assert.equal(partial.attestation.status, "rejected");
   assert.deepEqual(partial.evidence, {});
+});
+
+test("offline signer output is accepted by the Worker verifier and does not expose private key material", async () => {
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const issuedAt = Date.now() - 1_000;
+  const unsigned = {
+    schema_version: 1,
+    owner_id: CONFIG.expectedOwnerId,
+    issuer_id: CONFIG.expectedIssuerId,
+    signing_key_id: CONFIG.expectedSigningKeyId,
+    issued_at_ms: issuedAt,
+    expires_at_ms: Date.now() + DAY,
+    qualification_evidence: {
+      incomeSearchProviderHealth: {
+        evidence_id: "offline-signer-test-provider-check",
+        evidence_sha256: "f".repeat(64),
+        qualified_at_ms: issuedAt - 500,
+      },
+    },
+  };
+
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-income-qualification-"));
+  try {
+    const unsignedPath = join(directory, "unsigned.json");
+    const privateKeyPath = join(directory, "private.jwk.json");
+    const signedPath = join(directory, "signed.json");
+    await Promise.all([
+      writeFile(unsignedPath, JSON.stringify(unsigned), { mode: 0o600 }),
+      writeFile(privateKeyPath, JSON.stringify(privateJwk), { mode: 0o600 }),
+    ]);
+    await execFileAsync(process.execPath, [SIGNER_PATH, unsignedPath, privateKeyPath, signedPath]);
+
+    const signedText = await readFile(signedPath, "utf8");
+    const signed = JSON.parse(signedText);
+    assert.equal(typeof signed.signature, "string");
+    assert.equal(signed.signature.length, 86);
+    assert.equal(Object.hasOwn(signed, "d"), false);
+    assert.equal(signed.signature.includes(privateJwk.d), false);
+
+    const result = await verifyIncomeOperatorQualificationAttestation({
+      ...CONFIG,
+      nowMs: Date.now(),
+      attestationJson: signedText,
+      publicKeyJwkJson: JSON.stringify(publicJwk),
+    });
+    assert.equal(result.attestation.status, "verified");
+    assert.deepEqual(Object.keys(result.evidence), ["incomeSearchProviderHealth"]);
+
+    await assert.rejects(
+      execFileAsync(process.execPath, [SIGNER_PATH, unsignedPath, privateKeyPath, signedPath]),
+      /EEXIST/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
