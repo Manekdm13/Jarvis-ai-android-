@@ -740,6 +740,7 @@ test("proposal preparation creates a review command but performs no external wri
       return json({ proposal_credits: 3, featured_proposal_credits: 1 });
     }
     if (options.method === "POST" && parsed.pathname === "/v3/commission-estimates") {
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-pph-[0-9a-f-]{36}$/i);
       assert.deepEqual(JSON.parse(options.body), { project_id: 201, amount: 120, with_vat: true });
       return json({ commission: 9.6, net_amount: 110.4, currency: "GBP" });
     }
