@@ -6,6 +6,8 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.net.URL
 
 /** Structured Worker response used when Brain identifies a missing capability. */
@@ -51,7 +53,15 @@ internal fun readBoundedGatewayResponse(stream: InputStream?, maxBytes: Int): St
             total += read
         }
     }
-    return String(output.toByteArray(), Charsets.UTF_8)
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(output.toByteArray()))
+            .toString()
+    } catch (error: Exception) {
+        throw IllegalStateException("Gateway response was not valid UTF-8.", error)
+    }
 }
 
 internal object AiGatewayClient {
