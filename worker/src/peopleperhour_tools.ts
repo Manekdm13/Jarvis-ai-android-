@@ -41,9 +41,19 @@ function getData(payload: unknown): unknown {
 }
 
 async function readPphResponseTextLimited(response: Response, maxBytes: number, label: string): Promise<string> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new TypeError("PeoplePerHour response byte limit must be a positive safe integer.");
+  }
   const declaredLength = response.headers.get("Content-Length");
-  if (declaredLength && /^\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) {
-    throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
+  if (declaredLength !== null) {
+    if (!/^\d+$/.test(declaredLength) || !Number.isSafeInteger(Number(declaredLength))) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new ToolExecutionError("PeoplePerHour " + label + " response had an invalid Content-Length.", false);
+    }
+    if (Number(declaredLength) > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
+    }
   }
   if (!response.body) return "";
   const reader = response.body.getReader();
