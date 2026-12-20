@@ -422,7 +422,7 @@ test("invoice creation stops when the WorkStream is not active and never submits
   assert.equal(postCount, 0);
 });
 
-test("invoice creation rejects invalid dates, mixed line units and arithmetic before owner execution", () => {
+test("invoice creation rejects invalid dates, mixed line units and arithmetic before owner execution", async () => {
   const fetcher = async () => { throw new Error("No network should be called."); };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
   registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
