@@ -398,3 +398,68 @@ test("mission transition retry rejects a conflicting event at the same revision"
     /already occupied/
   );
 });
+
+
+test("mission creation rejects a persisted task ledger that diverges from the immutable plan", async () => {
+  const digest = async (value) => Array.from(new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
+  ), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const objectiveHash = await digest(valid.objective);
+  const contractHash = await digest(JSON.stringify({
+    objective: valid.objective,
+    plan: valid.plan,
+    capability_requirements: valid.capability_requirements,
+    resource_limits: valid.resource_limits,
+    allowed_paths: [...new Set(valid.allowed_paths)],
+    retry_budget: valid.retry_budget
+  }));
+  const persistedTasks = valid.plan.map((task) => ({
+    task_id: task.id,
+    specialist_id: task.specialist_id,
+    depends_on_json: JSON.stringify(task.depends_on || []),
+    input_schema_json: JSON.stringify(task.input_schema),
+    postcondition: task.postcondition,
+    risk: task.risk,
+    state: "pending",
+    attempts: 0
+  }));
+  const makeDb = (rows) => ({
+    prepare(sql) {
+      return {
+        sql,
+        bind() { return this; },
+        async first() {
+          return sql.includes("SELECT * FROM jarvis_missions")
+            ? {
+                mission_id: valid.mission_id,
+                owner_device_id: "redmi-owner",
+                objective_sha256: objectiveHash,
+                contract_sha256: contractHash,
+                state: "created",
+                revision: 1
+              }
+            : null;
+        },
+        async all() { return { results: rows }; }
+      };
+    },
+    async batch(statements) {
+      return statements.map(() => ({ success: true, meta: { changes: 1 } }));
+    }
+  });
+
+  const accepted = await createCanonicalMission(makeDb(structuredClone(persistedTasks)), valid, "redmi-owner");
+  assert.equal(accepted.tasks.length, valid.plan.length);
+
+  const tampered = structuredClone(persistedTasks);
+  tampered[1].postcondition = "Unrelated completion claim.";
+  await assert.rejects(
+    createCanonicalMission(makeDb(tampered), valid, "redmi-owner"),
+    /differs from its immutable plan/
+  );
+
+  await assert.rejects(
+    createCanonicalMission(makeDb(persistedTasks.slice(0, 1)), valid, "redmi-owner"),
+    /does not match the immutable plan/
+  );
+});
