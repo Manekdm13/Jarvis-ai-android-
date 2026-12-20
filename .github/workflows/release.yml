@@ -141,8 +141,8 @@ jobs:
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
           BADGING="$("$AAPT" dump badging "$APK_PATH")"
-          printf '%s\\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
-          VERSION_CODE="$(printf '%s\\n' "$BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          VERSION_CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$VERSION_CODE" -ge 302
 
       - name: Publish APK as a GitHub release
