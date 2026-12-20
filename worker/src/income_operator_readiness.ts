@@ -252,6 +252,60 @@ export function assessIncomeOperatorReadiness(
   };
 }
 
+function validQualificationAttestationSummary(
+  value: unknown,
+  checkedAt: string,
+): value is IncomeOperatorQualificationAttestationSummary {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  const status = item.status;
+  const keys = item.qualifiedCapabilities;
+  const references = item.evidenceReferences;
+  if (!Array.isArray(keys) || !Array.isArray(references) ||
+      !keys.every((key) => typeof key === "string" &&
+        INCOME_OPERATOR_QUALIFICATION_KEYS.includes(key as IncomeOperatorQualificationKey)) ||
+      keys.length !== new Set(keys).size) return false;
+  if (status === "not_configured" || status === "rejected") {
+    return item.issuerId === null && item.signingKeyId === null &&
+      item.issuedAt === null && item.expiresAt === null &&
+      keys.length === 0 && references.length === 0;
+  }
+  if (status !== "verified" || typeof item.issuerId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(item.issuerId) ||
+      typeof item.signingKeyId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(item.signingKeyId) ||
+      typeof item.issuedAt !== "string" || typeof item.expiresAt !== "string" ||
+      keys.length < 1 || references.length !== keys.length) return false;
+
+  const issuedAt = Date.parse(item.issuedAt);
+  const expiresAt = Date.parse(item.expiresAt);
+  const checkedAtMs = Date.parse(checkedAt);
+  const maxLifetime = 7 * 24 * 60 * 60 * 1000;
+  if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt) ||
+      !Number.isFinite(checkedAtMs) || issuedAt > checkedAtMs ||
+      expiresAt <= checkedAtMs || expiresAt <= issuedAt ||
+      expiresAt - issuedAt > maxLifetime) return false;
+
+  const seen = new Set<string>();
+  return references.every((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const reference = raw as Record<string, unknown>;
+    const qualification = reference.qualification;
+    const qualifiedAt = typeof reference.qualifiedAt === "string"
+      ? Date.parse(reference.qualifiedAt) : NaN;
+    if (typeof qualification !== "string" || !keys.includes(qualification) ||
+        seen.has(qualification) ||
+        typeof reference.evidenceId !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(reference.evidenceId) ||
+        typeof reference.evidenceSha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(reference.evidenceSha256) ||
+        !Number.isFinite(qualifiedAt) || qualifiedAt > issuedAt ||
+        issuedAt - qualifiedAt > maxLifetime) return false;
+    seen.add(qualification);
+    return true;
+  }) && seen.size === keys.length;
+}
+
 export function registerIncomeOperatorReadinessTool(
   registry: ToolRegistry,
   loadQualification: () => Promise<IncomeOperatorQualificationAttestationLoad> = async () => ({
@@ -308,13 +362,8 @@ export function registerIncomeOperatorReadinessTool(
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
       output.limitations.length === 12 &&
-      ["not_configured", "rejected", "verified"].includes(output.qualificationAttestation.status) &&
-      output.qualificationAttestation.qualifiedCapabilities.every((key) =>
-        INCOME_OPERATOR_QUALIFICATION_KEYS.includes(key)) &&
-      output.qualificationAttestation.qualifiedCapabilities.length ===
-        new Set(output.qualificationAttestation.qualifiedCapabilities).size &&
-      output.qualificationAttestation.evidenceReferences.every((reference) =>
-        output.qualificationAttestation.qualifiedCapabilities.includes(reference.qualification) &&
-        /^[a-f0-9]{64}$/.test(reference.evidenceSha256)),
+      validQualificationAttestationSummary(output.qualificationAttestation, output.checkedAt) &&
+      (output.qualificationAttestation.status === "verified" ||
+        output.capabilities.every((capability) => capability.status !== "qualified")),
   });
 }
