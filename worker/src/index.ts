@@ -1658,6 +1658,7 @@ export default {
         attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
         publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
         expectedOwnerId: env.INCOME_OPERATOR_OWNER_ID,
+        authenticatedDeviceId: authentication.deviceId,
         expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
         expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
       }),
