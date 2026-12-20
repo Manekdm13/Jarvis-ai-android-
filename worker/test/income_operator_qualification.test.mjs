@@ -17,6 +17,7 @@ const execFileAsync = promisify(execFile);
 const SIGNER_PATH = fileURLToPath(new URL("../../scripts/sign_income_operator_qualification.mjs", import.meta.url));
 const CONFIG = {
   expectedOwnerId: "jarvis-owner-01",
+  authenticatedDeviceId: "jarvis-owner-01",
   expectedIssuerId: "independent-qualification-authority",
   expectedSigningKeyId: "income-qualification-p256-v1",
 };
@@ -115,6 +116,13 @@ test("signature tampering and unpinned identities reject all qualification evide
   });
   assert.equal(wrongOwner.attestation.status, "rejected");
   assert.deepEqual(wrongOwner.evidence, {});
+
+  const differentPairedDevice = await verifyIncomeOperatorQualificationAttestation({
+    ...f.config,
+    authenticatedDeviceId: "secondary-enrolled-device",
+  });
+  assert.equal(differentPairedDevice.attestation.status, "rejected");
+  assert.deepEqual(differentPairedDevice.evidence, {});
 
   const wrongIssuer = await verifyIncomeOperatorQualificationAttestation({
     ...f.config,
