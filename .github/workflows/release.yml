@@ -7,22 +7,82 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag, for example v0.2.0"
+        description: "Merged, CI-qualified release tag, for example v0.2.0"
         required: true
         default: "v0.2.0"
 
 permissions:
   contents: write
+  checks: read
+  actions: read
 
 jobs:
   release:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
-      - name: Check out source
+      - name: Check out main for release-source verification
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: main
+          fetch-depth: 0
+
+      - name: Verify exact release source is merged and fully CI-qualified
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag_name || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must use vMAJOR.MINOR.PATCH with an optional prerelease suffix."
+            exit 1
+          fi
+          git fetch origin main --tags
+          git check-ref-format "refs/tags/$TAG_NAME"
+          if ! git show-ref --verify --quiet "refs/tags/$TAG_NAME"; then
+            echo "::error::The requested release tag does not exist."
+            exit 1
+          fi
+          SOURCE_SHA="$(git rev-parse "$TAG_NAME^{commit}")"
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The release tag did not resolve to an exact commit SHA."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
+            echo "::error::Release blocked: tagged source commit is not merged into main."
+            exit 1
+          fi
+          export SOURCE_SHA
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/check-runs?per_page=100" > checks.json
+          node - checks.json <<'NODE'
+          const fs = require("node:fs");
+          const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
+          const required = [
+            "worker-typecheck",
+            "build",
+            "emulator-smoke-test",
+            "live-self-improvement-integration",
+            "firecracker-unit-tests",
+            "guest-image-build",
+            "firecracker-kvm-vsock-smoke"
+          ];
+          for (const name of required) {
+            const matches = checks.filter((check) => check.name === name)
+              .sort((a, b) => Date.parse(b.completed_at || b.started_at || 0) -
+                Date.parse(a.completed_at || a.started_at || 0));
+            const latest = matches[0];
+            if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+              throw new Error("Release blocked: required check '" + name +
+                "' is missing or not successful (status=" + (latest?.status || "missing") +
+                ", conclusion=" + (latest?.conclusion || "missing") + ").");
+            }
+          }
+          console.log("Tagged source " + process.env.SOURCE_SHA +
+            " is merged into main and passed every required release check.");
+          NODE
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -35,6 +95,12 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Check out exact qualified tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref_name }}
+          fetch-depth: 0
+
       - name: Validate signing secrets and prepare keystore
         env:
           JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
@@ -42,10 +108,12 @@ jobs:
           JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
-          test -n "$JARVIS_KEYSTORE_BASE64" || (echo "Missing repository secret JARVIS_KEYSTORE_BASE64" && exit 1)
-          test -n "$JARVIS_STORE_PASSWORD" || (echo "Missing JARVIS_STORE_PASSWORD" && exit 1)
-          test -n "$JARVIS_KEY_ALIAS" || (echo "Missing JARVIS_KEY_ALIAS" && exit 1)
-          test -n "$JARVIS_KEY_PASSWORD" || (echo "Missing JARVIS_KEY_PASSWORD" && exit 1)
+          set -euo pipefail
+          test -n "$JARVIS_KEYSTORE_BASE64" || (echo "::error::Missing repository secret JARVIS_KEYSTORE_BASE64" && exit 1)
+          test -n "$JARVIS_STORE_PASSWORD" || (echo "::error::Missing JARVIS_STORE_PASSWORD" && exit 1)
+          test -n "$JARVIS_KEY_ALIAS" || (echo "::error::Missing JARVIS_KEY_ALIAS" && exit 1)
+          test -n "$JARVIS_KEY_PASSWORD" || (echo "::error::Missing JARVIS_KEY_PASSWORD" && exit 1)
+          umask 077
           echo "$JARVIS_KEYSTORE_BASE64" | base64 --decode > app/jarvis-release.jks
           test -s app/jarvis-release.jks
 
@@ -57,8 +125,18 @@ jobs:
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
           JARVIS_VERSION: ${{ github.event.inputs.tag_name || github.ref_name }}
         run: |
+          set -euo pipefail
           VERSION="${JARVIS_VERSION#v}"
           gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName="$VERSION"
+          test -s app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify APK signature and package identity
+        env:
+          APK_PATH: app/build/outputs/apk/release/app-release.apk
+        run: |
+          set -euo pipefail
+          apksigner verify --verbose --print-certs "$APK_PATH"
+          aapt dump badging "$APK_PATH" | grep -F "package: name='com.manekdm13.jarvis'"
 
       - name: Publish APK as a GitHub release
         uses: softprops/action-gh-release@v2
