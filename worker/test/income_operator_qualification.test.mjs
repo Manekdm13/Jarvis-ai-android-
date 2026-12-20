@@ -258,6 +258,7 @@ test("offline signer output is accepted by the Worker verifier and does not expo
     await execFileAsync(process.execPath, [SIGNER_PATH, unsignedPath, privateKeyPath, signedPath]);
 
     const signedText = await readFile(signedPath, "utf8");
+    assert.ok(Buffer.byteLength(signedText, "utf8") <= 4 * 1024);
     const signed = JSON.parse(signedText);
     assert.equal(typeof signed.signature, "string");
     assert.equal(signed.signature.length, 86);
