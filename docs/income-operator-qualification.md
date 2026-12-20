@@ -34,7 +34,18 @@ Create an unsigned JSON object with exactly these top-level fields:
 }
 ```
 
-Only the fourteen keys exported by `INCOME_OPERATOR_QUALIFICATION_KEYS` are accepted. Include only the capabilities independently qualified. Each entry must contain exactly `evidence_id`, `evidence_sha256`, and `qualified_at_ms`. The manifest is capped at 4 KB; the public JWK is capped at 2 KB. The manifest lifetime and each evidence age are capped at seven days.
+Only the sixteen keys exported by `INCOME_OPERATOR_QUALIFICATION_KEYS` are accepted. Include only the capabilities independently qualified. Each entry must contain exactly `evidence_id`, `evidence_sha256`, and `qualified_at_ms`. The manifest is capped at 4 KB; the public JWK is capped at 2 KB. The manifest lifetime and each evidence age are capped at seven days.
+
+## Payout adapter qualification
+
+Payout readiness is split into two independent capabilities and must never be inferred from an invoice or balance read:
+
+- `payoutAdapterQualified` requires real registered tools to inspect provider payout options, submit a withdrawal only after a fresh owner biometric approval, and reconcile the provider's final settlement status.
+- `payoutDestinationVerified` requires separate evidence that the receiving destination belongs to the owner and is accepted by the selected provider route.
+
+The readiness evaluator also requires these registered tool names: `payout.adapter.destination.read`, `payout.adapter.withdrawal.submit`, `payout.adapter.withdrawal.read`, and `payout.destination.verify`. The withdrawal submission tool must declare `owner:approval` and use the same exact-action signature and durable one-time consumption path as other consequential writes.
+
+**Current state:** no provider payout/withdrawal adapter is registered. Do not issue `payoutAdapterQualified` or `payoutDestinationVerified` until a real provider-supported flow exists, is independently tested, and has owner-controlled evidence. Invoice totals and platform balances are not cleared or received funds. This absence intentionally keeps end-to-end income readiness false.
 
 ## Offline signing
 
