@@ -40,6 +40,44 @@ function getData(payload: unknown): unknown {
   return payload.data;
 }
 
+async function readPphResponseTextLimited(response: Response, maxBytes: number, label: string): Promise<string> {
+  const declaredLength = response.headers.get("Content-Length");
+  if (declaredLength && /^\\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) {
+    throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* already closed */ }
+        throw new ToolExecutionError("PeoplePerHour " + label + " response exceeded its " + maxBytes + "-byte limit.", false);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ToolExecutionError("PeoplePerHour " + label + " response was not valid UTF-8.", false);
+  }
+}
+
+
 function getRequestId(headers: Headers): string | null {
   return headers.get("X-Request-Id") || headers.get("Request-Id") || null;
 }
@@ -90,7 +128,7 @@ export class PeoplePerHourClient {
       headers: { "Accept": "application/json" },
       signal,
     });
-    const text = await response.text();
+    const text = await readPphResponseTextLimited(response, 64 * 1024, "sandbox credentials");
     let body: unknown = null;
     try { body = text ? JSON.parse(text) : null; } catch { /* handled below */ }
     const data = getData(body);
@@ -141,8 +179,7 @@ export class PeoplePerHourClient {
     } catch {
       throw new ToolExecutionError("PeoplePerHour upload outcome is unknown. Check the WorkStream/account before creating another upload.", false);
     }
-    const text = await response.text();
-    if (text.length > 64 * 1024) throw new ToolExecutionError("PeoplePerHour upload response exceeded its size limit.", false);
+    const text = await readPphResponseTextLimited(response, 64 * 1024, "upload");
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
       throw new ToolExecutionError("PeoplePerHour upload returned a non-JSON response.", false);
@@ -218,8 +255,7 @@ export class PeoplePerHourClient {
       if (options.signal?.aborted) throw new ToolExecutionError("PeoplePerHour request was cancelled.", false);
       throw new ToolExecutionError("PeoplePerHour network outcome is unknown. Reconcile the resource before retrying; do not create a new idempotency key.", false);
     }
-    const text = response.status === 204 ? "" : await response.text();
-    if (text.length > 1_048_576) throw new ToolExecutionError("PeoplePerHour response exceeded the 1 MiB limit.", false);
+    const text = response.status === 204 ? "" : await readPphResponseTextLimited(response, 1_048_576, "API");
     let payload: unknown = null;
     try { payload = text ? JSON.parse(text) : null; } catch {
       throw new ToolExecutionError("PeoplePerHour returned a non-JSON response.", false);
@@ -719,6 +755,7 @@ export function registerPeoplePerHourTools(
         client.request("GET", "/me/credits", { signal: context.signal }),
         client.request("POST", "/commission-estimates", {
           body: { project_id: input.project_id, amount: input.amount, with_vat: true },
+          idempotencyKey: newPphIdempotencyKey(),
           signal: context.signal,
         }),
       ]);
