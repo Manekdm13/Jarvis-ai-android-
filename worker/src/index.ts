@@ -923,8 +923,20 @@ async function authenticatePairedGatewayRequest(request: Request, env: Env): Pro
     "SELECT public_key_jwk FROM device_app_keys WHERE device_id = ? AND revoked_at IS NULL"
   ).bind(deviceId).first();
   if (!keyRow) return { ok: false, status: 403, error: "Pair this Android installation with an enrolled device before using JARVIS." };
-  const rawBody = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text();
-  if (new TextEncoder().encode(rawBody).byteLength > 24_000) return { ok: false, status: 413, error: "Request too large." };
+  let rawBody = "";
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    try {
+      // Authentication runs before route dispatch, so its copy of the body
+      // must be bounded too; otherwise a later route cap is too late.
+      rawBody = await readBoundedUtf8Body(request.clone(), 24_000);
+    } catch (error) {
+      return {
+        ok: false,
+        status: error instanceof RangeError ? 413 : 400,
+        error: error instanceof RangeError ? "Request too large." : "Request body is invalid or unreadable.",
+      };
+    }
+  }
   const bodyHash = await sha256Hex(rawBody);
   const canonical = [timestamp, nonce, request.method.toUpperCase(), new URL(request.url).pathname + new URL(request.url).search, bodyHash].join(".");
   try {
