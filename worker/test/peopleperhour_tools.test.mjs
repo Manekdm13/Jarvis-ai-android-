@@ -454,6 +454,7 @@ test("PeoplePerHour API response Content-Length is rejected before opening an ov
         bodyOpened = true;
         throw new Error("body should not be opened");
       },
+      async cancel() {},
     },
   }));
   await assert.rejects(
