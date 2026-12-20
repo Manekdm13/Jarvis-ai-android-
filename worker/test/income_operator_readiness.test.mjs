@@ -154,8 +154,26 @@ test("business research is not ready for a Google Sheets client brief without Sh
     allQualificationsAttestation,
   );
   assert.equal(result.businessResearchReady, false);
+  assert.equal(result.businessResearchCsvReady, true);
+  assert.equal(result.incomeWorkflowReady, true);
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status, "qualified");
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "missing");
+});
+
+test("optional Sheets, Fiverr and service-listing integrations do not block a qualified core income route", () => {
+  const tools = allRequiredTools.filter((name) =>
+    !name.startsWith("google.sheets.") &&
+    !name.startsWith("marketplace.fiverr.") &&
+    name !== "marketplace.services.listings.publish"
+  );
+  const result = assessIncomeOperatorReadiness(tools, allQualifications, allQualificationsAttestation);
+
+  assert.equal(result.incomeWorkflowReady, true);
+  assert.equal(result.businessResearchCsvReady, true);
+  assert.equal(result.businessResearchReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status, "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "fiverr_official_api")?.status, "missing");
 });
 
 test("Google Sheets business research is not ready without authenticated owner sessions", () => {
@@ -165,6 +183,7 @@ test("Google Sheets business research is not ready without authenticated owner s
     allQualificationsAttestation,
   );
   assert.equal(result.businessResearchReady, false);
+  assert.equal(result.businessResearchCsvReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status, "qualified");
   assert.equal(result.capabilities.find((item) => item.id === "owner_authenticated_session")?.status, "missing");
 });
