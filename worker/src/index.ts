@@ -2,6 +2,7 @@ import puppeteer from "@cloudflare/puppeteer";
 import { createCanonicalMission, loadCanonicalMission, MissionContractError, type MissionCreateInput } from "./mission_lifecycle.ts";
 export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
+import { D1OwnerApprovalConsumptionStore } from "./owner_approval_store.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
@@ -1644,7 +1645,10 @@ export default {
     }
     // Build a request-scoped registry: browser access exists only when the trusted
     // Cloudflare Browser binding is present for this Worker request.
-    const coreToolRegistry = new ToolRegistry();
+    const coreToolRegistry = new ToolRegistry(
+      undefined,
+      env.DEVICE_DB ? new D1OwnerApprovalConsumptionStore(env.DEVICE_DB) : undefined,
+    );
     const publicSearch = env.BROWSER
       ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
       : undefined;
