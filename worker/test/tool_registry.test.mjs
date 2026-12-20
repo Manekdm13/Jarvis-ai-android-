@@ -265,6 +265,39 @@ test("owner approval must match the exact consequential tool and canonical input
   assert.equal(calls, 1);
 });
 
+test("an explicitly declared owner:approval scope enforces exact approval and durable one-time consumption even for non-heuristic names", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry(new MemoryIdempotencyStore(), new MemoryOwnerApprovalConsumptionStore());
+  registry.register(definition({
+    name: "business.research.deliver",
+    requiredScopes: ["owner:approval"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const approval = {
+    approvalId: "approval-explicit-scope-123",
+    toolName: "business.research.deliver",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 60_000,
+  };
+  const options = { grantedScopes: ["owner:approval"], ownerApproval: approval };
+
+  const missing = await registry.execute(approval.toolName, { value: 1 }, {
+    grantedScopes: ["owner:approval"],
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /exact tool and input/);
+  assert.equal(calls, 0);
+
+  const approved = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(approved.ok, true);
+  assert.equal(calls, 1);
+
+  const replay = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/);
+  assert.equal(calls, 1);
+});
+
 test("consequential execution fails closed without durable approval consumption storage", async () => {
   let calls = 0;
   const registry = new ToolRegistry();
