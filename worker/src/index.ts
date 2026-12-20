@@ -3,6 +3,7 @@ import { createCanonicalMission, loadCanonicalMission, MissionContractError, typ
 export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
 import { D1OwnerApprovalConsumptionStore } from "./owner_approval_store.ts";
+import { verifyOwnerActionApprovalEnvelope } from "./owner_action_approval.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
@@ -1094,6 +1095,95 @@ function providerOrder(message: string, env: Env): Provider[] {
   return preferred.filter((provider) => enabled.has(provider));
 }
 
+function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string): BrainToolRouter {
+  const registry = new ToolRegistry(
+    undefined,
+    env.DEVICE_DB ? new D1OwnerApprovalConsumptionStore(env.DEVICE_DB) : undefined,
+  );
+  const publicSearch = env.BROWSER
+    ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
+    : undefined;
+  registerCoreTools(registry, publicSearch);
+  const loadIncomeQualification = () =>
+    verifyIncomeOperatorQualificationAttestation({
+      attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
+      publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
+      expectedOwnerId: env.INCOME_OPERATOR_OWNER_ID,
+      authenticatedDeviceId: deviceId,
+      expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
+      expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
+    });
+  if (publicSearch) {
+    registerIncomeOpportunityTools(registry, publicSearch, loadIncomeQualification);
+    registerIncomeSourceVerificationTool(registry, publicSearch, (target, signal) => readPublicOfficialPage(env, target, signal));
+  }
+  registerIncomeOperatorReadinessTool(registry, loadIncomeQualification);
+  registerIncomeDelegationPolicyTool(registry);
+  if (env.BROWSER && publicSearch) {
+    const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
+    registerBusinessResearchDeliveryTool(
+      registry,
+      publicSearch,
+      (target, signal) => readPublicOfficialPage(env, target, signal),
+      env.DEVICE_DB && artifactOrigin
+        ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, artifactOrigin, filename, content)
+        : undefined,
+      artifactOrigin || undefined,
+    );
+  }
+  registerFoodScienceTools(registry);
+  registerServiceBusinessTools(registry);
+  return new BrainToolRouter(registry, registry.list().map(tool => tool.name));
+}
+
+async function handleOwnerActionExecution(
+  request: Request,
+  env: Env,
+  deviceId: string,
+  requestOrigin: string,
+): Promise<Response> {
+  if (!env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK ||
+      !env.JARVIS_OWNER_APPROVAL_OWNER_ID ||
+      !env.JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID) {
+    return json({ error: "Pinned owner approval verification is not configured." }, 503);
+  }
+  let raw: string;
+  try { raw = await request.text(); }
+  catch { return json({ error: "Unable to read owner approval request." }, 400); }
+  if (new TextEncoder().encode(raw).byteLength > 24_000) {
+    return json({ error: "Owner approval request is too large." }, 413);
+  }
+  let envelope: unknown;
+  try { envelope = JSON.parse(raw); }
+  catch { return json({ error: "Owner approval request is not valid JSON." }, 400); }
+  let approval;
+  try {
+    approval = await verifyOwnerActionApprovalEnvelope(env, envelope);
+  } catch (error) {
+    return json({
+      error: error instanceof Error ? error.message : "Owner approval verification failed.",
+    }, 401);
+  }
+  const record = envelope as Record<string, unknown>;
+  const router = createBrainToolRouter(env, deviceId, requestOrigin);
+  const routed = await router.route(
+    { tool: approval.toolName, input: record.input },
+    {
+      grantedScopes: ["owner:approval"],
+      ownerApproval: approval,
+      requestId: approval.approvalId,
+    },
+  );
+  if (!routed.routed) return json({ error: routed.reason }, 403);
+  if (!routed.result.ok) {
+    const error = routed.result.error;
+    const status = /storage is unavailable|not configured/i.test(error) ? 503 :
+      /permission is not granted|approval/i.test(error) ? 403 : 409;
+    return json({ ok: false, tool: approval.toolName, error }, status);
+  }
+  return json({ ok: true, tool: approval.toolName, result: routed.result });
+}
+
 const JARVIS_PATCH_RESPONSE_SCHEMA = {
   type: "object",
   properties: { summary: { type: "string" }, patch: { type: "string" } },
@@ -1500,7 +1590,7 @@ export default {
       });
     }
     const protectedPost = request.method === "POST" &&
-      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/create", "/v1/missions/status"].includes(url.pathname);
+      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/create", "/v1/missions/status", "/v1/owner/actions/execute"].includes(url.pathname);
     if (!protectedPost) return json({ error: "Not found" }, 404);
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const edgeRate = await env.CHAT_LIMITER.limit({ key: "auth-ip:" + clientIp });
@@ -1510,6 +1600,7 @@ export default {
     const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
     if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
     if (url.pathname === "/v1/missions/create") return handleMissionCreate(request, env, authentication.deviceId);
+    if (url.pathname === "/v1/owner/actions/execute") return handleOwnerActionExecution(request, env, authentication.deviceId, url.origin);
     if (url.pathname === "/v1/missions/status") return handleMissionStatus(request, env, authentication.deviceId);
     if (url.pathname === "/v1/tts") return handleTts(request, env);
     if (url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
@@ -1648,47 +1739,7 @@ export default {
     }
     // Build a request-scoped registry: browser access exists only when the trusted
     // Cloudflare Browser binding is present for this Worker request.
-    const coreToolRegistry = new ToolRegistry(
-      undefined,
-      env.DEVICE_DB ? new D1OwnerApprovalConsumptionStore(env.DEVICE_DB) : undefined,
-    );
-    const publicSearch = env.BROWSER
-      ? (query: string, signal: AbortSignal) => searchPublicWeb(env, query, signal)
-      : undefined;
-    registerCoreTools(coreToolRegistry, publicSearch);
-    const loadIncomeQualification = () =>
-      verifyIncomeOperatorQualificationAttestation({
-        attestationJson: env.INCOME_OPERATOR_QUALIFICATION_ATTESTATION,
-        publicKeyJwkJson: env.INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK,
-        expectedOwnerId: env.INCOME_OPERATOR_OWNER_ID,
-        authenticatedDeviceId: authentication.deviceId,
-        expectedIssuerId: env.INCOME_OPERATOR_QUALIFICATION_ISSUER_ID,
-        expectedSigningKeyId: env.INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID,
-      });
-    if (publicSearch) {
-      registerIncomeOpportunityTools(coreToolRegistry, publicSearch, loadIncomeQualification);
-      registerIncomeSourceVerificationTool(coreToolRegistry, publicSearch, (url, signal) => readPublicOfficialPage(env, url, signal));
-    }
-    registerIncomeOperatorReadinessTool(coreToolRegistry, loadIncomeQualification);
-    registerIncomeDelegationPolicyTool(coreToolRegistry);
-    if (env.BROWSER && publicSearch) {
-      const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || url.origin;
-      registerBusinessResearchDeliveryTool(
-        coreToolRegistry,
-        publicSearch,
-        (sourceUrl, signal) => readPublicOfficialPage(env, sourceUrl, signal),
-        env.DEVICE_DB && artifactOrigin
-          ? (filename, content) => createCsvArtifact(env.DEVICE_DB!, artifactOrigin, filename, content)
-          : undefined,
-        artifactOrigin || undefined,
-      );
-    }
-    registerFoodScienceTools(coreToolRegistry);
-    registerServiceBusinessTools(coreToolRegistry);
-    const brainToolRouter = new BrainToolRouter(
-      coreToolRegistry,
-      coreToolRegistry.list().map((tool) => tool.name),
-    );
+    const brainToolRouter = createBrainToolRouter(env, authentication.deviceId, url.origin);
     // The public chat endpoint has no authenticated permission principal yet.
     // Expose only this deterministic, no-scope calculator until that exists.
     const mathExpression = extractExplicitMathExpression(message);
