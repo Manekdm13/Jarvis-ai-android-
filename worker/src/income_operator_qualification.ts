@@ -4,7 +4,7 @@ import {
   type IncomeOperatorQualificationKey,
 } from "./income_operator_readiness.ts";
 
-const MAX_ATTESTATION_BYTES = 32 * 1024;
+const MAX_ATTESTATION_BYTES = 4 * 1024;
 const MAX_ATTESTATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_EVIDENCE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SIGNATURE_BYTES = 64;
@@ -127,8 +127,9 @@ export async function verifyIncomeOperatorQualificationAttestation(input: {
 
   try {
     const raw = input.attestationJson!;
-    if (new TextEncoder().encode(raw).byteLength > MAX_ATTESTATION_BYTES) {
-      throw new Error("Qualification attestation exceeds its byte budget.");
+    if (new TextEncoder().encode(raw).byteLength > MAX_ATTESTATION_BYTES ||
+        new TextEncoder().encode(input.publicKeyJwkJson!).byteLength > 2 * 1024) {
+      throw new Error("Qualification attestation or pinned public key exceeds its byte budget.");
     }
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
