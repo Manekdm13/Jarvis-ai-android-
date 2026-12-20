@@ -287,3 +287,33 @@ test("consequential execution fails closed without durable approval consumption 
   assert.match(result.error, /storage is unavailable/);
   assert.equal(calls, 0);
 });
+
+test("failed consequential action consumes its owner approval and requires a fresh one", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry(new MemoryIdempotencyStore(), new MemoryOwnerApprovalConsumptionStore());
+  registry.register(definition({
+    name: "marketplace.upwork.proposal.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => {
+      calls += 1;
+      throw new ToolExecutionError("Marketplace temporarily unavailable.");
+    },
+  }));
+  const approval = {
+    approvalId: "approval-failed-action-123",
+    toolName: "marketplace.upwork.proposal.submit",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 60_000,
+  };
+  const options = {
+    grantedScopes: ["owner:approval", "marketplace:write"],
+    ownerApproval: approval,
+  };
+  const first = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(first.ok, false);
+  assert.match(first.error, /temporarily unavailable/);
+  const replay = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/);
+  assert.equal(calls, 1);
+});
