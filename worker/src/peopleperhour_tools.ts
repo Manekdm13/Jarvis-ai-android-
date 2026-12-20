@@ -223,6 +223,7 @@ type ProposalListInput = {
   page?: number;
 };
 type WorkstreamsInput = { limit?: number; page?: number };
+type WorkstreamReadInput = { workstream_id: number };
 type InvoiceReadInput = { invoice_id: number };
 type DeliverableInput = {
   workstream_id: number;
@@ -371,6 +372,70 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
   return true;
 }
 
+function extractPageItems(value: unknown): PphRecord[] {
+  if (Array.isArray(value)) return value.filter(isRecord);
+  if (!isRecord(value)) return [];
+  for (const key of ["items", "results", "records"]) {
+    if (Array.isArray(value[key])) return (value[key] as unknown[]).filter(isRecord);
+  }
+  return [];
+}
+
+async function findExistingProjectProposal(
+  client: PeoplePerHourClient,
+  projectId: number,
+  signal?: AbortSignal,
+): Promise<PphRecord | null> {
+  const result = await client.request("GET", "/me/proposals", {
+    signal,
+    query: { project_id: projectId, page: 1, limit: 100 },
+  });
+  const proposals = extractPageItems(result.data);
+  return proposals.find(proposal =>
+    positiveId(proposal.project_id) === projectId &&
+    ["pending", "accepted", "processing"].includes(String(proposal.status))
+  ) || null;
+}
+
+type InvoiceableWorkstreamContext = {
+  workstream: PphRecord;
+  project: PphRecord;
+  invoiceable: true;
+};
+
+async function requireInvoiceableWorkstream(
+  client: PeoplePerHourClient,
+  workstreamId: number,
+  signal?: AbortSignal,
+): Promise<InvoiceableWorkstreamContext> {
+  const workstreamResult = await client.request("GET", "/workstreams/" + workstreamId, { signal });
+  const workstream = workstreamResult.data;
+  if (!isRecord(workstream) || positiveId(workstream.id) !== workstreamId ||
+      workstream.status !== "in_progress") {
+    throw new ToolExecutionError("PeoplePerHour WorkStream is not in progress; no work delivery or invoice action can proceed.", false);
+  }
+  const projectId = positiveId(workstream.project_id);
+  if (!projectId) throw new ToolExecutionError("PeoplePerHour WorkStream has no verifiable project ID.", false);
+  const [projectResult, invoiceableResult] = await Promise.all([
+    client.request("GET", "/projects/" + projectId, { signal }),
+    client.request("GET", "/me/invoice-projects", { signal, query: { page: 1, limit: 100 } }),
+  ]);
+  const project = projectResult.data;
+  if (!isRecord(project) || positiveId(project.id) !== projectId) {
+    throw new ToolExecutionError("PeoplePerHour could not verify the parent project for this WorkStream.", false);
+  }
+  if (project.prefunding_review_pending === true ||
+      (project.prefunding_required === true && project.prefunded !== true)) {
+    throw new ToolExecutionError("PeoplePerHour funding review is pending or required funding is not confirmed. Do not start or deliver work yet.", false);
+  }
+  const invoiceable = extractPageItems(invoiceableResult.data)
+    .some(item => positiveId(item.project_id) === projectId);
+  if (!invoiceable) {
+    throw new ToolExecutionError("PeoplePerHour does not list this project as invoiceable for the connected member. Reconcile the award/funding state before doing or delivering work.", false);
+  }
+  return { workstream, project, invoiceable: true };
+}
+
 function isSafeCsvFilename(value: unknown): value is string {
   return typeof value === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(value);
@@ -481,6 +546,32 @@ export function registerPeoplePerHourTools(
         status: result.status,
         projects: (Array.isArray(payload.items) ? payload.items : Array.isArray(result.data) ? result.data : []) as JsonValue[],
         pagination: (payload.pagination ?? payload.links ?? null) as JsonValue,
+        requestId: result.requestId,
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      Array.isArray(output.projects),
+  });
+
+  registry.register<WorkstreamsInput, JsonValue>({
+    name: "marketplace.peopleperhour.projects.recommended",
+    version: "1.0.0",
+    description: "Read PeoplePerHour's account-specific recommended projects matched to the connected seller profile and skills. Read-only opportunity discovery.",
+    requiredScopes: [],
+    timeoutMs: 20_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: validateWorkstreamsInput,
+    execute: async (input, context) => {
+      const result = await client.request("GET", "/me/recommended-projects", {
+        signal: context.signal,
+        query: { page: input.page ?? 1, limit: input.limit ?? 20 },
+      });
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        projects: extractPageItems(result.data) as JsonValue[],
+        pagination: (isRecord(result.data) ? result.data.links ?? null : null) as JsonValue,
         requestId: result.requestId,
       };
     },
@@ -702,6 +793,61 @@ export function registerPeoplePerHourTools(
     },
     verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
       (Array.isArray(output.workstreams) || isRecord(output.workstreams)),
+  });
+
+  registry.register<WorkstreamReadInput, JsonValue>({
+    name: "marketplace.peopleperhour.workstreams.read",
+    version: "1.0.0",
+    description: "Read an awarded PeoplePerHour WorkStream, its current project funding requirements and whether it appears in the member's invoiceable-project list. Use before accepting work, delivery or invoice preparation.",
+    requiredScopes: [],
+    timeoutMs: 20_000,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: value => isRecord(value) && Object.keys(value).length === 1 &&
+      Number.isSafeInteger(value.workstream_id) && Number(value.workstream_id) > 0,
+    execute: async (input, context) => {
+      const workstreamResult = await client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal });
+      const workstream = workstreamResult.data;
+      if (!isRecord(workstream) || positiveId(workstream.id) !== input.workstream_id) {
+        throw new ToolExecutionError("PeoplePerHour did not return the requested WorkStream.", false);
+      }
+      const projectId = positiveId(workstream.project_id);
+      if (!projectId) throw new ToolExecutionError("PeoplePerHour WorkStream has no verifiable project ID.", false);
+      const [projectResult, invoiceableResult] = await Promise.all([
+        client.request("GET", "/projects/" + projectId, { signal: context.signal }),
+        client.request("GET", "/me/invoice-projects", { signal: context.signal, query: { page: 1, limit: 100 } }),
+      ]);
+      const project = projectResult.data;
+      if (!isRecord(project) || positiveId(project.id) !== projectId) {
+        throw new ToolExecutionError("PeoplePerHour parent project response was malformed.", false);
+      }
+      const invoiceable = extractPageItems(invoiceableResult.data)
+        .some(item => positiveId(item.project_id) === projectId);
+      const prefundingRequired = project.prefunding_required === true;
+      const prefunded = project.prefunded === true;
+      return {
+        provider: "peopleperhour",
+        environment: client.mode,
+        workstream,
+        project: {
+          id: projectId,
+          title: typeof project.title === "string" ? project.title : null,
+          status: project.status,
+          prefundingRequired,
+          prefunded,
+          prefundingReviewPending: project.prefunding_review_pending === true,
+          currency: typeof project.currency === "string" ? project.currency : null,
+        },
+        invoiceable,
+        safeToStartOrDeliver: workstream.status === "in_progress" &&
+          !project.prefunding_review_pending &&
+          (!prefundingRequired || prefunded) && invoiceable,
+        requestId: projectResult.requestId || workstreamResult.requestId,
+      };
+    },
+    verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
+      isRecord(output.workstream) && isRecord(output.project) &&
+      typeof output.invoiceable === "boolean" && typeof output.safeToStartOrDeliver === "boolean",
   });
 
   if (artifactReader) {
