@@ -54,7 +54,7 @@ test("device bridge rejects oversized bodies without unbounded buffering or D1 s
     },
     body: payload,
   }), env({ DEVICE_DB: db }));
-  assert.equal(response.status, 401);
+  assert.equal(response.status, 413);
   assert.equal(db.calls.some(call => call.sql.includes("INSERT INTO device_pairing_challenges")), false);
 });
 
