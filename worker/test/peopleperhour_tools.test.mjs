@@ -398,25 +398,24 @@ test("PeoplePerHour API responses are byte-bounded when Content-Length is absent
   );
 });
 
-test("PeoplePerHour API response Content-Length is rejected before reading an oversized body", async () => {
-  let bodyRead = false;
-  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
-    const body = new ReadableStream({
-      pull() {
-        bodyRead = true;
-        throw new Error("body should not be read");
+test("PeoplePerHour API response Content-Length is rejected before opening an oversized body", async () => {
+  let bodyOpened = false;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => ({
+    status: 200,
+    ok: true,
+    headers: new Headers({ "Content-Length": "1048577" }),
+    body: {
+      getReader() {
+        bodyOpened = true;
+        throw new Error("body should not be opened");
       },
-    });
-    return new Response(body, {
-      status: 200,
-      headers: { "Content-Length": "1048577" },
-    });
-  });
+    },
+  }));
   await assert.rejects(
     client.request("GET", "/me"),
     /PeoplePerHour API response exceeded its 1048576-byte limit/i,
   );
-  assert.equal(bodyRead, false);
+  assert.equal(bodyOpened, false);
 });
 
 test("WorkStream read separates safe delivery from invoice eligibility", async () => {
