@@ -166,7 +166,8 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
         verification: "official_sources_unverified",
         candidates,
         limitations: [
-          "Pages are read from public URLs and excerpts are evidence candidates only; automated extraction cannot establish legal authority, completeness, freshness or eligibility.",\n          "Review signals report keyword presence in the bounded excerpt only. A country mention or payout/fee/terms keyword does not mean the country is supported or that a payout method is available.",
+          "Pages are read from public URLs and excerpts are evidence candidates only; automated extraction cannot establish legal authority, completeness, freshness or eligibility.",
+          "Review signals report keyword presence in the bounded excerpt only. A country mention or payout/fee/terms keyword does not mean the country is supported or that a payout method is available.",
           "A human/account owner must confirm country eligibility, age requirements, supported payout methods, fees and current terms before external commitments.",
           "A provider domain match does not prove that a specific listing, client, recruiter or earning claim is genuine.",
           "No account was created, application submitted, customer contacted, advertisement published, contract accepted or money moved.",
@@ -197,7 +198,10 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
                 source.snippet.length <= 600 && sameProviderDomain(candidate.url, source.url) &&
                 ["read", "unavailable", "rejected_redirect"].includes(source.pageRead) &&
                 (source.httpStatus === null || (Number.isInteger(source.httpStatus) && source.httpStatus >= 100 && source.httpStatus <= 599)) &&
-                source.pageTitle.length <= 240 && source.evidenceExcerpt.length <= 1800 &&\n                source.reviewSignals && Object.keys(source.reviewSignals).length === 5 &&\n                Object.values(source.reviewSignals).every((signal) => typeof signal === "boolean") &&\n                JSON.stringify(source.reviewSignals) === JSON.stringify(reviewSignals(input.country, source.evidenceExcerpt)) &&
+                source.pageTitle.length <= 240 && source.evidenceExcerpt.length <= 1800 &&
+                source.reviewSignals && Object.keys(source.reviewSignals).length === 5 &&
+                Object.values(source.reviewSignals).every((signal) => typeof signal === "boolean") &&
+                JSON.stringify(source.reviewSignals) === JSON.stringify(reviewSignals(input.country, source.evidenceExcerpt)) &&
                 (source.pageRead === "read" ? source.httpStatus !== null && source.httpStatus >= 200 && source.httpStatus < 300 && source.evidenceExcerpt.length > 0 : source.evidenceExcerpt.length === 0);
             } catch { return false; }
           });
