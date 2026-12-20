@@ -139,6 +139,12 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
                 httpStatus: page.httpStatus,
                 pageTitle: sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300 ? page.title.slice(0, 240) : "",
                 evidenceExcerpt: sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300 ? page.text.replace(/\s+/g, " ").trim().slice(0, 1800) : "",
+                reviewSignals: reviewSignals(
+                  input.country,
+                  sameDomain && page.httpStatus !== null && page.httpStatus >= 200 && page.httpStatus < 300
+                    ? page.text.replace(/\s+/g, " ").trim().slice(0, 1800)
+                    : "",
+                ),
               };
             } catch {
               return { ...source, pageRead: "unavailable", httpStatus: null, pageTitle: "", evidenceExcerpt: "", reviewSignals: reviewSignals(input.country, "") };
