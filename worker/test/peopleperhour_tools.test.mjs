@@ -215,3 +215,94 @@ test("sandbox mode obtains a sandbox token and never falls back to the live API"
   assert.equal(result.data.environment, "sandbox");
   assert.equal(paths.every(path => path.startsWith("/v3/sandbox/")), true);
 });
+
+test("owner-approved WorkStream delivery uploads the verified CSV artifact and reconciles the attached message", async () => {
+  const calls = [];
+  const messageText = "The verified CSV deliverable is attached for review.";
+  const filename = "verified-food-business-leads.csv";
+  const attachment = { id: "upload-test-001", name: filename };
+  const message = { id: 311, workstream_id: 301, text: messageText, attachments: [attachment] };
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, options });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/uploads") {
+      assert.equal(options.body.get("purpose"), "message");
+      const file = options.body.get("file");
+      assert.equal(file.name, filename);
+      assert.equal(file.type, "text/csv");
+      assert.equal(await file.text(), "company,website\\r\\nAcme,https://acme.example");
+      return json({ id: attachment.id, purpose: "message", name: filename }, 201);
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") {
+      assert.deepEqual(JSON.parse(options.body), { text: messageText, upload_ids: [attachment.id] });
+      assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-delivery-0001");
+      return json(message, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/messages/311") {
+      return json(message);
+    }
+    throw new Error("Unexpected delivery request: " + options.method + " " + parsed.pathname);
+  };
+  const artifactReader = async id => {
+    assert.equal(id, "01234567-89ab-4cde-8f01-23456789abcd");
+    return {
+      filename,
+      content: "company,website\\r\\nAcme,https://acme.example",
+      contentType: "text/csv; charset=utf-8",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader);
+  const input = {
+    workstream_id: 301,
+    artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
+    message: messageText,
+    idempotency_key: "jarvis-pph-delivery-0001",
+  };
+  const name = "marketplace.peopleperhour.deliverables.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.delivered, true);
+  assert.equal(result.data.messageId, 311);
+  assert.equal(result.data.filename, filename);
+  assert.equal(calls.filter(call => call.path === "/v3/uploads").length, 1);
+  assert.equal(calls.filter(call => call.path === "/v3/workstreams/301/messages" && call.options.method === "POST").length, 1);
+});
+
+test("WorkStream delivery does not upload or send when the artifact is missing or the WorkStream is closed", async () => {
+  let uploadCount = 0;
+  let messageCount = 0;
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, status: "completed", project_id: 201 });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/uploads") uploadCount++;
+    if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") messageCount++;
+    return json({});
+  };
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, async () => null);
+  const input = {
+    workstream_id: 301,
+    artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
+    message: "The CSV is attached.",
+    idempotency_key: "jarvis-pph-delivery-0002",
+  };
+  const name = "marketplace.peopleperhour.deliverables.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"], ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /WorkStream is not active/i);
+  assert.equal(uploadCount, 0);
+  assert.equal(messageCount, 0);
+});
+
