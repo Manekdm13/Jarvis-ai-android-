@@ -454,3 +454,107 @@ test("invoice creation rejects invalid dates, mixed line units and arithmetic be
   assert.equal(incorrectHourlyMath.ok, false);
   assert.match(incorrectHourlyMath.error, /schema validation/i);
 });
+
+test("proposal preparation creates a review command but performs no external write", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({
+        id: 201, title: "Food label compliance review", status: "open",
+        open_for_proposals: true, pricing: "fixed_price", budget: 150, currency: "GBP",
+      });
+    }
+    throw new Error("Preparation must not perform write requests.");
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    project_id: 201,
+    description: "I can review the label against the agreed checklist and provide a cited issue log.",
+    amount: 120,
+    deposit: 30,
+    currency: "GBP",
+    unit: "fixed",
+    items: [{ description: "Label review", cost: 120 }],
+  };
+  const result = await registry.execute("marketplace.peopleperhour.proposals.prepare", input, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.status, "ready_for_owner_review");
+  assert.equal(result.data.externalActionPerformed, false);
+  assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.proposals\.submit /);
+  const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
+  assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
+  assert.match(commandInput.idempotency_key, /^jarvis-pph-[0-9a-f-]{36}$/i);
+  assert.deepEqual(calls, [{ path: "/v3/projects/201", method: "GET" }]);
+});
+
+test("invoice preparation creates an owner-approval command only for a live completed-work WorkStream", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, title: "Completed research", status: "in_progress", currency: "GBP" });
+    }
+    throw new Error("Invoice preparation must not create an invoice.");
+  };
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const input = {
+    workstream_id: 301,
+    message: "Completed the agreed research deliverable.",
+    items: [{
+      description: "Source-linked business research CSV",
+      unit: "fixed",
+      net_amount: 85,
+      from_date: "2026-12-01",
+      to_date: "2026-12-04",
+    }],
+  };
+  const result = await registry.execute("marketplace.peopleperhour.invoices.prepare", input, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.status, "ready_for_owner_review");
+  assert.equal(result.data.externalActionPerformed, false);
+  assert.equal(result.data.expectedNetAmount, 85);
+  assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.invoices\.create /);
+  const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
+  assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
+  assert.deepEqual(calls, [{ path: "/v3/workstreams/301", method: "GET" }]);
+});
+
+test("delivery preparation checks the protected CSV and active WorkStream but never uploads or sends", async () => {
+  const calls = [];
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, method: options.method });
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, title: "Food lead research", status: "in_progress" });
+    }
+    throw new Error("Delivery preparation must not upload or send.");
+  };
+  const artifactReader = async () => ({
+    filename: "verified-food-leads.csv",
+    content: "company,website\\r\\nAcme,https://acme.example",
+    contentType: "text/csv; charset=utf-8",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const registry = new ToolRegistry();
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader);
+  const input = {
+    workstream_id: 301,
+    artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
+    message: "The completed source-linked CSV is attached for your review.",
+  };
+  const result = await registry.execute("marketplace.peopleperhour.deliverables.prepare", input, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.status, "ready_for_owner_review");
+  assert.equal(result.data.externalActionPerformed, false);
+  assert.equal(result.data.artifact.filename, "verified-food-leads.csv");
+  assert.match(result.data.approvalCommand, /^approve tool marketplace\.peopleperhour\.deliverables\.submit /);
+  const commandInput = JSON.parse(result.data.approvalCommand.slice(result.data.approvalCommand.indexOf("{")));
+  assert.deepEqual(commandInput, { ...input, idempotency_key: result.data.idempotencyKey });
+  assert.deepEqual(calls, [{ path: "/v3/workstreams/301", method: "GET" }]);
+});
+
