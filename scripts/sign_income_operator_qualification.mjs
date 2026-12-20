@@ -7,7 +7,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 
-const MAX_INPUT_BYTES = 32 * 1024;
+const MAX_INPUT_BYTES = 4 * 1024;
 const MAX_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_EVIDENCE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
@@ -103,7 +103,7 @@ async function main() {
     readFile(privateKeyPath, "utf8"),
   ]);
   if (Buffer.byteLength(manifestText, "utf8") > MAX_INPUT_BYTES) {
-    throw new Error("Unsigned manifest exceeds the 32 KB limit.");
+    throw new Error("Unsigned manifest exceeds the 4 KB limit.");
   }
   const manifest = JSON.parse(manifestText);
   validateManifest(manifest);
