@@ -1095,7 +1095,7 @@ function providerOrder(message: string, env: Env): Provider[] {
   return preferred.filter((provider) => enabled.has(provider));
 }
 
-function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string): BrainToolRouter {
+function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string): { registry: ToolRegistry; router: BrainToolRouter } {
   const registry = new ToolRegistry(
     undefined,
     env.DEVICE_DB ? new D1OwnerApprovalConsumptionStore(env.DEVICE_DB) : undefined,
@@ -1133,7 +1133,7 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   }
   registerFoodScienceTools(registry);
   registerServiceBusinessTools(registry);
-  return new BrainToolRouter(registry, registry.list().map(tool => tool.name));
+  return { registry, router: new BrainToolRouter(registry, registry.list().map(tool => tool.name)) };
 }
 
 async function handleOwnerActionExecution(
@@ -1165,7 +1165,11 @@ async function handleOwnerActionExecution(
     }, 401);
   }
   const record = envelope as Record<string, unknown>;
-  const router = createBrainToolRouter(env, deviceId, requestOrigin);
+  const { registry, router } = createBrainToolRouter(env, deviceId, requestOrigin);
+  const definition = registry.list().find(tool => tool.name === approval.toolName);
+  if (!definition || !definition.requiredScopes.includes("owner:approval")) {
+    return json({ error: "This tool is not registered as an owner-approval-gated consequential action." }, 403);
+  }
   const routed = await router.route(
     { tool: approval.toolName, input: record.input },
     {
@@ -1739,7 +1743,7 @@ export default {
     }
     // Build a request-scoped registry: browser access exists only when the trusted
     // Cloudflare Browser binding is present for this Worker request.
-    const brainToolRouter = createBrainToolRouter(env, authentication.deviceId, url.origin);
+    const { router: brainToolRouter } = createBrainToolRouter(env, authentication.deviceId, url.origin);
     // The public chat endpoint has no authenticated permission principal yet.
     // Expose only this deterministic, no-scope calculator until that exists.
     const mathExpression = extractExplicitMathExpression(message);
