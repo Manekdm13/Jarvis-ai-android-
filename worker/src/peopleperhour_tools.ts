@@ -25,7 +25,7 @@ function cleanText(value: unknown, min: number, max: number): value is string {
 
 function validMoney(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) &&
-    value >= 0 && Math.round(value * 100) === value * 100;
+    value >= 0 && Math.abs(value * 100 - Math.round(value * 100)) < 1e-8;
 }
 
 function getData(payload: unknown): unknown {
@@ -197,6 +197,29 @@ type SearchInput = {
   feature?: "urgent" | "no_proposals" | "prefunded" | "featured" | "high_value";
 };
 
+type WorkstreamsInput = { limit?: number; page?: number };
+type InvoiceReadInput = { invoice_id: number };
+type DeliverableInput = {
+  workstream_id: number;
+  artifact_id: string;
+  message: string;
+  idempotency_key: string;
+};
+type InvoiceItemInput = {
+  unit: "fixed" | "hour";
+  description: string;
+  net_amount: number;
+  from_date: string;
+  to_date: string;
+  hours?: number;
+  unit_price?: number;
+};
+type InvoiceInput = {
+  workstream_id: number;
+  message?: string;
+  items: InvoiceItemInput[];
+  idempotency_key: string;
+};
 type ProposalItem = { description: string; cost: number };
 type ProposalInput = {
   project_id: number;
@@ -240,9 +263,33 @@ function validateProposalInput(value: unknown): value is ProposalInput {
   return true;
 }
 
-function validateInvoiceInput(value: unknown): value is {
-  workstream_id: number; message?: string; items: Array<Record<string, unknown>>; idempotency_key: string;
-} {
+function validateWorkstreamsInput(value: unknown): value is WorkstreamsInput {
+  return isRecord(value) &&
+    Object.keys(value).every(key => key === "limit" || key === "page") &&
+    (value.limit === undefined || (Number.isInteger(value.limit) && Number(value.limit) >= 1 && Number(value.limit) <= 50)) &&
+    (value.page === undefined || (Number.isInteger(value.page) && Number(value.page) >= 1 && Number(value.page) <= 1000));
+}
+
+function validateDeliverableInput(value: unknown): value is DeliverableInput {
+  return isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    Number.isSafeInteger(value.workstream_id) && Number(value.workstream_id) > 0 &&
+    typeof value.artifact_id === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.artifact_id) &&
+    cleanText(value.message, 1, 10_000) &&
+    typeof value.idempotency_key === "string" && IDEMPOTENCY_PATTERN.test(value.idempotency_key);
+}
+
+function validateInvoiceReadInput(value: unknown): value is InvoiceReadInput {
+  return isRecord(value) && Object.keys(value).length === 1 &&
+    Number.isSafeInteger(value.invoice_id) && Number(value.invoice_id) > 0;
+}
+
+function validateEmptyInput(value: unknown): value is Record<string, never> {
+  return isRecord(value) && Object.keys(value).length === 0;
+}
+
+function validateInvoiceInput(value: unknown): value is InvoiceInput {
   if (!isRecord(value) || !Number.isSafeInteger(value.workstream_id) || Number(value.workstream_id) < 1 ||
       !Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50 ||
       typeof value.idempotency_key !== "string" || !IDEMPOTENCY_PATTERN.test(value.idempotency_key) ||
@@ -260,6 +307,8 @@ function validateInvoiceInput(value: unknown): value is {
         raw.from_date > raw.to_date) return false;
     if (raw.unit === "hour" && (!validMoney(raw.hours) || Number(raw.hours) <= 0 ||
         !validMoney(raw.unit_price) || Number(raw.unit_price) <= 0 ||
+        Math.abs(Number(raw.hours) * Number(raw.unit_price) * 100 -
+          Math.round(Number(raw.hours) * Number(raw.unit_price) * 100)) >= 1e-8 ||
         Math.round(Number(raw.hours) * Number(raw.unit_price) * 100) !== Math.round(Number(raw.net_amount) * 100))) return false;
     if (raw.unit === "fixed" && (raw.hours !== undefined || raw.unit_price !== undefined)) return false;
     if (value.items[0] && value.items.some(item => item.unit !== value.items[0].unit)) return false;
@@ -452,9 +501,7 @@ export function registerPeoplePerHourTools(
     timeoutMs: 15_000,
     idempotent: true,
     maxAttempts: 1,
-    validate: value => isRecord(value) && Object.keys(value).every(key => key === "limit" || key === "page") &&
-      (value.limit === undefined || (Number.isInteger(value.limit) && Number(value.limit) >= 1 && Number(value.limit) <= 50)) &&
-      (value.page === undefined || (Number.isInteger(value.page) && Number(value.page) >= 1 && Number(value.page) <= 1000)),
+    validate: validateWorkstreamsInput,
     execute: async (input, context) => {
       const result = await client.request("GET", "/workstreams", {
         signal: context.signal,
@@ -480,13 +527,7 @@ export function registerPeoplePerHourTools(
       timeoutMs: 45_000,
       idempotent: false,
       maxAttempts: 1,
-      validate: value => isRecord(value) &&
-        Object.keys(value).length === 4 &&
-        Number.isSafeInteger(value.workstream_id) && Number(value.workstream_id) > 0 &&
-        typeof value.artifact_id === "string" &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.artifact_id) &&
-        cleanText(value.message, 1, 10_000) &&
-        typeof value.idempotency_key === "string" && IDEMPOTENCY_PATTERN.test(value.idempotency_key),
+      validate: validateDeliverableInput,
       execute: async (input, context) => {
         const [workstreamResult, artifact] = await Promise.all([
           client.request("GET", "/workstreams/" + input.workstream_id, { signal: context.signal }),
@@ -553,8 +594,7 @@ export function registerPeoplePerHourTools(
     timeoutMs: 12_000,
     idempotent: true,
     maxAttempts: 1,
-    validate: value => isRecord(value) && Object.keys(value).length === 1 &&
-      Number.isSafeInteger(value.invoice_id) && Number(value.invoice_id) > 0,
+    validate: validateInvoiceReadInput,
     execute: async (input, context) => {
       const result = await client.request("GET", "/invoices/" + input.invoice_id, { signal: context.signal });
       if (!isRecord(result.data)) throw new ToolExecutionError("PeoplePerHour invoice response was malformed.", false);
@@ -571,7 +611,7 @@ export function registerPeoplePerHourTools(
     timeoutMs: 18_000,
     idempotent: true,
     maxAttempts: 1,
-    validate: value => isRecord(value) && Object.keys(value).length === 0,
+    validate: validateEmptyInput,
     execute: async (_input, context) => {
       const [statistics, balances] = await Promise.all([
         client.request("GET", "/me/invoice-statistics", { signal: context.signal }),
@@ -591,11 +631,7 @@ export function registerPeoplePerHourTools(
       output.payoutDestinationVerified === false && output.withdrawalsEnabled === false,
   });
 
-  registry.register<{
-    workstream_id: number; message?: string;
-    items: Array<{ unit: "fixed" | "hour"; description: string; net_amount: number; from_date: string; to_date: string; hours?: number; unit_price?: number }>;
-    idempotency_key: string;
-  }, JsonValue>({
+  registry.register<InvoiceInput, JsonValue>({
     name: "marketplace.peopleperhour.invoices.create",
     version: "1.0.0",
     description: "Raise one owner-approved PeoplePerHour invoice for completed WorkStream work. Requires Android biometric approval and a platform idempotency key; re-reads the invoice before confirmation.",
