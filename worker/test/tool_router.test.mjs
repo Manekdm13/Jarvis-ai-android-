@@ -175,9 +175,8 @@ test("trusted permission context remains authoritative over model arguments", as
     grantedScopes: ["math:calculate"],
     approved: true,
   }, { grantedScopes: [] });
-  assert.equal(result.routed, true);
-  assert.equal(result.result.ok, false);
-  assert.match(result.result.error, /authorization denied/);
+  assert.equal(result.routed, false);
+  assert.match(result.reason, /malformed/i);
   assert.equal(calls(), 0);
 });
 
@@ -198,10 +197,8 @@ test("untrusted model output cannot override trusted request metadata", async ()
     requestId: "attacker-controlled",
     idempotencyKey: "attacker-controlled",
   }, trusted);
-  assert.equal(result.routed, true);
-  assert.equal(result.result.ok, true);
-  assert.equal(result.result.provenance.requestId, "brain-req-1");
-  assert.equal(result.result.provenance.idempotency, "not-requested");
+  assert.equal(result.routed, false);
+  assert.match(result.reason, /malformed/i);
 });
 
 
