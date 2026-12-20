@@ -102,6 +102,7 @@ export class PeoplePerHourClient {
   private readonly fetcher: FetchLike;
   private sandboxToken: string | null = null;
   private sandboxTokenExpiresAt = 0;
+  private sandboxCredentialsIdempotencyKey: string | null = null;
 
   constructor(env: PeoplePerHourEnv, fetcher: FetchLike = fetch) {
     this.apiKey = env.PPH_API_KEY?.trim() || undefined;
@@ -123,11 +124,24 @@ export class PeoplePerHourClient {
       throw new ToolExecutionError("PeoplePerHour is not connected. Add PPH_API_KEY as a Worker secret or explicitly enable sandbox mode.", false);
     }
     if (this.sandboxToken && Date.now() < this.sandboxTokenExpiresAt) return this.sandboxToken;
-    const response = await this.fetcher(SANDBOX_ORIGIN + "/credentials", {
-      method: "POST",
-      headers: { "Accept": "application/json" },
-      signal,
-    });
+    const idempotencyKey = this.sandboxCredentialsIdempotencyKey ??= newPphIdempotencyKey();
+    let response: Response;
+    try {
+      response = await this.fetcher(SANDBOX_ORIGIN + "/credentials", {
+        method: "POST",
+        headers: new Headers({
+          "Accept": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        }),
+        signal,
+        redirect: "error",
+      });
+    } catch {
+      throw new ToolExecutionError(
+        "PeoplePerHour sandbox credential request outcome is unknown. Retry the same credential operation; its idempotency key is retained.",
+        false,
+      );
+    }
     const text = await readPphResponseTextLimited(response, 64 * 1024, "sandbox credentials");
     let body: unknown = null;
     try { body = text ? JSON.parse(text) : null; } catch { /* handled below */ }
@@ -137,6 +151,7 @@ export class PeoplePerHourClient {
     }
     this.sandboxToken = data.token;
     this.sandboxTokenExpiresAt = Date.now() + 8 * 60 * 1000;
+    this.sandboxCredentialsIdempotencyKey = null;
     return data.token;
   }
 
