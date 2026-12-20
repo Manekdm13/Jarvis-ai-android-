@@ -5,13 +5,15 @@
  * registered tool and provide its input. It cannot grant scopes, register code,
  * choose retry policy, or supply trusted request/idempotency metadata.
  */
-import type { ExecuteToolOptions, ToolRegistry, ToolResult } from "./tool_registry.ts";
+import type { ExecuteToolOptions, OwnerActionApproval, ToolRegistry, ToolResult } from "./tool_registry.ts";
 
 export type TrustedBrainToolContext = {
   grantedScopes: Iterable<string>;
   requestId?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** Trusted server-verified approval; never sourced from model proposal JSON. */
+  ownerApproval?: OwnerActionApproval;
 };
 
 export type BrainToolRouteResult =
@@ -230,6 +232,7 @@ export class BrainToolRouter {
       ...(context.requestId ? { requestId: context.requestId } : {}),
       ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
       ...(context.signal ? { signal: context.signal } : {}),
+      ...(context.ownerApproval ? { ownerApproval: context.ownerApproval } : {}),
     };
   }
 }
