@@ -305,8 +305,8 @@ function validateProposalInput(value: unknown): value is ProposalInput {
   if (value.unit === "fixed") {
     if (!Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50) return false;
     let total = 0;
-    const items = value.items as unknown[];
-  for (const raw of items) {
+    const proposalItems = value.items as unknown[];
+    for (const raw of proposalItems) {
       if (!isRecord(raw) || Object.keys(raw).some(key => key !== "description" && key !== "cost") ||
           Object.keys(raw).length !== 2 || !cleanText(raw.description, 1, 40) ||
           !validMoney(raw.cost) || raw.cost <= 0) return false;
@@ -365,14 +365,15 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
       !Array.isArray(value.items) || value.items.length < 1 || value.items.length > 50 ||
       typeof value.idempotency_key !== "string" || !IDEMPOTENCY_PATTERN.test(value.idempotency_key) ||
       (value.message !== undefined && !cleanText(value.message, 1, 5000))) return false;
-  for (const raw of value.items) {
+  const invoiceItems = value.items as unknown[];
+  for (const raw of invoiceItems) {
     if (!isRecord(raw) ||
         Object.keys(raw).some(key => ![
           "unit", "description", "net_amount", "from_date", "to_date", "hours", "unit_price",
         ].includes(key)) ||
         !cleanText(raw.description, 1, 255) || !validMoney(raw.net_amount) ||
-        typeof raw.from_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.from_date) ||
-        typeof raw.to_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.to_date) ||
+        typeof raw.from_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(raw.from_date) ||
+        typeof raw.to_date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(raw.to_date) ||
         !["fixed", "hour"].includes(String(raw.unit))) return false;
     const fromDate = new Date(raw.from_date + "T00:00:00Z");
     const toDate = new Date(raw.to_date + "T00:00:00Z");
@@ -386,8 +387,11 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
           Math.round(Number(raw.hours) * Number(raw.unit_price) * 100)) >= 1e-8 ||
         Math.round(Number(raw.hours) * Number(raw.unit_price) * 100) !== Math.round(Number(raw.net_amount) * 100))) return false;
     if (raw.unit === "fixed" && (raw.hours !== undefined || raw.unit_price !== undefined)) return false;
-    if (items[0] && items.some(item => item.unit !== items[0].unit)) return false;
   }
+  const firstInvoiceItem = invoiceItems[0];
+  if (!isRecord(firstInvoiceItem)) return false;
+  const firstUnit = firstInvoiceItem.unit;
+  if (invoiceItems.some(item => !isRecord(item) || item.unit !== firstUnit)) return false;
   return true;
 }
 
