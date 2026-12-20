@@ -350,7 +350,7 @@ test("sandbox upload accepts its documented simulated filename while preserving 
     }
     throw new Error("Unexpected sandbox upload request: " + path);
   });
-  const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1");
+  const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", "jarvis-upload-test-0001");
   assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv" });
   assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads"]);
 });
@@ -359,10 +359,11 @@ test("PeoplePerHour upload rejects a provider-returned filename that differs fro
   const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
     assert.equal(new URL(url).pathname, "/v3/uploads");
     assert.equal(options.method, "POST");
+    assert.equal(options.headers.get("Idempotency-Key"), "jarvis-upload-test-0001");
     return json({ id: "upload-test-002", purpose: "message", name: "different.csv" }, 201);
   });
   await assert.rejects(
-    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1"),
+    client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", "jarvis-upload-test-0001"),
     /could not be safely confirmed/i,
   );
 });
@@ -415,6 +416,7 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
       return json({ id: 201, status: "open", prefunding_required: false, prefunded: false, prefunding_review_pending: false });
     }
     if (options.method === "POST" && parsed.pathname === "/v3/uploads") {
+      assert.match(options.headers.get("Idempotency-Key"), /^jarvis-upload-[0-9a-f]{64}$/);
       assert.equal(options.body.get("purpose"), "message");
       const file = options.body.get("file");
       assert.equal(file.name, filename);
