@@ -173,6 +173,79 @@ test("Brain can request an honest live readiness inventory", async () => {
 });
 
 
+test("readiness tool consumes only the loaded signed-qualification evidence", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "income.opportunities.discover",
+    version: "1.0.0",
+    description: "Opportunity discovery wiring for attestation integration test",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value) => Boolean(value && typeof value === "object" && !Array.isArray(value)),
+    execute: async () => ({ ok: true }),
+    verify: (_input, output) => output.ok === true,
+  });
+  const attestation = {
+    status: "verified",
+    issuerId: "independent-qualification-authority",
+    signingKeyId: "income-qualification-p256-v1",
+    issuedAt: new Date(Date.now() - 1_000).toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    qualifiedCapabilities: ["incomeSearchProviderHealth"],
+    evidenceReferences: [{
+      qualification: "incomeSearchProviderHealth",
+      evidenceId: "provider-health-live-probe",
+      evidenceSha256: "a".repeat(64),
+      qualifiedAt: new Date(Date.now() - 2_000).toISOString(),
+    }],
+  };
+  registerIncomeOperatorReadinessTool(registry, async () => ({
+    evidence: { incomeSearchProviderHealth: true },
+    attestation,
+  }));
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.operator.readiness", input: {} },
+    { grantedScopes: [], requestId: "income-readiness-attested" },
+  );
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.qualificationAttestation.status, "verified");
+  assert.equal(result.result.data.capabilities.find((item) => item.id === "opportunity_discovery")?.status, "qualified");
+  assert.equal(result.result.data.incomeWorkflowReady, false);
+});
+
+test("a failing attestation loader cannot qualify tools", async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "income.opportunities.discover",
+    version: "1.0.0",
+    description: "Opportunity discovery wiring for rejected attestation test",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value) => Boolean(value && typeof value === "object" && !Array.isArray(value)),
+    execute: async () => ({ ok: true }),
+    verify: (_input, output) => output.ok === true,
+  });
+  registerIncomeOperatorReadinessTool(registry, async () => {
+    throw new Error("Untrusted qualification service unavailable.");
+  });
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.operator.readiness", input: {} },
+    { grantedScopes: [], requestId: "income-readiness-loader-failure" },
+  );
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.qualificationAttestation.status, "rejected");
+  assert.equal(result.result.data.capabilities.find((item) => item.id === "opportunity_discovery")?.status, "wired_unqualified");
+});
+
 test("Fiverr API access requires all documented scope adapters and independent live qualification", () => {
   const tools = [
     "marketplace.fiverr.oauth.status",
