@@ -207,7 +207,9 @@ export function assessIncomeOperatorReadiness(
   const available = new Set(availableToolNames);
   const capabilities = REQUIREMENTS.map((requirement): IncomeOperatorCapability => {
     const missingTools = requirement.requiredTools.filter((name) => !available.has(name));
-    const qualified = missingTools.length === 0 && evidence[requirement.qualification] === true;
+    const qualified = missingTools.length === 0 &&
+      qualificationAttestation.status === "verified" &&
+      evidence[requirement.qualification] === true;
     return {
       id: requirement.id,
       label: requirement.label,
