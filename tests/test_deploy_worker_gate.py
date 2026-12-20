@@ -61,6 +61,33 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         deployment = self.source.index("npx wrangler deploy")
         self.assertLess(migration, deployment)
 
+    def test_owner_approval_income_and_pph_bindings_are_verified_before_remote_migrations(self):
+        preflight = self.source.index("Verify owner approval, income qualification and PPH bindings")
+        migration = self.source.index("wrangler d1 migrations apply")
+        self.assertLess(preflight, migration)
+        for binding in (
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+            "PPH_API_KEY",
+        ):
+            with self.subTest(binding=binding):
+                self.assertIn('"' + binding + '"', self.source)
+        for secret in (
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "PPH_API_KEY",
+        ):
+            with self.subTest(secret=secret):
+                self.assertIn('requiredSecretNames', self.source)
+                self.assertIn('secret_text', self.source)
+
     def test_cloudflare_token_is_only_read_from_actions_secret(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN=", self.source)
