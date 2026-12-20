@@ -138,14 +138,16 @@ jobs:
           SECRETS_JSON="$(curl --fail --silent --show-error \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "$BASE/secrets")"
-          export SETTINGS_JSON SECRETS_JSON
+          BINDINGS_META="$(printf '%s' "$SETTINGS_JSON" | jq -ce '{success, bindings: [.result.bindings[]? | {name, type}]}')"
+          SECRET_META="$(printf '%s' "$SECRETS_JSON" | jq -ce '{success, secrets: [.result[]? | {name, type}]}')"
+          export BINDINGS_META SECRET_META
           node <<'NODE'
-          const settings = JSON.parse(process.env.SETTINGS_JSON || "{}");
-          const secretResponse = JSON.parse(process.env.SECRETS_JSON || "{}");
+          const settings = JSON.parse(process.env.BINDINGS_META || "{}");
+          const secretResponse = JSON.parse(process.env.SECRET_META || "{}");
           if (settings.success !== true || secretResponse.success !== true) {
             throw new Error("Could not verify the deployed Worker binding names. No migrations were applied.");
           }
-          const bindings = settings.result?.bindings || [];
+          const bindings = settings.bindings || [];
           const bindingByName = new Map(bindings.map(binding => [binding.name, binding]));
           const requiredBindings = [
             "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
@@ -163,7 +165,7 @@ jobs:
               throw new Error("Production deployment blocked: required Worker binding '" + name + "' is not configured.");
             }
           }
-          const secretNames = new Set((secretResponse.result || []).map(secret => secret.name));
+          const secretNames = new Set((secretResponse.secrets || []).map(secret => secret.name));
           const requiredSecretNames = [
             "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
             "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
