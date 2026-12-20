@@ -26,6 +26,7 @@ const reads = await Promise.all([
   client.request("GET", "/invoices/501"),
   client.request("GET", "/me/invoice-statistics"),
   client.request("GET", "/me/balances"),
+  client.request("GET", "/me/credits"),
 ]);
 for (const [index, response] of reads.entries()) {
   assert.equal(response.status, 200, "documented PPH sandbox read " + index + " must return HTTP 200");
@@ -54,6 +55,12 @@ const proposalRead = await client.request("GET", "/proposals/" + proposalId);
 assert.equal(requireRecord(proposalRead.data, "read-back proposal").id, proposalId);
 
 // This is a simulated sandbox invoice write for fictional completed work.
+const commissionEstimate = await client.request("POST", "/commission-estimates", {
+  body: { project_id: 201, amount: 450, with_vat: true },
+});
+assert.equal(commissionEstimate.status, 200);
+assert.notEqual(commissionEstimate.data, null);
+
 const today = new Date().toISOString().slice(0, 10);
 const invoice = await client.request("POST", "/workstreams/301/invoices", {
   idempotencyKey: "jarvis-pph-sandbox-invoice-" + crypto.randomUUID(),
