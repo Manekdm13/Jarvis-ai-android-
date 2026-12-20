@@ -100,6 +100,45 @@ test("Income discovery labels only capabilities covered by a fresh owner-bound a
   assert.equal(result.result.data.capabilitySummary.attestationStatus, "verified");
 });
 
+test("discovery refuses to return a result when its qualification expires during the search", async () => {
+  const now = Date.now();
+  const qualification = {
+    evidence: { incomeSearchProviderHealth: true },
+    attestation: {
+      status: "verified",
+      issuerId: "independent-qualification-authority",
+      signingKeyId: "income-qualification-p256-v1",
+      issuedAt: new Date(now - 1_000).toISOString(),
+      expiresAt: new Date(now + 10).toISOString(),
+      qualifiedCapabilities: ["incomeSearchProviderHealth"],
+      evidenceReferences: [{
+        qualification: "incomeSearchProviderHealth",
+        evidenceId: "short-lived-provider-health-probe",
+        evidenceSha256: "c".repeat(64),
+        qualifiedAt: new Date(now - 2_000).toISOString(),
+      }],
+    },
+  };
+  const registry = new ToolRegistry();
+  registerIncomeOpportunityTools(
+    registry,
+    async (query) => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { query, results: [] };
+    },
+    async () => qualification,
+  );
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-expired-during-search" },
+  );
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, false);
+  assert.match(result.result.error, /postcondition|verification/i);
+});
+
 test("Income Operator rejects malformed inputs before searching", async () => {
   let calls = 0;
   const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
