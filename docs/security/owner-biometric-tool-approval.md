@@ -6,7 +6,7 @@ This mechanism is a draft integration. Do not enable consequential production ex
 
 The Android private key is generated and retained by Android Keystore. It must never be copied to Cloudflare, GitHub, logs, chat, or a file. The Worker receives only the public JWK and exact identity values.
 
-**Current capability boundary:** the Worker registry in this branch currently contains no consequential external-action adapter registered with `owner:approval`. The owner-action route therefore rejects all currently registered tools with HTTP 403. This is intentional fail-closed behavior, not a completed end-to-end action feature. Do not describe biometric approval as production-enabled until a real provider adapter is added, its side effects and postconditions are tested, and the full route has a positive end-to-end test. Read-only discovery and proposal drafting do not constitute submission or delivery.
+**Current capability boundary:** this branch now includes PeoplePerHour marketplace actions protected by `owner:approval`: proposal submission, WorkStream message/file delivery, and invoice creation. Each requires an exact-action approval envelope and provider-side reconciliation; ordinary discovery, account reads, preparation, and readiness checks remain read-only. The adapter is not yet production-qualified: the official sandbox contract smoke and Worker tests must pass on the current head; a real member API key and account scopes must be provisioned out-of-band; the live account identity, proposal credits, funding and invoiceable WorkStream states must be verified; and the Android-to-Worker biometric route must be exercised on the owner's Redmi Note 13 4G. The current adapter does not verify or initiate withdrawals or prove a Pakistan payout destination. Sandbox records, mocked provider responses, and a green compile are not proof of live income readiness.
 
 ## 1. Obtain the public registration from the owner's Android device
 
@@ -66,4 +66,8 @@ If the Android device is lost, compromised, or its owner key must be replaced:
 - Do not treat owner approval as authorization for unrelated scopes.
 - Do not reuse Firecracker mission approval envelopes for Worker tool execution.
 - Do not execute an action different from the exact reviewed and signed input.
+- The PeoplePerHour adapter is fail-closed when `PPH_API_KEY` is absent. Provision the member key only as a Cloudflare Worker secret; never commit it, print it, or paste it into chat. Keep `PPH_SANDBOX_ENABLED` explicitly separate from live configuration.
+- Proposal, delivery, and invoice commands are consequential marketplace writes. Review the exact project/WorkStream, amount, deposit, currency, line items, attachment and message before each fresh biometric approval. Do not start work before a real award, active WorkStream, and required funding confirmation.
+- A proposal POST, file upload, WorkStream message, or invoice POST with an ambiguous network outcome must be reconciled against the provider before retrying. Never generate a new idempotency key for a retry of an uncertain action.
+- No payout/withdrawal adapter is enabled. Read platform earnings and balances only; do not claim that a Pakistani bank or wallet destination is verified.
 - Do not merge, deploy, run a live D1 migration, release/install an APK, or perform real external actions without explicit owner authorization.
