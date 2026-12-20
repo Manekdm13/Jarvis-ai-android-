@@ -34,7 +34,7 @@ Create an unsigned JSON object with exactly these top-level fields:
 }
 ```
 
-Only the fourteen keys exported by `INCOME_OPERATOR_QUALIFICATION_KEYS` are accepted. Include only the capabilities independently qualified. Each entry must contain exactly `evidence_id`, `evidence_sha256`, and `qualified_at_ms`. The manifest lifetime and each evidence age are capped at seven days.
+Only the fourteen keys exported by `INCOME_OPERATOR_QUALIFICATION_KEYS` are accepted. Include only the capabilities independently qualified. Each entry must contain exactly `evidence_id`, `evidence_sha256`, and `qualified_at_ms`. The manifest is capped at 4 KB; the public JWK is capped at 2 KB. The manifest lifetime and each evidence age are capped at seven days.
 
 ## Offline signing
 
