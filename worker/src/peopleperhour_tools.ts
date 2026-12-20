@@ -338,6 +338,11 @@ function validateInvoiceInput(value: unknown): value is InvoiceInput {
   return true;
 }
 
+function isSafeCsvFilename(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(value);
+}
+
 function newPphIdempotencyKey(): string {
   return "jarvis-pph-" + crypto.randomUUID();
 }
@@ -630,7 +635,7 @@ export function registerPeoplePerHourTools(
           throw new ToolExecutionError("PeoplePerHour WorkStream is not active; no delivery approval command was prepared.", false);
         }
         if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
-            !cleanText(artifact.filename, 1, 120) ||
+            !isSafeCsvFilename(artifact.filename) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) || Date.parse(artifact.expiresAt) <= Date.now()) {
           throw new ToolExecutionError("The JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
         }
@@ -682,7 +687,7 @@ export function registerPeoplePerHourTools(
           throw new ToolExecutionError("PeoplePerHour WorkStream is not active; nothing was delivered.", false);
         }
         if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
-            !cleanText(artifact.filename, 1, 120) ||
+            !isSafeCsvFilename(artifact.filename) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) ||
             Date.parse(artifact.expiresAt) <= Date.now()) {
           throw new ToolExecutionError("The requested JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
