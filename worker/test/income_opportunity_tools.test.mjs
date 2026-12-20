@@ -91,7 +91,7 @@ test("Income discovery labels only capabilities covered by a fresh owner-bound a
   assert.equal(result.result.ok, true);
   const query = result.result.data.query;
   assert.match(query, /Current independently qualified JARVIS execution capabilities: Global opportunity discovery/);
-  assert.match(query, /Registered but unqualified capabilities; these are self-improvement targets only: Read official eligibility/);
+  assert.match(query, /Registered but unqualified capabilities; these are self-improvement targets only, not existing execution ability: Read official eligibility/);
   assert.doesNotMatch(query, /Current independently qualified JARVIS execution capabilities: Read official eligibility/);
   assert.deepEqual(result.result.data.capabilitySummary.qualified, ["Global opportunity discovery"]);
   assert.ok(result.result.data.capabilitySummary.wiredUnqualified.includes(
