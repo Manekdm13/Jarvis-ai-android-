@@ -211,7 +211,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
-          if [[ -z "${JARVIS_PRODUCTION_GATEWAY_URL:-}" ]]; then
+          if [[ -z "$JARVIS_PRODUCTION_GATEWAY_URL" ]]; then
             echo "::error::Set GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL to the HTTPS custom production gateway origin."
             exit 1
           fi
@@ -224,12 +224,11 @@ jobs:
             if (!url || url.protocol !== "https:" || url.username || url.password ||
                 url.pathname !== "/" || url.search || url.hash || isIp ||
                 hostname.endsWith(".workers.dev") || !hostname.includes(".")) {
-              process.stderr.write("Production gateway must be an HTTPS custom-domain origin; workers.dev, IP literals and URL credentials/paths are rejected.\n");
+              process.stderr.write("Production gateway must be an HTTPS custom-domain origin; workers.dev, IP literals and URL credentials/paths are rejected.\\n");
               process.exit(2);
             }
-            process.stdout.write(url.origin + "\n" + hostname.toLowerCase());
+            process.stdout.write(url.origin);
           ')"
-          GATEWAY_ORIGIN="$(printf '%s' "$GATEWAY_ORIGIN" | sed -n '1p')"
           CUSTOM_HOSTNAME="$(JARVIS_PRODUCTION_GATEWAY_URL="$JARVIS_PRODUCTION_GATEWAY_URL" node -e 'process.stdout.write(new URL(process.env.JARVIS_PRODUCTION_GATEWAY_URL).hostname.toLowerCase())')"
           DOMAIN_JSON="$(curl --fail --silent --show-error --get \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
@@ -250,11 +249,108 @@ jobs:
                 domain.enabled === true
               );
               if (response.success !== true || !matches) {
-                process.stderr.write("Configured custom domain is not enabled and attached to the JARVIS gateway Worker.\n");
+                process.stderr.write("Configured custom domain is not enabled and attached to the JARVIS gateway Worker.\\n");
                 process.exit(2);
               }
             });
           '
+          echo "origin=$GATEWAY_ORIGIN" >> "$GITHUB_OUTPUT"
+
+      - name: Capture pre-migration D1 Time Travel bookmark
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          NO_COLOR: "1"
+          CI: "true"
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          INFO="$(npx wrangler d1 time-travel info jarvis-device-bridge 2>&1)" || {
+            printf '%s\n' "$INFO"
+            echo "::error::Production migration blocked: could not obtain a D1 Time Travel recovery bookmark."
+            exit 1
+          }
+          printf '%s\n' "$INFO"
+          BOOKMARK="$(printf '%s\n' "$INFO" | sed -n "s/.*current bookmark is '\([^']*\)'.*/\1/p" | tail -n 1)"
+          if [[ ! "$BOOKMARK" =~ ^[A-Za-z0-9-]{20,100}$ ]]; then
+            echo "::error::Production migration blocked: the current D1 Time Travel bookmark could not be parsed."
+            exit 1
+          fi
+          {
+            echo "### Pre-migration D1 recovery point"
+            echo "Database: `jarvis-device-bridge`"
+            echo "Time Travel bookmark: `$BOOKMARK`"
+            echo "Captured immediately before migrations. A restore is destructive and must be separately approved."
+            echo "Manual recovery command (do not run without incident approval): `npx wrangler d1 time-travel restore jarvis-device-bridge --bookmark=$BOOKMARK`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply pending additive D1 migrations
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          npx wrangler d1 migrations list jarvis-device-bridge --remote
+          npx wrangler d1 migrations apply jarvis-device-bridge --remote
+          npx wrangler d1 migrations list jarvis-device-bridge --remote
+
+      - name: Verify migrated D1 schema before deploying gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          D1_DATABASE_ID: 63240602-5f29-49a0-be97-c210ff4c6275
+        run: |
+          set -euo pipefail
+          SQL="SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('income_artifacts','jarvis_missions','jarvis_mission_tasks','jarvis_mission_events','jarvis_mission_attempts','jarvis_capabilities','jarvis_mission_handoffs','jarvis_mission_capability_evidence','owner_action_approvals')"
+          BODY="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))')"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const response = JSON.parse(process.env.RESPONSE || "{}");
+          if (response.success !== true) {
+            throw new Error("Production deployment blocked: D1 schema verification query failed.");
+          }
+          const rows = response.result?.[0]?.results || [];
+          const existing = new Set(rows.map(row => row.name));
+          const required = [
+            "income_artifacts",
+            "jarvis_missions",
+            "jarvis_mission_tasks",
+            "jarvis_mission_events",
+            "jarvis_mission_attempts",
+            "jarvis_capabilities",
+            "jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence",
+            "owner_action_approvals"
+          ];
+          const missing = required.filter(name => !existing.has(name));
+          if (missing.length) {
+            throw new Error("Production deployment blocked: expected migrated D1 tables are missing: " + missing.join(", "));
+          }
+          console.log("All income-artifact, canonical-mission and one-time owner-approval tables exist.");
+          NODE
+
+      - name: Deploy gateway with existing production bindings and secrets
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          npx wrangler deploy
+
+      - name: Verify deployed gateway public health endpoint after rollout
+        env:
+          GATEWAY_ORIGIN: ${{ steps.verify_production_gateway_hostname.outputs.origin }}
+        run: |
+          set -euo pipefail
+          test -n "$GATEWAY_ORIGIN" || (echo "::error::Production gateway hostname preflight did not supply an origin." && exit 1)
           HEALTH_URL="$GATEWAY_ORIGIN/health"
           HEALTH_OK=0
           for attempt in $(seq 1 12); do
