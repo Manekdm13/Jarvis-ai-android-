@@ -99,6 +99,8 @@ test("income source verification rejects unsafe or malformed candidate input bef
     { ...input, candidates: [{ title: "Unsafe", url: "http://upwork.com" }] },
     { ...input, candidates: [{ title: "Credential URL", url: "https://user:pass@upwork.com" }] },
     { ...input, candidates: [{ title: "Lookalike provider", url: "https://upwork.com.fake.example/jobs" }] },
+    { ...input, candidates: [{ title: "PeoplePerHour lookalike suffix", url: "https://peopleperhour.com.fake.example/jobs" }] },
+    { ...input, candidates: [{ title: "PeoplePerHour lookalike prefix", url: "https://evilpeopleperhour.com/jobs" }] },
     { ...input, extra: true },
   ];
   for (const value of invalid) {
