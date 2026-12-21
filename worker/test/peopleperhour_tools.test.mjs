@@ -668,7 +668,18 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
     };
   };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
-  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader);
+  const deliveryStageReadiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "qualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+      { id: "dedicated_work_executor", status: "qualified" },
+      { id: "artifact_quality_and_delivery", status: "qualified" },
+      // Payout qualification is a later lifecycle stage.
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader, deliveryStageReadiness);
   const input = {
     workstream_id: 301,
     artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
@@ -766,7 +777,19 @@ test("invoice creation requires an active WorkStream, exact owner approval, idem
     throw new Error("Unexpected invoice request " + options.method + " " + parsed.pathname);
   };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
-  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const invoiceStageReadiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "qualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+      { id: "dedicated_work_executor", status: "qualified" },
+      { id: "artifact_quality_and_delivery", status: "qualified" },
+      { id: "earnings_and_payout_tracking", status: "qualified" },
+      // Payout qualification remains separate from invoice creation.
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, undefined, invoiceStageReadiness);
   const input = {
     workstream_id: 301,
     message: "Completed the agreed CSV research.",
