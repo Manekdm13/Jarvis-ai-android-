@@ -121,7 +121,7 @@ test("plain-text artifacts reject empty, NUL-containing, oversized and insecure-
   const db = new MemoryD1();
   const now = Date.parse("2026-12-21T00:00:00.000Z");
   await assert.rejects(createTextArtifact(db, "https://jarvis.example", "Empty", "", now), /non-empty/i);
-  await assert.rejects(createTextArtifact(db, "https://jarvis.example", "Binary", "a\\u0000b", now), /NUL/i);
+  await assert.rejects(createTextArtifact(db, "https://jarvis.example", "Binary", "a\u0000b", now), /NUL/i);
   await assert.rejects(createTextArtifact(db, "https://jarvis.example", "Large", "x".repeat(50_001), now), /50 KB/i);
   await assert.rejects(createTextArtifact(db, "http://jarvis.example", "Insecure", "text", now), /HTTPS/i);
 });
