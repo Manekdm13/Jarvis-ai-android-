@@ -1,5 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { timingSafeEqual } from "node:crypto";
+
+// Cloudflare Workers exposes this on SubtleCrypto; Node exposes the equivalent
+// constant-time primitive on node:crypto. Keep the production code on the
+// Workers API and adapt only this Node-based unit-test runtime.
+if (typeof crypto.subtle.timingSafeEqual !== "function") {
+  Object.defineProperty(crypto.subtle, "timingSafeEqual", {
+    configurable: true,
+    value: (left, right) => timingSafeEqual(left, right),
+  });
+}
 import { artifactBearerTokenMatchesDigest } from "../src/income_artifact_store.ts";
 
 async function sha256Hex(value) {
