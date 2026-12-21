@@ -13,7 +13,7 @@ type ArtifactCreator = (filename: string, content: string) => Promise<{
 }>;
 
 const MAX_BYTES = 48_000;
-const PLACEHOLDER = /(?:\\blorem ipsum\\b|\\binsert (?:text|source|citation)\\b|\\bTODO\\b|\\bTBD\\b|\\byour name here\\b|\\[\\s*insert[^\\]]*\\])/i;
+const PLACEHOLDER = /(?:\blorem ipsum\b|\binsert (?:text|source|citation)\b|\bTODO\b|\bTBD\b|\byour name here\b|\[\s*insert[^\]]*\])/i;
 
 function validate(value: unknown): value is WritingInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
