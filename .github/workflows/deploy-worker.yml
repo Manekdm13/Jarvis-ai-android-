@@ -226,7 +226,7 @@ jobs:
             });
           '
           if [[ -n "${JARVIS_PRODUCTION_GATEWAY_URL:-}" ]]; then
-            CUSTOM_ORIGIN="$(node -e '
+            GATEWAY_ORIGIN="$(node -e '
               const raw = process.env.JARVIS_PRODUCTION_GATEWAY_URL;
               let url;
               try { url = new URL(raw || ""); } catch {}
@@ -238,10 +238,12 @@ jobs:
                 process.stderr.write("Configured JARVIS_PRODUCTION_GATEWAY_URL must be an HTTPS custom-domain origin without credentials, path, query, or fragment.\\n");
                 process.exit(2);
               }
-              process.stdout.write(url.origin + "\\n" + hostname.toLowerCase());
+              process.stdout.write(url.origin);
             ')"
-            GATEWAY_ORIGIN="$(printf '%s' "$CUSTOM_ORIGIN" | head -n 1)"
-            CUSTOM_HOSTNAME="$(printf '%s' "$CUSTOM_ORIGIN" | tail -n 1)"
+            CUSTOM_HOSTNAME="$(node -e '
+              const url = new URL(process.env.JARVIS_PRODUCTION_GATEWAY_URL);
+              process.stdout.write(url.hostname.toLowerCase());
+            ')"
             DOMAIN_JSON="$(curl --fail --silent --show-error --get \
               -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
               --data-urlencode "service=$CLOUDFLARE_SCRIPT_NAME" \
