@@ -27,11 +27,14 @@ test("writing artifact creates a protected TXT deliverable after structural chec
     title: "A Clear Essay",
     kind: "essay",
     content: validContent,
-    source_urls: ["https://example.org/source"],
+    provided_reference_urls: ["https://example.org/source"],
   }, { grantedScopes: [] });
   assert.equal(result.ok, true);
   assert.equal(result.data.status, "structural_quality_passed");
   assert.equal(result.data.quality.factualVerification, "not_performed");
+  assert.equal(result.data.sourceProvenance.status, "provided_references_only");
+  assert.deepEqual(result.data.sourceProvenance.consultedSources, []);
+  assert.deepEqual(result.data.providedReferenceUrls, ["https://example.org/source"]);
   assert.equal(created.filename, "A Clear Essay.txt");
   assert.equal(created.content.endsWith("\n"), true);
   assert.match(created.content, /Sources\n\[1\] https:\/\/example\.org\/source/);
@@ -60,7 +63,7 @@ test("writing artifact rejects unsafe source URLs and oversized content before p
   registerIncomeWritingArtifactTool(registry, async () => { writes++; throw new Error("unexpected"); });
   const badUrl = await registry.execute("income.writing.artifact.create", {
     title: "Unsafe source", kind: "research_brief", content: validContent,
-    source_urls: ["https://user:password@example.org/"],
+    provided_reference_urls: ["https://user:password@example.org/"],
   }, { grantedScopes: [] });
   assert.equal(badUrl.ok, false);
   assert.match(badUrl.error, /schema validation/i);
