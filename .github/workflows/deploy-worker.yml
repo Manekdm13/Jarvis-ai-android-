@@ -175,6 +175,18 @@ jobs:
               throw new Error("Production deployment blocked: sensitive Worker binding '" + name + "' must be configured as a secret_text binding.");
             }
           }
+          const requiredPlainTextNames = [
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID"
+          ];
+          for (const name of requiredPlainTextNames) {
+            if (bindingByName.get(name)?.type !== "plain_text") {
+              throw new Error("Production deployment blocked: non-secret identity binding '" + name + "' must be configured as plain_text.");
+            }
+          }
           console.log("Required owner-approval, independent income-qualification, and PPH binding names/types are present. Secret values were not read.");
           NODE
 
