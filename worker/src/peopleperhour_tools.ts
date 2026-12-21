@@ -1217,7 +1217,7 @@ export function registerPeoplePerHourTools(
     registry.register<DeliverableInput, JsonValue>({
       name: "marketplace.peopleperhour.deliverables.submit",
       version: "1.0.0",
-      description: "Deliver a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the file as a message attachment, sends one idempotent WorkStream message, and re-reads the message/attachment before confirming.",
+      description: "Deliver a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the artifact bytes as a message attachment, sends one idempotent WorkStream message, then re-reads the exact message to verify its text and attachment ID/name. The provider attachment bytes are not independently read back by this workflow.",
       requiredScopes: ["owner:approval"],
       timeoutMs: 45_000,
       idempotent: false,
@@ -1287,6 +1287,9 @@ export function registerPeoplePerHourTools(
           messageId,
           filename: artifact.filename,
           artifactId: input.artifact_id,
+          attachmentLinked: true,
+          uploadedContentBytes: new TextEncoder().encode(artifact.content).byteLength,
+          remoteContentReadbackVerified: false,
           attachmentCount: attachments.length,
           idempotencyKey: input.idempotency_key,
           requestId: messageRead.requestId || sent.requestId,
