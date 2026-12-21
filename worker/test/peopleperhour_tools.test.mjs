@@ -1187,17 +1187,24 @@ test("proposal preparation refuses to create an approval command when credits ar
 test("PeoplePerHour message upload accepts safe plain-text writing deliverables with text/plain MIME", async () => {
   let uploaded;
   const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
-    assert.equal(new URL(url).pathname, "/v3/uploads");
-    const file = options.body.get("file");
-    uploaded = { filename: file.name, type: file.type, text: await file.text() };
-    return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt" }, 201);
+    const path = new URL(url).pathname;
+    if (options.method === "POST" && path === "/v3/uploads") {
+      const file = options.body.get("file");
+      uploaded = { filename: file.name, type: file.type, text: await file.text() };
+      return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt" }, 201);
+    }
+    if (options.method === "GET" && path === "/v3/uploads/upload-text-001") {
+      return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt",
+        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
+    throw new Error("Unexpected upload verification request: " + options.method + " " + path);
   });
   const result = await client.uploadMessageFile(
     "completed-essay.txt",
     "A complete essay with a clear opening and conclusion.",
     "jarvis-upload-text-0001",
   );
-  assert.deepEqual(result, { uploadId: "upload-text-001", filename: "completed-essay.txt" });
+  assert.deepEqual(result, { uploadId: "upload-text-001", filename: "completed-essay.txt", metadataReadbackVerified: true });
   assert.deepEqual(uploaded, {
     filename: "completed-essay.txt",
     type: "text/plain",
@@ -1272,6 +1279,10 @@ test("TXT writing artifact completes the approved PeoplePerHour delivery chain w
       upload = { filename: file.name, mime: file.type, content: await file.text() };
       return json({ id: "upload-text-001", purpose: "message", name: file.name }, 201);
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/uploads/upload-text-001") {
+      return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt",
+        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
     if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") {
       postCount++;
       const body = JSON.parse(options.body);
@@ -1309,6 +1320,7 @@ test("TXT writing artifact completes the approved PeoplePerHour delivery chain w
   assert.equal(delivered.data.attachmentLinked, true);
   assert.equal(delivered.data.uploadedContentBytes, new TextEncoder().encode(artifact.content).byteLength);
   assert.equal(delivered.data.remoteContentReadbackVerified, false);
+  assert.equal(delivered.data.uploadMetadataReadbackVerified, true);
   assert.equal(upload.filename, "completed-essay.txt");
   assert.equal(upload.mime, "text/plain");
   assert.equal(upload.content, artifact.content);
