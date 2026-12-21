@@ -1446,3 +1446,64 @@ test("PeoplePerHour upload handle must pass exact metadata and expiry read-back 
   );
   assert.equal(calls, 2);
 });
+
+
+test("WorkStream delivery fails closed without sending a message when upload metadata read-back is invalid", async () => {
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  const artifactId = "01234567-89ab-4cde-8f01-23456789abcd";
+  const artifact = {
+    filename: "reviewed.txt",
+    content: "A completed deliverable with verified local content.",
+    contentType: "text/plain; charset=utf-8",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  let messagePosts = 0;
+  const fetcher = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === "GET" && path === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && path === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "POST" && path === "/v3/uploads") {
+      return json({ id: "upload-meta-fail-001", purpose: "message", name: "reviewed.txt" }, 201);
+    }
+    if (options.method === "GET" && path === "/v3/uploads/upload-meta-fail-001") {
+      return json({ id: "upload-meta-fail-001", purpose: "message", name: "reviewed.txt",
+        expires_at: new Date(Date.now() - 1).toISOString() });
+    }
+    if (options.method === "POST" && path === "/v3/workstreams/301/messages") {
+      messagePosts++;
+      return json({ id: 401 }, 201);
+    }
+    throw new Error("Unexpected request " + options.method + " " + path);
+  };
+  const readiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "qualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+      { id: "dedicated_work_executor", status: "qualified" },
+      { id: "artifact_quality_and_delivery", status: "qualified" },
+      { id: "writing_artifact_delivery", status: "qualified" },
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher,
+    async id => id === artifactId ? artifact : null, readiness);
+  const input = {
+    workstream_id: 301,
+    artifact_id: artifactId,
+    message: "The completed writing deliverable is attached.",
+    idempotency_key: "jarvis-pph-upload-metadata-fail-01",
+  };
+  const name = "marketplace.peopleperhour.deliverables.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /upload metadata read-back could not confirm/i);
+  assert.equal(messagePosts, 0);
+});
