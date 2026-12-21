@@ -45,7 +45,7 @@ internal object JarvisOwnerActionApprovalEnvelope {
 
         val expiresAt = Math.addExact(nowMillis, LIFETIME_MS)
         return linkedMapOf(
-            "schema_version" to 1L,
+            "schema_version" to 2L,
             "owner_id" to ownerId,
             "device_id" to deviceId,
             "signing_key_id" to signingKeyId,
