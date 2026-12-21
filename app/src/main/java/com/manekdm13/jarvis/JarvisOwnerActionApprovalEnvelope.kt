@@ -11,6 +11,7 @@ internal object JarvisOwnerActionApprovalEnvelope {
     fun create(
         ownerId: String,
         signingKeyId: String,
+        deviceId: String,
         toolName: String,
         input: Map<String, Any?>,
         nowMillis: Long = System.currentTimeMillis(),
@@ -43,6 +44,7 @@ internal object JarvisOwnerActionApprovalEnvelope {
         return linkedMapOf(
             "schema_version" to 1L,
             "owner_id" to ownerId,
+            "device_id" to deviceId,
             "signing_key_id" to signingKeyId,
             "approval_id" to approvalId,
             "tool_name" to toolName,
