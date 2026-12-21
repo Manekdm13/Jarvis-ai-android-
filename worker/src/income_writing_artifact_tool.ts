@@ -1,4 +1,4 @@
-import type { ToolRegistry } from "./tool_registry.ts";
+import type { JsonValue, ToolRegistry } from "./tool_registry.ts";
 import { createTextArtifact, type D1ArtifactDatabase } from "./income_artifact_store.ts";
 
 type WritingKind = "essay" | "story" | "article" | "report" | "research_brief" | "other";
@@ -53,7 +53,7 @@ export function registerIncomeWritingArtifactTool(
   registry: ToolRegistry,
   createArtifact: ArtifactCreator,
 ): void {
-  registry.register<WritingInput, Record<string, unknown>>({
+  registry.register<WritingInput, JsonValue>({
     name: "income.writing.artifact.create",
     version: "1.0.0",
     description: "Package JARVIS-authored essay, story, article, report or research brief as a short-lived protected plain-text deliverable. Performs structural checks only; it does not claim factual verification.",
@@ -94,8 +94,8 @@ export function registerIncomeWritingArtifactTool(
         nextStep: "Review the content and sources against the accepted brief, then prepare it for an owner-approved marketplace WorkStream delivery.",
       };
     },
-    verify: (_input, output) => output.status === "structural_quality_passed" &&
-      output.quality !== undefined && output.artifact !== undefined,
+    verify: (_input, output) => output !== null && typeof output === "object" && !Array.isArray(output) &&
+      output.status === "structural_quality_passed" && output.quality !== undefined && output.artifact !== undefined,
   });
 }
 
