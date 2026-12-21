@@ -53,7 +53,12 @@ export async function artifactBearerTokenMatchesDigest(
   for (let index = 0; index < expectedDigest.length; index++) {
     expectedDigest[index] = Number.parseInt(expectedDigestHex.slice(index * 2, index * 2 + 2), 16);
   }
-  return crypto.subtle.timingSafeEqual(actualDigest, expectedDigest);
+  // Cloudflare Workers provides this constant-time extension at runtime;
+  // Wrangler's generated Web Crypto declarations may not yet expose the method.
+  const cloudflareSubtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual(left: Uint8Array, right: Uint8Array): boolean;
+  };
+  return cloudflareSubtle.timingSafeEqual(actualDigest, expectedDigest);
 }
 function safeFilename(value: string, kind: "csv" | "text"): string {
   const extension = TYPES[kind].extension;
