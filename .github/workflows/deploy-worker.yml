@@ -319,14 +319,14 @@ jobs:
               let url;
               try { url = new URL(raw || ""); } catch {}
               const hostname = url?.hostname || "";
-              const isIp = /^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(hostname) || hostname.includes(":");
+              const isIp = hostname.includes(":") || /^[0-9.]+$/.test(hostname);
               if (!url || url.protocol !== "https:" || url.username || url.password ||
                   url.pathname !== "/" || url.search || url.hash || isIp ||
                   hostname.endsWith(".workers.dev") || !hostname.includes(".")) {
-                process.stderr.write("Configured JARVIS_PRODUCTION_GATEWAY_URL must be an HTTPS custom-domain origin without credentials, path, query, or fragment.\\n");
+                process.stderr.write("Configured JARVIS_PRODUCTION_GATEWAY_URL must be an HTTPS custom-domain origin without credentials, path, query, or fragment.\n");
                 process.exit(2);
               }
-              process.stdout.write(url.origin + "\\n" + hostname.toLowerCase());
+              process.stdout.write(url.origin + "\n" + hostname.toLowerCase());
             ')"
             GATEWAY_ORIGIN="$(printf '%s' "$CUSTOM_ORIGIN" | head -n 1)"
             CUSTOM_HOSTNAME="$(printf '%s' "$CUSTOM_ORIGIN" | tail -n 1)"
@@ -349,7 +349,7 @@ jobs:
                   domain.enabled === true
                 );
                 if (response.success !== true || !matches) {
-                  process.stderr.write("Configured custom domain is not enabled and attached to the JARVIS gateway Worker.\\n");
+                  process.stderr.write("Configured custom domain is not enabled and attached to the JARVIS gateway Worker.\n");
                   process.exit(2);
                 }
               });
