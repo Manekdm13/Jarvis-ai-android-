@@ -274,6 +274,22 @@ jobs:
           "$APKSIGNER" verify --verbose "$PRIOR_APK"
           PRIOR_BADGING="$("$AAPT" dump badging "$PRIOR_APK")"
           printf '%s\n' "$PRIOR_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          NEW_BADGING="$("$AAPT" dump badging "$APK_PATH")"
+          printf '%s\n' "$NEW_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          PRIOR_VERSION_CODE="$(printf '%s\n' "$PRIOR_BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          NEW_VERSION_CODE="$(printf '%s\n' "$NEW_BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          test -n "$PRIOR_VERSION_CODE" || {
+            echo "::error::Release blocked: the previous APK version code could not be read."
+            exit 1
+          }
+          test -n "$NEW_VERSION_CODE" || {
+            echo "::error::Release blocked: the new APK version code could not be read."
+            exit 1
+          }
+          test "$NEW_VERSION_CODE" -gt "$PRIOR_VERSION_CODE" || {
+            echo "::error::Release blocked: the new APK version code must be greater than the previous published release."
+            exit 1
+          }
           PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK_PATH" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
           test -n "$PRIOR_CERT" || {
