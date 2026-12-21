@@ -201,8 +201,8 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
     @staticmethod
     def _is_destructive_migration_statement(statement):
         return bool(re.match(
-            r"(?is)^\\s*(DROP\\b|DELETE\\s+FROM\\b|UPDATE\\b|TRUNCATE\\b|"
-            r"ALTER\\s+TABLE\\s+[^\\s]+\\s+(?:DROP|RENAME)\\b)",
+            r"(?is)^\s*(DROP\b|DELETE\s+FROM\b|UPDATE\b|TRUNCATE\b|"
+            r"ALTER\s+TABLE\s+[^\s]+\s+(?:DROP|RENAME)\b)",
             statement,
         ))
 
