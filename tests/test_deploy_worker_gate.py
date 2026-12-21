@@ -227,7 +227,22 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
                         additive_alter or additive_create,
                         f"Pending production migration contains a non-additive statement: {normalized}",
                     )
-                    self.assertNotRegex(normalized, r"\\b(DROP|DELETE|UPDATE|RENAME|TRUNCATE)\\b")
+                    self.assertNotRegex(normalized, r"\b(DROP|DELETE|UPDATE|RENAME|TRUNCATE)\b")
+
+    def test_migration_guard_detects_destructive_sql_keywords(self):
+        destructive = (
+            "DROP TABLE example",
+            "DELETE FROM example",
+            "UPDATE example SET value = 1",
+            "ALTER TABLE example RENAME TO renamed",
+            "TRUNCATE TABLE example",
+        )
+        for statement in destructive:
+            with self.subTest(statement=statement):
+                self.assertRegex(
+                    statement.upper(),
+                    r"\b(DROP|DELETE|UPDATE|RENAME|TRUNCATE)\b",
+                )
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
