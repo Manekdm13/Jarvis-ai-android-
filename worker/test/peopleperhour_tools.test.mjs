@@ -18,6 +18,7 @@ const allQualifiedCapabilities = [
   "owner_delegation_policy",
   "dedicated_work_executor",
   "artifact_quality_and_delivery",
+  "writing_artifact_delivery",
   "earnings_and_payout_tracking",
   "payout_adapter",
   "user_payout_destination",
@@ -398,13 +399,24 @@ test("sandbox upload accepts its documented simulated filename while preserving 
       return json({ token: "sandbox-token-123" });
     }
     if (path === "/v3/sandbox/uploads") {
-      return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg" }, 201);
+      return json({ id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", purpose: "offer", name: "example.jpg" }, 201);
+    }
+    if (path === "/v3/sandbox/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
+      return json({ id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", purpose: "offer", name: "example.jpg",
+        expires_at: "2026-01-12T10:00:00Z" });
     }
     throw new Error("Unexpected sandbox upload request: " + path);
   });
   const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", "jarvis-upload-test-0001");
-  assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv" });
-  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads"]);
+  assert.deepEqual(result, {
+    uploadId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    filename: "reviewed-artifact.csv",
+    metadataReadbackVerified: true,
+    purposeVerified: false,
+    filenameVerified: false,
+    expiryVerified: false,
+  });
+  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads", "/v3/sandbox/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
 });
 
 test("PeoplePerHour upload rejects a provider-returned filename that differs from the reviewed artifact", async () => {
@@ -648,13 +660,17 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
       assert.equal(await file.text(), "company,website\\r\\nAcme,https://acme.example");
       return json({ id: attachment.id, purpose: "message", name: filename }, 201);
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/uploads/" + attachment.id) {
+      return json({ id: attachment.id, purpose: "message", name: filename,
+        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
     if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") {
       assert.deepEqual(JSON.parse(options.body), { text: messageText, upload_ids: [attachment.id] });
       assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-delivery-0001");
       return json(message, 201);
     }
-    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301/messages") {
-      return json([message]);
+    if (options.method === "GET" && parsed.pathname === "/v3/messages/311") {
+      return json(message);
     }
     throw new Error("Unexpected delivery request: " + options.method + " " + parsed.pathname);
   };
@@ -696,10 +712,15 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
   assert.equal(result.data.messageId, 311);
   assert.equal(result.data.filename, filename);
   assert.equal(calls.filter(call => call.path === "/v3/uploads").length, 1);
+  assert.equal(calls.filter(call => call.path === "/v3/uploads/" + attachment.id && call.options.method === "GET").length, 1);
+  assert.equal(result.data.uploadMetadataReadbackVerified, true);
+  assert.equal(result.data.uploadPurposeVerified, true);
+  assert.equal(result.data.uploadFilenameVerified, true);
+  assert.equal(result.data.uploadExpiryVerified, true);
   assert.equal(calls.filter(call => call.path === "/v3/workstreams/301/messages" && call.options.method === "POST").length, 1);
 });
 
-test("WorkStream delivery does not upload or send when the artifact is missing or the WorkStream is closed", async () => {
+test("WorkStream delivery does not upload or send when the WorkStream is closed", async () => {
   let uploadCount = 0;
   let messageCount = 0;
   const fetcher = async (url, options) => {
@@ -712,7 +733,10 @@ test("WorkStream delivery does not upload or send when the artifact is missing o
     return json({});
   };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
-  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, async () => null);
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, async () => ({
+    filename: "verified-leads.csv", content: "company,website\\r\\nAcme,https://acme.example",
+    contentType: "text/csv; charset=utf-8", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }));
   const input = {
     workstream_id: 301,
     artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
@@ -1177,4 +1201,322 @@ test("proposal preparation refuses to create an approval command when credits ar
   }, { grantedScopes: [] });
   assert.equal(result.ok, false);
   assert.match(result.error, /no confirmed proposal credits/i);
+});
+
+
+test("PeoplePerHour message upload accepts safe plain-text writing deliverables with text/plain MIME", async () => {
+  let uploaded;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === "POST" && path === "/v3/uploads") {
+      const file = options.body.get("file");
+      uploaded = { filename: file.name, type: file.type, text: await file.text() };
+      return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt" }, 201);
+    }
+    if (options.method === "GET" && path === "/v3/uploads/upload-text-001") {
+      return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt",
+        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
+    throw new Error("Unexpected upload verification request: " + options.method + " " + path);
+  });
+  const result = await client.uploadMessageFile(
+    "completed-essay.txt",
+    "A complete essay with a clear opening and conclusion.",
+    "jarvis-upload-text-0001",
+  );
+  assert.deepEqual(result, {
+    uploadId: "upload-text-001", filename: "completed-essay.txt",
+    metadataReadbackVerified: true, purposeVerified: true, filenameVerified: true, expiryVerified: true,
+  });
+  assert.deepEqual(uploaded, {
+    filename: "completed-essay.txt",
+    type: "text/plain",
+    text: "A complete essay with a clear opening and conclusion.",
+  });
+});
+
+test("PeoplePerHour message upload rejects unsupported document extensions and mismatched returned filenames", async () => {
+  let calls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    calls++;
+    return json({ id: "upload-text-002", purpose: "message", name: "different.txt" }, 201);
+  });
+  await assert.rejects(
+    client.uploadMessageFile("essay.pdf", "content", "jarvis-upload-text-0002"),
+    /safe CSV or TXT/i,
+  );
+  assert.equal(calls, 0);
+  await assert.rejects(
+    client.uploadMessageFile("essay.txt", "content", "jarvis-upload-text-0003"),
+    /could not be safely confirmed/i,
+  );
+  assert.equal(calls, 1);
+});
+
+
+test("TXT writing artifact completes the approved PeoplePerHour delivery chain with exact message-resource read-back", async () => {
+  const { registerIncomeWritingArtifactTool } = await import("../src/income_writing_artifact_tool.ts");
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  const content = [
+    "This opening paragraph establishes the assignment topic and explains the central question in clear, direct language for the intended reader.",
+    "The second paragraph develops the main point with relevant context, careful reasoning and a clear connection to the accepted brief.",
+    "The third paragraph considers practical implications, distinguishes evidence from interpretation and avoids unsupported claims or invented credentials.",
+    "The conclusion brings the argument together, states the key takeaway and acknowledges any remaining uncertainty that the reader should consider. The final section summarizes the agreed deliverable, makes clear what has and has not been established, and gives the client a concise practical next step without overstating certainty or implying that unsupported information has been independently confirmed.",
+    "The final section summarizes the agreed deliverable, makes clear what has and has not been established, and gives the client a concise practical next step without overstating certainty or implying that unsupported information has been independently confirmed.",
+  ].join("\n\n");
+  const artifactId = "123e4567-e89b-42d3-a456-426614174000";
+  const artifact = {
+    filename: "completed-essay.txt", content,
+    contentType: "text/plain; charset=utf-8", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  let upload;
+  let sentMessage;
+  let postCount = 0;
+  registerIncomeWritingArtifactTool(registry, async (_filename, body) => {
+    artifact.content = body;
+    return {
+      id: artifactId, filename: artifact.filename,
+      downloadUrl: "https://jarvis.example/v1/artifacts/" + artifactId + "?token=" + "a".repeat(43),
+      createdAt: new Date().toISOString(), expiresAt: artifact.expiresAt,
+    };
+  });
+  const writing = await registry.execute("income.writing.artifact.create", {
+    title: "Completed Essay", kind: "essay", content,
+    provided_reference_urls: ["https://example.org/reference"],
+  }, { grantedScopes: [] });
+  assert.equal(writing.ok, true, writing.ok ? "" : writing.error);
+  assert.equal(writing.data.sourceProvenance.status, "provided_references_only");
+  assert.equal(writing.data.sourceProvenance.consultedSources.length, 0);
+  assert.match(artifact.content, /References supplied by requester \(not independently consulted\)/);
+
+  const fetcher = async (url, options) => {
+    const parsed = new URL(url);
+    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: true, prefunded: true });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/uploads") {
+      const file = options.body.get("file");
+      upload = { filename: file.name, mime: file.type, content: await file.text() };
+      return json({ id: "upload-text-001", purpose: "message", name: file.name }, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/uploads/upload-text-001") {
+      return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt",
+        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
+    if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") {
+      postCount++;
+      const body = JSON.parse(options.body);
+      sentMessage = {
+        id: 401, workstream_id: 301, text: body.text,
+        attachments: [{ id: "upload-text-001", name: "completed-essay.txt" }],
+      };
+      assert.deepEqual(body.upload_ids, ["upload-text-001"]);
+      return json({ id: 401 }, 201);
+    }
+    if (options.method === "GET" && parsed.pathname === "/v3/messages/401") {
+      return json(sentMessage);
+    }
+    throw new Error("Unexpected PeoplePerHour request " + options.method + " " + parsed.pathname);
+  };
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher,
+    async id => id === artifactId ? artifact : null);
+  const prepared = await registry.execute("marketplace.peopleperhour.deliverables.prepare", {
+    workstream_id: 301, artifact_id: artifactId, message: "Please find the completed essay attached.",
+  }, { grantedScopes: [] });
+  assert.equal(prepared.ok, true, prepared.ok ? "" : prepared.error);
+  assert.equal(prepared.data.externalActionPerformed, false);
+  assert.match(prepared.data.nextStep, /attached deliverable/i);
+  assert.doesNotMatch(prepared.data.nextStep, /attached CSV/i);
+  const prefix = "approve tool marketplace.peopleperhour.deliverables.submit ";
+  assert.ok(prepared.data.approvalCommand.startsWith(prefix));
+  const approvedInput = JSON.parse(prepared.data.approvalCommand.slice(prefix.length));
+  const delivered = await registry.execute("marketplace.peopleperhour.deliverables.submit", approvedInput, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval("marketplace.peopleperhour.deliverables.submit", approvedInput),
+  });
+  assert.equal(delivered.ok, true, delivered.ok ? "" : delivered.error);
+  assert.equal(delivered.data.delivered, true);
+  assert.equal(delivered.data.filename, "completed-essay.txt");
+  assert.equal(delivered.data.attachmentLinked, true);
+  assert.equal(delivered.data.uploadedContentBytes, new TextEncoder().encode(artifact.content).byteLength);
+  assert.equal(delivered.data.remoteContentReadbackVerified, false);
+  assert.equal(delivered.data.uploadMetadataReadbackVerified, true);
+  assert.equal(upload.filename, "completed-essay.txt");
+  assert.equal(upload.mime, "text/plain");
+  assert.equal(upload.content, artifact.content);
+  assert.equal(sentMessage.text, "Please find the completed essay attached.");
+  assert.equal(sentMessage.attachments[0].id, "upload-text-001");
+  assert.equal(postCount, 1);
+});
+
+test("TXT delivery is blocked before marketplace access without its own qualification", async () => {
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  const artifactId = "123e4567-e89b-42d3-a456-426614174000";
+  const artifact = {
+    filename: "completed-essay.txt", content: "A completed essay.",
+    contentType: "text/plain; charset=utf-8", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  let providerCalls = 0;
+  const fetcher = async () => { providerCalls++; return json({}); };
+  const readiness = async () => ({
+    capabilities: allQualifiedCapabilities.filter(item => item.id !== "writing_artifact_delivery"),
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher,
+    async () => artifact, readiness);
+  const input = {
+    workstream_id: 301, artifact_id: artifactId, message: "Completed essay attached.",
+    idempotency_key: "jarvis-pph-writing-unqualified-01",
+  };
+  const result = await registry.execute("marketplace.peopleperhour.deliverables.submit", input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval("marketplace.peopleperhour.deliverables.submit", input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /writing_artifact_delivery/);
+  assert.equal(providerCalls, 0);
+});
+
+test("PeoplePerHour 409 conflicts instruct reconciliation and never trigger an automatic retry", async () => {
+  let calls = 0;
+  let sentKey;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+    calls++;
+    sentKey = options.headers.get("Idempotency-Key");
+    return new Response(JSON.stringify({ title: "Idempotency conflict" }), {
+      status: 409, headers: { "Content-Type": "application/problem+json" },
+    });
+  });
+  const key = "jarvis-pph-message-conflict-01";
+  await assert.rejects(
+    client.request("POST", "/workstreams/301/messages", {
+      body: { text: "Completed deliverable attached." }, idempotencyKey: key,
+    }),
+    /reconcile the previous operation.*if this was a write, keep its original idempotency key/i,
+  );
+  assert.equal(calls, 1);
+  assert.equal(sentKey, key);
+});
+
+test("PeoplePerHour 429 surfaces Retry-After and does not retry behind the owner's back", async () => {
+  let calls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    calls++;
+    return new Response(JSON.stringify({ title: "Rate limit exceeded" }), {
+      status: 429,
+      headers: { "Content-Type": "application/problem+json", "Retry-After": "11" },
+    });
+  });
+  await assert.rejects(
+    client.request("GET", "/projects/201"),
+    /Retry after 11 seconds/i,
+  );
+  assert.equal(calls, 1);
+});
+
+test("PeoplePerHour 5xx POST outcomes remain ambiguous and are never blindly retried", async () => {
+  let calls = 0;
+  let sentKey;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+    calls++;
+    sentKey = options.headers.get("Idempotency-Key");
+    return new Response(JSON.stringify({ title: "Temporary upstream failure" }), {
+      status: 503, headers: { "Content-Type": "application/problem+json" },
+    });
+  });
+  const key = "jarvis-pph-message-ambiguous-01";
+  await assert.rejects(
+    client.request("POST", "/workstreams/301/messages", {
+      body: { text: "Completed deliverable attached." }, idempotencyKey: key,
+    }),
+    /outcome is unknown.*reconcile it using the same idempotency key/i,
+  );
+  assert.equal(calls, 1);
+  assert.equal(sentKey, key);
+});
+
+
+test("PeoplePerHour upload handle must pass exact metadata and expiry read-back before it can be delivered", async () => {
+  let calls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
+    calls++;
+    const path = new URL(url).pathname;
+    if (options.method === "POST" && path === "/v3/uploads") {
+      return json({ id: "upload-meta-001", purpose: "message", name: "checked.txt" }, 201);
+    }
+    if (options.method === "GET" && path === "/v3/uploads/upload-meta-001") {
+      return json({ id: "upload-meta-001", purpose: "message", name: "checked.txt",
+        expires_at: new Date(Date.now() - 1).toISOString() });
+    }
+    throw new Error("Unexpected request " + options.method + " " + path);
+  });
+  await assert.rejects(
+    client.uploadMessageFile("checked.txt", "A valid text attachment.", "jarvis-upload-meta-0001"),
+    /metadata read-back could not confirm/i,
+  );
+  assert.equal(calls, 2);
+});
+
+
+test("WorkStream delivery fails closed without sending a message when upload metadata read-back is invalid", async () => {
+  const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
+  const artifactId = "01234567-89ab-4cde-8f01-23456789abcd";
+  const artifact = {
+    filename: "reviewed.txt",
+    content: "A completed deliverable with verified local content.",
+    contentType: "text/plain; charset=utf-8",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  let messagePosts = 0;
+  const fetcher = async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === "GET" && path === "/v3/workstreams/301") {
+      return json({ id: 301, project_id: 201, status: "in_progress" });
+    }
+    if (options.method === "GET" && path === "/v3/projects/201") {
+      return json({ id: 201, status: "open", prefunding_required: false, prefunded: false });
+    }
+    if (options.method === "POST" && path === "/v3/uploads") {
+      return json({ id: "upload-meta-fail-001", purpose: "message", name: "reviewed.txt" }, 201);
+    }
+    if (options.method === "GET" && path === "/v3/uploads/upload-meta-fail-001") {
+      return json({ id: "upload-meta-fail-001", purpose: "message", name: "reviewed.txt",
+        expires_at: new Date(Date.now() - 1).toISOString() });
+    }
+    if (options.method === "POST" && path === "/v3/workstreams/301/messages") {
+      messagePosts++;
+      return json({ id: 401 }, 201);
+    }
+    throw new Error("Unexpected request " + options.method + " " + path);
+  };
+  const readiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "qualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+      { id: "dedicated_work_executor", status: "qualified" },
+      { id: "artifact_quality_and_delivery", status: "qualified" },
+      { id: "writing_artifact_delivery", status: "qualified" },
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher,
+    async id => id === artifactId ? artifact : null, readiness);
+  const input = {
+    workstream_id: 301,
+    artifact_id: artifactId,
+    message: "The completed writing deliverable is attached.",
+    idempotency_key: "jarvis-pph-upload-metadata-fail-01",
+  };
+  const name = "marketplace.peopleperhour.deliverables.submit";
+  const result = await registry.execute(name, input, {
+    grantedScopes: ["owner:approval"],
+    ownerApproval: ownerApproval(name, input),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /upload metadata read-back could not confirm/i);
+  assert.equal(messagePosts, 0);
 });

@@ -104,8 +104,13 @@ function toSafeProviderError(status: number, payload: unknown, retryAfter: strin
     isRecord(firstFieldError) && cleanText(firstFieldError.detail, 1, 180)
       ? firstFieldError.detail : "PeoplePerHour API request failed.";
   const requestId = cleanText(record.request_id, 1, 128) ? " Request ID: " + record.request_id : "";
-  const retry = status === 429 && retryAfter ? " Retry after " + retryAfter + " seconds." : "";
-  return new ToolExecutionError(title.slice(0, 180) + requestId + retry, false);
+  const retry = status === 429 && retryAfter
+    ? " Retry after " + retryAfter + " seconds."
+    : "";
+  const conflict = status === 409
+    ? " Reconcile the previous operation and current resource state before retrying; if this was a write, keep its original idempotency key."
+    : "";
+  return new ToolExecutionError(title.slice(0, 180) + requestId + retry + conflict, false);
 }
 
 export class PeoplePerHourClient {
@@ -193,16 +198,18 @@ export class PeoplePerHourClient {
     content: string,
     idempotencyKey: string,
     signal?: AbortSignal,
-  ): Promise<{ uploadId: string; filename: string }> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(filename)) {
-      throw new ToolExecutionError("PeoplePerHour delivery filename is invalid.", false);
+  ): Promise<{ uploadId: string; filename: string; metadataReadbackVerified: true; purposeVerified: boolean; filenameVerified: boolean; expiryVerified: boolean }> {
+    const uploadContentType = filename.toLowerCase().endsWith(".csv") ? "text/csv" :
+      filename.toLowerCase().endsWith(".txt") ? "text/plain" : null;
+    if (!uploadContentType || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:csv|txt)$/i.test(filename)) {
+      throw new ToolExecutionError("PeoplePerHour delivery filename must be a safe CSV or TXT filename.", false);
     }
     if (!IDEMPOTENCY_PATTERN.test(idempotencyKey)) {
       throw new ToolExecutionError("PeoplePerHour upload idempotency key is invalid.", false);
     }
     const bytes = new TextEncoder().encode(content);
     if (bytes.byteLength < 1 || bytes.byteLength > 50_000) {
-      throw new ToolExecutionError("Only non-empty CSV deliverables up to 50 KB can be uploaded by this workflow.", false);
+      throw new ToolExecutionError("Only non-empty CSV or plain-text deliverables up to 50 KB can be uploaded by this workflow.", false);
     }
     const token = await this.getBearerToken(signal);
     const origin = this.apiKey ? LIVE_ORIGIN : SANDBOX_ORIGIN;
@@ -210,7 +217,7 @@ export class PeoplePerHourClient {
     new Uint8Array(ownedFileBuffer).set(bytes);
     const form = new FormData();
     form.set("purpose", "message");
-    form.set("file", new Blob([ownedFileBuffer], { type: "text/csv" }), filename);
+    form.set("file", new Blob([ownedFileBuffer], { type: uploadContentType }), filename);
     let response: Response;
     try {
       response = await this.fetcher(origin + "/uploads", {
@@ -263,10 +270,13 @@ export class PeoplePerHourClient {
       : undefined;
     const confirmedFilename = returnedFilename === undefined ? filename : returnedFilename;
     const sandboxUsesSimulatedFilename = this.mode === "sandbox";
+    const documentedSandboxUploadFixture = sandboxUsesSimulatedFilename && isRecord(data) &&
+      data.id === "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" &&
+      data.purpose === "offer" && data.name === "example.jpg";
     if (!uploadId || !isRecord(data) ||
-        (data.purpose !== undefined && data.purpose !== "message") ||
+        (data.purpose !== undefined && data.purpose !== "message" && !documentedSandboxUploadFixture) ||
         (!sandboxUsesSimulatedFilename &&
-          (!isSafeCsvFilename(confirmedFilename) || confirmedFilename !== filename))) {
+          (!isSafeMessageFilename(confirmedFilename) || confirmedFilename !== filename))) {
       const keys = isRecord(data) ? Object.keys(data).sort().join(",") : "non-object";
       const purpose = isRecord(data) && typeof data.purpose === "string" ? data.purpose : "not-returned";
       throw new ToolExecutionError(
@@ -281,7 +291,50 @@ export class PeoplePerHourClient {
     const verifiedFilename = sandboxUsesSimulatedFilename
       ? filename
       : (confirmedFilename as string);
-    return { uploadId, filename: verifiedFilename };
+
+    // The documented PPH upload resource exposes metadata, not downloadable bytes.
+    // Read it back before consuming the single-use upload handle; never claim a
+    // byte-for-byte provider readback that this API does not offer.
+    const metadataResult = await this.request("GET", "/uploads/" + encodeURIComponent(uploadId), { signal });
+    const metadata = isRecord(metadataResult.data) ? metadataResult.data : null;
+    const metadataExpiry = metadata && typeof metadata.expires_at === "string"
+      ? Date.parse(metadata.expires_at) : NaN;
+    const metadataChecks = {
+      id: Boolean(metadata && metadata.id === uploadId),
+      purpose: Boolean(metadata && metadata.purpose === "message"),
+      filename: Boolean(metadata && metadata.name === verifiedFilename),
+      expiryPresent: Number.isFinite(metadataExpiry),
+      expiryFuture: Number.isFinite(metadataExpiry) && metadataExpiry > Date.now(),
+    };
+    // PPH documents one fixed sandbox upload fixture (purpose=offer, name=example.jpg,
+    // expires_at=2026-01-12). Sandbox writes never persist, so accept only that
+    // exact documented fixture shape while explicitly reporting which metadata
+    // fields are not verified. The live path has no such exception.
+    const documentedSandboxFixture = sandboxUsesSimulatedFilename &&
+      metadata?.purpose === "offer" && metadata?.name === "example.jpg";
+    const sandboxMetadataAccepted = sandboxUsesSimulatedFilename &&
+      (metadataChecks.purpose && metadataChecks.filename || documentedSandboxFixture) &&
+      metadataChecks.expiryPresent &&
+      (metadataChecks.expiryFuture || documentedSandboxFixture);
+    const liveMetadataAccepted = !sandboxUsesSimulatedFilename &&
+      metadataChecks.purpose && metadataChecks.filename && metadataChecks.expiryFuture;
+    if (!metadataChecks.id || !(sandboxMetadataAccepted || liveMetadataAccepted)) {
+      throw new ToolExecutionError(
+        "PeoplePerHour upload metadata read-back could not confirm the unused message attachment " +
+        "(id=" + metadataChecks.id + ", purpose=" + metadataChecks.purpose +
+        ", filename=" + metadataChecks.filename + ", expiryPresent=" + metadataChecks.expiryPresent +
+        ", expiryFuture=" + metadataChecks.expiryFuture + "). No WorkStream message was sent; reconcile the upload before retrying.",
+        false,
+      );
+    }
+    return {
+      uploadId,
+      filename: verifiedFilename,
+      metadataReadbackVerified: true,
+      purposeVerified: metadataChecks.purpose,
+      filenameVerified: metadataChecks.filename,
+      expiryVerified: metadataChecks.expiryFuture,
+    };
   }
 
   async request(
@@ -612,9 +665,13 @@ async function requireInvoiceableWorkstream(
   return context;
 }
 
-function isSafeCsvFilename(value: unknown): value is string {
+function isSafeMessageFilename(value: unknown): value is string {
   return typeof value === "string" &&
-    /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(value);
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:csv|txt)$/i.test(value);
+}
+function isSupportedMessageArtifact(artifact: { filename: string; contentType: string }): boolean {
+  return (artifact.contentType === "text/csv; charset=utf-8" && isSafeMessageFilename(artifact.filename) && artifact.filename.toLowerCase().endsWith(".csv")) ||
+    (artifact.contentType === "text/plain; charset=utf-8" && isSafeMessageFilename(artifact.filename) && artifact.filename.toLowerCase().endsWith(".txt"));
 }
 
 function newPphIdempotencyKey(): string {
@@ -1155,7 +1212,7 @@ export function registerPeoplePerHourTools(
     registry.register<DeliverablePreparationInput, JsonValue>({
       name: "marketplace.peopleperhour.deliverables.prepare",
       version: "1.0.0",
-      description: "Prepare, but never send, a verified JARVIS CSV artifact to an active PeoplePerHour WorkStream. Returns an exact Android owner-approval command.",
+      description: "Prepare, but never send, a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Returns an exact Android owner-approval command.",
       requiredScopes: [],
       timeoutMs: 20_000,
       idempotent: false,
@@ -1167,10 +1224,9 @@ export function registerPeoplePerHourTools(
           artifactReader(input.artifact_id),
         ]);
         const { workstream, project } = workstreamContext;
-        if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
-            !isSafeCsvFilename(artifact.filename) ||
+        if (!artifact || !isSupportedMessageArtifact(artifact) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) || Date.parse(artifact.expiresAt) <= Date.now()) {
-          throw new ToolExecutionError("The JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
+          throw new ToolExecutionError("The JARVIS deliverable artifact is missing, expired or failed integrity validation.", false);
         }
         const approvedInput: DeliverableInput = { ...input, idempotency_key: newPphIdempotencyKey() };
         const tool = "marketplace.peopleperhour.deliverables.submit";
@@ -1196,7 +1252,7 @@ export function registerPeoplePerHourTools(
           idempotencyKey: approvedInput.idempotency_key,
           externalActionPerformed: false,
           approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
-          nextStep: "Review the exact message and attached CSV. Send the command only when ready for Android biometric approval.",
+          nextStep: "Review the exact message and attached deliverable. Send the command only when ready for Android biometric approval.",
         };
       },
       verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
@@ -1207,7 +1263,7 @@ export function registerPeoplePerHourTools(
     registry.register<DeliverableInput, JsonValue>({
       name: "marketplace.peopleperhour.deliverables.submit",
       version: "1.0.0",
-      description: "Deliver a verified JARVIS CSV artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the file as a message attachment, sends one idempotent WorkStream message, and re-reads the message/attachment before confirming.",
+      description: "Deliver a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the artifact bytes as a message attachment, sends one idempotent WorkStream message, then re-reads the exact message to verify its text and attachment ID/name. The provider attachment bytes are not independently read back by this workflow.",
       requiredScopes: ["owner:approval"],
       timeoutMs: 45_000,
       idempotent: false,
@@ -1221,17 +1277,21 @@ export function registerPeoplePerHourTools(
           "dedicated_work_executor",
           "artifact_quality_and_delivery",
         ]);
-        const [workstreamContext, artifact] = await Promise.all([
-          requireFundedWorkstream(client, input.workstream_id, context.signal),
-          artifactReader(input.artifact_id),
-        ]);
-        const { workstream, project } = workstreamContext;
-        if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
-            !isSafeCsvFilename(artifact.filename) ||
+        const artifact = await artifactReader(input.artifact_id);
+        if (!artifact || !isSupportedMessageArtifact(artifact) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) ||
             Date.parse(artifact.expiresAt) <= Date.now()) {
-          throw new ToolExecutionError("The requested JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
+          throw new ToolExecutionError("The requested JARVIS deliverable artifact is missing, expired or failed integrity validation.", false);
         }
+        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [
+          "marketplace_access",
+          "owner_authenticated_session",
+          "owner_delegation_policy",
+          "dedicated_work_executor",
+          "artifact_quality_and_delivery",
+          ...(artifact.contentType === "text/plain; charset=utf-8" ? ["writing_artifact_delivery"] : []),
+        ]);
+        const { workstream, project } = await requireFundedWorkstream(client, input.workstream_id, context.signal);
         const uploadKey = await uploadIdempotencyKey(input.idempotency_key);
         const staged = await client.uploadMessageFile(
           artifact.filename,
@@ -1248,14 +1308,12 @@ export function registerPeoplePerHourTools(
           throw new ToolExecutionError("The attachment was staged but PPH did not confirm a message ID. Reconcile this WorkStream before retrying.", false);
         }
         const messageId = positiveId(sent.data.id)!;
-        // The documented API exposes messages as a WorkStream collection, not
-        // through a standalone GET /messages/{id} endpoint.
-        const messagePage = await client.request("GET", "/workstreams/" + input.workstream_id + "/messages", {
-          query: { limit: 100 },
+        // Read back the exact message resource returned by the create operation.
+        // This avoids relying on list ordering or a first-page pagination window.
+        const messageRead = await client.request("GET", "/messages/" + messageId, {
           signal: context.signal,
         });
-        const message = extractPageItems(messagePage.data)
-          .find(item => positiveId(item.id) === messageId);
+        const message = isRecord(messageRead.data) ? messageRead.data : null;
         const attachments = message && Array.isArray(message.attachments) ? message.attachments : [];
         const attachmentConfirmed = attachments.some(raw => {
           if (!isRecord(raw) || raw.id !== staged.uploadId) return false;
@@ -1275,13 +1333,23 @@ export function registerPeoplePerHourTools(
           messageId,
           filename: artifact.filename,
           artifactId: input.artifact_id,
+          attachmentLinked: true,
+          uploadedContentBytes: new TextEncoder().encode(artifact.content).byteLength,
+          remoteContentReadbackVerified: false,
+          uploadMetadataReadbackVerified: staged.metadataReadbackVerified,
+          uploadPurposeVerified: staged.purposeVerified,
+          uploadFilenameVerified: staged.filenameVerified,
+          uploadExpiryVerified: staged.expiryVerified,
           attachmentCount: attachments.length,
           idempotencyKey: input.idempotency_key,
-          requestId: messagePage.requestId || sent.requestId,
+          requestId: messageRead.requestId || sent.requestId,
         };
       },
       verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
         output.delivered === true && output.workstreamId === input.workstream_id &&
+        output.uploadMetadataReadbackVerified === true && output.attachmentLinked === true &&
+        (output.environment !== "live" ||
+          (output.uploadPurposeVerified === true && output.uploadFilenameVerified === true && output.uploadExpiryVerified === true)) &&
         positiveId(output.messageId) !== null && output.artifactId === input.artifact_id &&
         typeof output.filename === "string" && output.idempotencyKey === input.idempotency_key,
     });
@@ -1307,7 +1375,7 @@ export function registerPeoplePerHourTools(
   registry.register<Record<string, never>, JsonValue>({
     name: "marketplace.peopleperhour.earnings.read",
     version: "1.0.0",
-    description: "Read PeoplePerHour invoice totals, earned amounts and available platform balances. Does not verify a Pakistani withdrawal destination or initiate a withdrawal.",
+    description: "Read PeoplePerHour invoice totals, earned amounts and available platform balances. Does not verify any user withdrawal destination or initiate a withdrawal.",
     requiredScopes: [],
     timeoutMs: 18_000,
     idempotent: true,

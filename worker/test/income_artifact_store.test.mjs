@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createCsvArtifact, readCsvArtifact, readCsvArtifactForOwner } from "../src/income_artifact_store.ts";
+import { createCsvArtifact, createTextArtifact, readCsvArtifact, readCsvArtifactForOwner, readIncomeArtifact, readIncomeArtifactForOwner } from "../src/income_artifact_store.ts";
 
 class MemoryD1 {
   row = null;
@@ -18,12 +18,12 @@ class MemoryD1 {
           db.row = {
             artifact_id: values[0],
             filename: values[1],
-            content_type: "text/csv; charset=utf-8",
-            content: values[2],
-            content_sha256: values[3],
-            access_token_sha256: values[4],
-            created_at: values[5],
-            expires_at: values[6],
+            content_type: values[2],
+            content: values[3],
+            content_sha256: values[4],
+            access_token_sha256: values[5],
+            created_at: values[6],
+            expires_at: values[7],
           };
           return {};
         }
@@ -97,4 +97,31 @@ test("owner artifact reader rejects expired and tampered content", async () => {
   const second = await createCsvArtifact(db, "https://jarvis.example", "Verified leads", "company,website", now);
   db.row.content = "tampered";
   assert.equal(await readCsvArtifactForOwner(db, second.id, now), null);
+});
+
+test("plain-text writing artifacts are protected, integrity-checked and owner-readable", async () => {
+  const db = new MemoryD1();
+  const now = Date.parse("2026-12-21T00:00:00.000Z");
+  const content = "An essay with several paragraphs.\\n\\nThe second paragraph develops the argument.";
+  const artifact = await createTextArtifact(db, "https://jarvis.example", "A Clear Essay", content, now);
+  const token = new URL(artifact.downloadUrl).searchParams.get("token");
+  assert.equal(artifact.filename, "a-clear-essay.txt");
+  assert.ok(token);
+  const publicRead = await readIncomeArtifact(db, artifact.id, token, now + 1000);
+  assert.equal(publicRead.contentType, "text/plain; charset=utf-8");
+  assert.equal(publicRead.content, content);
+  assert.equal(await readCsvArtifact(db, artifact.id, token, now), null);
+  const ownerRead = await readIncomeArtifactForOwner(db, artifact.id, now + 1000);
+  assert.equal(ownerRead.filename, "a-clear-essay.txt");
+  assert.equal(ownerRead.contentType, "text/plain; charset=utf-8");
+  assert.equal(await readCsvArtifactForOwner(db, artifact.id, now + 1000), null);
+});
+
+test("plain-text artifacts reject empty, NUL-containing, oversized and insecure-origin input", async () => {
+  const db = new MemoryD1();
+  const now = Date.parse("2026-12-21T00:00:00.000Z");
+  await assert.rejects(createTextArtifact(db, "https://jarvis.example", "Empty", "", now), /non-empty/i);
+  await assert.rejects(createTextArtifact(db, "https://jarvis.example", "Binary", "a\u0000b", now), /NUL/i);
+  await assert.rejects(createTextArtifact(db, "https://jarvis.example", "Large", "x".repeat(50_001), now), /50 KB/i);
+  await assert.rejects(createTextArtifact(db, "http://jarvis.example", "Insecure", "text", now), /HTTPS/i);
 });
