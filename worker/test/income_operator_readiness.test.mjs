@@ -180,6 +180,28 @@ test("a missing tool or missing qualification blocks the whole income workflow",
   assert.equal(result.incomeWorkflowReady, false);
   assert.equal(result.capabilities.find((item) => item.id === "artifact_quality_and_delivery")?.status,
     "missing");
+  assert.equal(result.capabilities.find((item) => item.id === "writing_artifact_delivery")?.status,
+    "missing");
+});
+
+test("writing delivery requires its own signed qualification and both artifact and WorkStream tools", () => {
+  const result = assessIncomeOperatorReadiness(
+    allRequiredTools.filter((name) => name !== "income.writing.artifact.create"),
+    allQualifications,
+    allQualificationsAttestation,
+  );
+  assert.equal(result.incomeWorkflowReady, false);
+  assert.equal(result.capabilities.find((item) => item.id === "writing_artifact_delivery")?.status, "missing");
+
+  const missingEvidence = { ...allQualifications };
+  delete missingEvidence.writingArtifactDeliveryQualified;
+  const unqualified = assessIncomeOperatorReadiness(
+    allRequiredTools,
+    missingEvidence,
+    attestationFor(missingEvidence),
+  );
+  assert.equal(unqualified.incomeWorkflowReady, false);
+  assert.equal(unqualified.capabilities.find((item) => item.id === "writing_artifact_delivery")?.status, "wired_unqualified");
 });
 
 test("business research is not ready for a Google Sheets client brief without Sheets tools", () => {
