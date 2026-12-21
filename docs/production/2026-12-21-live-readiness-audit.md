@@ -99,3 +99,39 @@ A follow-up count query confirmed `device_app_keys` has zero rows total, not mer
 - PR #339 current head `1b0af9a25ffdbe99c6d4a649fecb9a79b3dac3e8`: Android `build`, `worker-typecheck`, and `live-self-improvement-integration` passed; `emulator-smoke-test` remains in progress. Firecracker `firecracker-unit-tests` passed; `guest-image-build` remains in progress and KVM/Vsock qualification has not completed.
 
 All four PRs remain draft, open, mergeable and unmerged. Pending checks are not counted as passes. These CI statuses do not prove production secrets, live provider credentials, schema application, device enrollment, hardware-backed biometric operation on the Redmi, payout eligibility or withdrawal settlement.
+## Additional verified changes and current validation — 2026-12-21
+
+### Owner-approved device identity selection
+
+PR #341 (fix/dedicated-host-primary-gateway-identity-20261221) fixes the Android identity selector: when a dedicated host is paired, the dedicated-host ID is now used for both the authenticated gateway request header and the signed owner-action envelope. Existing legacy-only installations retain a compatibility fallback; no Termux execution is enabled by this change. The Android instrumentation test verifies the selected device ID and the request signature with the dedicated-host Keystore public key.
+
+Current PR #341 head: 8c003cd648a9f1eb8a8d6a00ee18bb9550c43e00.
+- Android build, Worker type-check and live self-improvement integration: passed.
+- Firecracker unit tests, guest image build and KVM/Vsock smoke: passed.
+- Android emulator smoke test: still in progress at this snapshot.
+- Physical Redmi Note 13 4G key-attestation/biometric and actual dedicated-host pairing: not yet verified.
+
+### Production deployment gate
+
+PR #337 is now based on PR #339 and validates the production hostname before any remote migration or Worker deployment:
+- Requires GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL.
+- Requires HTTPS, rejects credentials, path/query/fragment, IP literals and workers.dev.
+- Uses the Cloudflare read-only Worker Domains API to verify the exact hostname is enabled and attached to service jarvis-ai-gateway.
+- Exports that verified origin for the post-deploy public /health probe.
+- The health probe requires ok: true, service identity JARVIS AI Gateway and checks.device_db === ok.
+- The production deploy workflow still requires explicit manual dispatch and the deploy_production confirmation; it was not dispatched.
+
+PR #337 head was still awaiting its latest Android/Worker workflow result at this snapshot. Its previous intermediate runs were cancelled as the branch was updated; only the newest head's run should count.
+
+Cloudflare's read-only API architecture inspection found no custom domain or route attached to the currently deployed gateway; only the workers.dev hostname was observed. Therefore JARVIS_PRODUCTION_GATEWAY_URL still needs a real custom domain configured and verified before deployment can proceed.
+
+### CI snapshot
+
+- PR #336 device-bound owner approval, head 6af9a97efd60d43ffea2da003047329944ad2d5f: Android build, Worker type-check, live self-improvement integration and emulator smoke passed; Firecracker unit tests, guest-image build and KVM/Vsock smoke passed. Live-browser and signed-installable-APK jobs were skipped.
+- PR #338 long exact-input review gate, head 1b75d2e533893462ed6d499cba98679917c85db4: Android build, Worker type-check, live self-improvement integration and emulator smoke passed; the three owner-review instrumentation tests passed. Firecracker's three runnable jobs passed. Live-browser and signed-installable-APK jobs were skipped.
+- PR #339 D1-aware /health, head 1b0af9a25ffdbe99c6d4a649fecb9a79b3dac3e8: Android build, Worker type-check, live self-improvement integration, emulator smoke, Firecracker unit tests, guest-image build and KVM/Vsock smoke passed. Live-browser and signed-installable-APK jobs were skipped.
+- PR #340 PPH payout API documentation, head fea3de15c5f40c2288a25c0d30b5255545847c08: Android build, Worker type-check, live self-improvement integration and emulator smoke passed. Live-browser and signed-installable-APK jobs were skipped.
+- PR #341 dedicated-host identity selection: the Android build, Worker type-check, live self-improvement integration and all three Firecracker jobs passed; emulator smoke was still in progress.
+- PR #337 deploy gate: latest head 83d96cb68309351a2b7c1f73026af6f9fa4de5ea had an Android workflow queued; do not claim the updated deploy workflow/test suite passed until its current run completes.
+
+All PRs #335–#341 remain draft and unmerged. No production secrets were read, no custom domain was provisioned, no D1 migration or Worker deployment occurred, and no APK was released or installed. The release decision remains NOT PRODUCTION READY.
