@@ -107,6 +107,15 @@ function validateResearchComparisonInput(value: unknown): value is { dimensions:
     new Set(record.dimensions.map((item) => (item as string).trim().toLowerCase())).size === record.dimensions.length;
 }
 
+function isSearchEngineHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\\.$/, "");
+  return /(^|\\.)google\\.(?:[a-z]{2,3}|co\\.[a-z]{2,3}|com\\.[a-z]{2,3})$/i.test(host) ||
+    host === "bing.com" || host.endsWith(".bing.com") ||
+    host === "search.yahoo.com" || host.endsWith(".search.yahoo.com") ||
+    host === "duckduckgo.com" || host.endsWith(".duckduckgo.com") ||
+    host === "search.brave.com" || host === "yandex.com" || host === "yandex.ru";
+}
+
 function trustedPublicResults(value: unknown): WebSearchResult[] {
   if (!value || typeof value !== "object" || !Array.isArray((value as WebSearchOutput).results)) {
     throw new Error("Research provider returned an invalid result payload.");
@@ -117,8 +126,7 @@ function trustedPublicResults(value: unknown): WebSearchResult[] {
     try {
       const url = new URL(item.url);
       return url.protocol === "https:" && url.hostname.includes(".") &&
-        !url.username && !url.password && url.hostname !== "google.com" &&
-        !url.hostname.endsWith(".google.com");
+        !url.username && !url.password && !isSearchEngineHost(url.hostname);
     } catch { return false; }
   }).slice(0, 8).map((item) => ({
     title: item.title.slice(0, 240), url: item.url.slice(0, 2048), snippet: item.snippet.slice(0, 600),
@@ -138,8 +146,7 @@ function verifyTrustedPublicResults(value: unknown): value is WebSearchOutput {
     try {
       const url = new URL(result.url);
       return url.protocol === "https:" && url.hostname.includes(".") &&
-        !url.username && !url.password && url.hostname !== "google.com" &&
-        !url.hostname.endsWith(".google.com");
+        !url.username && !url.password && !isSearchEngineHost(url.hostname);
     } catch { return false; }
   });
 }
