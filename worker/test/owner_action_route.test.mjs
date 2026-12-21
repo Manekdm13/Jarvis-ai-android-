@@ -51,6 +51,7 @@ async function fixture() {
   const envelope = {
     schema_version: 1,
     owner_id: "jarvis-owner-ci",
+    device_id: "android-ci-device",
     signing_key_id: "owner-key-ci",
     approval_id: "owner-approval-route-ci-123",
     tool_name: "math.calculate",
@@ -149,6 +150,33 @@ test("owner action route rejects unknown tool names even when the envelope is co
   assert.equal(result.status, 403);
 });
 
+test("owner action route rejects a signed approval presented by another paired Android device", async () => {
+  const { env, envelope, sign } = await fixture();
+  const signed = await sign({
+    ...envelope,
+    tool_name: "marketplace.test.proposals.submit",
+    input: { proposal: "owner-reviewed" },
+  });
+  let routerConstructed = false;
+  const response = await responseJson(await handleOwnerActionExecution(
+    new Request("https://jarvis.example/v1/owner/actions/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(signed),
+    }),
+    env,
+    "different-android-device",
+    "https://jarvis.example",
+    () => {
+      routerConstructed = true;
+      throw new Error("Router must not be constructed for a device-mismatched approval.");
+    },
+  ));
+  assert.equal(response.status, 401);
+  assert.match(response.body.error, /different paired device/i);
+  assert.equal(routerConstructed, false);
+});
+
 test("owner action route rejects an envelope signed for a different pinned owner", async () => {
   const { envelope, sign, send, env } = await fixture();
   const signed = await sign(envelope);
@@ -207,7 +235,7 @@ test("owner action route executes one exact signed action and blocks replay with
       body: JSON.stringify(signed),
     }),
     env,
-    "paired-device-ci",
+    "android-ci-device",
     "https://jarvis.example",
     routerFactory,
   );
@@ -306,7 +334,7 @@ test("owner action route executes a real PeoplePerHour adapter through biometric
       body: JSON.stringify(signed),
     }),
     env,
-    "paired-device-ci",
+    "android-ci-device",
     "https://jarvis.example",
     routerFactory,
   );
@@ -357,7 +385,7 @@ test("owner action route never manufactures additional tool scopes", async () =>
       body: JSON.stringify(signed),
     }),
     env,
-    "paired-device-ci",
+    "android-ci-device",
     "https://jarvis.example",
     routerFactory,
   ));
@@ -389,7 +417,7 @@ test("owner action route fails closed when durable D1 approval storage is unavai
     new Request("https://jarvis.example/v1/owner/actions/execute", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(signed),
     }),
-    env, "paired-device-ci", "https://jarvis.example", routerFactory,
+    env, "android-ci-device", "https://jarvis.example", routerFactory,
   ));
   assert.equal(response.status, 503);
   assert.match(response.body.error, /durable one-time owner approval storage is unavailable/i);
@@ -423,7 +451,7 @@ test("owner action route does not report success when the provider postcondition
     new Request("https://jarvis.example/v1/owner/actions/execute", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(signed),
     }),
-    env, "paired-device-ci", "https://jarvis.example", routerFactory,
+    env, "android-ci-device", "https://jarvis.example", routerFactory,
   ));
   assert.equal(response.status, 409);
   assert.match(response.body.error, /output failed verification/i);
