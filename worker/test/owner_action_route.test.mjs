@@ -213,7 +213,7 @@ test("owner action route executes one exact signed action and blocks replay with
   );
 
   const first = await responseJson(await sendToAuthenticatedHandler());
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(first.body.ok, true);
   assert.equal(first.body.approvalId, signed.approval_id);
   assert.equal(first.body.tool, toolName);
