@@ -288,75 +288,50 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
-          ACCOUNT_SUBDOMAIN_JSON="$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")"
-          SUBDOMAIN="$(printf '%s' "$ACCOUNT_SUBDOMAIN_JSON" | node -e '
-            let raw = "";
-            process.stdin.on("data", chunk => raw += chunk);
-            process.stdin.on("end", () => {
-              const response = JSON.parse(raw);
-              const value = response.result?.subdomain;
-              if (response.success !== true || typeof value !== "string" ||
-                  !/^[a-z0-9-]{1,63}$/.test(value)) process.exit(2);
-              process.stdout.write(value);
-            });
+          if [[ -z "${JARVIS_PRODUCTION_GATEWAY_URL:-}" ]]; then
+            echo "::error::Set the GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL to the HTTPS origin of the JARVIS custom production domain before deployment."
+            exit 1
+          fi
+          CUSTOM_ORIGIN="$(node -e '
+            const raw = process.env.JARVIS_PRODUCTION_GATEWAY_URL;
+            let url;
+            try { url = new URL(raw || ""); } catch {}
+            const hostname = url?.hostname || "";
+            const isIp = hostname.includes(":") || /^[0-9.]+$/.test(hostname);
+            if (!url || url.protocol !== "https:" || url.username || url.password ||
+                url.pathname !== "/" || url.search || url.hash || isIp ||
+                hostname.endsWith(".workers.dev") || !hostname.includes(".")) {
+              process.stderr.write("Configured JARVIS_PRODUCTION_GATEWAY_URL must be an HTTPS custom-domain origin without credentials, path, query, or fragment.\n");
+              process.exit(2);
+            }
+            process.stdout.write(url.origin + "\n" + hostname.toLowerCase());
           ')"
-          SCRIPT_SUBDOMAIN_JSON="$(curl --fail --silent --show-error \
+          GATEWAY_ORIGIN="$(printf '%s' "$CUSTOM_ORIGIN" | head -n 1)"
+          CUSTOM_HOSTNAME="$(printf '%s' "$CUSTOM_ORIGIN" | tail -n 1)"
+          DOMAIN_JSON="$(curl --fail --silent --show-error --get \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$CLOUDFLARE_SCRIPT_NAME/subdomain")"
-          printf '%s' "$SCRIPT_SUBDOMAIN_JSON" | node -e '
+            --data-urlencode "service=$CLOUDFLARE_SCRIPT_NAME" \
+            --data-urlencode "hostname=$CUSTOM_HOSTNAME" \
+            --data-urlencode "enabled=true" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains")"
+          printf '%s' "$DOMAIN_JSON" | CUSTOM_HOSTNAME="$CUSTOM_HOSTNAME" CLOUDFLARE_SCRIPT_NAME="$CLOUDFLARE_SCRIPT_NAME" node -e '
             let raw = "";
             process.stdin.on("data", chunk => raw += chunk);
             process.stdin.on("end", () => {
               const response = JSON.parse(raw);
-              if (response.success !== true || response.result?.enabled !== true) process.exit(2);
-            });
-          '
-          if [[ -n "${JARVIS_PRODUCTION_GATEWAY_URL:-}" ]]; then
-            CUSTOM_ORIGIN="$(node -e '
-              const raw = process.env.JARVIS_PRODUCTION_GATEWAY_URL;
-              let url;
-              try { url = new URL(raw || ""); } catch {}
-              const hostname = url?.hostname || "";
-              const isIp = hostname.includes(":") || /^[0-9.]+$/.test(hostname);
-              if (!url || url.protocol !== "https:" || url.username || url.password ||
-                  url.pathname !== "/" || url.search || url.hash || isIp ||
-                  hostname.endsWith(".workers.dev") || !hostname.includes(".")) {
-                process.stderr.write("Configured JARVIS_PRODUCTION_GATEWAY_URL must be an HTTPS custom-domain origin without credentials, path, query, or fragment.\n");
+              const hostname = process.env.CUSTOM_HOSTNAME;
+              const service = process.env.CLOUDFLARE_SCRIPT_NAME;
+              const matches = Array.isArray(response.result) && response.result.some(domain =>
+                domain.hostname?.toLowerCase() === hostname &&
+                domain.service === service &&
+                domain.enabled === true
+              );
+              if (response.success !== true || !matches) {
+                process.stderr.write("Configured custom domain is not enabled and attached to the JARVIS gateway Worker.\n");
                 process.exit(2);
               }
-              process.stdout.write(url.origin + "\n" + hostname.toLowerCase());
-            ')"
-            GATEWAY_ORIGIN="$(printf '%s' "$CUSTOM_ORIGIN" | head -n 1)"
-            CUSTOM_HOSTNAME="$(printf '%s' "$CUSTOM_ORIGIN" | tail -n 1)"
-            DOMAIN_JSON="$(curl --fail --silent --show-error --get \
-              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              --data-urlencode "service=$CLOUDFLARE_SCRIPT_NAME" \
-              --data-urlencode "hostname=$CUSTOM_HOSTNAME" \
-              --data-urlencode "enabled=true" \
-              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains")"
-            printf '%s' "$DOMAIN_JSON" | CUSTOM_HOSTNAME="$CUSTOM_HOSTNAME" CLOUDFLARE_SCRIPT_NAME="$CLOUDFLARE_SCRIPT_NAME" node -e '
-              let raw = "";
-              process.stdin.on("data", chunk => raw += chunk);
-              process.stdin.on("end", () => {
-                const response = JSON.parse(raw);
-                const hostname = process.env.CUSTOM_HOSTNAME;
-                const service = process.env.CLOUDFLARE_SCRIPT_NAME;
-                const matches = Array.isArray(response.result) && response.result.some(domain =>
-                  domain.hostname?.toLowerCase() === hostname &&
-                  domain.service === service &&
-                  domain.enabled === true
-                );
-                if (response.success !== true || !matches) {
-                  process.stderr.write("Configured custom domain is not enabled and attached to the JARVIS gateway Worker.\n");
-                  process.exit(2);
-                }
-              });
-            '
-          else
-            GATEWAY_ORIGIN="https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev"
-          fi
+            });
+          '
           HEALTH_URL="$GATEWAY_ORIGIN/health"
           HEALTH_OK=0
           for attempt in $(seq 1 12); do
