@@ -654,8 +654,8 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
       assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-delivery-0001");
       return json(message, 201);
     }
-    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301/messages") {
-      return json([message]);
+    if (options.method === "GET" && parsed.pathname === "/v3/messages/311") {
+      return json(message);
     }
     throw new Error("Unexpected delivery request: " + options.method + " " + parsed.pathname);
   };
