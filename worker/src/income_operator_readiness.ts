@@ -11,6 +11,7 @@ export const INCOME_OPERATOR_QUALIFICATION_KEYS = [
   "ownerDelegationPolicyQualified",
   "dedicatedHostAttested",
   "artifactDeliveryQualified",
+  "writingArtifactDeliveryQualified",
   "payoutAdapterQualified",
   "payoutDestinationVerified",
   "androidInstallerQualified",
@@ -185,6 +186,16 @@ const REQUIREMENTS: Array<{
       "marketplace.peopleperhour.deliverables.submit",
     ],
     qualification: "artifactDeliveryQualified",
+    incomeCritical: true,
+  },
+  {
+    id: "writing_artifact_delivery",
+    label: "Create structurally checked JARVIS-authored TXT writing deliverables and deliver the exact artifact through an active PeoplePerHour WorkStream",
+    requiredTools: [
+      "income.writing.artifact.create",
+      "marketplace.peopleperhour.deliverables.submit",
+    ],
+    qualification: "writingArtifactDeliveryQualified",
     incomeCritical: true,
   },
   {
