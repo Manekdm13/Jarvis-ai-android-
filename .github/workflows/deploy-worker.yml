@@ -268,3 +268,52 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
           npx wrangler deploy
+
+      - name: Verify deployed gateway public health endpoint
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          CLOUDFLARE_SCRIPT_NAME: jarvis-ai-gateway
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          SUBDOMAIN_RESPONSE="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")"
+          SUBDOMAIN="$(printf '%s' "$SUBDOMAIN_RESPONSE" | node -e '
+            let raw = "";
+            process.stdin.on("data", chunk => raw += chunk);
+            process.stdin.on("end", () => {
+              const response = JSON.parse(raw);
+              const value = response.result?.subdomain;
+              if (response.success !== true || typeof value !== "string" ||
+                  !/^[a-z0-9-]{1,63}$/.test(value)) process.exit(2);
+              process.stdout.write(value);
+            });
+          ')"
+          HEALTH_URL="https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev/health"
+          export HEALTH_URL
+          HEALTH_OK=0
+          for attempt in $(seq 1 12); do
+            BODY="$(curl --fail --silent --show-error --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
+            if printf '%s' "$BODY" | node -e '
+              let raw = "";
+              process.stdin.on("data", chunk => raw += chunk);
+              process.stdin.on("end", () => {
+                try {
+                  const value = JSON.parse(raw);
+                  if (value.ok === true && value.service === "JARVIS AI Gateway") process.exit(0);
+                } catch {}
+                process.exit(1);
+              });
+            '; then
+              HEALTH_OK=1
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$HEALTH_OK" != "1" ]]; then
+            echo "::error::Production deploy completed but the public Worker /health endpoint did not return the expected healthy service response."
+            exit 1
+          fi
+          echo "Deployed Worker health verified at $HEALTH_URL."
