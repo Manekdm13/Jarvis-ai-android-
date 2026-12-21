@@ -80,10 +80,12 @@ internal class JarvisOwnerApprovalSigner {
             check(registration.hardwareBacked) {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
             }
+            val pairedDeviceId = JarvisDevicePairingClient(activity).requirePairedDeviceId()
             val inputValues = JarvisOwnerApprovalCanonicalizer.toPlainObject(input)
             val unsignedValues = JarvisOwnerActionApprovalEnvelope.create(
                 ownerId = registration.ownerId,
                 signingKeyId = registration.signingKeyId,
+                deviceId = pairedDeviceId,
                 toolName = toolName,
                 input = inputValues
             )
