@@ -16,7 +16,8 @@ import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
 import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
-import { createCsvArtifact, createTextArtifact, readIncomeArtifact, readIncomeArtifactForOwner } from "./income_artifact_store.ts";
+import { createD1TextArtifactCreator, registerIncomeWritingArtifactTool } from "./income_writing_artifact_tool.ts";
+import { createCsvArtifact, readIncomeArtifact, readIncomeArtifactForOwner } from "./income_artifact_store.ts";
 import {
   classifyProviderFailure,
   providerCanAttempt,
@@ -1235,6 +1236,13 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
       );
     },
   );
+  const writingArtifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
+  if (env.DEVICE_DB && writingArtifactOrigin) {
+    registerIncomeWritingArtifactTool(
+      registry,
+      createD1TextArtifactCreator(env.DEVICE_DB, writingArtifactOrigin),
+    );
+  }
   if (env.BROWSER && publicSearch) {
     const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
     registerBusinessResearchDeliveryTool(
