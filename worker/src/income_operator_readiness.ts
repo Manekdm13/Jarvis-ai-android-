@@ -301,6 +301,7 @@ export function assessIncomeOperatorReadiness(
       "Fiverr API access requires an approved confidential OAuth client and user consent with PKCE; there is no self-service client registration. Current documented seller Gig endpoints are read-only, so publishing a Gig, accepting orders, submitting deliveries and reading payouts require separately verified supported routes.",
       "A contract must be active and its scope, budget, acceptance criteria and deadline must be authorized before work begins.",
       "Invoice totals and platform balances are not proof of cleared or withdrawable earnings. End-to-end readiness requires a separately qualified provider payout adapter that can inspect options, submit only owner-approved withdrawals and reconcile final settlement, plus independent verification of the user-owned destination.",
+      "PeoplePerHour identifies Pakistan as a slow-to-pay country for international bank transfers; disclose possible multi-day or multi-week delays and applicable intermediary fees. Its published v3 API documents no freelancer withdrawal or withdrawal-destination verification route, so payout setup and any withdrawal must remain in the owner-controlled provider interface until a separately supported and independently qualified route exists.",
       "Only earnings paid by the marketplace may be routed to the user's verified payout destination. JARVIS must never initiate third-party transfers or ask for bank credentials in chat.",
       "App installation must use Android's package installer and preserve OS confirmation and per-source install permission prompts.",
       "No capability is considered production-qualified merely because a unit test, mock adapter or GitHub Actions run passed.",
@@ -467,7 +468,7 @@ export function registerIncomeOperatorReadinessTool(
       output.capabilities.every((capability) =>
         ["missing", "wired_unqualified", "qualified"].includes(capability.status) &&
         (capability.status === "missing" ? capability.missingTools.length > 0 : capability.missingTools.length === 0)) &&
-      output.limitations.length === 13 &&
+      output.limitations.length === 14 &&
       validQualificationAttestationSummary(output.qualificationAttestation, output.checkedAt) &&
       (output.qualificationAttestation.status === "verified" ||
         output.capabilities.every((capability) => capability.status !== "qualified")),
