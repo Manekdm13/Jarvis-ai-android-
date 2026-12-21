@@ -16,7 +16,7 @@ import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
 import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
-import { createCsvArtifact, readCsvArtifact, readCsvArtifactForOwner } from "./income_artifact_store.ts";
+import { createCsvArtifact, createTextArtifact, readIncomeArtifact, readIncomeArtifactForOwner } from "./income_artifact_store.ts";
 import {
   classifyProviderFailure,
   providerCanAttempt,
@@ -1222,7 +1222,7 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
     registry,
     env,
     fetch,
-    env.DEVICE_DB ? (artifactId) => readCsvArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined,
+    env.DEVICE_DB ? (artifactId) => readIncomeArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined,
     async () => {
       const qualification = await loadIncomeQualification();
       // The PPH adapter checks this immediately before each consequential live
@@ -1648,7 +1648,7 @@ async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): 
   const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + clientIp });
   if (!rate.success) return json({ error: "Artifact download rate limit reached." }, 429);
   try {
-    const artifact = await readCsvArtifact(env.DEVICE_DB, artifactId, token);
+    const artifact = await readIncomeArtifact(env.DEVICE_DB, artifactId, token);
     if (!artifact) return json({ error: "Artifact not found or expired." }, 404);
     return new Response(artifact.content, {
       status: 200,
