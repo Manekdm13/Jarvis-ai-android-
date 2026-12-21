@@ -26,12 +26,20 @@ const rawToDer = raw => {
 const responseJson = async response => ({ status: response.status, body: await response.json() });
 
 const qualifiedTestReadiness = async () => ({
-  incomeWorkflowReady: true,
-  endToEndOperatorReady: true,
+  capabilities: [
+    "marketplace_access",
+    "owner_authenticated_session",
+    "owner_delegation_policy",
+    "dedicated_work_executor",
+    "artifact_quality_and_delivery",
+    "earnings_and_payout_tracking",
+    "payout_adapter",
+    "user_payout_destination",
+  ].map(id => ({ id, status: "qualified" })),
   qualificationAttestation: { status: "verified" },
 });
-const registerPeoplePerHourTools = (registry, env, fetcher) =>
-  registerPeoplePerHourToolsRaw(registry, env, fetcher, undefined, qualifiedTestReadiness);
+const registerPeoplePerHourTools = (registry, env, fetcher, artifactReader, readiness = qualifiedTestReadiness) =>
+  registerPeoplePerHourToolsRaw(registry, env, fetcher, artifactReader, readiness);
 
 async function fixture() {
   const paired = await createPairedGatewayHarness(worker);
@@ -213,7 +221,7 @@ test("owner action route executes one exact signed action and blocks replay with
   );
 
   const first = await responseJson(await sendToAuthenticatedHandler());
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(first.body.ok, true);
   assert.equal(first.body.approvalId, signed.approval_id);
   assert.equal(first.body.tool, toolName);
@@ -296,7 +304,20 @@ test("owner action route executes a real PeoplePerHour adapter through biometric
       undefined,
       new D1OwnerApprovalConsumptionStore(bindings.DEVICE_DB),
     );
-    registerPeoplePerHourTools(registry, bindings, fetcher);
+    registerPeoplePerHourTools(
+      registry,
+      bindings,
+      fetcher,
+      undefined,
+      async () => ({
+        capabilities: [
+          { id: "marketplace_access", status: "qualified" },
+          { id: "owner_authenticated_session", status: "qualified" },
+          { id: "owner_delegation_policy", status: "qualified" },
+        ],
+        qualificationAttestation: { status: "verified" },
+      }),
+    );
     return { registry, router: new BrainToolRouter(registry, [toolName]) };
   };
   const send = () => handleOwnerActionExecution(
@@ -312,7 +333,7 @@ test("owner action route executes a real PeoplePerHour adapter through biometric
   );
 
   const first = await responseJson(await send());
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(first.body.ok, true);
   assert.equal(first.body.approvalId, signed.approval_id);
   assert.equal(first.body.tool, toolName);

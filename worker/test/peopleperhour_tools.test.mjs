@@ -12,13 +12,22 @@ const json = (data, status = 200) => new Response(JSON.stringify({ data }), {
   status, headers: { "Content-Type": "application/json", "X-Request-Id": "pph-test-request" },
 });
 
+const allQualifiedCapabilities = [
+  "marketplace_access",
+  "owner_authenticated_session",
+  "owner_delegation_policy",
+  "dedicated_work_executor",
+  "artifact_quality_and_delivery",
+  "earnings_and_payout_tracking",
+  "payout_adapter",
+  "user_payout_destination",
+].map(id => ({ id, status: "qualified" }));
 const qualifiedTestReadiness = async () => ({
-  incomeWorkflowReady: true,
-  endToEndOperatorReady: true,
+  capabilities: allQualifiedCapabilities,
   qualificationAttestation: { status: "verified" },
 });
-const registerPeoplePerHourTools = (registry, env, fetcher = fetch, artifactReader) =>
-  registerPeoplePerHourToolsRaw(registry, env, fetcher, artifactReader, qualifiedTestReadiness);
+const registerPeoplePerHourTools = (registry, env, fetcher = fetch, artifactReader, readiness = qualifiedTestReadiness) =>
+  registerPeoplePerHourToolsRaw(registry, env, fetcher, artifactReader, readiness);
 
 function ownerApproval(toolName, input) {
   return {
@@ -36,11 +45,19 @@ test("PeoplePerHour tools remain unavailable without a member key or explicit sa
 });
 
 
-test("live PeoplePerHour consequential actions fail closed without independent end-to-end qualification", async () => {
+test("live PeoplePerHour consequential actions fail closed without independent stage qualification", async () => {
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
   let providerCalls = 0;
   const fetcher = async () => { providerCalls += 1; return json({}); };
-  registerPeoplePerHourToolsRaw(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const unqualifiedReadiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "wired_unqualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourToolsRaw(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, undefined, unqualifiedReadiness);
   const input = {
     project_id: 201,
     description: "A sufficiently detailed and specific proposal.",
@@ -57,7 +74,7 @@ test("live PeoplePerHour consequential actions fail closed without independent e
     ownerApproval: ownerApproval(toolName, input),
   });
   assert.equal(result.ok, false);
-  assert.match(result.error, /independently signed end-to-end income workflow qualification/i);
+  assert.match(result.error, /marketplace_access/);
   assert.equal(providerCalls, 0, "an unqualified live action must not contact PeoplePerHour");
 });
 
@@ -154,7 +171,17 @@ test("proposal submission consumes exact owner approval, checks open project and
     throw new Error("Unexpected provider request " + options.method + " " + parsed.pathname);
   };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
-  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const proposalStageReadiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "qualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+      // Deliberately no executor, artifact-delivery, earnings or payout qualifications:
+      // those are later lifecycle stages and must not block a proposal.
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, undefined, proposalStageReadiness);
   const input = {
     project_id: 201,
     description: proposal.description,
@@ -641,7 +668,18 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
     };
   };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
-  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader);
+  const deliveryStageReadiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "qualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+      { id: "dedicated_work_executor", status: "qualified" },
+      { id: "artifact_quality_and_delivery", status: "qualified" },
+      // Payout qualification is a later lifecycle stage.
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, artifactReader, deliveryStageReadiness);
   const input = {
     workstream_id: 301,
     artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
@@ -739,7 +777,19 @@ test("invoice creation requires an active WorkStream, exact owner approval, idem
     throw new Error("Unexpected invoice request " + options.method + " " + parsed.pathname);
   };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
-  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const invoiceStageReadiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "qualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+      { id: "dedicated_work_executor", status: "qualified" },
+      { id: "artifact_quality_and_delivery", status: "qualified" },
+      { id: "earnings_and_payout_tracking", status: "qualified" },
+      // Payout qualification remains separate from invoice creation.
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, undefined, invoiceStageReadiness);
   const input = {
     workstream_id: 301,
     message: "Completed the agreed CSV research.",
