@@ -1257,14 +1257,12 @@ export function registerPeoplePerHourTools(
           throw new ToolExecutionError("The attachment was staged but PPH did not confirm a message ID. Reconcile this WorkStream before retrying.", false);
         }
         const messageId = positiveId(sent.data.id)!;
-        // The documented API exposes messages as a WorkStream collection, not
-        // through a standalone GET /messages/{id} endpoint.
-        const messagePage = await client.request("GET", "/workstreams/" + input.workstream_id + "/messages", {
-          query: { limit: 100 },
+        // Read back the exact message resource returned by the create operation.
+        // This avoids relying on list ordering or a first-page pagination window.
+        const messageRead = await client.request("GET", "/messages/" + messageId, {
           signal: context.signal,
         });
-        const message = extractPageItems(messagePage.data)
-          .find(item => positiveId(item.id) === messageId);
+        const message = isRecord(messageRead.data) ? messageRead.data : null;
         const attachments = message && Array.isArray(message.attachments) ? message.attachments : [];
         const attachmentConfirmed = attachments.some(raw => {
           if (!isRecord(raw) || raw.id !== staged.uploadId) return false;
@@ -1286,7 +1284,7 @@ export function registerPeoplePerHourTools(
           artifactId: input.artifact_id,
           attachmentCount: attachments.length,
           idempotencyKey: input.idempotency_key,
-          requestId: messagePage.requestId || sent.requestId,
+          requestId: messageRead.requestId || sent.requestId,
         };
       },
       verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
