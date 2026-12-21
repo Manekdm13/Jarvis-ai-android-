@@ -94,7 +94,7 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertLess(build_config, verify_signature)
         self.assertIn('GATEWAY_ORIGIN: ${{ steps.verify_production_gateway.outputs.origin }}', self.source)
         self.assertIn('find app/build/generated/source/buildConfig/release -type f -name BuildConfig.java', self.source)
-        self.assertIn('grep -Fq "JARVIS_DEFAULT_GATEWAY_URL = \\\"$GATEWAY_ORIGIN\\\";"', self.source)
+        self.assertIn('grep -Fq "JARVIS_DEFAULT_GATEWAY_URL = \\"$GATEWAY_ORIGIN\\";"', self.source)
         android = (WORKFLOW.parents[2] / "app" / "src" / "main" / "java" / "com" / "manekdm13" / "jarvis" / "MainActivity.kt").read_text(encoding="utf-8")
         self.assertNotIn("jarvis-ai-gateway.juttfaizan794.workers.dev", android)
         self.assertIn("BuildConfig.JARVIS_DEFAULT_GATEWAY_URL", android)
