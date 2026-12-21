@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -197,6 +198,42 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("sleep 5", health_source)
         self.assertIn("verified gateway /health endpoint", health_source)
 
+    @staticmethod
+    def _is_destructive_migration_statement(statement):
+        return bool(re.match(
+            r"(?is)^\\s*(DROP\\b|DELETE\\s+FROM\\b|UPDATE\\b|TRUNCATE\\b|"
+            r"ALTER\\s+TABLE\\s+[^\\s]+\\s+(?:DROP|RENAME)\\b)",
+            statement,
+        ))
+
+    @staticmethod
+    def _split_sql_statements(sql):
+        statements = []
+        current = []
+        in_single_quote = False
+        index = 0
+        while index < len(sql):
+            character = sql[index]
+            if character == "'":
+                current.append(character)
+                if in_single_quote and index + 1 < len(sql) and sql[index + 1] == "'":
+                    current.append(sql[index + 1])
+                    index += 2
+                    continue
+                in_single_quote = not in_single_quote
+            elif character == ";" and not in_single_quote:
+                statement = "".join(current).strip()
+                if statement:
+                    statements.append(statement)
+                current = []
+            else:
+                current.append(character)
+            index += 1
+        trailing = "".join(current).strip()
+        if trailing:
+            statements.append(trailing)
+        return statements
+
     def test_pending_device_bridge_migrations_are_additive_only(self):
         root = WORKFLOW.parents[2]
         migration_dir = root / "worker" / "migrations" / "device-bridge"
@@ -212,11 +249,11 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         for filename in migrations:
             sql_file = migration_dir / filename
             self.assertTrue(sql_file.is_file(), f"Missing pending migration: {filename}")
-            source = "\n".join(
+            source = "\\n".join(
                 line for line in sql_file.read_text(encoding="utf-8").splitlines()
                 if not line.strip().startswith("--")
             )
-            statements = [item.strip() for item in source.split(";") if item.strip()]
+            statements = self._split_sql_statements(source)
             self.assertTrue(statements, f"Migration {filename} contains no SQL statements.")
             for statement in statements:
                 normalized = " ".join(statement.split()).upper()
@@ -227,22 +264,32 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
                         additive_alter or additive_create,
                         f"Pending production migration contains a non-additive statement: {normalized}",
                     )
-                    self.assertNotRegex(normalized, r"\b(DROP|DELETE|UPDATE|RENAME|TRUNCATE)\b")
+                    self.assertFalse(
+                        self._is_destructive_migration_statement(normalized),
+                        f"Pending production migration contains a destructive statement: {normalized}",
+                    )
 
-    def test_migration_guard_detects_destructive_sql_keywords(self):
+    def test_migration_guard_detects_destructive_sql_statement_starts(self):
         destructive = (
             "DROP TABLE example",
             "DELETE FROM example",
             "UPDATE example SET value = 1",
             "ALTER TABLE example RENAME TO renamed",
+            "ALTER TABLE example DROP COLUMN value",
             "TRUNCATE TABLE example",
         )
         for statement in destructive:
             with self.subTest(statement=statement):
-                self.assertRegex(
-                    statement.upper(),
-                    r"\b(DROP|DELETE|UPDATE|RENAME|TRUNCATE)\b",
-                )
+                self.assertTrue(self._is_destructive_migration_statement(statement))
+
+        additive = (
+            "CREATE TABLE IF NOT EXISTS child (parent_id TEXT REFERENCES parent(id) ON DELETE CASCADE)",
+            "CREATE INDEX IF NOT EXISTS idx_child_parent ON child(parent_id)",
+            "ALTER TABLE parent ADD COLUMN description TEXT",
+        )
+        for statement in additive:
+            with self.subTest(statement=statement):
+                self.assertFalse(self._is_destructive_migration_statement(statement))
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
