@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { installCloudflareWebCryptoTestAdapter } from "./cloudflare_webcrypto_test_adapter.mjs";
+
+installCloudflareWebCryptoTestAdapter();
 import { createCsvArtifact, createTextArtifact, readCsvArtifact, readCsvArtifactForOwner, readIncomeArtifact, readIncomeArtifactForOwner } from "../src/income_artifact_store.ts";
 
 class MemoryD1 {
