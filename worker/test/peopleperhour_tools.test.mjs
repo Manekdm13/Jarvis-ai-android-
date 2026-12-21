@@ -401,11 +401,15 @@ test("sandbox upload accepts its documented simulated filename while preserving 
     if (path === "/v3/sandbox/uploads") {
       return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg" }, 201);
     }
+    if (path === "/v3/sandbox/uploads/sandbox-upload-001") {
+      return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg",
+        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
     throw new Error("Unexpected sandbox upload request: " + path);
   });
   const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", "jarvis-upload-test-0001");
-  assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv" });
-  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads"]);
+  assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv", metadataReadbackVerified: true });
+  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads", "/v3/sandbox/uploads/sandbox-upload-001"]);
 });
 
 test("PeoplePerHour upload rejects a provider-returned filename that differs from the reviewed artifact", async () => {
