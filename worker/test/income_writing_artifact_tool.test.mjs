@@ -35,6 +35,9 @@ test("writing artifact creates a protected TXT deliverable after structural chec
   assert.equal(result.data.sourceProvenance.status, "provided_references_only");
   assert.deepEqual(result.data.sourceProvenance.consultedSources, []);
   assert.deepEqual(result.data.providedReferenceUrls, ["https://example.org/source"]);
+  assert.equal(result.data.sourceProvenance.status, "provided_references_only");
+  assert.deepEqual(result.data.sourceProvenance.consultedSources, []);
+  assert.deepEqual(result.data.providedReferenceUrls, ["https://example.org/source"]);
   assert.equal(created.filename, "A Clear Essay.txt");
   assert.equal(created.content.endsWith("\n"), true);
   assert.match(created.content, /Sources\n\[1\] https:\/\/example\.org\/source/);
