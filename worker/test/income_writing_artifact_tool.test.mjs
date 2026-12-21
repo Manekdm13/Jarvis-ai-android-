@@ -34,6 +34,7 @@ test("writing artifact creates a protected TXT deliverable after structural chec
   assert.equal(result.data.quality.factualVerification, "not_performed");
   assert.equal(created.filename, "A Clear Essay.txt");
   assert.equal(created.content.endsWith("\n"), true);
+  assert.match(created.content, /Sources\\n\\[1\\] https:\\/\\/example\\.org\\/source/);
 });
 
 test("writing artifact rejects duplicate paragraphs and unresolved placeholders", async () => {
