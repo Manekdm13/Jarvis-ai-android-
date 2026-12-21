@@ -1224,7 +1224,7 @@ test("PeoplePerHour message upload rejects unsupported document extensions and m
 });
 
 
-test("TXT writing artifact completes the approved PeoplePerHour delivery chain with attachment read-back", async () => {
+test("TXT writing artifact completes the approved PeoplePerHour delivery chain with exact message-resource read-back", async () => {
   const { registerIncomeWritingArtifactTool } = await import("../src/income_writing_artifact_tool.ts");
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
   const content = [
@@ -1282,8 +1282,8 @@ test("TXT writing artifact completes the approved PeoplePerHour delivery chain w
       assert.deepEqual(body.upload_ids, ["upload-text-001"]);
       return json({ id: 401 }, 201);
     }
-    if (options.method === "GET" && parsed.pathname === "/v3/workstreams/301/messages") {
-      return json([sentMessage]);
+    if (options.method === "GET" && parsed.pathname === "/v3/messages/401") {
+      return json(sentMessage);
     }
     throw new Error("Unexpected PeoplePerHour request " + options.method + " " + parsed.pathname);
   };
