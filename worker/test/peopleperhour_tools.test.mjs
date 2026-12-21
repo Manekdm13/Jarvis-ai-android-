@@ -1178,3 +1178,43 @@ test("proposal preparation refuses to create an approval command when credits ar
   assert.equal(result.ok, false);
   assert.match(result.error, /no confirmed proposal credits/i);
 });
+
+
+test("PeoplePerHour message upload accepts safe plain-text writing deliverables with text/plain MIME", async () => {
+  let uploaded;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
+    assert.equal(new URL(url).pathname, "/v3/uploads");
+    const file = options.body.get("file");
+    uploaded = { filename: file.name, type: file.type, text: await file.text() };
+    return json({ id: "upload-text-001", purpose: "message", name: "completed-essay.txt" }, 201);
+  });
+  const result = await client.uploadMessageFile(
+    "completed-essay.txt",
+    "A complete essay with a clear opening and conclusion.",
+    "jarvis-upload-text-0001",
+  );
+  assert.deepEqual(result, { uploadId: "upload-text-001", filename: "completed-essay.txt" });
+  assert.deepEqual(uploaded, {
+    filename: "completed-essay.txt",
+    type: "text/plain",
+    text: "A complete essay with a clear opening and conclusion.",
+  });
+});
+
+test("PeoplePerHour message upload rejects unsupported document extensions and mismatched returned filenames", async () => {
+  let calls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    calls++;
+    return json({ id: "upload-text-002", purpose: "message", name: "different.txt" }, 201);
+  });
+  await assert.rejects(
+    client.uploadMessageFile("essay.pdf", "content", "jarvis-upload-text-0002"),
+    /safe CSV or TXT/i,
+  );
+  assert.equal(calls, 0);
+  await assert.rejects(
+    client.uploadMessageFile("essay.txt", "content", "jarvis-upload-text-0003"),
+    /could not be safely confirmed/i,
+  );
+  assert.equal(calls, 1);
+});
