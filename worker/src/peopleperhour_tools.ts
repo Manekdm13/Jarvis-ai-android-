@@ -1314,6 +1314,7 @@ export function registerPeoplePerHourTools(
       },
       verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
         output.delivered === true && output.workstreamId === input.workstream_id &&
+        output.uploadMetadataReadbackVerified === true && output.attachmentLinked === true &&
         positiveId(output.messageId) !== null && output.artifactId === input.artifact_id &&
         typeof output.filename === "string" && output.idempotencyKey === input.idempotency_key,
     });
