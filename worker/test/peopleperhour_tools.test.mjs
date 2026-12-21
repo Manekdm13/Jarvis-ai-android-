@@ -1231,7 +1231,7 @@ test("TXT writing artifact completes the approved PeoplePerHour delivery chain w
     "This opening paragraph establishes the assignment topic and explains the central question in clear, direct language for the intended reader.",
     "The second paragraph develops the main point with relevant context, careful reasoning and a clear connection to the accepted brief.",
     "The third paragraph considers practical implications, distinguishes evidence from interpretation and avoids unsupported claims or invented credentials.",
-    "The conclusion brings the argument together, states the key takeaway and acknowledges any remaining uncertainty that the reader should consider.",
+    "The conclusion brings the argument together, states the key takeaway and acknowledges any remaining uncertainty that the reader should consider. The final section summarizes the agreed deliverable, makes clear what has and has not been established, and gives the client a concise practical next step without overstating certainty or implying that unsupported information has been independently confirmed.",
     "The final section summarizes the agreed deliverable, makes clear what has and has not been established, and gives the client a concise practical next step without overstating certainty or implying that unsupported information has been independently confirmed.",
   ].join("\n\n");
   const artifactId = "123e4567-e89b-42d3-a456-426614174000";
