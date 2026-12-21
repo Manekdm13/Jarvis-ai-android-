@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         val gateway = settings.getString("ai_gateway_url", null)
             ?.takeIf { it.startsWith("https://") }
-            ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+            ?: BuildConfig.JARVIS_DEFAULT_GATEWAY_URL
         synchronized(this) {
             if (remoteDispatchReconciliationRunning) return
             remoteDispatchReconciliationRunning = true
@@ -299,7 +299,7 @@ class MainActivity : ComponentActivity() {
             val gateway = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                 .getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
-                ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+                ?: BuildConfig.JARVIS_DEFAULT_GATEWAY_URL
             val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird") }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
@@ -482,7 +482,7 @@ private fun JarvisApp(
     var gatewayUrl by remember {
         mutableStateOf(
             settings.getString("ai_gateway_url", null)?.takeIf { it.isNotBlank() }
-                ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+                ?: BuildConfig.JARVIS_DEFAULT_GATEWAY_URL
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
@@ -1417,7 +1417,7 @@ private fun JarvisApp(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("AI gateway URL") },
-                                placeholder = { Text("https://your-worker.workers.dev") },
+                                placeholder = { Text("https://api.your-domain.com") },
                                 singleLine = true
                             )
                             Button(

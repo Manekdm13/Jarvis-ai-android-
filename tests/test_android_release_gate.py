@@ -44,6 +44,77 @@ class AndroidReleaseGateTests(unittest.TestCase):
                 self.assertIn('"' + check + '"', self.source)
         self.assertIn('latest.conclusion !== "success"', self.source)
 
+    def test_release_requires_custom_gateway_domain_and_active_dedicated_host_before_signing(self):
+        preflight = self.source.index("Verify custom production gateway and enrolled host before APK signing")
+        signing = self.source.index("Validate signing secrets and prepare keystore")
+        publishing = self.source.index("Publish APK as a GitHub release")
+        self.assertLess(preflight, signing)
+        self.assertLess(preflight, publishing)
+        for required in (
+            "JARVIS_PRODUCTION_GATEWAY_URL",
+            "JARVIS_FIRECRACKER_HOST_DEVICE_ID",
+            "JARVIS_FIRECRACKER_HOST_QUALIFIED",
+            "/workers/domains",
+            "domain.hostname?.toLowerCase() === hostname",
+            "domain.service === service",
+            "domain.enabled === true",
+            "device_app_keys",
+            "json_valid(k.public_key_jwk) = 1",
+            "json_type(k.public_key_jwk, '$.kty') = 'text'",
+            "json_extract(k.public_key_jwk, '$.kty') = 'EC'",
+            "json_extract(k.public_key_jwk, '$.crv') = 'P-256'",
+            "json_type(k.public_key_jwk, '$.x') = 'text'",
+            "json_type(k.public_key_jwk, '$.y') = 'text'",
+            "length(json_extract(k.public_key_jwk, '$.x')) = 43",
+            "length(json_extract(k.public_key_jwk, '$.y')) = 43",
+            "last_seen_at",
+            "datetime('now', '-5 minutes')",
+            "/health",
+            'value.checks?.device_db === "ok"',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, self.source)
+
+    def test_live_gateway_browser_gate_uses_custom_production_origin_and_d1_health(self):
+        android = (WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        lines = android.splitlines()
+        start = lines.index("  live-browser-run:")
+        end = next(
+            (index for index in range(start + 1, len(lines))
+             if lines[index].startswith("  ") and not lines[index].startswith("    ")),
+            len(lines),
+        )
+        job = "\n".join(lines[start:end])
+        self.assertIn("vars.JARVIS_PRODUCTION_GATEWAY_URL", job)
+        self.assertIn('hostname.endsWith(".workers.dev")', job)
+        self.assertIn('data.checks?.device_db !== \'ok\'', job)
+        self.assertIn("/health", job)
+        self.assertIn("/v1/health", job)
+        self.assertNotIn("jarvis-ai-gateway.juttfaizan794.workers.dev", job)
+
+    def test_release_apk_embeds_the_verified_custom_gateway_origin(self):
+        preflight = self.source.index("Verify custom production gateway and enrolled host before APK signing")
+        build = self.source.index("Build signed release APK")
+        signing = self.source.index("Validate signing secrets and prepare keystore")
+        self.assertLess(preflight, build)
+        self.assertLess(signing, build)
+        self.assertIn('echo "origin=$GATEWAY_ORIGIN" >> "$GITHUB_OUTPUT"', self.source)
+        self.assertIn('GATEWAY_ORIGIN: ${{ steps.verify_production_gateway.outputs.origin }}', self.source)
+        self.assertIn('-PjarvisGatewayUrl="$GATEWAY_ORIGIN"', self.source)
+        build_config = self.source.index("Verify signed APK embeds the preflight-verified production gateway URL")
+        verify_signature = self.source.index("Verify APK signature and package identity")
+        self.assertLess(build, build_config)
+        self.assertLess(build_config, verify_signature)
+        self.assertIn('GATEWAY_ORIGIN: ${{ steps.verify_production_gateway.outputs.origin }}', self.source)
+        self.assertIn('find app/build/generated/source/buildConfig/release -type f -name BuildConfig.java', self.source)
+        self.assertIn('grep -Fq "JARVIS_DEFAULT_GATEWAY_URL = \\"$GATEWAY_ORIGIN\\";"', self.source)
+        android = (WORKFLOW.parents[2] / "app" / "src" / "main" / "java" / "com" / "manekdm13" / "jarvis" / "MainActivity.kt").read_text(encoding="utf-8")
+        self.assertNotIn("jarvis-ai-gateway.juttfaizan794.workers.dev", android)
+        self.assertIn("BuildConfig.JARVIS_DEFAULT_GATEWAY_URL", android)
+        gradle = (WORKFLOW.parents[2] / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn("jarvisGatewayUrl", gradle)
+        self.assertIn('buildConfigField("String", "JARVIS_DEFAULT_GATEWAY_URL"', gradle)
+
     def test_release_requires_live_worker_bindings_and_migrated_schema_before_signing(self):
         production = self.source.index("Verify live Worker bindings and D1 schema")
         signing = self.source.index("Validate signing secrets and prepare keystore")

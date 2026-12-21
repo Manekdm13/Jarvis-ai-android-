@@ -173,6 +173,124 @@ jobs:
           console.log("Live income, mission and owner-approval D1 schema verified.");
           NODE
 
+      - name: Verify custom production gateway and enrolled host before APK signing
+        id: verify_production_gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          D1_DATABASE_ID: 63240602-5f29-49a0-be97-c210ff4c6275
+          CLOUDFLARE_SCRIPT_NAME: jarvis-ai-gateway
+          JARVIS_PRODUCTION_GATEWAY_URL: ${{ vars.JARVIS_PRODUCTION_GATEWAY_URL }}
+          HOST_DEVICE_ID: ${{ vars.JARVIS_FIRECRACKER_HOST_DEVICE_ID }}
+          HOST_QUALIFIED: ${{ vars.JARVIS_FIRECRACKER_HOST_QUALIFIED }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          if [[ "$HOST_QUALIFIED" != "true" ]]; then
+            echo "::error::Release blocked: JARVIS_FIRECRACKER_HOST_QUALIFIED must be true only after independent hardware-backed host qualification."
+            exit 1
+          fi
+          if [[ ! "$HOST_DEVICE_ID" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::Release blocked: set JARVIS_FIRECRACKER_HOST_DEVICE_ID to the dedicated host's enrolled device ID."
+            exit 1
+          fi
+          if [[ -z "$JARVIS_PRODUCTION_GATEWAY_URL" ]]; then
+            echo "::error::Release blocked: JARVIS_PRODUCTION_GATEWAY_URL must point to the custom production hostname."
+            exit 1
+          fi
+          GATEWAY_ORIGIN="$(JARVIS_PRODUCTION_GATEWAY_URL="$JARVIS_PRODUCTION_GATEWAY_URL" node -e '
+            const raw = process.env.JARVIS_PRODUCTION_GATEWAY_URL;
+            let url;
+            try { url = new URL(raw || ""); } catch {}
+            const hostname = url?.hostname || "";
+            const isIp = hostname.includes(":") || /^[0-9.]+$/.test(hostname);
+            if (!url || url.protocol !== "https:" || url.username || url.password ||
+                url.pathname !== "/" || url.search || url.hash || isIp ||
+                hostname.endsWith(".workers.dev") || !hostname.includes(".")) {
+              process.stderr.write("Release requires an HTTPS custom-domain origin, not workers.dev, an IP literal, credentials, path, query, or fragment.\\n");
+              process.exit(2);
+            }
+            process.stdout.write(url.origin);
+          ')"
+          HOSTNAME="$(GATEWAY_ORIGIN="$GATEWAY_ORIGIN" node -e 'process.stdout.write(new URL(process.env.GATEWAY_ORIGIN).hostname.toLowerCase())')"
+          DOMAIN_JSON="$(curl --fail --silent --show-error --get \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            --data-urlencode "service=$CLOUDFLARE_SCRIPT_NAME" \
+            --data-urlencode "hostname=$HOSTNAME" \
+            --data-urlencode "enabled=true" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains")"
+          printf '%s' "$DOMAIN_JSON" | HOSTNAME="$HOSTNAME" CLOUDFLARE_SCRIPT_NAME="$CLOUDFLARE_SCRIPT_NAME" node -e '
+            let raw = "";
+            process.stdin.on("data", chunk => raw += chunk);
+            process.stdin.on("end", () => {
+              const response = JSON.parse(raw);
+              const hostname = process.env.HOSTNAME;
+              const service = process.env.CLOUDFLARE_SCRIPT_NAME;
+              const attached = Array.isArray(response.result) && response.result.some(domain =>
+                domain.hostname?.toLowerCase() === hostname &&
+                domain.service === service &&
+                domain.enabled === true
+              );
+              if (response.success !== true || !attached) {
+                process.stderr.write("Release blocked: the custom hostname is not enabled and attached to the JARVIS Worker.\\n");
+                process.exit(2);
+              }
+            });
+          '
+          SQL="SELECT COUNT(*) AS host_ready FROM devices d JOIN device_app_keys k ON k.device_id = d.device_id WHERE d.device_id = '$HOST_DEVICE_ID' AND d.revoked_at IS NULL AND k.revoked_at IS NULL AND length(d.token_hash) > 0 AND CASE WHEN json_valid(k.public_key_jwk) = 1 THEN
+  json_type(k.public_key_jwk, '$.kty') = 'text'
+  AND json_extract(k.public_key_jwk, '$.kty') = 'EC'
+  AND json_type(k.public_key_jwk, '$.crv') = 'text'
+  AND json_extract(k.public_key_jwk, '$.crv') = 'P-256'
+  AND json_type(k.public_key_jwk, '$.x') = 'text'
+  AND json_type(k.public_key_jwk, '$.y') = 'text'
+  AND length(json_extract(k.public_key_jwk, '$.x')) = 43
+  AND length(json_extract(k.public_key_jwk, '$.y')) = 43
+  AND json_extract(k.public_key_jwk, '$.x') NOT GLOB '*[^A-Za-z0-9_-]*'
+  AND json_extract(k.public_key_jwk, '$.y') NOT GLOB '*[^A-Za-z0-9_-]*'
+ ELSE 0 END AND d.last_seen_at IS NOT NULL AND datetime(d.last_seen_at) >= datetime('now', '-5 minutes')"
+          BODY="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))')"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const response = JSON.parse(process.env.RESPONSE || "{}");
+          const count = response.result?.[0]?.results?.[0]?.host_ready;
+          if (response.success !== true || count !== 1) {
+            throw new Error("Release blocked: dedicated host must have one active device record and recent active P-256 app key.");
+          }
+          console.log("Dedicated host enrollment is active and recently seen.");
+          NODE
+          HEALTH_URL="$GATEWAY_ORIGIN/health"
+          HEALTH_OK=0
+          for attempt in $(seq 1 12); do
+            HEALTH="$(curl --fail --silent --show-error --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
+            if printf '%s' "$HEALTH" | node -e '
+              let raw = "";
+              process.stdin.on("data", chunk => raw += chunk);
+              process.stdin.on("end", () => {
+                try {
+                  const value = JSON.parse(raw);
+                  if (value.ok === true && value.service === "JARVIS AI Gateway" &&
+                      value.checks?.device_db === "ok") process.exit(0);
+                } catch {}
+                process.exit(1);
+              });
+            '; then
+              HEALTH_OK=1
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$HEALTH_OK" != "1" ]]; then
+            echo "::error::Release blocked: the custom production gateway did not pass the D1-aware /health probe."
+            exit 1
+          fi
+          echo "origin=$GATEWAY_ORIGIN" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -213,11 +331,27 @@ jobs:
           JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
           JARVIS_VERSION: ${{ github.event.inputs.tag_name || github.ref_name }}
+          GATEWAY_ORIGIN: ${{ steps.verify_production_gateway.outputs.origin }}
         run: |
           set -euo pipefail
           VERSION="${JARVIS_VERSION#v}"
-          gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName="$VERSION"
+          test -n "$GATEWAY_ORIGIN" || (echo "::error::Verified production gateway origin is missing." && exit 1)
+          gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName="$VERSION" -PjarvisGatewayUrl="$GATEWAY_ORIGIN"
           test -s app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify signed APK embeds the preflight-verified production gateway URL
+        env:
+          GATEWAY_ORIGIN: ${{ steps.verify_production_gateway.outputs.origin }}
+        run: |
+          set -euo pipefail
+          test -n "$GATEWAY_ORIGIN" || (echo "::error::Missing preflight-verified production gateway origin." && exit 1)
+          BUILD_CONFIG="$(find app/build/generated/source/buildConfig/release -type f -name BuildConfig.java -print -quit)"
+          test -n "$BUILD_CONFIG" || (echo "::error::Release BuildConfig.java was not generated." && exit 1)
+          grep -Fq "JARVIS_DEFAULT_GATEWAY_URL = \"$GATEWAY_ORIGIN\";" "$BUILD_CONFIG" || {
+            echo "::error::The release APK was not built with the exact production gateway origin verified during preflight."
+            exit 1
+          }
+          echo "Release BuildConfig contains the verified production gateway origin."
 
       - name: Verify APK signature and package identity
         env:

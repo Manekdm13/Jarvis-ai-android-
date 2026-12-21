@@ -4,6 +4,19 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val jarvisDefaultGatewayUrl = providers.gradleProperty("jarvisGatewayUrl")
+    .orElse(providers.environmentVariable("JARVIS_PRODUCTION_GATEWAY_URL"))
+    .orElse("https://jarvis-ai-gateway.juttfaizan794.workers.dev")
+    .get()
+    .trim()
+    .trimEnd('/')
+require(jarvisDefaultGatewayUrl.startsWith("https://")) {
+    "JARVIS default gateway URL must use HTTPS."
+}
+val escapedJarvisGatewayUrl = jarvisDefaultGatewayUrl
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "com.manekdm13.jarvis"
     compileSdk = 36
@@ -20,6 +33,7 @@ android {
             (versionParts.getOrElse(2) { "0" }.toIntOrNull() ?: 0)
         versionName = versionParts.joinToString(".")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "JARVIS_DEFAULT_GATEWAY_URL", "\"$escapedJarvisGatewayUrl\"")
     }
 
     signingConfigs {
