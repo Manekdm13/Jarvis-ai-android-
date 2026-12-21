@@ -42,7 +42,7 @@ internal fun OwnerActionApprovalReviewDialog(
         }
 
         AlertDialog(
-            onDismissRequest = onDismiss,
+            onDismissRequest = { if (!isExecuting) onDismiss() },
             title = { Text("Review exact JARVIS action") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
