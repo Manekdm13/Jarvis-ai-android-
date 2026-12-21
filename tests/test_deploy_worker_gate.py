@@ -155,50 +155,47 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
                     f"Production deploy requires '{check}', but no current workflow defines that job.",
                 )
 
-    def test_deployment_verifies_attached_custom_domain_or_enabled_workers_dev_health(self):
+    def test_production_custom_domain_is_verified_before_migrations_and_deployment(self):
+        preflight = self.source.index("Verify production gateway hostname before migrations")
+        migration = self.source.index("wrangler d1 migrations apply")
         deployment = self.source.index("npx wrangler deploy")
-        health = self.source.index("Verify deployed gateway public health endpoint on its verified production hostname")
-        self.assertLess(deployment, health)
+        self.assertLess(preflight, migration)
+        self.assertLess(preflight, deployment)
+        end = self.source.index("Capture pre-migration D1 Time Travel bookmark", preflight)
+        preflight_source = self.source[preflight:end]
         for required in (
             "JARVIS_PRODUCTION_GATEWAY_URL",
-            "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain",
-            "/workers/scripts/$CLOUDFLARE_SCRIPT_NAME/subdomain",
-            'response.result?.enabled !== true',
+            "url.protocol !== \"https:\"",
+            "url.username || url.password",
+            'hostname.endsWith(".workers.dev")',
+            'const isIp = hostname.includes(\":\") || /^[0-9.]+$/.test(hostname);',
             "/workers/domains",
             "domain.hostname?.toLowerCase() === hostname",
             "domain.service === service",
             "domain.enabled === true",
-            'url.protocol !== "https:"',
-            'hostname.endsWith(".workers.dev")',
-            'value.ok === true',
-            'value.service === "JARVIS AI Gateway"',
-            'value.checks?.device_db === "ok"',
-            "const isIp",
-            "workers.dev",
-            "HEALTH_OK",
-            "sleep 5",
+            "Set the GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL",
+            'echo "origin=$GATEWAY_ORIGIN" >> "$GITHUB_OUTPUT"',
         ):
             with self.subTest(required=required):
-                self.assertIn(required, self.source)
-        self.assertIn('GATEWAY_ORIGIN="https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev"', self.source)
-        self.assertIn("attached to the JARVIS gateway Worker", self.source)
-        self.assertIn("verified gateway /health endpoint", self.source)
+                self.assertIn(required, preflight_source)
+        self.assertNotIn("$SUBDOMAIN.workers.dev", self.source)
+        self.assertNotIn("/workers/scripts/$CLOUDFLARE_SCRIPT_NAME/subdomain", preflight_source)
 
-    def test_custom_gateway_domain_is_verified_and_workers_dev_fallback_is_supported(self):
-        health_start = self.source.index("Verify deployed gateway public health endpoint on its verified production hostname")
-        health_end = self.source.find("      - name:", health_start + 10)
+    def test_post_deploy_health_uses_the_preflight_verified_custom_origin(self):
+        deployment = self.source.index("npx wrangler deploy")
+        health = self.source.index("Verify deployed gateway public health endpoint after rollout")
+        self.assertLess(deployment, health)
+        health_end = self.source.find("      - name:", health + 10)
         if health_end < 0:
             health_end = len(self.source)
-        health_step = self.source[health_start:health_end]
-        self.assertIn("url.protocol !== \"https:\"", health_step)
-        self.assertIn("url.username || url.password", health_step)
-        self.assertIn('const isIp = hostname.includes(\":\") || /^[0-9.]+$/.test(hostname);', health_step)
-        self.assertIn('domain.hostname?.toLowerCase() === hostname', health_step)
-        self.assertIn('domain.service === service', health_step)
-        self.assertIn('domain.enabled === true', health_step)
-        self.assertIn('GATEWAY_ORIGIN="https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev"', health_step)
-        self.assertIn('hostname.endsWith(".workers.dev")', health_step)
-        self.assertIn("workers.dev", health_step)
+        health_source = self.source[health:health_end]
+        self.assertIn("steps.verify_production_gateway_hostname.outputs.origin", health_source)
+        self.assertIn('value.ok === true', health_source)
+        self.assertIn('value.service === "JARVIS AI Gateway"', health_source)
+        self.assertIn('value.checks?.device_db === "ok"', health_source)
+        self.assertIn("HEALTH_OK", health_source)
+        self.assertIn("sleep 5", health_source)
+        self.assertIn("verified gateway /health endpoint", health_source)
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
