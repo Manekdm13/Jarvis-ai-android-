@@ -13,7 +13,7 @@ type ArtifactCreator = (filename: string, content: string) => Promise<{
 }>;
 
 const MAX_BYTES = 48_000;
-const PLACEHOLDER = /\b(?:lorem ipsum|insert (?:text|source|citation)|TODO|TBD|your name here|\[insert[^\]]*\])\b/i;
+const PLACEHOLDER = /(?:\\blorem ipsum\\b|\\binsert (?:text|source|citation)\\b|\\bTODO\\b|\\bTBD\\b|\\byour name here\\b|\\[\\s*insert[^\\]]*\\])/i;
 
 function validate(value: unknown): value is WritingInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -70,7 +70,10 @@ export function registerIncomeWritingArtifactTool(
         throw new Error("Writing artifact failed structural quality checks: require 80–8,000 words, at least two paragraphs, no repeated paragraphs or unresolved placeholders.");
       }
       const normalizedTitle = input.title.trim().replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ");
-      const artifact = await createArtifact(normalizedTitle + ".txt", input.content.trim() + "\n");
+      const sourceFooter = input.source_urls?.length
+        ? "\\n\\nSources\\n" + input.source_urls.map((url, index) => "[" + (index + 1) + "] " + url).join("\\n")
+        : "";
+      const artifact = await createArtifact(normalizedTitle + ".txt", input.content.trim() + sourceFooter + "\\n");
       return {
         status: "structural_quality_passed",
         quality: {
