@@ -1306,6 +1306,7 @@ export function registerPeoplePerHourTools(
           attachmentLinked: true,
           uploadedContentBytes: new TextEncoder().encode(artifact.content).byteLength,
           remoteContentReadbackVerified: false,
+          uploadMetadataReadbackVerified: staged.metadataReadbackVerified,
           attachmentCount: attachments.length,
           idempotencyKey: input.idempotency_key,
           requestId: messageRead.requestId || sent.requestId,
