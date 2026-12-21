@@ -35,6 +35,26 @@ async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
+
+/** Compare an artifact bearer token to its stored SHA-256 digest without
+ * leaking the first differing byte through a variable-time string comparison.
+ * Stored digests are generated locally as 64 lowercase hexadecimal characters.
+ */
+export async function artifactBearerTokenMatchesDigest(
+  token: string,
+  expectedDigestHex: string,
+): Promise<boolean> {
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(expectedDigestHex)) return false;
+
+  const actualDigest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),
+  );
+  const expectedDigest = new Uint8Array(32);
+  for (let index = 0; index < expectedDigest.length; index++) {
+    expectedDigest[index] = Number.parseInt(expectedDigestHex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return crypto.subtle.timingSafeEqual(actualDigest, expectedDigest);
+}
 function safeFilename(value: string, kind: "csv" | "text"): string {
   const extension = TYPES[kind].extension;
   const withoutExtension = value.toLowerCase().endsWith(extension) ? value.slice(0, -extension.length) : value;
@@ -124,7 +144,7 @@ export async function readIncomeArtifact(db: D1ArtifactDatabase, id: string, tok
   const row = await db.prepare(
     "SELECT access_token_sha256 FROM income_artifacts WHERE artifact_id = ?"
   ).bind(id).first();
-  if (!row || await sha256Hex(token) !== String(row.access_token_sha256 || "")) return null;
+  if (!row || !await artifactBearerTokenMatchesDigest(token, String(row.access_token_sha256 || ""))) return null;
   return readArtifactRow(db, id, nowMs);
 }
 export async function readCsvArtifact(db: D1ArtifactDatabase, id: string, token: string, nowMs = Date.now()): Promise<StoredCsvArtifact | null> {
