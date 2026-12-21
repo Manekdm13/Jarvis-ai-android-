@@ -7,7 +7,7 @@ const validContent = [
   "A carefully developed opening paragraph introduces the subject and explains the central question in clear language.",
   "The next paragraph develops the main argument with specific detail, context and a logical transition to the evidence.",
   "A third paragraph considers a different perspective and explains why the distinction matters to the reader.",
-  "The final paragraph draws the discussion together and gives the reader a clear conclusion grounded in the preceding points.",
+  "The final paragraph draws the discussion together and gives the reader a clear conclusion grounded in the preceding points. It also explains the practical implications, acknowledges remaining uncertainty and closes with a concise takeaway for the intended audience.",
 ].join("\n\n");
 
 test("writing artifact creates a protected TXT deliverable after structural checks", async () => {
