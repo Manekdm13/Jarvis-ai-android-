@@ -66,12 +66,12 @@ class JarvisOwnerActionApprovalEnvelopeTest {
     fun rejectsMalformedApprovalIdsAndTimestampOverflow() {
         assertThrows(IllegalArgumentException::class.java) {
             JarvisOwnerActionApprovalEnvelope.create(
-                "owner-123", "key-123", "marketplace.submit", input, 1000L, "bad id"
+                "owner-123", "key-123", "android-ci-device", "marketplace.submit", input, 1000L, "bad id"
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
             JarvisOwnerActionApprovalEnvelope.create(
-                "owner-123", "key-123", "marketplace.submit", input, Long.MAX_VALUE - 100
+                "owner-123", "key-123", "android-ci-device", "marketplace.submit", input, Long.MAX_VALUE - 100
             )
         }
     }
@@ -80,12 +80,12 @@ class JarvisOwnerActionApprovalEnvelopeTest {
     fun rejectsUnsupportedInputValuesAndOversizedCanonicalInput() {
         assertThrows(IllegalArgumentException::class.java) {
             JarvisOwnerActionApprovalEnvelope.create(
-                "owner-123", "key-123", "marketplace.submit", mapOf("fraction" to 1.5), 1000L
+                "owner-123", "key-123", "android-ci-device", "marketplace.submit", mapOf("fraction" to 1.5), 1000L
             )
         }
         assertThrows(IllegalArgumentException::class.java) {
             JarvisOwnerActionApprovalEnvelope.create(
-                "owner-123", "key-123", "marketplace.submit", mapOf("text" to "x".repeat(13_000)), 1000L
+                "owner-123", "key-123", "android-ci-device", "marketplace.submit", mapOf("text" to "x".repeat(13_000)), 1000L
             )
         }
     }
