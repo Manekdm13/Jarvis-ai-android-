@@ -33,7 +33,7 @@ The chat, read-only browser, TTS and food-calculation POST endpoints require a s
 
 Pairing requires an administrator-enrolled device identity and a short-lived, single-use challenge created through the authorized bootstrap flow. The Android app stores its P-256 private key in Android Keystore and submits only the public key. Dedicated-host pairing must use a distinct host identity and credential; never reuse the Redmi device identity or a Termux credential for the production host. Do not send pairing codes or device credentials in chat or commit them to Git. If a device is revoked, its paired Android key is rejected; re-enrollment requires an authorized owner-controlled recovery.
 
-The public `/v1/health` endpoint reports configuration only and does not authorize gateway operations. CORS is not an authentication control.
+The public `/v1/health` endpoint reports provider/configuration health for the Android UI and does not authorize gateway operations. The separate public `/health` endpoint is the deployment-readiness check: it executes a read-only `SELECT 1` against the required Device Bridge D1 binding and returns HTTP 503 unless that dependency is reachable. CORS is not an authentication control.
 
 ## Optional provider secrets
 
@@ -59,7 +59,7 @@ binding = "BROWSER"
 
 The Worker uses `@cloudflare/puppeteer` to connect to Browser Run. Cloudflare documents Browser Run's free included usage and paid overage; check the [current Browser Run pricing](https://developers.cloudflare.com/browser-run/pricing/) before increasing usage. See the [Cloudflare Browser Run integration guide](https://developers.cloudflare.com/browser-run/) for limits and setup.
 
-Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. Chat, browser, TTS and food-calculation POST routes require a fresh P-256 signature from an Android Keystore key paired to an enrolled device. The Worker verifies the signature, a 60-second timestamp window, device revocation state and a one-time nonce before applying a per-device rate limit. Health remains public and reports configuration only.
+Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. Chat, browser, TTS and food-calculation POST routes require a fresh P-256 signature from an Android Keystore key paired to an enrolled device. The Worker verifies the signature, a 60-second timestamp window, device revocation state and a one-time nonce before applying a per-device rate limit. Health remains public and reports configuration only; `/health` additionally probes Device Bridge D1 readiness without exposing database errors.
 
 ## Security and limits
 
@@ -76,7 +76,7 @@ Health reports `providers.cloudflare_browser` as a boolean binding-availability 
 
 The health endpoints are public and configuration-only. Protected POST routes require the Android device-signature headers; a shared bearer Authorization header is not used for chat.
 
-`GET /health` and `GET /v1/health` return gateway status and boolean provider configuration flags.
+`GET /health` is the deployment-readiness endpoint and returns `ok: true` only after the Device Bridge D1 probe succeeds; otherwise it returns HTTP 503 with `checks.device_db: "unavailable"`. `GET /v1/health` is the Android-facing provider/configuration health endpoint; it reports paired-device authentication requirements and provider-health state, but does not prove this installation is paired or that a signed request will succeed.
 
 `POST /v1/chat` accepts a JSON body only after the paired-device signature is verified:
 
