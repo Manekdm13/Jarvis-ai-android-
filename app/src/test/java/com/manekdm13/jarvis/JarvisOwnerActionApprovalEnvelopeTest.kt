@@ -24,7 +24,7 @@ class JarvisOwnerActionApprovalEnvelopeTest {
             nowMillis = 1_800_000_000_000L,
             approvalId = "owner-approval-test-123456"
         )
-        assertEquals(1L, envelope["schema_version"])
+        assertEquals(2L, envelope["schema_version"])
         assertEquals("jarvis-owner-primary", envelope["owner_id"])
         assertEquals("android-ci-device", envelope["device_id"])
         assertEquals("jarvis-owner-p256-test", envelope["signing_key_id"])
