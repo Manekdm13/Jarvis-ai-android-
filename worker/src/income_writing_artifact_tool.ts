@@ -73,7 +73,11 @@ export function registerIncomeWritingArtifactTool(
       const sourceFooter = input.source_urls?.length
         ? "\n\nSources\n" + input.source_urls.map((url, index) => "[" + (index + 1) + "] " + url).join("\n")
         : "";
-      const artifact = await createArtifact(normalizedTitle + ".txt", input.content.trim() + sourceFooter + "\n");
+      const documentContent = input.content.trim() + sourceFooter + "\n";
+      if (new TextEncoder().encode(documentContent).byteLength > 50_000) {
+        throw new Error("Writing deliverable plus its source list exceeds the 50 KB artifact limit.");
+      }
+      const artifact = await createArtifact(normalizedTitle + ".txt", documentContent);
       return {
         status: "structural_quality_passed",
         quality: {
