@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { verifyOwnerActionApprovalEnvelope } from "../src/owner_action_approval.ts";
 
+const verifyForPairedDevice = (env, envelope, now) =>
+  verifyOwnerActionApprovalEnvelope(env, envelope, "android-ci-device", now);
+
 const b64url = bytes => Buffer.from(bytes).toString("base64url");
 const canonical = value => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -36,6 +39,7 @@ async function fixture(now = Date.now()) {
   const envelope = {
     schema_version: 1,
     owner_id: env.JARVIS_OWNER_APPROVAL_OWNER_ID,
+    device_id: "android-ci-device",
     signing_key_id: env.JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID,
     approval_id: "owner-approval-test-123456",
     tool_name: "marketplace.upwork.proposal.submit",
@@ -52,7 +56,7 @@ async function fixture(now = Date.now()) {
 
 test("accepts a valid pinned-owner ES256 exact-tool approval and returns trusted registry context", async () => {
   const { env, envelope, now } = await fixture();
-  const verified = await verifyOwnerActionApprovalEnvelope(env, envelope, now);
+  const verified = await verifyForPairedDevice(env, envelope, now);
   assert.deepEqual(verified, {
     approvalId: envelope.approval_id,
     toolName: envelope.tool_name,
@@ -61,48 +65,56 @@ test("accepts a valid pinned-owner ES256 exact-tool approval and returns trusted
   });
 });
 
+test("rejects a correctly signed approval presented by a different paired device", async () => {
+  const { env, envelope, now } = await fixture();
+  await assert.rejects(
+    verifyOwnerActionApprovalEnvelope(env, envelope, "different-android-device", now),
+    /different paired device/i,
+  );
+});
+
 test("rejects an approval whose tool name is changed after signing", async () => {
   const { env, envelope, now } = await fixture();
   envelope.tool_name = "marketplace.upwork.profile.update";
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(env, envelope, now));
+  await assert.rejects(verifyForPairedDevice(env, envelope, now));
 });
 
 test("rejects an approval whose exact input is changed after signing", async () => {
   const { env, envelope, now } = await fixture();
   envelope.input.proposal = "attacker substituted text";
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(env, envelope, now));
+  await assert.rejects(verifyForPairedDevice(env, envelope, now));
 });
 
 test("rejects a signature from a different pinned owner or key identity", async () => {
   const { env, envelope, now } = await fixture();
   env.JARVIS_OWNER_APPROVAL_OWNER_ID = "different-owner";
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(env, envelope, now));
+  await assert.rejects(verifyForPairedDevice(env, envelope, now));
   const second = await fixture(now);
   second.env.JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID = "different-key";
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(second.env, second.envelope, now));
+  await assert.rejects(verifyForPairedDevice(second.env, second.envelope, now));
 });
 
 test("rejects expired, future-issued, and overlong approvals", async () => {
   const expired = await fixture(Date.now() - 180_000);
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(expired.env, expired.envelope, Date.now()));
+  await assert.rejects(verifyForPairedDevice(expired.env, expired.envelope, Date.now()));
   const future = await fixture(Date.now() + 120_000);
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(future.env, future.envelope, Date.now()));
+  await assert.rejects(verifyForPairedDevice(future.env, future.envelope, Date.now()));
   const long = await fixture();
   long.envelope.expires_at_ms = long.envelope.issued_at_ms + 120_001;
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(long.env, long.envelope, long.now));
+  await assert.rejects(verifyForPairedDevice(long.env, long.envelope, long.now));
 });
 
 test("rejects missing pin configuration and private or non-P-256 JWK material", async () => {
   const { env, envelope, now } = await fixture();
   delete env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK;
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(env, envelope, now));
+  await assert.rejects(verifyForPairedDevice(env, envelope, now));
   const privateKey = await fixture();
   privateKey.env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK = JSON.stringify({
     ...(await crypto.subtle.exportKey("jwk", (await crypto.subtle.generateKey(
       { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
     )).privateKey)),
   });
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(privateKey.env, privateKey.envelope, privateKey.now));
+  await assert.rejects(verifyForPairedDevice(privateKey.env, privateKey.envelope, privateKey.now));
 });
 
 test("rejects owner JWKs with a mismatched key ID, weak operations, unsupported metadata or malformed coordinates", async () => {
@@ -118,7 +130,7 @@ test("rejects owner JWKs with a mismatched key ID, weak operations, unsupported 
     const jwk = JSON.parse(fixtureValue.env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK);
     fixtureValue.env.JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK = JSON.stringify(mutate(jwk));
     await assert.rejects(
-      verifyOwnerActionApprovalEnvelope(fixtureValue.env, fixtureValue.envelope, fixtureValue.now),
+      verifyForPairedDevice(fixtureValue.env, fixtureValue.envelope, fixtureValue.now),
     );
   }
 });
@@ -126,26 +138,26 @@ test("rejects owner JWKs with a mismatched key ID, weak operations, unsupported 
 test("rejects malformed DER, non-canonical base64url, unknown fields, and invalid tool identifiers", async () => {
   const malformed = await fixture();
   malformed.envelope.signature = b64url(new Uint8Array([0x30, 0x01, 0x00]));
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(malformed.env, malformed.envelope, malformed.now));
+  await assert.rejects(verifyForPairedDevice(malformed.env, malformed.envelope, malformed.now));
   const padding = await fixture();
   padding.envelope.signature += "=";
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(padding.env, padding.envelope, padding.now));
+  await assert.rejects(verifyForPairedDevice(padding.env, padding.envelope, padding.now));
   const extra = await fixture();
   extra.envelope.client_granted_scopes = ["owner:approval"];
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(extra.env, extra.envelope, extra.now));
+  await assert.rejects(verifyForPairedDevice(extra.env, extra.envelope, extra.now));
   const badTool = await fixture();
   badTool.envelope.tool_name = "marketplace..submit";
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(badTool.env, badTool.envelope, badTool.now));
+  await assert.rejects(verifyForPairedDevice(badTool.env, badTool.envelope, badTool.now));
 });
 
 test("rejects non-object inputs, unsafe JSON numbers, and oversized canonical input", async () => {
   const arrayInput = await fixture();
   arrayInput.envelope.input = ["not", "an", "object"];
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(arrayInput.env, arrayInput.envelope, arrayInput.now));
+  await assert.rejects(verifyForPairedDevice(arrayInput.env, arrayInput.envelope, arrayInput.now));
   const unsafe = await fixture();
   unsafe.envelope.input = { amount: Number.MAX_SAFE_INTEGER + 1 };
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(unsafe.env, unsafe.envelope, unsafe.now));
+  await assert.rejects(verifyForPairedDevice(unsafe.env, unsafe.envelope, unsafe.now));
   const oversized = await fixture();
   oversized.envelope.input = { text: "x".repeat(20_000) };
-  await assert.rejects(verifyOwnerActionApprovalEnvelope(oversized.env, oversized.envelope, oversized.now));
+  await assert.rejects(verifyForPairedDevice(oversized.env, oversized.envelope, oversized.now));
 });
