@@ -1855,80 +1855,60 @@ private fun JarvisApp(
     }
 
     pendingOwnerApproval?.let { (toolName, actionInput) ->
-        AlertDialog(
-            onDismissRequest = { if (!isExecutingOwnerApproval) pendingOwnerApproval = null },
-            title = { Text("Review exact JARVIS action") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Tool: $toolName", style = MaterialTheme.typography.titleMedium)
-                    Text("Exact input:", style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        JarvisOwnerApprovalCanonicalizer.canonical(
-                            JarvisOwnerApprovalCanonicalizer.toPlainObject(actionInput)
-                        ),
-                        style = MaterialTheme.typography.bodySmall
+        val canonicalInput = JarvisOwnerApprovalCanonicalizer.canonical(
+            JarvisOwnerApprovalCanonicalizer.toPlainObject(actionInput)
+        )
+        OwnerActionApprovalReviewDialog(
+            toolName = toolName,
+            canonicalInput = canonicalInput,
+            isExecuting = isExecutingOwnerApproval,
+            onConfirm = {
+                val activity = context as? ComponentActivity
+                if (activity == null) {
+                    pendingOwnerApproval = null
+                    record("Owner approval for $toolName", "This Android screen cannot start biometric authentication. No action was sent.")
+                } else {
+                    isExecutingOwnerApproval = true
+                    AiGatewayClient.configure(context)
+                    JarvisOwnerApprovalSigner().signToolActionWithBiometric(
+                        activity = activity,
+                        toolName = toolName,
+                        input = actionInput,
+                        onSigned = { signedEnvelope ->
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        AiGatewayClient.executeOwnerApprovedAction(gatewayUrl, signedEnvelope)
+                                    }
+                                }
+                                isExecutingOwnerApproval = false
+                                pendingOwnerApproval = null
+                                record(
+                                    "Owner-approved action: $toolName",
+                                    result.fold(
+                                        onSuccess = { response ->
+                                            "Worker confirmed the exact owner-approved action. Result: " +
+                                                (response.optJSONObject("result")?.toString() ?: "No result details returned.")
+                                        },
+                                        onFailure = { error ->
+                                            "Owner-approved action was not confirmed: ${error.message ?: "unknown error"}. Check the Worker result before retrying."
+                                        }
+                                    )
+                                )
+                            }
+                        },
+                        onError = { message ->
+                            isExecutingOwnerApproval = false
+                            pendingOwnerApproval = null
+                            record("Owner approval for $toolName", "$message No action was sent.")
+                        }
                     )
-                    Text("This signature expires in two minutes and authorizes this tool and input only. Android biometrics are required.")
-                    if (isExecutingOwnerApproval) Text("Waiting for biometric confirmation or Worker verification…")
                 }
             },
-            confirmButton = {
-                Button(
-                    enabled = !isExecutingOwnerApproval,
-                    onClick = {
-                        val activity = context as? ComponentActivity
-                        if (activity == null) {
-                            pendingOwnerApproval = null
-                            record("Owner approval for $toolName", "This Android screen cannot start biometric authentication. No action was sent.")
-                        } else {
-                            isExecutingOwnerApproval = true
-                            AiGatewayClient.configure(context)
-                            JarvisOwnerApprovalSigner().signToolActionWithBiometric(
-                                activity = activity,
-                                toolName = toolName,
-                                input = actionInput,
-                                onSigned = { signedEnvelope ->
-                                    scope.launch {
-                                        val result = withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                AiGatewayClient.executeOwnerApprovedAction(gatewayUrl, signedEnvelope)
-                                            }
-                                        }
-                                        isExecutingOwnerApproval = false
-                                        pendingOwnerApproval = null
-                                        record(
-                                            "Owner-approved action: $toolName",
-                                            result.fold(
-                                                onSuccess = { response ->
-                                                    "Worker confirmed the exact owner-approved action. Result: " +
-                                                        (response.optJSONObject("result")?.toString() ?: "No result details returned.")
-                                                },
-                                                onFailure = { error ->
-                                                    "Owner-approved action was not confirmed: ${error.message ?: "unknown error"}. Check the Worker result before retrying."
-                                                }
-                                            )
-                                        )
-                                    }
-                                },
-                                onError = { message ->
-                                    isExecutingOwnerApproval = false
-                                    pendingOwnerApproval = null
-                                    record("Owner approval for $toolName", "$message No action was sent.")
-                                }
-                            )
-                        }
-                    }
-                ) { Text(if (isExecutingOwnerApproval) "Authenticating…" else "Confirm & authenticate") }
+            onDismiss = {
+                pendingOwnerApproval = null
+                record("Owner approval for $toolName", "Denied. No action was sent.")
             },
-            dismissButton = {
-                OutlinedButton(
-                    enabled = !isExecutingOwnerApproval,
-                    onClick = {
-                        pendingOwnerApproval = null
-                        record("Owner approval for $toolName", "Denied. No action was sent.")
-                    }
-                ) { Text("Deny") }
-            }
         )
     }
 
