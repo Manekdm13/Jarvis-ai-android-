@@ -1340,7 +1340,7 @@ export function registerPeoplePerHourTools(
   registry.register<Record<string, never>, JsonValue>({
     name: "marketplace.peopleperhour.earnings.read",
     version: "1.0.0",
-    description: "Read PeoplePerHour invoice totals, earned amounts and available platform balances. Does not verify a Pakistani withdrawal destination or initiate a withdrawal.",
+    description: "Read PeoplePerHour invoice totals, earned amounts and available platform balances. Does not verify any user withdrawal destination or initiate a withdrawal.",
     requiredScopes: [],
     timeoutMs: 18_000,
     idempotent: true,
