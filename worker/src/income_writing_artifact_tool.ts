@@ -71,9 +71,9 @@ export function registerIncomeWritingArtifactTool(
       }
       const normalizedTitle = input.title.trim().replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ");
       const sourceFooter = input.source_urls?.length
-        ? "\\n\\nSources\\n" + input.source_urls.map((url, index) => "[" + (index + 1) + "] " + url).join("\\n")
+        ? "\n\nSources\n" + input.source_urls.map((url, index) => "[" + (index + 1) + "] " + url).join("\n")
         : "";
-      const artifact = await createArtifact(normalizedTitle + ".txt", input.content.trim() + sourceFooter + "\\n");
+      const artifact = await createArtifact(normalizedTitle + ".txt", input.content.trim() + sourceFooter + "\n");
       return {
         status: "structural_quality_passed",
         quality: {
