@@ -649,6 +649,10 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
       assert.equal(await file.text(), "company,website\\r\\nAcme,https://acme.example");
       return json({ id: attachment.id, purpose: "message", name: filename }, 201);
     }
+    if (options.method === "GET" && parsed.pathname === "/v3/uploads/" + attachment.id) {
+      return json({ id: attachment.id, purpose: "message", name: filename,
+        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    }
     if (options.method === "POST" && parsed.pathname === "/v3/workstreams/301/messages") {
       assert.deepEqual(JSON.parse(options.body), { text: messageText, upload_ids: [attachment.id] });
       assert.equal(options.headers.get("Idempotency-Key"), "jarvis-pph-delivery-0001");
@@ -697,6 +701,8 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
   assert.equal(result.data.messageId, 311);
   assert.equal(result.data.filename, filename);
   assert.equal(calls.filter(call => call.path === "/v3/uploads").length, 1);
+  assert.equal(calls.filter(call => call.path === "/v3/uploads/" + attachment.id && call.options.method === "GET").length, 1);
+  assert.equal(result.data.uploadMetadataReadbackVerified, true);
   assert.equal(calls.filter(call => call.path === "/v3/workstreams/301/messages" && call.options.method === "POST").length, 1);
 });
 
