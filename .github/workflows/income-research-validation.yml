@@ -8,7 +8,7 @@ on:
       - "feat/jarvis-business-research-delivery-20261219"
       - "feat/jarvis-business-research-delivery-rebased-20261219"
       - "fix/income-stage-specific-qualification-20261221"
-      - "feat/income-writing-text-deliverables-20261221"
+      - "feat/income-writing-text-deliverables-validated-20261221"
   pull_request:
     branches:
       - "feat/income-operator-readiness-gates-20261219"
