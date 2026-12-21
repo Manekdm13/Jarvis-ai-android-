@@ -93,6 +93,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "income.opportunities.verify.sources",
     "business.research.deliver",
     "income.writing.artifact.create",
+    "marketplace.peopleperhour.deliverables.submit",
     "freelance.evaluate",
     "freelance.proposal.draft",
   ]);
