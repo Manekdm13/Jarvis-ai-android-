@@ -260,20 +260,48 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify live paired-device gateway security boundary
+      - name: Verify live paired-device gateway security boundary on production domain
         env:
-          WORKER_URL: https://jarvis-ai-gateway.juttfaizan794.workers.dev
+          WORKER_URL: ${{ vars.JARVIS_PRODUCTION_GATEWAY_URL }}
         shell: bash
         run: |
           set -euo pipefail
-          case "$WORKER_URL" in https://*) ;; *) echo "::error::Worker URL must use HTTPS."; exit 1 ;; esac
+          if [[ -z "$WORKER_URL" ]]; then
+            echo "::error::Set JARVIS_PRODUCTION_GATEWAY_URL to the HTTPS custom production gateway origin."
+            exit 1
+          fi
+          WORKER_ORIGIN="$(WORKER_URL="$WORKER_URL" node -e '
+            const raw = process.env.WORKER_URL;
+            let url;
+            try { url = new URL(raw || ""); } catch {}
+            const hostname = url?.hostname || "";
+            const isIp = hostname.includes(":") || /^[0-9.]+$/.test(hostname);
+            if (!url || url.protocol !== "https:" || url.username || url.password ||
+                url.pathname !== "/" || url.search || url.hash || isIp ||
+                hostname.endsWith(".workers.dev") || !hostname.includes(".")) {
+              process.stderr.write("Live gateway check requires an HTTPS custom-domain origin; workers.dev and IP literals are not accepted.\\n");
+              process.exit(2);
+            }
+            process.stdout.write(url.origin);
+          ')"
           HEALTH="$(mktemp)"
+          GATEWAY_META="$(mktemp)"
           CHAT="$(mktemp)"
           BROWSER="$(mktemp)"
-          trap 'rm -f "$HEALTH" "$CHAT" "$BROWSER"' EXIT
-          HEALTH_STATUS="$(curl --silent --show-error --max-time 20 -o "$HEALTH" -w '%{http_code}' "$WORKER_URL/v1/health")"
-          test "$HEALTH_STATUS" = "200" || { echo "::error::Gateway health returned HTTP $HEALTH_STATUS."; cat "$HEALTH"; exit 1; }
+          trap 'rm -f "$HEALTH" "$GATEWAY_META" "$CHAT" "$BROWSER"' EXIT
+          HEALTH_STATUS="$(curl --silent --show-error --max-time 20 -o "$HEALTH" -w '%{http_code}' "$WORKER_ORIGIN/health")"
+          test "$HEALTH_STATUS" = "200" || { echo "::error::D1-aware gateway health returned HTTP $HEALTH_STATUS."; cat "$HEALTH"; exit 1; }
           node - "$HEALTH" <<'NODE'
+          const fs = require('node:fs');
+          const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (data.ok !== true || data.service !== 'JARVIS AI Gateway' ||
+              data.checks?.device_db !== 'ok') {
+            throw new Error('Production gateway did not confirm healthy JARVIS service and Device Bridge D1.');
+          }
+          NODE
+          HEALTH_META_STATUS="$(curl --silent --show-error --max-time 20 -o "$GATEWAY_META" -w '%{http_code}' "$WORKER_ORIGIN/v1/health")"
+          test "$HEALTH_META_STATUS" = "200" || { echo "::error::Gateway metadata health returned HTTP $HEALTH_META_STATUS."; cat "$GATEWAY_META"; exit 1; }
+          node - "$GATEWAY_META" <<'NODE'
           const fs = require('node:fs');
           const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
           if (data.ok !== true || data.authenticationRequired !== true ||
@@ -281,11 +309,11 @@ jobs:
             throw new Error('Gateway does not advertise the paired-device P-256 authentication contract.');
           }
           NODE
-          CHAT_STATUS="$(curl --silent --show-error --max-time 20 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_URL/v1/chat" -H 'Content-Type: application/json' --data '{"message":"anonymous security probe","history":"","specialistId":null}')"
+          CHAT_STATUS="$(curl --silent --show-error --max-time 20 -o "$CHAT" -w '%{http_code}' -X POST "$WORKER_ORIGIN/v1/chat" -H 'Content-Type: application/json' --data '{"message":"anonymous security probe","history":"","specialistId":null}')"
           test "$CHAT_STATUS" = "401" || { echo "::error::Unauthenticated chat must return HTTP 401, got $CHAT_STATUS."; cat "$CHAT"; exit 1; }
-          BROWSER_STATUS="$(curl --silent --show-error --max-time 20 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_URL/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"This unauthenticated request must be rejected."}')"
+          BROWSER_STATUS="$(curl --silent --show-error --max-time 20 -o "$BROWSER" -w '%{http_code}' -X POST "$WORKER_ORIGIN/v1/web-agent" -H 'Content-Type: application/json' --data '{"url":"https://example.com","goal":"This unauthenticated request must be rejected."}')"
           test "$BROWSER_STATUS" = "401" || { echo "::error::Unauthenticated browser access must return HTTP 401, got $BROWSER_STATUS."; cat "$BROWSER"; exit 1; }
-          echo "Live gateway exposes health metadata only; anonymous chat and browser requests are rejected."
+          echo "Production custom gateway confirms D1 health; anonymous chat and browser requests are rejected."
   signed-installable-apk:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_signed_apk == true
     needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]
