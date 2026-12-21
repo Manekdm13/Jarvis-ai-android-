@@ -108,9 +108,11 @@ function validateResearchComparisonInput(value: unknown): value is { dimensions:
 }
 
 function isSearchEngineHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\\.$/, "");
-  return /(^|\\.)google\\.(?:[a-z]{2,3}|co\\.[a-z]{2,3}|com\\.[a-z]{2,3})$/i.test(host) ||
-    host === "bing.com" || host.endsWith(".bing.com") ||
+  const rawHost = hostname.toLowerCase();
+  const host = rawHost.endsWith(".") ? rawHost.slice(0, -1) : rawHost;
+  const googleHost = host === "google.com" || host.endsWith(".google.com") ||
+    host.startsWith("google.") || host.includes(".google.");
+  return googleHost || host === "bing.com" || host.endsWith(".bing.com") ||
     host === "search.yahoo.com" || host.endsWith(".search.yahoo.com") ||
     host === "duckduckgo.com" || host.endsWith(".duckduckgo.com") ||
     host === "search.brave.com" || host === "yandex.com" || host === "yandex.ru";
