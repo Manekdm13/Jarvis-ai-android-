@@ -1226,11 +1226,7 @@ export function registerPeoplePerHourTools(
           "dedicated_work_executor",
           "artifact_quality_and_delivery",
         ]);
-        const [workstreamContext, artifact] = await Promise.all([
-          requireFundedWorkstream(client, input.workstream_id, context.signal),
-          artifactReader(input.artifact_id),
-        ]);
-        const { workstream, project } = workstreamContext;
+        const artifact = await artifactReader(input.artifact_id);
         if (!artifact || !isSupportedMessageArtifact(artifact) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) ||
             Date.parse(artifact.expiresAt) <= Date.now()) {
@@ -1244,6 +1240,7 @@ export function registerPeoplePerHourTools(
           "artifact_quality_and_delivery",
           ...(artifact.contentType === "text/plain; charset=utf-8" ? ["writing_artifact_delivery"] : []),
         ]);
+        const { workstream, project } = await requireFundedWorkstream(client, input.workstream_id, context.signal);
         const uploadKey = await uploadIdempotencyKey(input.idempotency_key);
         const staged = await client.uploadMessageFile(
           artifact.filename,
