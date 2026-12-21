@@ -37,7 +37,7 @@ async function fixture(now = Date.now()) {
     JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID: "jarvis-owner-p256-test-key",
   };
   const envelope = {
-    schema_version: 1,
+    schema_version: 2,
     owner_id: env.JARVIS_OWNER_APPROVAL_OWNER_ID,
     device_id: "android-ci-device",
     signing_key_id: env.JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID,
