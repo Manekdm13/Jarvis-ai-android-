@@ -64,6 +64,14 @@ internal fun readBoundedGatewayResponse(stream: InputStream?, maxBytes: Int): St
     }
 }
 
+/** Opens a gateway connection without allowing signed headers or request bodies to follow redirects. */
+internal fun openJarvisGatewayConnection(url: URL): HttpURLConnection {
+    val connection = url.openConnection() as? HttpURLConnection
+        ?: throw IllegalArgumentException("JARVIS gateway URL must use HTTP or HTTPS.")
+    connection.instanceFollowRedirects = false
+    return connection
+}
+
 internal object AiGatewayClient {
     private const val MAX_HEALTH_RESPONSE_BYTES = 64 * 1024
     private const val MAX_GATEWAY_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -84,7 +92,7 @@ internal object AiGatewayClient {
             cleanBase.endsWith("/v1/chat") -> cleanBase.removeSuffix("/v1/chat") + "/v1/health"
             else -> "$cleanBase/v1/health"
         }
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openJarvisGatewayConnection(URL(endpoint)).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 15_000
@@ -130,7 +138,7 @@ internal object AiGatewayClient {
             .put("history", history.takeLast(12_000))
             .put("specialistId", specialistId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
 
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openJarvisGatewayConnection(URL(endpoint)).apply {
             requestMethod = "POST"
             connectTimeout = 30_000
             readTimeout = 60_000
@@ -236,7 +244,7 @@ internal object AiGatewayClient {
                 .put("max_output_bytes", 5_000_000))
             .put("allowed_paths", JSONArray(mission.allowedPaths.sorted()))
             .put("retry_budget", 2)
-        val connection = (URL("$cleanBase/v1/missions/create").openConnection() as HttpURLConnection).apply {
+        val connection = openJarvisGatewayConnection(URL("$cleanBase/v1/missions/create")).apply {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 30_000
@@ -273,7 +281,7 @@ internal object AiGatewayClient {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val payload = JSONObject().put("mission_id", missionId)
-        val connection = (URL("$cleanBase/v1/missions/status").openConnection() as HttpURLConnection).apply {
+        val connection = openJarvisGatewayConnection(URL("$cleanBase/v1/missions/status")).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -306,7 +314,7 @@ internal object AiGatewayClient {
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val payload = JSONObject(signedApproval.toString())
         val endpoint = "$cleanBase/v1/owner/actions/execute"
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openJarvisGatewayConnection(URL(endpoint)).apply {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 30_000
@@ -349,7 +357,7 @@ internal object AiGatewayClient {
         require(text.isNotBlank()) { "Speech text is empty." }
         val endpoint = if (cleanBase.endsWith("/v1/tts")) cleanBase else "$cleanBase/v1/tts"
         val payload = JSONObject().put("text", text.take(3200)).put("voice", voice)
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openJarvisGatewayConnection(URL(endpoint)).apply {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 50_000
@@ -386,7 +394,7 @@ internal object AiGatewayClient {
         require(goal.isNotBlank()) { "Describe the browser task first." }
         val endpoint = if (cleanBase.endsWith("/v1/web-agent")) cleanBase else "$cleanBase/v1/web-agent"
         val payload = JSONObject().put("url", targetUrl.trim()).put("goal", goal.trim())
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openJarvisGatewayConnection(URL(endpoint)).apply {
             requestMethod = "POST"
             connectTimeout = 30_000
             readTimeout = 180_000
