@@ -289,11 +289,11 @@ jobs:
             let url;
             try { url = new URL(raw || ""); } catch {}
             const hostname = url?.hostname || "";
-            const isIp = /^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(hostname) || hostname.includes(":");
+            const isIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname) || hostname.includes(":");
             if (!url || url.protocol !== "https:" || url.username || url.password ||
                 url.pathname !== "/" || url.search || url.hash || isIp ||
                 hostname.endsWith(".workers.dev") || !hostname.includes(".")) {
-              process.stderr.write("Set the GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL to the HTTPS origin of the gateway's verified custom production domain or route. workers.dev is not accepted for production.\\n");
+              process.stderr.write("Set the GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL to the HTTPS origin of the gateway's verified custom production domain or route. workers.dev is not accepted for production.\n");
               process.exit(2);
             }
             process.stdout.write(url.origin);
