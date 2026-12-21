@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -26,8 +27,6 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
 
     def test_all_production_checks_are_required_to_succeed(self):
         for check in (
-            "worker-validation",
-            "income-research-validation",
             "worker-typecheck",
             "build",
             "emulator-smoke-test",
@@ -50,6 +49,14 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             "JARVIS_FIRECRACKER_HOST_DEVICE_ID",
             "device_app_keys",
             "token_hash",
+            "json_valid(k.public_key_jwk) = 1",
+            "json_type(k.public_key_jwk, '$.kty') = 'text'",
+            "json_extract(k.public_key_jwk, '$.kty') = 'EC'",
+            "json_extract(k.public_key_jwk, '$.crv') = 'P-256'",
+            "json_type(k.public_key_jwk, '$.x') = 'text'",
+            "json_type(k.public_key_jwk, '$.y') = 'text'",
+            "length(json_extract(k.public_key_jwk, '$.x')) = 43",
+            "length(json_extract(k.public_key_jwk, '$.y')) = 43",
             "last_seen_at",
             "datetime('now', '-5 minutes')",
         ):
@@ -97,6 +104,17 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(secret=secret):
                 self.assertIn('"' + secret + '"', self.source)
         self.assertIn('secret_text', self.source)
+        self.assertIn("const requiredPlainTextNames = [", self.source)
+        for binding in (
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+        ):
+            with self.subTest(plain_text_binding=binding):
+                self.assertIn('"' + binding + '"', self.source)
+        self.assertIn('bindingByName.get(name)?.type !== "plain_text"', self.source)
 
     def test_cloudflare_token_is_only_read_from_actions_secret(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
@@ -127,6 +145,156 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         ):
             with self.subTest(table=table):
                 self.assertIn("'" + table + "'", self.source)
+
+    def test_every_required_ci_check_name_is_a_real_workflow_job(self):
+        root = WORKFLOW.parents[2]
+        android = (root / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        firecracker = (root / ".github" / "workflows" / "firecracker-kvm-qualification.yml").read_text(encoding="utf-8")
+        required_block = self.source.split("const required = [", 1)[1].split("];", 1)[0]
+        required = [
+            line.strip().strip('",')
+            for line in required_block.splitlines()
+            if line.strip().startswith('"')
+        ]
+        self.assertTrue(required, "The production required-check list must not be empty.")
+        for check in required:
+            with self.subTest(check=check):
+                self.assertTrue(
+                    f"  {check}:" in android or f"  {check}:" in firecracker,
+                    f"Production deploy requires '{check}', but no current workflow defines that job.",
+                )
+
+    def test_production_hostname_requires_attached_custom_domain_before_migrations(self):
+        preflight = self.source.index("Verify production gateway hostname before migrations")
+        migration = self.source.index("Capture pre-migration D1 Time Travel bookmark")
+        deployment = self.source.index("npx wrangler deploy")
+        self.assertLess(preflight, migration)
+        self.assertLess(migration, deployment)
+        source = self.source[preflight:migration]
+        for required in (
+            "JARVIS_PRODUCTION_GATEWAY_URL",
+            "Set GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL",
+            'hostname.endsWith(".workers.dev")',
+            'url.protocol !== "https:"',
+            "url.username || url.password",
+            "/workers/domains",
+            "domain.hostname?.toLowerCase() === hostname",
+            "domain.service === service",
+            "domain.enabled === true",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, source)
+        self.assertNotIn("workers/subdomain", source)
+        self.assertNotIn("$SUBDOMAIN.workers.dev", source)
+        self.assertNotIn('if [[ -n "${JARVIS_PRODUCTION_GATEWAY_URL:-}" ]]', source)
+    def test_post_deploy_health_uses_the_preflight_verified_custom_origin(self):
+        deployment = self.source.index("npx wrangler deploy")
+        health = self.source.index("Verify deployed gateway public health endpoint after rollout")
+        self.assertLess(deployment, health)
+        health_end = self.source.find("      - name:", health + 10)
+        if health_end < 0:
+            health_end = len(self.source)
+        health_source = self.source[health:health_end]
+        self.assertIn("steps.verify_production_gateway_hostname.outputs.origin", health_source)
+        self.assertIn('value.ok === true', health_source)
+        self.assertIn('value.service === "JARVIS AI Gateway"', health_source)
+        self.assertIn('value.checks?.device_db === "ok"', health_source)
+        self.assertIn("HEALTH_OK", health_source)
+        self.assertIn("sleep 5", health_source)
+        self.assertIn("verified gateway /health endpoint", health_source)
+
+    @staticmethod
+    def _is_destructive_migration_statement(statement):
+        return bool(re.match(
+            r"(?is)^\s*(DROP\b|DELETE\s+FROM\b|UPDATE\b|TRUNCATE\b|"
+            r"ALTER\s+TABLE\s+[^\s]+\s+(?:DROP|RENAME)\b)",
+            statement,
+        ))
+
+    @staticmethod
+    def _split_sql_statements(sql):
+        statements = []
+        current = []
+        in_single_quote = False
+        index = 0
+        while index < len(sql):
+            character = sql[index]
+            if character == "'":
+                current.append(character)
+                if in_single_quote and index + 1 < len(sql) and sql[index + 1] == "'":
+                    current.append(sql[index + 1])
+                    index += 2
+                    continue
+                in_single_quote = not in_single_quote
+            elif character == ";" and not in_single_quote:
+                statement = "".join(current).strip()
+                if statement:
+                    statements.append(statement)
+                current = []
+            else:
+                current.append(character)
+            index += 1
+        trailing = "".join(current).strip()
+        if trailing:
+            statements.append(trailing)
+        return statements
+
+    def test_pending_device_bridge_migrations_are_additive_only(self):
+        root = WORKFLOW.parents[2]
+        migration_dir = root / "worker" / "migrations" / "device-bridge"
+        migrations = (
+            "0006_income_artifacts.sql",
+            "0007_canonical_missions.sql",
+            "0008_owner_action_approvals.sql",
+        )
+        allowed_prefixes = (
+            "CREATE TABLE IF NOT EXISTS ",
+            "CREATE INDEX IF NOT EXISTS ",
+        )
+        for filename in migrations:
+            sql_file = migration_dir / filename
+            self.assertTrue(sql_file.is_file(), f"Missing pending migration: {filename}")
+            source = "\n".join(
+                line for line in sql_file.read_text(encoding="utf-8").splitlines()
+                if not line.strip().startswith("--")
+            )
+            statements = self._split_sql_statements(source)
+            self.assertTrue(statements, f"Migration {filename} contains no SQL statements.")
+            for statement in statements:
+                normalized = " ".join(statement.split()).upper()
+                with self.subTest(migration=filename, statement=normalized[:120]):
+                    additive_alter = normalized.startswith("ALTER TABLE ") and " ADD COLUMN " in normalized
+                    additive_create = normalized.startswith(allowed_prefixes)
+                    self.assertTrue(
+                        additive_alter or additive_create,
+                        f"Pending production migration contains a non-additive statement: {normalized}",
+                    )
+                    self.assertFalse(
+                        self._is_destructive_migration_statement(normalized),
+                        f"Pending production migration contains a destructive statement: {normalized}",
+                    )
+
+    def test_migration_guard_detects_destructive_sql_statement_starts(self):
+        destructive = (
+            "DROP TABLE example",
+            "DELETE FROM example",
+            "UPDATE example SET value = 1",
+            "ALTER TABLE example RENAME TO renamed",
+            "ALTER TABLE example DROP COLUMN value",
+            "TRUNCATE TABLE example",
+        )
+        for statement in destructive:
+            with self.subTest(statement=statement):
+                self.assertTrue(self._is_destructive_migration_statement(statement))
+
+        additive = (
+            "CREATE TABLE IF NOT EXISTS child (parent_id TEXT REFERENCES parent(id) ON DELETE CASCADE)",
+            "CREATE INDEX IF NOT EXISTS idx_child_parent ON child(parent_id)",
+            "ALTER TABLE parent ADD COLUMN description TEXT",
+        )
+        for statement in additive:
+            with self.subTest(statement=statement):
+                self.assertFalse(self._is_destructive_migration_statement(statement))
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
