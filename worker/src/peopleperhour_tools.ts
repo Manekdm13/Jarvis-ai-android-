@@ -194,15 +194,17 @@ export class PeoplePerHourClient {
     idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<{ uploadId: string; filename: string }> {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(filename)) {
-      throw new ToolExecutionError("PeoplePerHour delivery filename is invalid.", false);
+    const uploadContentType = filename.toLowerCase().endsWith(".csv") ? "text/csv" :
+      filename.toLowerCase().endsWith(".txt") ? "text/plain" : null;
+    if (!uploadContentType || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:csv|txt)$/i.test(filename)) {
+      throw new ToolExecutionError("PeoplePerHour delivery filename must be a safe CSV or TXT filename.", false);
     }
     if (!IDEMPOTENCY_PATTERN.test(idempotencyKey)) {
       throw new ToolExecutionError("PeoplePerHour upload idempotency key is invalid.", false);
     }
     const bytes = new TextEncoder().encode(content);
     if (bytes.byteLength < 1 || bytes.byteLength > 50_000) {
-      throw new ToolExecutionError("Only non-empty CSV deliverables up to 50 KB can be uploaded by this workflow.", false);
+      throw new ToolExecutionError("Only non-empty CSV or plain-text deliverables up to 50 KB can be uploaded by this workflow.", false);
     }
     const token = await this.getBearerToken(signal);
     const origin = this.apiKey ? LIVE_ORIGIN : SANDBOX_ORIGIN;
@@ -210,7 +212,7 @@ export class PeoplePerHourClient {
     new Uint8Array(ownedFileBuffer).set(bytes);
     const form = new FormData();
     form.set("purpose", "message");
-    form.set("file", new Blob([ownedFileBuffer], { type: "text/csv" }), filename);
+    form.set("file", new Blob([ownedFileBuffer], { type: uploadContentType }), filename);
     let response: Response;
     try {
       response = await this.fetcher(origin + "/uploads", {
@@ -266,7 +268,7 @@ export class PeoplePerHourClient {
     if (!uploadId || !isRecord(data) ||
         (data.purpose !== undefined && data.purpose !== "message") ||
         (!sandboxUsesSimulatedFilename &&
-          (!isSafeCsvFilename(confirmedFilename) || confirmedFilename !== filename))) {
+          (!isSafeMessageFilename(confirmedFilename) || confirmedFilename !== filename))) {
       const keys = isRecord(data) ? Object.keys(data).sort().join(",") : "non-object";
       const purpose = isRecord(data) && typeof data.purpose === "string" ? data.purpose : "not-returned";
       throw new ToolExecutionError(
@@ -612,9 +614,13 @@ async function requireInvoiceableWorkstream(
   return context;
 }
 
-function isSafeCsvFilename(value: unknown): value is string {
+function isSafeMessageFilename(value: unknown): value is string {
   return typeof value === "string" &&
-    /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.csv$/i.test(value);
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:csv|txt)$/i.test(value);
+}
+function isSupportedMessageArtifact(artifact: { filename: string; contentType: string }): boolean {
+  return (artifact.contentType === "text/csv; charset=utf-8" && isSafeMessageFilename(artifact.filename) && artifact.filename.toLowerCase().endsWith(".csv")) ||
+    (artifact.contentType === "text/plain; charset=utf-8" && isSafeMessageFilename(artifact.filename) && artifact.filename.toLowerCase().endsWith(".txt"));
 }
 
 function newPphIdempotencyKey(): string {
@@ -1155,7 +1161,7 @@ export function registerPeoplePerHourTools(
     registry.register<DeliverablePreparationInput, JsonValue>({
       name: "marketplace.peopleperhour.deliverables.prepare",
       version: "1.0.0",
-      description: "Prepare, but never send, a verified JARVIS CSV artifact to an active PeoplePerHour WorkStream. Returns an exact Android owner-approval command.",
+      description: "Prepare, but never send, a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Returns an exact Android owner-approval command.",
       requiredScopes: [],
       timeoutMs: 20_000,
       idempotent: false,
@@ -1167,10 +1173,9 @@ export function registerPeoplePerHourTools(
           artifactReader(input.artifact_id),
         ]);
         const { workstream, project } = workstreamContext;
-        if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
-            !isSafeCsvFilename(artifact.filename) ||
+        if (!artifact || !isSupportedMessageArtifact(artifact) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) || Date.parse(artifact.expiresAt) <= Date.now()) {
-          throw new ToolExecutionError("The JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
+          throw new ToolExecutionError("The JARVIS deliverable artifact is missing, expired or failed integrity validation.", false);
         }
         const approvedInput: DeliverableInput = { ...input, idempotency_key: newPphIdempotencyKey() };
         const tool = "marketplace.peopleperhour.deliverables.submit";
@@ -1207,7 +1212,7 @@ export function registerPeoplePerHourTools(
     registry.register<DeliverableInput, JsonValue>({
       name: "marketplace.peopleperhour.deliverables.submit",
       version: "1.0.0",
-      description: "Deliver a verified JARVIS CSV artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the file as a message attachment, sends one idempotent WorkStream message, and re-reads the message/attachment before confirming.",
+      description: "Deliver a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the file as a message attachment, sends one idempotent WorkStream message, and re-reads the message/attachment before confirming.",
       requiredScopes: ["owner:approval"],
       timeoutMs: 45_000,
       idempotent: false,
@@ -1226,11 +1231,10 @@ export function registerPeoplePerHourTools(
           artifactReader(input.artifact_id),
         ]);
         const { workstream, project } = workstreamContext;
-        if (!artifact || artifact.contentType !== "text/csv; charset=utf-8" ||
-            !isSafeCsvFilename(artifact.filename) ||
+        if (!artifact || !isSupportedMessageArtifact(artifact) ||
             !Number.isFinite(Date.parse(artifact.expiresAt)) ||
             Date.parse(artifact.expiresAt) <= Date.now()) {
-          throw new ToolExecutionError("The requested JARVIS CSV artifact is missing, expired or failed integrity validation.", false);
+          throw new ToolExecutionError("The requested JARVIS deliverable artifact is missing, expired or failed integrity validation.", false);
         }
         const uploadKey = await uploadIdempotencyKey(input.idempotency_key);
         const staged = await client.uploadMessageFile(
