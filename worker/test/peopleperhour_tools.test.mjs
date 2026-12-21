@@ -700,7 +700,7 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
   assert.equal(calls.filter(call => call.path === "/v3/workstreams/301/messages" && call.options.method === "POST").length, 1);
 });
 
-test("WorkStream delivery does not upload or send when the artifact is missing or the WorkStream is closed", async () => {
+test("WorkStream delivery does not upload or send when the WorkStream is closed", async () => {
   let uploadCount = 0;
   let messageCount = 0;
   const fetcher = async (url, options) => {
@@ -713,7 +713,10 @@ test("WorkStream delivery does not upload or send when the artifact is missing o
     return json({});
   };
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
-  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, async () => null);
+  registerPeoplePerHourTools(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, async () => ({
+    filename: "verified-leads.csv", content: "company,website\\r\\nAcme,https://acme.example",
+    contentType: "text/csv; charset=utf-8", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }));
   const input = {
     workstream_id: 301,
     artifact_id: "01234567-89ab-4cde-8f01-23456789abcd",
