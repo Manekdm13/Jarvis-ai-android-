@@ -69,3 +69,21 @@ Seven runnable jobs passed; two skipped jobs are not passes. These results quali
 **NOT PRODUCTION READY.** Keep production deployment, remote D1 migrations, signed APK release, real marketplace submissions, client contact, purchases, withdrawals and payouts disabled until their specific gates pass.
 
 This audit records observed state only. Repeat every live check immediately before any approved rollout because Cloudflare configuration, database contents, credentials, provider terms and CI results can change.
+
+
+## Follow-up engineering changes — 2026-12-21
+
+The following changes were created as separate draft, unmerged pull requests after the original read-only audit:
+
+- PR #336 adds the authenticated paired-device ID to the signed owner-action approval envelope, verifies it against the device identity authenticated by the gateway request, rejects cross-device relays, and versions the updated envelope as schema v2. A regression test rejects legacy schema-v1 approvals. Its updated full CI cycle is queued; the earlier pre-v2 revision passed seven runnable jobs, but that is not qualification of the current head.
+- PR #337 adds a post-deploy public health smoke check to the manual Worker deployment workflow. It obtains the account's Workers.dev subdomain through the Cloudflare API, retries the deployed `/health` URL, and fails the workflow if the service response is not healthy. The workflow change passed its four runnable Android/Worker checks; signed APK and live-browser jobs were skipped.
+- PR #338 makes the exact owner-action input scrollable and keeps biometric confirmation disabled until the complete input has been brought into view. A changed tool or input resets the review gate. Its current revision passed seven runnable Android/Worker/emulator/Firecracker jobs; live-browser and signed-APK jobs were skipped.
+- PR #339 makes public `/health` probe the required Device Bridge D1 binding with `SELECT 1`, returning HTTP 503 unless the database query succeeds. Its regression tests cover missing binding, successful probe, and database failure. Firecracker checks have passed; Android/Worker build, type-check and emulator checks are still running at the time of this update.
+
+These draft changes are not merged or deployed. They do not change the live audit findings above. In particular, production owner-key and income-attestation settings remain absent, no active production app keys are enrolled, the live Device Bridge database remains at migrations 0001–0005, and no qualified payout adapter or verified Pakistan withdrawal destination exists.
+
+The public health endpoint change improves the signal used by the deployment workflow; it does not by itself qualify the marketplace, owner authentication, income qualification, payout, physical device, or full production rollout.
+
+## Updated release decision
+
+**NOT PRODUCTION READY.** Keep the release decision above unchanged until each required configuration, provider, device, migration, CI and operational gate is independently verified on the exact candidate that is approved for deployment.
