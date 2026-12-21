@@ -49,7 +49,7 @@ async function fixture() {
   });
   const now = Date.now();
   const envelope = {
-    schema_version: 1,
+    schema_version: 2,
     owner_id: "jarvis-owner-ci",
     device_id: "android-ci-device",
     signing_key_id: "owner-key-ci",
@@ -188,7 +188,7 @@ test("owner action route rejects an envelope signed for a different pinned owner
 test("owner action route rejects oversized request bodies after authenticating the paired device", async () => {
   const { send } = await fixture();
   const result = await responseJson(await send({
-    schema_version: 1, owner_id: "jarvis-owner-ci", signing_key_id: "owner-key-ci",
+    schema_version: 2, owner_id: "jarvis-owner-ci", signing_key_id: "owner-key-ci",
     approval_id: "owner-approval-oversized-123", tool_name: "math.calculate",
     input: { value: "x".repeat(25_000) }, issued_at_ms: Date.now(),
     expires_at_ms: Date.now() + 60_000, signature: "A".repeat(64),
