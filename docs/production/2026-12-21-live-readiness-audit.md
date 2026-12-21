@@ -90,3 +90,12 @@ The public health endpoint change improves the signal used by the deployment wor
 
 
 A follow-up count query confirmed `device_app_keys` has zero rows total, not merely zero non-revoked rows. A physical owner-device pairing/enrollment is required before the device-authenticated approval route can be qualified.
+
+## Latest CI queue snapshot — 2026-12-21
+
+- PR #336 current schema-v2 head `6af9a97efd60d43ffea2da003047329944ad2d5f`: Android workflow run 50726431423 is in progress; Firecracker run 50726431407 is pending. Do not reuse the earlier pre-v2 green run as qualification.
+- PR #337 current head `19f6aaa37651cbf19a684ba87eacce37c556450b`: fresh Android/Worker run 50727091242 is pending after the deployment smoke was tightened to require `checks.device_db === "ok"`. The earlier revision passed its runnable checks, but that does not qualify the updated head.
+- PR #338 current head `1b75d2e533893462ed6d499cba98679917c85db4`: seven runnable Android/Worker/emulator/Firecracker checks passed; live-browser and signed-installable-APK checks were skipped.
+- PR #339 current head `1b0af9a25ffdbe99c6d4a649fecb9a79b3dac3e8`: fresh Android run 50727028862 and Firecracker run 50727028906 are pending after correcting the stale D1-less health test fixture and clarifying endpoint behaviour in the Worker README. A prior head had one Worker-test failure caused by that stale fixture; the corrected head has not yet passed CI.
+
+All four PRs remain draft, open and unmerged. No currently pending check is counted as passed.
