@@ -328,6 +328,20 @@ jobs:
           gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName="$VERSION" -PjarvisGatewayUrl="$GATEWAY_ORIGIN"
           test -s app/build/outputs/apk/release/app-release.apk
 
+      - name: Verify signed APK embeds the preflight-verified production gateway URL
+        env:
+          GATEWAY_ORIGIN: ${{ steps.verify_production_gateway.outputs.origin }}
+        run: |
+          set -euo pipefail
+          test -n "$GATEWAY_ORIGIN" || (echo "::error::Missing preflight-verified production gateway origin." && exit 1)
+          BUILD_CONFIG="$(find app/build/generated/source/buildConfig/release -type f -name BuildConfig.java -print -quit)"
+          test -n "$BUILD_CONFIG" || (echo "::error::Release BuildConfig.java was not generated." && exit 1)
+          grep -Fq "JARVIS_DEFAULT_GATEWAY_URL = \"$GATEWAY_ORIGIN\";" "$BUILD_CONFIG" || {
+            echo "::error::The release APK was not built with the exact production gateway origin verified during preflight."
+            exit 1
+          }
+          echo "Release BuildConfig contains the verified production gateway origin."
+
       - name: Verify APK signature and package identity
         env:
           APK_PATH: app/build/outputs/apk/release/app-release.apk
