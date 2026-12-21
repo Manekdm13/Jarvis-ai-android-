@@ -198,7 +198,7 @@ export class PeoplePerHourClient {
     content: string,
     idempotencyKey: string,
     signal?: AbortSignal,
-  ): Promise<{ uploadId: string; filename: string }> {
+  ): Promise<{ uploadId: string; filename: string; metadataReadbackVerified: true }> {
     const uploadContentType = filename.toLowerCase().endsWith(".csv") ? "text/csv" :
       filename.toLowerCase().endsWith(".txt") ? "text/plain" : null;
     if (!uploadContentType || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:csv|txt)$/i.test(filename)) {
