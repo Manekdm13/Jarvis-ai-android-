@@ -77,9 +77,14 @@ class AndroidReleaseGateTests(unittest.TestCase):
 
     def test_live_gateway_browser_gate_uses_custom_production_origin_and_d1_health(self):
         android = (WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
-        start = android.index("  live-browser-run:")
-        end = android.index("\n  ", start + 5)
-        job = android[start:end]
+        lines = android.splitlines()
+        start = lines.index("  live-browser-run:")
+        end = next(
+            (index for index in range(start + 1, len(lines))
+             if lines[index].startswith("  ") and not lines[index].startswith("    ")),
+            len(lines),
+        )
+        job = "\n".join(lines[start:end])
         self.assertIn("vars.JARVIS_PRODUCTION_GATEWAY_URL", job)
         self.assertIn('hostname.endsWith(".workers.dev")', job)
         self.assertIn('data.checks?.device_db !== \'ok\'', job)
