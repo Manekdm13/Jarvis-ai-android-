@@ -296,11 +296,18 @@ export class PeoplePerHourClient {
     const metadata = isRecord(metadataResult.data) ? metadataResult.data : null;
     const metadataExpiry = metadata && typeof metadata.expires_at === "string"
       ? Date.parse(metadata.expires_at) : NaN;
-    if (!metadata || metadata.id !== uploadId || metadata.purpose !== "message" ||
-        (!sandboxUsesSimulatedFilename && metadata.name !== verifiedFilename) || !Number.isFinite(metadataExpiry) ||
-        metadataExpiry <= Date.now()) {
+    const metadataChecks = {
+      id: Boolean(metadata && metadata.id === uploadId),
+      purpose: Boolean(metadata && metadata.purpose === "message"),
+      filename: Boolean(metadata && (sandboxUsesSimulatedFilename || metadata.name === verifiedFilename)),
+      expiry: Number.isFinite(metadataExpiry) && metadataExpiry > Date.now(),
+    };
+    if (Object.values(metadataChecks).some(confirmed => !confirmed)) {
       throw new ToolExecutionError(
-        "PeoplePerHour upload metadata read-back could not confirm the exact unused message attachment. No WorkStream message was sent; reconcile the upload before retrying.",
+        "PeoplePerHour upload metadata read-back could not confirm the exact unused message attachment " +
+        "(id=" + metadataChecks.id + ", purpose=" + metadataChecks.purpose +
+        ", filename=" + metadataChecks.filename + ", expiry=" + metadataChecks.expiry +
+        "). No WorkStream message was sent; reconcile the upload before retrying.",
         false,
       );
     }
