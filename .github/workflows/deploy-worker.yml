@@ -104,7 +104,18 @@ jobs:
             echo "::error::Production deploy blocked: set JARVIS_FIRECRACKER_HOST_DEVICE_ID to the dedicated host's enrolled device ID."
             exit 1
           fi
-          export SQL="SELECT COUNT(*) AS host_ready FROM devices d JOIN device_app_keys k ON k.device_id = d.device_id WHERE d.device_id = '$HOST_DEVICE_ID' AND d.revoked_at IS NULL AND k.revoked_at IS NULL AND length(d.token_hash) > 0 AND length(k.public_key_jwk) > 0 AND d.last_seen_at IS NOT NULL AND datetime(d.last_seen_at) >= datetime('now', '-5 minutes')"
+          export SQL="SELECT COUNT(*) AS host_ready FROM devices d JOIN device_app_keys k ON k.device_id = d.device_id WHERE d.device_id = '$HOST_DEVICE_ID' AND d.revoked_at IS NULL AND k.revoked_at IS NULL AND length(d.token_hash) > 0 AND CASE WHEN json_valid(k.public_key_jwk) = 1 THEN
+  json_type(k.public_key_jwk, '$.kty') = 'text'
+  AND json_extract(k.public_key_jwk, '$.kty') = 'EC'
+  AND json_type(k.public_key_jwk, '$.crv') = 'text'
+  AND json_extract(k.public_key_jwk, '$.crv') = 'P-256'
+  AND json_type(k.public_key_jwk, '$.x') = 'text'
+  AND json_type(k.public_key_jwk, '$.y') = 'text'
+  AND length(json_extract(k.public_key_jwk, '$.x')) = 43
+  AND length(json_extract(k.public_key_jwk, '$.y')) = 43
+  AND json_extract(k.public_key_jwk, '$.x') NOT GLOB '*[^A-Za-z0-9_-]*'
+  AND json_extract(k.public_key_jwk, '$.y') NOT GLOB '*[^A-Za-z0-9_-]*'
+ ELSE 0 END AND d.last_seen_at IS NOT NULL AND datetime(d.last_seen_at) >= datetime('now', '-5 minutes')"
           BODY="$(node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))' )"
           RESPONSE="$(curl --fail --silent --show-error \
             -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/63240602-5f29-49a0-be97-c210ff4c6275/query" \
