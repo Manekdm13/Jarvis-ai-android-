@@ -703,10 +703,13 @@ async function requireQualifiedLiveIncomeWorkflow(
       false,
     );
   }
-  const capabilities = Array.isArray(readiness.capabilities) ? readiness.capabilities : [];
-  const qualified = new Map(capabilities.map((capability) => [capability.id, capability.status]));
+  const capabilities = readiness && Array.isArray(readiness.capabilities) ? readiness.capabilities : [];
+  const qualified = new Map(capabilities
+    .filter((capability) => capability && typeof capability.id === "string" &&
+      ["missing", "wired_unqualified", "qualified"].includes(capability.status))
+    .map((capability) => [capability.id, capability.status]));
   const missing = requiredCapabilityIds.filter((id) => qualified.get(id) !== "qualified");
-  if (readiness.qualificationAttestation?.status !== "verified" || missing.length > 0) {
+  if (!readiness || readiness.qualificationAttestation?.status !== "verified" || missing.length > 0) {
     throw new ToolExecutionError(
       "Live PeoplePerHour action is disabled because required stage capabilities are not independently qualified: " +
       (missing.length ? missing.join(", ") : "qualification attestation") +
