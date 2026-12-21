@@ -129,7 +129,7 @@ export async function verifyOwnerActionApprovalEnvelope(
   const signingKeyId = safeString(env.JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID, /^[A-Za-z0-9._:-]{3,128}$/, "key configuration");
   const expectedDeviceId = safeString(authenticatedDeviceId, /^[A-Za-z0-9._-]{1,64}$/, "authenticated device ID");
   const approvedDeviceId = safeString(value.device_id, /^[A-Za-z0-9._-]{1,64}$/, "paired device ID");
-  if (value.schema_version !== 1 || value.owner_id !== ownerId || value.signing_key_id !== signingKeyId) {
+  if (value.schema_version !== 2 || value.owner_id !== ownerId || value.signing_key_id !== signingKeyId) {
     return fail("Owner approval schema or pinned identity does not match.");
   }
   if (approvedDeviceId !== expectedDeviceId) {
