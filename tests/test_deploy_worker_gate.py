@@ -184,18 +184,21 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("attached to the JARVIS gateway Worker", self.source)
         self.assertIn("verified gateway /health endpoint", self.source)
 
-    def test_production_gateway_url_rejects_workers_dev_and_ip_literals(self):
-        health_start = self.source.index("Verify deployed gateway public health endpoint on production domain")
+    def test_custom_gateway_domain_is_verified_and_workers_dev_fallback_is_supported(self):
+        health_start = self.source.index("Verify deployed gateway public health endpoint on its verified production hostname")
         health_end = self.source.find("      - name:", health_start + 10)
         if health_end < 0:
             health_end = len(self.source)
         health_step = self.source[health_start:health_end]
-        self.assertIn("hostname.endsWith(\".workers.dev\")", health_step)
         self.assertIn("url.protocol !== \"https:\"", health_step)
         self.assertIn("url.username || url.password", health_step)
-        self.assertIn(r"const isIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname)", health_step)
-        self.assertNotIn(r"const isIp = /^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(hostname)", health_step)
-        self.assertIn("hostname.includes(\":\")", health_step)
+        self.assertIn('const isIp = hostname.includes(\":\") || /^[0-9.]+$/.test(hostname);', health_step)
+        self.assertIn('domain.hostname?.toLowerCase() === hostname', health_step)
+        self.assertIn('domain.service === service', health_step)
+        self.assertIn('domain.enabled === true', health_step)
+        self.assertIn('GATEWAY_ORIGIN="https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev"', health_step)
+        self.assertIn('hostname.endsWith(".workers.dev")', health_step)
+        self.assertIn("workers.dev", health_step)
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
