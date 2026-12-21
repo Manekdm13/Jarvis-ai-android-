@@ -104,8 +104,13 @@ function toSafeProviderError(status: number, payload: unknown, retryAfter: strin
     isRecord(firstFieldError) && cleanText(firstFieldError.detail, 1, 180)
       ? firstFieldError.detail : "PeoplePerHour API request failed.";
   const requestId = cleanText(record.request_id, 1, 128) ? " Request ID: " + record.request_id : "";
-  const retry = status === 429 && retryAfter ? " Retry after " + retryAfter + " seconds." : "";
-  return new ToolExecutionError(title.slice(0, 180) + requestId + retry, false);
+  const retry = status === 429 && retryAfter
+    ? " Retry after " + retryAfter + " seconds; preserve the same idempotency key for this operation."
+    : "";
+  const conflict = status === 409
+    ? " Reconcile the previous operation and current resource state before retrying; do not generate a new idempotency key."
+    : "";
+  return new ToolExecutionError(title.slice(0, 180) + requestId + retry + conflict, false);
 }
 
 export class PeoplePerHourClient {
