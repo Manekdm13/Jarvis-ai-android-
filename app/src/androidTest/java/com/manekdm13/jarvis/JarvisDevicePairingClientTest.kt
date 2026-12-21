@@ -20,6 +20,64 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class JarvisDevicePairingClientTest {
     @Test
+    fun dedicatedHostIdentityIsPreferredForGatewayAndOwnerApprovalBinding() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyDeviceId = "legacy-termux-" + UUID.randomUUID().toString()
+        val hostId = "dedicated-host-" + UUID.randomUUID().toString()
+        val preferences = JarvisEncryptedPreferences(
+            context,
+            "jarvis_device_pairing",
+            "jarvis_device_pairing_storage_v1"
+        )
+        val legacyAlias = "jarvis_dispatch_" + sha256(legacyDeviceId).take(20)
+        val hostAlias = "jarvis_dispatch_" + sha256(hostId).take(20)
+        try {
+            assertTrue(preferences.putStrings(mapOf(
+                "paired_termux_device_id" to legacyDeviceId,
+                "paired_dedicated_host_device_id" to hostId,
+            )))
+
+            val client = JarvisDevicePairingClient(context)
+            assertEquals(
+                "The owner-action envelope must bind to the same enrolled device identity used on its gateway request.",
+                hostId,
+                client.requirePairedDeviceId()
+            )
+            val headers = client.signGatewayRequest("POST", "/v1/owner/actions/execute", "{}")
+            assertEquals(hostId, headers["X-Jarvis-Device-Id"])
+
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val certificate = requireNotNull(store.getCertificate(hostAlias))
+            val canonical = listOf(
+                headers["X-Jarvis-Timestamp"] ?: error("timestamp missing"),
+                headers["X-Jarvis-Nonce"] ?: error("nonce missing"),
+                "POST",
+                "/v1/owner/actions/execute",
+                sha256("{}")
+            ).joinToString(".")
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(certificate.publicKey)
+            verifier.update(canonical.toByteArray(Charsets.UTF_8))
+            assertTrue(
+                "Gateway authentication must use the dedicated-host app key, not the legacy Termux key.",
+                verifier.verify(Base64.decode(
+                    headers["X-Jarvis-Signature"],
+                    Base64.URL_SAFE or Base64.NO_WRAP
+                ))
+            )
+        } finally {
+            preferences.putStrings(mapOf(
+                "paired_termux_device_id" to "",
+                "paired_dedicated_host_device_id" to "",
+            ))
+            runCatching {
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(legacyAlias)
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(hostAlias)
+            }
+        }
+    }
+
+    @Test
     fun gatewayRequestUsesNonExportableKeystoreKeyAndExactCanonicalPayload() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val deviceId = "android-pairing-test-" + UUID.randomUUID().toString()

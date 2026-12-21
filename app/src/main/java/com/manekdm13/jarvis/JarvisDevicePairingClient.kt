@@ -25,12 +25,19 @@ internal class JarvisDevicePairingClient(context: Context) {
     private val app = context.applicationContext
     private val preferences = JarvisEncryptedPreferences(app, PREFERENCES, STORAGE_KEY_ALIAS)
 
-    /** Device identity already used by the paired-gateway request signer. */
-    fun requirePairedDeviceId(): String = preferences.getString(KEY_DEVICE_ID, null)?.takeIf {
-        it.matches(Regex("[A-Za-z0-9._-]{1,64}"))
-    } ?: throw IllegalStateException(
-        "Pair this Android installation before creating a signed owner action approval."
-    )
+    /**
+     * Select the identity used by normal gateway requests and owner-action approvals.
+     * A paired dedicated host is the primary identity; the legacy Termux pairing is
+     * retained only for existing installations that have not enrolled a dedicated host.
+     */
+    fun requirePairedDeviceId(): String =
+        preferences.getString(KEY_HOST_DEVICE_ID, null)?.takeIf {
+            it.matches(Regex("[A-Za-z0-9._-]{1,64}"))
+        } ?: preferences.getString(KEY_DEVICE_ID, null)?.takeIf {
+            it.matches(Regex("[A-Za-z0-9._-]{1,64}"))
+        } ?: throw IllegalStateException(
+            "Pair this Android installation with an enrolled dedicated host before using owner-approved actions."
+        )
 
     fun pair(baseUrl: String, deviceId: String, pairingCode: String): String {
         require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid Termux device ID." }
@@ -118,8 +125,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Signs one exact gateway HTTP request using the Android Keystore key registered during pairing. */
     fun signGatewayRequest(method: String, pathAndQuery: String, body: String): Map<String, String> {
-        val deviceId = preferences.getString(KEY_DEVICE_ID, null)
-            ?: throw IllegalStateException("Pair this Android installation with an enrolled Termux device before using the online gateway.")
+        val deviceId = requirePairedDeviceId()
         require(pathAndQuery.startsWith("/") && !pathAndQuery.startsWith("//")) { "Invalid gateway request path." }
         val timestamp = System.currentTimeMillis().toString()
         val nonce = base64Url(ByteArray(24).also(SecureRandom()::nextBytes))
