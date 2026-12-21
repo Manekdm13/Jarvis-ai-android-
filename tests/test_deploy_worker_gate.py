@@ -95,6 +95,17 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(secret=secret):
                 self.assertIn('"' + secret + '"', self.source)
         self.assertIn('secret_text', self.source)
+        self.assertIn("const requiredPlainTextNames = [", self.source)
+        for binding in (
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+        ):
+            with self.subTest(plain_text_binding=binding):
+                self.assertIn('"' + binding + '"', self.source)
+        self.assertIn('bindingByName.get(name)?.type !== "plain_text"', self.source)
 
     def test_cloudflare_token_is_only_read_from_actions_secret(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
