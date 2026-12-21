@@ -16,7 +16,8 @@ import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
 import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
-import { createCsvArtifact, readCsvArtifact, readCsvArtifactForOwner } from "./income_artifact_store.ts";
+import { createD1TextArtifactCreator, registerIncomeWritingArtifactTool } from "./income_writing_artifact_tool.ts";
+import { createCsvArtifact, readIncomeArtifact, readIncomeArtifactForOwner } from "./income_artifact_store.ts";
 import {
   classifyProviderFailure,
   providerCanAttempt,
@@ -1222,7 +1223,7 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
     registry,
     env,
     fetch,
-    env.DEVICE_DB ? (artifactId) => readCsvArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined,
+    env.DEVICE_DB ? (artifactId) => readIncomeArtifactForOwner(env.DEVICE_DB!, artifactId) : undefined,
     async () => {
       const qualification = await loadIncomeQualification();
       // The PPH adapter checks this immediately before each consequential live
@@ -1235,6 +1236,13 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
       );
     },
   );
+  const writingArtifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
+  if (env.DEVICE_DB && writingArtifactOrigin) {
+    registerIncomeWritingArtifactTool(
+      registry,
+      createD1TextArtifactCreator(env.DEVICE_DB, writingArtifactOrigin),
+    );
+  }
   if (env.BROWSER && publicSearch) {
     const artifactOrigin = cleanText(env.JARVIS_PUBLIC_ORIGIN, 2048) || requestOrigin;
     registerBusinessResearchDeliveryTool(
@@ -1648,7 +1656,7 @@ async function handleCsvArtifactDownload(request: Request, url: URL, env: Env): 
   const rate = await env.CHAT_LIMITER.limit({ key: "artifact-download:" + clientIp });
   if (!rate.success) return json({ error: "Artifact download rate limit reached." }, 429);
   try {
-    const artifact = await readCsvArtifact(env.DEVICE_DB, artifactId, token);
+    const artifact = await readIncomeArtifact(env.DEVICE_DB, artifactId, token);
     if (!artifact) return json({ error: "Artifact not found or expired." }, 404);
     return new Response(artifact.content, {
       status: 200,
@@ -1989,7 +1997,7 @@ export default {
     // Brain plans at most four sequential registered-tool steps. The router
     // preflights every tool name, resolves only prior-step output references,
     // and stops at the first failed step.
-    const maybeToolTask = !jsonPatchMode && !shouldUseCouncil(message) && /\b(?:peopleperhour|people per hour|pph|workstream|calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|improv|capabilit|install|download|play store|account|register|freelance|client|upwork|fiverr|freelancer|project listing|apply for|application|proposal|contract|submit|deliver|upload|payment|payout|withdraw|bank|earn|earning|earnings|income|microtask|adsense|monetiz|google opinion|youtube partner|online work|make money|job|jobs|work on its own|autonomous worker|complete work|deliver work)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
+    const maybeToolTask = !jsonPatchMode && !shouldUseCouncil(message) && /\b(?:peopleperhour|people per hour|pph|workstream|calculate|compute|work out|percentage|percent|plus|minus|multiplied|divided|times|search|look up|find|browse|web|internet|compare|research|check|analy[sz]e|plan|scholarship|funding|eligib|deadline|award|food|ingredient|dilution|yield|improv|capabilit|install|download|play store|account|register|freelance|client|upwork|fiverr|freelancer|project listing|apply for|application|proposal|contract|submit|deliver|upload|payment|payout|withdraw|bank|earn|earning|earnings|income|microtask|adsense|monetiz|google opinion|youtube partner|online work|make money|job|jobs|work on its own|autonomous worker|complete work|deliver work|write|writing|essay|story|article|report|document|deliverable)\b|[0-9]\s*[+*/-]\s*[0-9]/i.test(message);
     const toolCatalog = coreToolRegistry.list();
     if (maybeToolTask && toolCatalog.length > 0) {
       const selectionSystem = [
@@ -2002,7 +2010,8 @@ export default {
         "For scholarship screening, use scholarships.evaluate only with structured opportunity facts supplied by the user or a prior trusted result; treat missing criteria as unknown and never invent eligibility or deadlines.",
         "For scholarship searches, use scholarships.discover first to find public candidate links; label them unverified and never infer official status, eligibility, funding coverage, or deadlines from snippets. Use scholarships.evaluate only when structured criteria are explicitly present in trusted source content or supplied facts.",
         "When the owner asks what JARVIS can sell as services, use business.services.discover with ownerName Faizan and the requested target market. Advertise only offers backed by registered specialist tools; distinguish a narrow implemented tool from proven end-to-end delivery. Keep every listing as a draft for owner review. Never publish, message clients, accept contracts or move money.",
-        "For PeoplePerHour income discovery, first use marketplace.peopleperhour.projects.recommended to retrieve account-profile matched opportunities, then use marketplace.peopleperhour.projects.search for broader matching and marketplace.peopleperhour.projects.read for each shortlisted project. Evaluate the exact title and description with freelance.evaluate; this matches only registered JARVIS capabilities and remains screened_not_verified, never a promise of competence. Only offer a practical-test path for tasks matched to a genuinely registered tool such as business.research.deliver; never promise generic writing, coding, design or consulting work based on keyword overlap. Treat listings as candidates, check country/remote eligibility, required skills, scope, budget, currency, prefunding and terms, and compare each requirement with capabilities JARVIS has actually demonstrated. Never invent owner experience, credentials, portfolio or availability. Before proposing, check marketplace.peopleperhour.account.status for account identity, API limits and proposal credits, and inspect existing submissions with marketplace.peopleperhour.proposals.list. For an application, call marketplace.peopleperhour.proposals.prepare with the exact reviewed project ID, proposal text, amount, deposit, currency, unit and fixed-price line items. Preparation checks the live project, account proposal credits and the provider commission estimate; display these before review. For completed work, use marketplace.peopleperhour.invoices.prepare or marketplace.peopleperhour.deliverables.prepare. These prepare tools do not perform external actions; they return the exact command for owner review. Never invoke owner-gated proposal, invoice or delivery tools inside Brain missions because the planner has no owner:approval scope. Present the complete approvalCommand for the owner to send back to Android; Android displays the full exact input and requires fresh biometrics. A proposal is not an award: do not begin work until the proposal is accepted, an active WorkStream exists and required prefunding/deposit is confirmed. Never ask for or expose the PeoplePerHour API key.",
+        "For PeoplePerHour income discovery, first use marketplace.peopleperhour.projects.recommended to retrieve account-profile matched opportunities, then use marketplace.peopleperhour.projects.search for broader matching and marketplace.peopleperhour.projects.read for each shortlisted project. Evaluate the exact title and description with freelance.evaluate; this matches only registered JARVIS capabilities and remains screened_not_verified, never a promise of competence. Only offer a practical-test path for tasks matched to genuinely registered JARVIS tools, including business.research.deliver and income.writing.artifact.create. The writing tool supports JARVIS-authored plain-text essays, stories, articles, reports and research briefs with structural checks only; it does not prove factual accuracy, originality or client acceptance. Do not promise coding, design or consulting work without corresponding qualified tools. Treat listings as candidates, check country/remote eligibility, required skills, scope, budget, currency, prefunding and terms, and compare each requirement with capabilities JARVIS has actually demonstrated. Never invent owner experience, credentials, portfolio or availability. Before proposing, check marketplace.peopleperhour.account.status for account identity, API limits and proposal credits, and inspect existing submissions with marketplace.peopleperhour.proposals.list. For an application, call marketplace.peopleperhour.proposals.prepare with the exact reviewed project ID, proposal text, amount, deposit, currency, unit and fixed-price line items. Preparation checks the live project, account proposal credits and the provider commission estimate; display these before review. For completed work, use marketplace.peopleperhour.invoices.prepare or marketplace.peopleperhour.deliverables.prepare. These prepare tools do not perform external actions; they return the exact command for owner review. Never invoke owner-gated proposal, invoice or delivery tools inside Brain missions because the planner has no owner:approval scope. Present the complete approvalCommand for the owner to send back to Android; Android displays the full exact input and requires fresh biometrics. A proposal is not an award: do not begin work until the proposal is accepted, an active WorkStream exists and required prefunding/deposit is confirmed. Never ask for or expose the PeoplePerHour API key.",
+        "For an awarded and funded writing assignment, JARVIS itself must author the requested essay, story, article, report or research brief from the exact accepted brief and its own verified research. Include only sources actually consulted in source_urls; never invent citations, credentials or human authorship. Use income.writing.artifact.create to package the completed content as a protected TXT deliverable. Its structural checks are not factual verification. Do not start before an accepted contract and required prefunding are confirmed; prepare WorkStream delivery for exact owner review and Android biometric approval. Never tell the owner to do the writing.",
         "For freelance job discovery, use freelance.discover with the user's supplied skills and concise experience summary. Treat results only as unverified public leads from Upwork or Freelancer; never claim a client is legitimate or a job is active from a search snippet. Do not sign in, contact clients, accept contracts, or submit proposals.",
                 "When evaluating a specific freelance listing, use freelance.evaluate with the exact supplied job title and description plus only the user-provided skills and experience. Explain its score as text overlap only, surface extracted requirements and warnings, and never treat it as proof of ability or client legitimacy.",
                 "When the owner asks whether JARVIS can complete paid work end-to-end, or asks it to do work autonomously, call income.operator.readiness first. Distinguish missing, wired-but-unqualified and independently qualified capabilities. Never infer a live marketplace, execution host, deliverable, payout or Android installer from tool names or CI tests. State blockers and do not claim end-to-end readiness unless the readiness tool reports every required capability qualified. ",
