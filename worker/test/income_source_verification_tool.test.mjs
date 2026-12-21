@@ -61,6 +61,34 @@ test("income source verification finds same-provider eligibility sources but nev
   assert.equal(result.result.data.limitations.length, 5);
 });
 
+test("income source verification accepts official PeoplePerHour help and payout pages", async () => {
+  const router = createRouter(async (query) => ({
+    query,
+    results: [
+      {
+        title: "PeoplePerHour payment methods",
+        url: "https://support.peopleperhour.com/hc/en-us/articles/payment-methods",
+        snippet: "Official payout and withdrawal options",
+      },
+    ],
+  }));
+  const result = await router.route(
+    {
+      tool: "income.opportunities.verify.sources",
+      input: {
+        country: "Pakistan",
+        candidates: [{ title: "PeoplePerHour marketplace", url: "https://www.peopleperhour.com/freelance-jobs" }],
+      },
+    },
+    { grantedScopes: [], requestId: "income-verify-pph" },
+  );
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.result.data.candidates[0].status, "official_pages_read_unverified");
+  assert.equal(result.result.data.candidates[0].sources[0].url, "https://support.peopleperhour.com/hc/en-us/articles/payment-methods");
+  assert.equal(result.result.data.verification, "official_sources_unverified");
+});
+
 test("income source verification rejects unsafe or malformed candidate input before searching", async () => {
   let calls = 0;
   const router = createRouter(async (query) => { calls += 1; return { query, results: [] }; });
@@ -71,6 +99,8 @@ test("income source verification rejects unsafe or malformed candidate input bef
     { ...input, candidates: [{ title: "Unsafe", url: "http://upwork.com" }] },
     { ...input, candidates: [{ title: "Credential URL", url: "https://user:pass@upwork.com" }] },
     { ...input, candidates: [{ title: "Lookalike provider", url: "https://upwork.com.fake.example/jobs" }] },
+    { ...input, candidates: [{ title: "PeoplePerHour lookalike suffix", url: "https://peopleperhour.com.fake.example/jobs" }] },
+    { ...input, candidates: [{ title: "PeoplePerHour lookalike prefix", url: "https://evilpeopleperhour.com/jobs" }] },
     { ...input, extra: true },
   ];
   for (const value of invalid) {

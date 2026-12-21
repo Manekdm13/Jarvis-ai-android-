@@ -53,7 +53,7 @@ const KNOWN_PROVIDER_DOMAINS = [
   "wellfound.com", "remoteok.com", "weworkremotely.com", "clickworker.com",
   "toloka.ai", "appen.com", "oneforma.com", "prolific.com", "usertesting.com",
   "dataannotation.tech", "google.com", "youtube.com", "tiktok.com", "patreon.com",
-  "ko-fi.com",
+  "ko-fi.com", "peopleperhour.com",
 ];
 
 function isKnownProviderDomain(value: string): boolean {
