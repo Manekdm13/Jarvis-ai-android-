@@ -114,9 +114,9 @@ Current PR #344 head d55145d267dbc226074e39c72c69e33f10d3839f: Worker/type-check
 
 ## Current active branch validation — 2026-12-21
 
-- PR #337 strict deploy gate, head 7a8b21fee9a41255704449ebf655cfca51d6bbaf: Android build, Worker/type-check (including deploy-gate tests, Worker suite, PPH sandbox contract, local D1 migration apply and Wrangler dry-run), and live self-improvement integration passed. Emulator smoke remained in progress.
-- PR #343 signed release gate, head d36582434e6eedf9918ae49f0915a246ee3d3c28, based on PR #337: Worker/type-check, Android build and live self-improvement integration passed. Emulator smoke remained in progress. The release workflow checks a real custom domain, active recently seen P-256 host key, D1-ready health, and embeds the verified gateway origin before APK signature checks.
-- PR #344 saved gateway URL migration: Worker/type-check and live self-improvement integration passed; Android build and emulator smoke remained in progress.
+- PR #337 strict deploy gate, head 7a8b21fee9a41255704449ebf655cfca51d6bbaf: Android build, emulator smoke, Worker/type-check (including deploy-gate tests, Worker suite, PPH sandbox contract, local D1 migration apply and Wrangler dry-run), and live self-improvement integration passed. Live-browser and signed-installable-APK jobs were skipped by workflow conditions.
+- PR #343 signed release gate, head d36582434e6eedf9918ae49f0915a246ee3d3c28, based on PR #337: Android build, emulator smoke, Worker/type-check, and live self-improvement integration passed. Emulator report: 78 passed, 2 ignored. Live-browser and signed-installable-APK jobs were skipped by workflow conditions. The release workflow code was validated, not dispatched.
+- PR #344 saved gateway URL migration, head d55145d267dbc226074e39c72c69e33f10d3839f: Worker/type-check and live self-improvement integration passed; Android build passed; emulator smoke was still in progress at this snapshot.
 - PR #341 dedicated-host primary identity: all runnable Android/Worker and Firecracker jobs passed. Its emulator test proved that when both host and legacy IDs are stored, the dedicated-host ID is selected by both request signing and owner approvals; Android instrumentation reported 79 passed and 2 ignored.
 
 All these PRs remain draft and unmerged. No production workflow was dispatched, no DNS/domain or Cloudflare settings were changed, no D1 migration was applied remotely, and no APK was signed/published/installed.
