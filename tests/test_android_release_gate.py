@@ -98,5 +98,20 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertNotIn("secrets: write", self.source)
 
 
+    def test_release_requires_upgrade_signer_continuity_with_previous_stable_release(self):
+        continuity = self.source.index("Verify APK upgrade signer continuity")
+        publish = self.source.index("Publish APK as a GitHub release")
+        self.assertLess(continuity, publish)
+        self.assertIn("gh release list --limit 50 --json tagName,isDraft,isPrerelease,publishedAt", self.source)
+        self.assertIn("TARGET_TAG", self.source)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", self.source)
+        self.assertIn("gh release download \"$PRIOR_TAG\"", self.source)
+        self.assertIn("--pattern 'app-release.apk'", self.source)
+        self.assertIn('test -s "$PRIOR_APK"', self.source)
+        self.assertIn('PRIOR_CERT=', self.source)
+        self.assertIn('NEW_CERT=', self.source)
+        self.assertIn('test "$PRIOR_CERT" = "$NEW_CERT"', self.source)
+
+
 if __name__ == "__main__":
     unittest.main()

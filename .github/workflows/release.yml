@@ -234,6 +234,62 @@ jobs:
           VERSION_CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$VERSION_CODE" -ge 302
 
+      - name: Verify APK upgrade signer continuity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
+          APK_PATH: app/build/outputs/apk/release/app-release.apk
+        run: |
+          set -euo pipefail
+          RELEASES_JSON="$(gh release list --limit 50 --json tagName,isDraft,isPrerelease,publishedAt)"
+          export RELEASES_JSON TARGET_TAG
+          PRIOR_TAG="$(node <<'NODE'
+          const releases = JSON.parse(process.env.RELEASES_JSON || "[]");
+          const target = process.env.TARGET_TAG;
+          const candidates = releases
+            .filter((release) => release && typeof release.tagName === "string" &&
+              release.tagName !== target && release.isDraft === false &&
+              release.isPrerelease === false && typeof release.publishedAt === "string" &&
+              Number.isFinite(Date.parse(release.publishedAt)))
+            .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
+          if (candidates.length === 0) {
+            throw new Error("Release blocked: no previously published stable JARVIS release is available for signer continuity verification.");
+          }
+          process.stdout.write(candidates[0].tagName);
+          NODE
+          )"
+          test -n "$PRIOR_TAG"
+          mkdir -p prior-release
+          gh release download "$PRIOR_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'app-release.apk' --dir prior-release
+          PRIOR_APK="$(find prior-release -type f -name 'app-release.apk' -print -quit)"
+          test -s "$PRIOR_APK" || {
+            echo "::error::Release blocked: the previous stable release has no app-release.apk asset."
+            exit 1
+          }
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$AAPT"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$PRIOR_APK"
+          PRIOR_BADGING="$("$AAPT" dump badging "$PRIOR_APK")"
+          printf '%s\n' "$PRIOR_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
+          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK_PATH" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
+          test -n "$PRIOR_CERT" || {
+            echo "::error::Release blocked: the previous APK signing certificate could not be read."
+            exit 1
+          }
+          test -n "$NEW_CERT" || {
+            echo "::error::Release blocked: the new APK signing certificate could not be read."
+            exit 1
+          }
+          test "$PRIOR_CERT" = "$NEW_CERT" || {
+            echo "::error::Release blocked: the new APK signer does not match the previous published stable JARVIS APK."
+            exit 1
+          }
+          echo "Verified upgrade signer continuity from $PRIOR_TAG to $TARGET_TAG."
+
       - name: Publish APK as a GitHub release
         uses: softprops/action-gh-release@v2
         with:
