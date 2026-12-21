@@ -288,7 +288,23 @@ export class PeoplePerHourClient {
     const verifiedFilename = sandboxUsesSimulatedFilename
       ? filename
       : (confirmedFilename as string);
-    return { uploadId, filename: verifiedFilename };
+
+    // The documented PPH upload resource exposes metadata, not downloadable bytes.
+    // Read it back before consuming the single-use upload handle; never claim a
+    // byte-for-byte provider readback that this API does not offer.
+    const metadataResult = await this.request("GET", "/uploads/" + encodeURIComponent(uploadId), { signal });
+    const metadata = isRecord(metadataResult.data) ? metadataResult.data : null;
+    const metadataExpiry = metadata && typeof metadata.expires_at === "string"
+      ? Date.parse(metadata.expires_at) : NaN;
+    if (!metadata || metadata.id !== uploadId || metadata.purpose !== "message" ||
+        metadata.name !== verifiedFilename || !Number.isFinite(metadataExpiry) ||
+        metadataExpiry <= Date.now()) {
+      throw new ToolExecutionError(
+        "PeoplePerHour upload metadata read-back could not confirm the exact unused message attachment. No WorkStream message was sent; reconcile the upload before retrying.",
+        false,
+      );
+    }
+    return { uploadId, filename: verifiedFilename, metadataReadbackVerified: true };
   }
 
   async request(
