@@ -1417,7 +1417,7 @@ private fun JarvisApp(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("AI gateway URL") },
-                                placeholder = { Text("https://your-worker.workers.dev") },
+                                placeholder = { Text("https://api.your-domain.com") },
                                 singleLine = true
                             )
                             Button(
