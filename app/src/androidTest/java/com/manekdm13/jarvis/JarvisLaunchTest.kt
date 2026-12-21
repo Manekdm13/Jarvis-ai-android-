@@ -39,9 +39,9 @@ class JarvisLaunchTest {
     @Test
     fun longOwnerApprovalCannotBeConfirmedUntilTheExactInputHasBeenReviewed() {
         val longInput = buildString {
-            append("{\\n")
-            repeat(450) { append("\\"field-$it\\":\\"review-value-$it\\",\\n") }
-            append("\\"final_marker\\":\\"END-OF-EXACT-INPUT\\"\\n}")
+            append("{\n")
+            repeat(450) { append("\"field-$it\":\"review-value-$it\",\n") }
+            append("\"final_marker\":\"END-OF-EXACT-INPUT\"\n}")
         }
         composeRule.setContent {
             OwnerActionApprovalReviewDialog(
