@@ -297,7 +297,7 @@ export class PeoplePerHourClient {
     const metadataExpiry = metadata && typeof metadata.expires_at === "string"
       ? Date.parse(metadata.expires_at) : NaN;
     if (!metadata || metadata.id !== uploadId || metadata.purpose !== "message" ||
-        metadata.name !== verifiedFilename || !Number.isFinite(metadataExpiry) ||
+        (!sandboxUsesSimulatedFilename && metadata.name !== verifiedFilename) || !Number.isFinite(metadataExpiry) ||
         metadataExpiry <= Date.now()) {
       throw new ToolExecutionError(
         "PeoplePerHour upload metadata read-back could not confirm the exact unused message attachment. No WorkStream message was sent; reconcile the upload before retrying.",
