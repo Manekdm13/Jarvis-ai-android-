@@ -2272,7 +2272,7 @@ export default {
                   business.notYetSellable.forEach((gap: unknown) => { if (typeof gap === "string") lines.push("- " + gap); });
                 }
                 lines.push(String(business.operatingBoundary || "No external business action has been taken."));
-              } } else if (step.tool === "freelance.evaluate" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+              } else if (step.tool === "freelance.evaluate" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const fit = data as { executionOperator?: unknown; recommendation?: unknown; matchedCapabilities?: unknown; explicitRequirements?: unknown; ownerFactsRequired?: unknown; selfImprovementPotential?: unknown; reviewWarnings?: unknown };
                 lines.push("Freelance job-fit screen — JARVIS capability assessment, not owner-CV scoring:");
                 lines.push("Execution operator: " + String(fit.executionOperator || "JARVIS"));
