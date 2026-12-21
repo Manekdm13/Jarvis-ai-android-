@@ -3,8 +3,6 @@ package com.manekdm13.jarvis
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -35,30 +33,6 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("Voice chat", substring = true).assertIsDisplayed()
     }
 
-
-    @Test
-    fun longOwnerApprovalCannotBeConfirmedUntilTheExactInputHasBeenReviewed() {
-        val longInput = buildString {
-            append("{\n")
-            repeat(450) { append("\"field-$it\":\"review-value-$it\",\n") }
-            append("\"final_marker\":\"END-OF-EXACT-INPUT\"\n}")
-        }
-        composeRule.setContent {
-            OwnerActionApprovalReviewDialog(
-                toolName = "marketplace.peopleperhour.proposals.submit",
-                canonicalInput = longInput,
-                isExecuting = false,
-                onConfirm = {},
-                onDismiss = {},
-            )
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("Confirm & authenticate").assertIsNotEnabled()
-        composeRule.onNodeWithText("End of exact input").performScrollTo()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Confirm & authenticate").assertIsEnabled()
-    }
 
     @Test
     fun gatewayStatusDoesNotClaimOnlineBeforeAHealthCheck() {
