@@ -1357,7 +1357,7 @@ test("PeoplePerHour 409 conflicts instruct reconciliation and never trigger an a
     client.request("POST", "/workstreams/301/messages", {
       body: { text: "Completed deliverable attached." }, idempotencyKey: key,
     }),
-    /reconcile the previous operation.*do not generate a new idempotency key/i,
+    /reconcile the previous operation.*if this was a write, keep its original idempotency key/i,
   );
   assert.equal(calls, 1);
   assert.equal(sentKey, key);
