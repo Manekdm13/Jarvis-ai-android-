@@ -36,7 +36,7 @@ The live `WORKERS_AI_ENABLED` variable is `false`. Do not enable a provider unti
 Read-only SQL confirms:
 - Applied Wrangler migrations: `0001_init.sql` through `0005_gateway_provider_health.sql`.
 - Pending candidate migrations: `0006_income_artifacts.sql`, `0007_canonical_missions.sql`, and `0008_owner_action_approvals.sql`.
-- Four active device records and zero active rows in `device_app_keys`.
+- Four active device records and **zero rows total** in `device_app_keys` (there are neither active nor revoked registered app keys). The current live device records therefore do not establish any P-256 Android application signing registration.
 - The live schema does not yet contain `income_artifacts`, `jarvis_missions`, or `owner_action_approvals`.
 
 The production deployment workflow must remain blocked until the migration set has been reviewed, backed up, applied with explicit owner authorization, and schema-verified.
@@ -87,3 +87,6 @@ The public health endpoint change improves the signal used by the deployment wor
 ## Updated release decision
 
 **NOT PRODUCTION READY.** Keep the release decision above unchanged until each required configuration, provider, device, migration, CI and operational gate is independently verified on the exact candidate that is approved for deployment.
+
+
+A follow-up count query confirmed `device_app_keys` has zero rows total, not merely zero non-revoked rows. A physical owner-device pairing/enrollment is required before the device-authenticated approval route can be qualified.
