@@ -11,6 +11,7 @@ const allRequiredTools = [
   "income.opportunities.discover",
   "income.opportunities.verify.sources",
   "business.research.deliver",
+  "income.writing.artifact.create",
   "google.sheets.create",
   "google.sheets.write",
   "google.sheets.share",
@@ -58,6 +59,7 @@ const allQualifications = {
   ownerDelegationPolicyQualified: true,
   dedicatedHostAttested: true,
   artifactDeliveryQualified: true,
+  writingArtifactDeliveryQualified: true,
   peoplePerHourEarningsQualified: true,
   payoutAdapterQualified: true,
   payoutDestinationVerified: true,
@@ -90,6 +92,7 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
     "income.opportunities.discover",
     "income.opportunities.verify.sources",
     "business.research.deliver",
+    "income.writing.artifact.create",
     "freelance.evaluate",
     "freelance.proposal.draft",
   ]);
@@ -109,6 +112,8 @@ test("current JARVIS income tools are not mistaken for end-to-end work capabilit
   assert.equal(result.capabilities.find((item) => item.id === "owner_profile_service_listings")?.status,
     "missing");
   assert.equal(result.capabilities.find((item) => item.id === "business_research_delivery")?.status,
+    "wired_unqualified");
+  assert.equal(result.capabilities.find((item) => item.id === "writing_artifact_delivery")?.status,
     "wired_unqualified");
   assert.equal(result.capabilities.find((item) => item.id === "google_sheets_delivery")?.status,
     "missing");
