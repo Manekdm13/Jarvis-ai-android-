@@ -300,7 +300,7 @@ jobs:
               process.stdin.on("end", () => {
                 try {
                   const value = JSON.parse(raw);
-                  if (value.ok === true && value.service === "JARVIS AI Gateway") process.exit(0);
+                  if (value.ok === true && value.service === "JARVIS AI Gateway" && value.checks?.device_db === "ok") process.exit(0);
                 } catch {}
                 process.exit(1);
               });
