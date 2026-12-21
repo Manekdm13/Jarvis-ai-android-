@@ -249,7 +249,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         for filename in migrations:
             sql_file = migration_dir / filename
             self.assertTrue(sql_file.is_file(), f"Missing pending migration: {filename}")
-            source = "\\n".join(
+            source = "\n".join(
                 line for line in sql_file.read_text(encoding="utf-8").splitlines()
                 if not line.strip().startswith("--")
             )
