@@ -23,6 +23,9 @@ internal object JarvisOwnerActionApprovalEnvelope {
         require(signingKeyId.matches(Regex("[A-Za-z0-9._:-]{3,128}"))) {
             "Owner approval signing-key ID is invalid."
         }
+        require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) {
+            "Owner approval paired device ID is invalid."
+        }
         require(toolName.matches(Regex("[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*){1,4}"))) {
             "Owner approval tool name is invalid."
         }
