@@ -325,7 +325,7 @@ test("owner action route executes a real PeoplePerHour adapter through biometric
   );
 
   const first = await responseJson(await send());
-  assert.equal(first.status, 200);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.equal(first.body.ok, true);
   assert.equal(first.body.approvalId, signed.approval_id);
   assert.equal(first.body.tool, toolName);
