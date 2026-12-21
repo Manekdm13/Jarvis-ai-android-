@@ -155,22 +155,25 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
                     f"Production deploy requires '{check}', but no current workflow defines that job.",
                 )
 
-    def test_deployment_verifies_public_worker_health_after_upload(self):
+    def test_deployment_requires_verified_custom_domain_and_public_worker_health(self):
         deployment = self.source.index("npx wrangler deploy")
-        health = self.source.index("Verify deployed gateway public health endpoint")
+        health = self.source.index("Verify deployed gateway public health endpoint on production domain")
         self.assertLess(deployment, health)
         for required in (
-            "/workers/subdomain",
-            "https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev/health",
+            "JARVIS_PRODUCTION_GATEWAY_URL",
+            'url.protocol !== "https:"',
+            'hostname.endsWith(".workers.dev")',
             'value.ok === true',
             'value.service === "JARVIS AI Gateway"',
             'value.checks?.device_db === "ok"',
+            'const isIp',
             "HEALTH_OK",
             "sleep 5",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, self.source)
-        self.assertIn("Production deploy completed but the public Worker /health endpoint", self.source)
+        self.assertIn("workers.dev is not accepted for production.", self.source)
+        self.assertIn("configured custom-domain /health endpoint", self.source)
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
