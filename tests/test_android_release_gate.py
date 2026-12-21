@@ -67,6 +67,18 @@ class AndroidReleaseGateTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, self.source)
 
+    def test_live_gateway_browser_gate_uses_custom_production_origin_and_d1_health(self):
+        android = (WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        start = android.index("  live-browser-run:")
+        end = android.index("\\n  ", start + 5)
+        job = android[start:end]
+        self.assertIn("vars.JARVIS_PRODUCTION_GATEWAY_URL", job)
+        self.assertIn('hostname.endsWith(".workers.dev")', job)
+        self.assertIn('data.checks?.device_db !== \'ok\'', job)
+        self.assertIn("/health", job)
+        self.assertIn("/v1/health", job)
+        self.assertNotIn("jarvis-ai-gateway.juttfaizan794.workers.dev", job)
+
     def test_release_apk_embeds_the_verified_custom_gateway_origin(self):
         preflight = self.source.index("Verify custom production gateway and enrolled host before APK signing")
         build = self.source.index("Build signed release APK")
