@@ -380,6 +380,8 @@ test("Freelance Marketplace discovers public leads from JARVIS capabilities, not
       { title: "PeoplePerHour project", url: "https://www.peopleperhour.com/freelance-jobs/research/sample", snippet: "Prepare a spreadsheet." },
       { title: "Direct client project", url: "https://example.org/jobs/research", snippet: "Public paid research task." },
       { title: "Search engine page", url: "https://www.google.com/search?q=paid+research", snippet: "Must not be returned as the source." },
+      { title: "Regional Google search page", url: "https://www.google.co.uk/search?q=paid+research", snippet: "Must not be returned as the source." },
+      { title: "Bing search page", url: "https://www.bing.com/search?q=paid+research", snippet: "Must not be returned as the source." },
       { title: "Insecure listing", url: "http://www.upwork.com/jobs/unsafe", snippet: "Must be filtered." },
     ] };
   });
