@@ -155,25 +155,34 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
                     f"Production deploy requires '{check}', but no current workflow defines that job.",
                 )
 
-    def test_deployment_requires_verified_custom_domain_and_public_worker_health(self):
+    def test_deployment_verifies_attached_custom_domain_or_enabled_workers_dev_health(self):
         deployment = self.source.index("npx wrangler deploy")
-        health = self.source.index("Verify deployed gateway public health endpoint on production domain")
+        health = self.source.index("Verify deployed gateway public health endpoint on its verified production hostname")
         self.assertLess(deployment, health)
         for required in (
             "JARVIS_PRODUCTION_GATEWAY_URL",
+            "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain",
+            "/workers/scripts/$CLOUDFLARE_SCRIPT_NAME/subdomain",
+            'response.result?.enabled !== true',
+            "/workers/domains",
+            "domain.hostname?.toLowerCase() === hostname",
+            "domain.service === service",
+            "domain.enabled === true",
             'url.protocol !== "https:"',
             'hostname.endsWith(".workers.dev")',
             'value.ok === true',
             'value.service === "JARVIS AI Gateway"',
             'value.checks?.device_db === "ok"',
-            'const isIp',
+            "const isIp",
+            "workers.dev",
             "HEALTH_OK",
             "sleep 5",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, self.source)
-        self.assertIn("workers.dev is not accepted for production.", self.source)
-        self.assertIn("configured custom-domain /health endpoint", self.source)
+        self.assertIn('GATEWAY_ORIGIN="https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev"', self.source)
+        self.assertIn("attached to the JARVIS gateway Worker", self.source)
+        self.assertIn("verified gateway /health endpoint", self.source)
 
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
