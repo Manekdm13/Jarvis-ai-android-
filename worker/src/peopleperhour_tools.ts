@@ -198,7 +198,7 @@ export class PeoplePerHourClient {
     content: string,
     idempotencyKey: string,
     signal?: AbortSignal,
-  ): Promise<{ uploadId: string; filename: string; metadataReadbackVerified: true }> {
+  ): Promise<{ uploadId: string; filename: string; metadataReadbackVerified: true; purposeVerified: boolean; filenameVerified: boolean; expiryVerified: boolean }> {
     const uploadContentType = filename.toLowerCase().endsWith(".csv") ? "text/csv" :
       filename.toLowerCase().endsWith(".txt") ? "text/plain" : null;
     if (!uploadContentType || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.(?:csv|txt)$/i.test(filename)) {
@@ -299,19 +299,39 @@ export class PeoplePerHourClient {
     const metadataChecks = {
       id: Boolean(metadata && metadata.id === uploadId),
       purpose: Boolean(metadata && metadata.purpose === "message"),
-      filename: Boolean(metadata && (sandboxUsesSimulatedFilename || metadata.name === verifiedFilename)),
-      expiry: Number.isFinite(metadataExpiry) && metadataExpiry > Date.now(),
+      filename: Boolean(metadata && metadata.name === verifiedFilename),
+      expiryPresent: Number.isFinite(metadataExpiry),
+      expiryFuture: Number.isFinite(metadataExpiry) && metadataExpiry > Date.now(),
     };
-    if (Object.values(metadataChecks).some(confirmed => !confirmed)) {
+    // PPH documents one fixed sandbox upload fixture (purpose=offer, name=example.jpg,
+    // expires_at=2026-01-12). Sandbox writes never persist, so accept only that
+    // exact documented fixture shape while explicitly reporting which metadata
+    // fields are not verified. The live path has no such exception.
+    const documentedSandboxFixture = sandboxUsesSimulatedFilename &&
+      metadata?.purpose === "offer" && metadata?.name === "example.jpg";
+    const sandboxMetadataAccepted = sandboxUsesSimulatedFilename &&
+      (metadataChecks.purpose && metadataChecks.filename || documentedSandboxFixture) &&
+      metadataChecks.expiryPresent &&
+      (metadataChecks.expiryFuture || documentedSandboxFixture);
+    const liveMetadataAccepted = !sandboxUsesSimulatedFilename &&
+      metadataChecks.purpose && metadataChecks.filename && metadataChecks.expiryFuture;
+    if (!metadataChecks.id || !(sandboxMetadataAccepted || liveMetadataAccepted)) {
       throw new ToolExecutionError(
-        "PeoplePerHour upload metadata read-back could not confirm the exact unused message attachment " +
+        "PeoplePerHour upload metadata read-back could not confirm the unused message attachment " +
         "(id=" + metadataChecks.id + ", purpose=" + metadataChecks.purpose +
-        ", filename=" + metadataChecks.filename + ", expiry=" + metadataChecks.expiry +
-        "). No WorkStream message was sent; reconcile the upload before retrying.",
+        ", filename=" + metadataChecks.filename + ", expiryPresent=" + metadataChecks.expiryPresent +
+        ", expiryFuture=" + metadataChecks.expiryFuture + "). No WorkStream message was sent; reconcile the upload before retrying.",
         false,
       );
     }
-    return { uploadId, filename: verifiedFilename, metadataReadbackVerified: true };
+    return {
+      uploadId,
+      filename: verifiedFilename,
+      metadataReadbackVerified: true,
+      purposeVerified: metadataChecks.purpose,
+      filenameVerified: metadataChecks.filename,
+      expiryVerified: metadataChecks.expiryFuture,
+    };
   }
 
   async request(
@@ -1314,6 +1334,9 @@ export function registerPeoplePerHourTools(
           uploadedContentBytes: new TextEncoder().encode(artifact.content).byteLength,
           remoteContentReadbackVerified: false,
           uploadMetadataReadbackVerified: staged.metadataReadbackVerified,
+          uploadPurposeVerified: staged.purposeVerified,
+          uploadFilenameVerified: staged.filenameVerified,
+          uploadExpiryVerified: staged.expiryVerified,
           attachmentCount: attachments.length,
           idempotencyKey: input.idempotency_key,
           requestId: messageRead.requestId || sent.requestId,
@@ -1322,6 +1345,8 @@ export function registerPeoplePerHourTools(
       verify: (input, output) => isRecord(output) && output.provider === "peopleperhour" &&
         output.delivered === true && output.workstreamId === input.workstream_id &&
         output.uploadMetadataReadbackVerified === true && output.attachmentLinked === true &&
+        (output.environment !== "live" ||
+          (output.uploadPurposeVerified === true && output.uploadFilenameVerified === true && output.uploadExpiryVerified === true)) &&
         positiveId(output.messageId) !== null && output.artifactId === input.artifact_id &&
         typeof output.filename === "string" && output.idempotencyKey === input.idempotency_key,
     });
