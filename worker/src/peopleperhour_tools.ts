@@ -1201,7 +1201,7 @@ export function registerPeoplePerHourTools(
           idempotencyKey: approvedInput.idempotency_key,
           externalActionPerformed: false,
           approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
-          nextStep: "Review the exact message and attached CSV. Send the command only when ready for Android biometric approval.",
+          nextStep: "Review the exact message and attached deliverable. Send the command only when ready for Android biometric approval.",
         };
       },
       verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
