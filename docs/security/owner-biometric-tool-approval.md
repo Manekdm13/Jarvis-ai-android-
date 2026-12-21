@@ -41,7 +41,7 @@ Do not enable the route until all three values have been independently verified.
 
 1. JARVIS shows the exact registered dotted tool name and canonical JSON input in a review dialog.
 2. The owner chooses confirm and completes a fresh Android biometric prompt backed by the non-exportable P-256 Keystore key.
-3. Android obtains the device ID from the already-paired installation and signs a version-1 envelope containing the owner/key identity, paired `device_id`, random approval ID, exact tool name, exact JSON input, issue time, and expiry. The envelope is valid for at most two minutes.
+3. Android obtains the device ID from the already-paired installation and signs a version-2 envelope containing the owner/key identity, paired `device_id`, random approval ID, exact tool name, exact JSON input, issue time, and expiry. The envelope is valid for at most two minutes.
 4. Android posts it over the existing paired-device signed-request channel.
 5. The Worker authenticates the paired device, verifies the pinned owner signature, and requires the signed `device_id` to exactly equal the authenticated request's device ID. This prevents a captured short-lived approval from being relayed through a different paired installation. It also rejects altered, expired, malformed, or unknown-field envelopes.
 6. Only a server-registered tool requiring `owner:approval` can proceed. The route grants no other scopes.
