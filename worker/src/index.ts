@@ -1736,12 +1736,23 @@ export default {
     if (url.pathname.startsWith("/v1/artifacts/")) return handleCsvArtifactDownload(request, url, env);
     if (url.pathname.startsWith("/v1/device/")) return handleDeviceBridge(request, url, env);
     if (request.method === "GET" && url.pathname === "/health") {
+      let deviceDbReady = false;
+      if (env.DEVICE_DB) {
+        try {
+          const probe = await env.DEVICE_DB.prepare("SELECT 1 AS ready").first<{ ready?: number }>();
+          deviceDbReady = probe?.ready === 1;
+        } catch {
+          // Keep diagnostics safe for the public endpoint; readiness fails closed.
+          deviceDbReady = false;
+        }
+      }
       return json({
-        ok: true,
+        ok: deviceDbReady,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: workersAiEnabled(env) && Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER),  }, 
-      });
+        checks: { device_db: deviceDbReady ? "ok" : "unavailable" },
+        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: workersAiEnabled(env) && Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER), },
+      }, deviceDbReady ? 200 : 503);
     }
     const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
     if (isGatewayHealth) {
