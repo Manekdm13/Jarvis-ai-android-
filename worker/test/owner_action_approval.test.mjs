@@ -65,6 +65,14 @@ test("accepts a valid pinned-owner ES256 exact-tool approval and returns trusted
   });
 });
 
+test("rejects legacy schema-v1 approvals that do not declare the paired-device-bound protocol", async () => {
+  const { env, envelope, now } = await fixture();
+  await assert.rejects(
+    verifyForPairedDevice(env, { ...envelope, schema_version: 1 }, now),
+    /schema or pinned identity/i,
+  );
+});
+
 test("rejects a correctly signed approval presented by a different paired device", async () => {
   const { env, envelope, now } = await fixture();
   await assert.rejects(
