@@ -26,12 +26,20 @@ const rawToDer = raw => {
 const responseJson = async response => ({ status: response.status, body: await response.json() });
 
 const qualifiedTestReadiness = async () => ({
-  incomeWorkflowReady: true,
-  endToEndOperatorReady: true,
+  capabilities: [
+    "marketplace_access",
+    "owner_authenticated_session",
+    "owner_delegation_policy",
+    "dedicated_work_executor",
+    "artifact_quality_and_delivery",
+    "earnings_and_payout_tracking",
+    "payout_adapter",
+    "user_payout_destination",
+  ].map(id => ({ id, status: "qualified" })),
   qualificationAttestation: { status: "verified" },
 });
-const registerPeoplePerHourTools = (registry, env, fetcher) =>
-  registerPeoplePerHourToolsRaw(registry, env, fetcher, undefined, qualifiedTestReadiness);
+const registerPeoplePerHourTools = (registry, env, fetcher, artifactReader, readiness = qualifiedTestReadiness) =>
+  registerPeoplePerHourToolsRaw(registry, env, fetcher, artifactReader, readiness);
 
 async function fixture() {
   const paired = await createPairedGatewayHarness(worker);
