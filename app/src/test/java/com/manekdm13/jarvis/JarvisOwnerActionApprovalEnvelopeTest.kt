@@ -35,7 +35,7 @@ class JarvisOwnerActionApprovalEnvelopeTest {
         assertEquals(1_800_000_120_000L, envelope["expires_at_ms"])
         assertFalse(envelope.containsKey("signature"))
         assertEquals(
-            """{"approval_id":"owner-approval-test-123456","device_id":"android-ci-device","expires_at_ms":1800000120000,"input":{"attachments":["portfolio.pdf"],"price_minor":2500,"proposal":"exact reviewed text"},"issued_at_ms":1800000000000,"owner_id":"jarvis-owner-primary","schema_version":1,"signing_key_id":"jarvis-owner-p256-test","tool_name":"marketplace.upwork.proposal.submit"}""",
+            """{"approval_id":"owner-approval-test-123456","device_id":"android-ci-device","expires_at_ms":1800000120000,"input":{"attachments":["portfolio.pdf"],"price_minor":2500,"proposal":"exact reviewed text"},"issued_at_ms":1800000000000,"owner_id":"jarvis-owner-primary","schema_version":2,"signing_key_id":"jarvis-owner-p256-test","tool_name":"marketplace.upwork.proposal.submit"}""",
             String(JarvisOwnerApprovalCanonicalizer.approvalBytes(envelope), Charsets.UTF_8)
         )
     }
