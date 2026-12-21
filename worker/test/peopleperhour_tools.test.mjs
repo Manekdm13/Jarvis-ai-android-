@@ -399,17 +399,24 @@ test("sandbox upload accepts its documented simulated filename while preserving 
       return json({ token: "sandbox-token-123" });
     }
     if (path === "/v3/sandbox/uploads") {
-      return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg" }, 201);
+      return json({ id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", purpose: "offer", name: "example.jpg" }, 201);
     }
-    if (path === "/v3/sandbox/uploads/sandbox-upload-001") {
-      return json({ id: "sandbox-upload-001", purpose: "message", name: "example.jpg",
-        expires_at: new Date(Date.now() + 60_000).toISOString() });
+    if (path === "/v3/sandbox/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
+      return json({ id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", purpose: "offer", name: "example.jpg",
+        expires_at: "2026-01-12T10:00:00Z" });
     }
     throw new Error("Unexpected sandbox upload request: " + path);
   });
   const result = await client.uploadMessageFile("reviewed-artifact.csv", "name,value\\r\\nexample,1", "jarvis-upload-test-0001");
-  assert.deepEqual(result, { uploadId: "sandbox-upload-001", filename: "reviewed-artifact.csv", metadataReadbackVerified: true });
-  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads", "/v3/sandbox/uploads/sandbox-upload-001"]);
+  assert.deepEqual(result, {
+    uploadId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    filename: "reviewed-artifact.csv",
+    metadataReadbackVerified: true,
+    purposeVerified: false,
+    filenameVerified: false,
+    expiryVerified: false,
+  });
+  assert.deepEqual(paths, ["/v3/sandbox/credentials", "/v3/sandbox/uploads", "/v3/sandbox/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
 });
 
 test("PeoplePerHour upload rejects a provider-returned filename that differs from the reviewed artifact", async () => {
@@ -707,6 +714,9 @@ test("owner-approved WorkStream delivery uploads the verified CSV artifact and r
   assert.equal(calls.filter(call => call.path === "/v3/uploads").length, 1);
   assert.equal(calls.filter(call => call.path === "/v3/uploads/" + attachment.id && call.options.method === "GET").length, 1);
   assert.equal(result.data.uploadMetadataReadbackVerified, true);
+  assert.equal(result.data.uploadPurposeVerified, true);
+  assert.equal(result.data.uploadFilenameVerified, true);
+  assert.equal(result.data.uploadExpiryVerified, true);
   assert.equal(calls.filter(call => call.path === "/v3/workstreams/301/messages" && call.options.method === "POST").length, 1);
 });
 
@@ -1214,7 +1224,10 @@ test("PeoplePerHour message upload accepts safe plain-text writing deliverables 
     "A complete essay with a clear opening and conclusion.",
     "jarvis-upload-text-0001",
   );
-  assert.deepEqual(result, { uploadId: "upload-text-001", filename: "completed-essay.txt", metadataReadbackVerified: true });
+  assert.deepEqual(result, {
+    uploadId: "upload-text-001", filename: "completed-essay.txt",
+    metadataReadbackVerified: true, purposeVerified: true, filenameVerified: true, expiryVerified: true,
+  });
   assert.deepEqual(uploaded, {
     filename: "completed-essay.txt",
     type: "text/plain",
