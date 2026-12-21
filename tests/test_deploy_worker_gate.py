@@ -128,6 +128,22 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn("'" + table + "'", self.source)
 
+    def test_deployment_verifies_public_worker_health_after_upload(self):
+        deployment = self.source.index("npx wrangler deploy")
+        health = self.source.index("Verify deployed gateway public health endpoint")
+        self.assertLess(deployment, health)
+        for required in (
+            "/workers/subdomain",
+            "https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev/health",
+            'value.ok === true',
+            'value.service === "JARVIS AI Gateway"',
+            "HEALTH_OK",
+            "sleep 5",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, self.source)
+        self.assertIn("Production deploy completed but the public Worker /health endpoint", self.source)
+
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
         for name in ("android.yml", "direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
