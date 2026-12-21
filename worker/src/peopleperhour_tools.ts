@@ -1236,6 +1236,14 @@ export function registerPeoplePerHourTools(
             Date.parse(artifact.expiresAt) <= Date.now()) {
           throw new ToolExecutionError("The requested JARVIS deliverable artifact is missing, expired or failed integrity validation.", false);
         }
+        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [
+          "marketplace_access",
+          "owner_authenticated_session",
+          "owner_delegation_policy",
+          "dedicated_work_executor",
+          "artifact_quality_and_delivery",
+          ...(artifact.contentType === "text/plain; charset=utf-8" ? ["writing_artifact_delivery"] : []),
+        ]);
         const uploadKey = await uploadIdempotencyKey(input.idempotency_key);
         const staged = await client.uploadMessageFile(
           artifact.filename,
