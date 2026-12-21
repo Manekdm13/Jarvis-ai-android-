@@ -564,12 +564,9 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
           output.verification === "candidate_unverified" &&
           Number.isFinite(Date.parse(output.checkedAt)) &&
           output.results.length <= 8 &&
-          output.results.every((item) => {
-            if (!verifyTrustedPublicResults({ query: output.query, results: [item] })) return false;
-            const host = new URL(item.url).hostname.toLowerCase();
-            return host === "upwork.com" || host.endsWith(".upwork.com") ||
-              host === "freelancer.com" || host.endsWith(".freelancer.com");
-          }) &&
+          output.results.every((item) =>
+            verifyTrustedPublicResults({ query: output.query, results: [item] })
+          ) &&
           output.limitation === "These are Google-indexed or other public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify the source, client, scope, budget, country eligibility, payout, and explicit AI/automation permission before any commitment or automated interaction. JARVIS has not signed in, bypassed controls, contacted anyone, accepted work or submitted a proposal.";
       },
     });
