@@ -703,7 +703,8 @@ async function requireQualifiedLiveIncomeWorkflow(
       false,
     );
   }
-  const qualified = new Map(readiness.capabilities.map((capability) => [capability.id, capability.status]));
+  const capabilities = Array.isArray(readiness.capabilities) ? readiness.capabilities : [];
+  const qualified = new Map(capabilities.map((capability) => [capability.id, capability.status]));
   const missing = requiredCapabilityIds.filter((id) => qualified.get(id) !== "qualified");
   if (readiness.qualificationAttestation?.status !== "verified" || missing.length > 0) {
     throw new ToolExecutionError(
@@ -941,7 +942,11 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateProposalInput,
     execute: async (input, context) => {
-      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [\n        "marketplace_access",\n        "owner_authenticated_session",\n        "owner_delegation_policy",\n      ]);
+      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [
+        "marketplace_access",
+        "owner_authenticated_session",
+        "owner_delegation_policy",
+      ]);
       const projectResult = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
       const project = projectResult.data;
       if (!isProjectOpen(project)) {
@@ -1206,7 +1211,13 @@ export function registerPeoplePerHourTools(
       maxAttempts: 1,
       validate: validateDeliverableInput,
       execute: async (input, context) => {
-        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [\n          "marketplace_access",\n          "owner_authenticated_session",\n          "owner_delegation_policy",\n          "dedicated_work_executor",\n          "artifact_quality_and_delivery",\n        ]);
+        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [
+          "marketplace_access",
+          "owner_authenticated_session",
+          "owner_delegation_policy",
+          "dedicated_work_executor",
+          "artifact_quality_and_delivery",
+        ]);
         const [workstreamContext, artifact] = await Promise.all([
           requireFundedWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
@@ -1368,7 +1379,14 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateInvoiceInput,
     execute: async (input, context) => {
-      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [\n        "marketplace_access",\n        "owner_authenticated_session",\n        "owner_delegation_policy",\n        "dedicated_work_executor",\n        "artifact_quality_and_delivery",\n        "earnings_and_payout_tracking",\n      ]);
+      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [
+        "marketplace_access",
+        "owner_authenticated_session",
+        "owner_delegation_policy",
+        "dedicated_work_executor",
+        "artifact_quality_and_delivery",
+        "earnings_and_payout_tracking",
+      ]);
       const { workstream, project } = await requireInvoiceableWorkstream(client, input.workstream_id, context.signal);
       const body: PphRecord = { items: input.items };
       if (input.message) body.message = input.message;
