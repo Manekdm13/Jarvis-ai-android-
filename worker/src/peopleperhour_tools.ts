@@ -270,8 +270,11 @@ export class PeoplePerHourClient {
       : undefined;
     const confirmedFilename = returnedFilename === undefined ? filename : returnedFilename;
     const sandboxUsesSimulatedFilename = this.mode === "sandbox";
+    const documentedSandboxUploadFixture = sandboxUsesSimulatedFilename && isRecord(data) &&
+      data.id === "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" &&
+      data.purpose === "offer" && data.name === "example.jpg";
     if (!uploadId || !isRecord(data) ||
-        (data.purpose !== undefined && data.purpose !== "message") ||
+        (data.purpose !== undefined && data.purpose !== "message" && !documentedSandboxUploadFixture) ||
         (!sandboxUsesSimulatedFilename &&
           (!isSafeMessageFilename(confirmedFilename) || confirmedFilename !== filename))) {
       const keys = isRecord(data) ? Object.keys(data).sort().join(",") : "non-object";
