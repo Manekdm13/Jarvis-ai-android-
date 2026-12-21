@@ -99,3 +99,26 @@ A follow-up count query confirmed `device_app_keys` has zero rows total, not mer
 - PR #339 current head `1b0af9a25ffdbe99c6d4a649fecb9a79b3dac3e8`: fresh Android run 50727028862 and Firecracker run 50727028906 are pending after correcting the stale D1-less health test fixture and clarifying endpoint behaviour in the Worker README. A prior head had one Worker-test failure caused by that stale fixture; the corrected head has not yet passed CI.
 
 All four PRs remain draft, open and unmerged. No currently pending check is counted as passed.
+
+## Current provider-contract verification — 2026-12-21
+
+The current PeoplePerHour Manual is dated 18 December 2026. Its public v3 API description covers marketplace discovery, projects, proposals, WorkStreams and invoices. The manual also warns that a live member API key can act as the account, including making payments. Keep that key out of Android, model context, logs and GitHub source.
+
+The current public PPH OpenAPI specification does not document a freelancer wallet-withdrawal endpoint. It documents `POST /bank-transfers` as registering a transfer already made; that endpoint is not a withdrawal request. The Manual directs freelancers to initiate withdrawals in the account Payments / View Earnings interface. It states that the PPH account and withdrawal account must be under the same name, describes 3-, 7- or 14-day clearing periods and PPH processing within two working days, and explicitly lists Pakistan as a slow-to-pay country for international bank transfers. Destination-specific PayPal/Payoneer/bank eligibility must still be verified in the owner's own accounts and settings.
+
+This confirms the no-payout-adapter decision. Do not implement or qualify a PPH withdrawal adapter by calling `/bank-transfers`, and do not claim that an API balance equals withdrawable funds or receipt in a Pakistani account. PR #340 records the detailed provider/API boundary in the income integration and acceptance documentation.
+
+Official references inspected:
+- [PeoplePerHour Manual](https://www.peopleperhour.com/static/manual) — last updated 18 December 2026.
+- [PeoplePerHour v3 OpenAPI specification](https://www.peopleperhour.com/v3/openapi.json).
+- [PeoplePerHour v3 API reference](https://www.peopleperhour.com/v3/docs).
+
+## Follow-up CI snapshot — 2026-12-21
+
+- PR #336 schema-v2 device-bound approval: Worker type-check and live self-improvement integration passed on the current head; Android build and emulator test were still running. Firecracker run was pending. This is not yet a full current-head pass.
+- PR #337 manual deploy-gate fix: removed two nonexistent required-check names, added a test that every production-required CI name exists as a job in the current Android/Firecracker workflows, and made the public health check require `checks.device_db === "ok"`. The refreshed Android workflow was pending when checked; do not treat the earlier run as validation of this current head.
+- PR #338 complete-input owner approval review: Android build, Worker type-check, live self-improvement integration and emulator smoke all passed; all three new owner-review instrumentation tests were explicitly confirmed in the emulator log. Firecracker workflow also passed. Live-browser and signed-installable-APK jobs were skipped.
+- PR #339 D1-aware public health: corrected CI was queued; do not claim it has passed until both workflow runs finish.
+- PR #340 PPH payout API documentation: documentation-only Android/Worker validation was in progress; no live PPH account or payout route was accessed.
+
+All PRs #336–#340 remain draft and unmerged. The release decision remains **NOT PRODUCTION READY**.
