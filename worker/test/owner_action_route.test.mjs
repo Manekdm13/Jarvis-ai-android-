@@ -296,7 +296,20 @@ test("owner action route executes a real PeoplePerHour adapter through biometric
       undefined,
       new D1OwnerApprovalConsumptionStore(bindings.DEVICE_DB),
     );
-    registerPeoplePerHourTools(registry, bindings, fetcher);
+    registerPeoplePerHourTools(
+      registry,
+      bindings,
+      fetcher,
+      undefined,
+      async () => ({
+        capabilities: [
+          { id: "marketplace_access", status: "qualified" },
+          { id: "owner_authenticated_session", status: "qualified" },
+          { id: "owner_delegation_policy", status: "qualified" },
+        ],
+        qualificationAttestation: { status: "verified" },
+      }),
+    );
     return { registry, router: new BrainToolRouter(registry, [toolName]) };
   };
   const send = () => handleOwnerActionExecution(
