@@ -1341,3 +1341,61 @@ test("TXT delivery is blocked before marketplace access without its own qualific
   assert.match(result.error, /writing_artifact_delivery/);
   assert.equal(providerCalls, 0);
 });
+
+test("PeoplePerHour 409 conflicts instruct reconciliation and never trigger an automatic retry", async () => {
+  let calls = 0;
+  let sentKey;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+    calls++;
+    sentKey = options.headers.get("Idempotency-Key");
+    return new Response(JSON.stringify({ title: "Idempotency conflict" }), {
+      status: 409, headers: { "Content-Type": "application/problem+json" },
+    });
+  });
+  const key = "jarvis-pph-message-conflict-01";
+  await assert.rejects(
+    client.request("POST", "/workstreams/301/messages", {
+      body: { text: "Completed deliverable attached." }, idempotencyKey: key,
+    }),
+    /reconcile the previous operation.*do not generate a new idempotency key/i,
+  );
+  assert.equal(calls, 1);
+  assert.equal(sentKey, key);
+});
+
+test("PeoplePerHour 429 surfaces Retry-After and does not retry behind the owner's back", async () => {
+  let calls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async () => {
+    calls++;
+    return new Response(JSON.stringify({ title: "Rate limit exceeded" }), {
+      status: 429,
+      headers: { "Content-Type": "application/problem+json", "Retry-After": "11" },
+    });
+  });
+  await assert.rejects(
+    client.request("GET", "/projects/201"),
+    /Retry after 11 seconds/i,
+  );
+  assert.equal(calls, 1);
+});
+
+test("PeoplePerHour 5xx POST outcomes remain ambiguous and are never blindly retried", async () => {
+  let calls = 0;
+  let sentKey;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (_url, options) => {
+    calls++;
+    sentKey = options.headers.get("Idempotency-Key");
+    return new Response(JSON.stringify({ title: "Temporary upstream failure" }), {
+      status: 503, headers: { "Content-Type": "application/problem+json" },
+    });
+  });
+  const key = "jarvis-pph-message-ambiguous-01";
+  await assert.rejects(
+    client.request("POST", "/workstreams/301/messages", {
+      body: { text: "Completed deliverable attached." }, idempotencyKey: key,
+    }),
+    /outcome is unknown.*reconcile it using the same idempotency key/i,
+  );
+  assert.equal(calls, 1);
+  assert.equal(sentKey, key);
+});
