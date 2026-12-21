@@ -1294,6 +1294,8 @@ test("TXT writing artifact completes the approved PeoplePerHour delivery chain w
   }, { grantedScopes: [] });
   assert.equal(prepared.ok, true, prepared.ok ? "" : prepared.error);
   assert.equal(prepared.data.externalActionPerformed, false);
+  assert.match(prepared.data.nextStep, /attached deliverable/i);
+  assert.doesNotMatch(prepared.data.nextStep, /attached CSV/i);
   const prefix = "approve tool marketplace.peopleperhour.deliverables.submit ";
   assert.ok(prepared.data.approvalCommand.startsWith(prefix));
   const approvedInput = JSON.parse(prepared.data.approvalCommand.slice(prefix.length));
