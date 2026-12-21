@@ -153,9 +153,7 @@ class MainActivity : ComponentActivity() {
     /** Recover queued Termux missions whenever the app returns to the foreground. */
     private fun reconcileRemoteDispatches() {
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val gateway = settings.getString("ai_gateway_url", null)
-            ?.takeIf { it.startsWith("https://") }
-            ?: BuildConfig.JARVIS_DEFAULT_GATEWAY_URL
+        val gateway = JarvisGatewayUrlSettings.resolve(settings, BuildConfig.JARVIS_DEFAULT_GATEWAY_URL)
         synchronized(this) {
             if (remoteDispatchReconciliationRunning) return
             remoteDispatchReconciliationRunning = true
@@ -296,10 +294,10 @@ class MainActivity : ComponentActivity() {
         cloudAudioTrack = null
         cloudPlaybackActive = false
         Thread {
-            val gateway = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                .getString("ai_gateway_url", null)
-                ?.takeIf { it.startsWith("https://") }
-                ?: BuildConfig.JARVIS_DEFAULT_GATEWAY_URL
+            val gateway = JarvisGatewayUrlSettings.resolve(
+                getSharedPreferences("jarvis_settings", MODE_PRIVATE),
+                BuildConfig.JARVIS_DEFAULT_GATEWAY_URL
+            )
             val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird") }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
@@ -481,8 +479,7 @@ private fun JarvisApp(
     }
     var gatewayUrl by remember {
         mutableStateOf(
-            settings.getString("ai_gateway_url", null)?.takeIf { it.isNotBlank() }
-                ?: BuildConfig.JARVIS_DEFAULT_GATEWAY_URL
+            JarvisGatewayUrlSettings.resolve(settings, BuildConfig.JARVIS_DEFAULT_GATEWAY_URL)
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
