@@ -25,6 +25,13 @@ internal class JarvisDevicePairingClient(context: Context) {
     private val app = context.applicationContext
     private val preferences = JarvisEncryptedPreferences(app, PREFERENCES, STORAGE_KEY_ALIAS)
 
+    /** Device identity already used by the paired-gateway request signer. */
+    fun requirePairedDeviceId(): String = preferences.getString(KEY_DEVICE_ID, null)?.takeIf {
+        it.matches(Regex("[A-Za-z0-9._-]{1,64}"))
+    } ?: throw IllegalStateException(
+        "Pair this Android installation before creating a signed owner action approval."
+    )
+
     fun pair(baseUrl: String, deviceId: String, pairingCode: String): String {
         require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid Termux device ID." }
         require(pairingCode.length in 40..100) { "Pairing code is malformed." }

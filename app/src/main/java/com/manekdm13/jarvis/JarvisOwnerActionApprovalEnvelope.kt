@@ -11,6 +11,7 @@ internal object JarvisOwnerActionApprovalEnvelope {
     fun create(
         ownerId: String,
         signingKeyId: String,
+        deviceId: String,
         toolName: String,
         input: Map<String, Any?>,
         nowMillis: Long = System.currentTimeMillis(),
@@ -21,6 +22,9 @@ internal object JarvisOwnerActionApprovalEnvelope {
         }
         require(signingKeyId.matches(Regex("[A-Za-z0-9._:-]{3,128}"))) {
             "Owner approval signing-key ID is invalid."
+        }
+        require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) {
+            "Owner approval paired device ID is invalid."
         }
         require(toolName.matches(Regex("[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*){1,4}"))) {
             "Owner approval tool name is invalid."
@@ -41,8 +45,9 @@ internal object JarvisOwnerActionApprovalEnvelope {
 
         val expiresAt = Math.addExact(nowMillis, LIFETIME_MS)
         return linkedMapOf(
-            "schema_version" to 1L,
+            "schema_version" to 2L,
             "owner_id" to ownerId,
+            "device_id" to deviceId,
             "signing_key_id" to signingKeyId,
             "approval_id" to approvalId,
             "tool_name" to toolName,

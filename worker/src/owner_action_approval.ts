@@ -7,7 +7,7 @@ export interface OwnerApprovalVerificationEnv {
 }
 
 const ENVELOPE_FIELDS = [
-  "schema_version", "owner_id", "signing_key_id", "approval_id",
+  "schema_version", "owner_id", "device_id", "signing_key_id", "approval_id",
   "tool_name", "input", "issued_at_ms", "expires_at_ms", "signature",
 ] as const;
 const MAX_APPROVAL_LIFETIME_MS = 2 * 60 * 1000;
@@ -117,6 +117,7 @@ function safeString(value: unknown, pattern: RegExp, label: string): string {
 export async function verifyOwnerActionApprovalEnvelope(
   env: OwnerApprovalVerificationEnv,
   value: unknown,
+  authenticatedDeviceId: string,
   nowMillis = Date.now(),
 ): Promise<OwnerActionApproval> {
   if (!isRecord(value)) return fail("Owner approval envelope must be a JSON object.");
@@ -126,8 +127,13 @@ export async function verifyOwnerActionApprovalEnvelope(
 
   const ownerId = safeString(env.JARVIS_OWNER_APPROVAL_OWNER_ID, /^[A-Za-z0-9._:-]{3,96}$/, "owner configuration");
   const signingKeyId = safeString(env.JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID, /^[A-Za-z0-9._:-]{3,128}$/, "key configuration");
-  if (value.schema_version !== 1 || value.owner_id !== ownerId || value.signing_key_id !== signingKeyId) {
+  const expectedDeviceId = safeString(authenticatedDeviceId, /^[A-Za-z0-9._-]{1,64}$/, "authenticated device ID");
+  const approvedDeviceId = safeString(value.device_id, /^[A-Za-z0-9._-]{1,64}$/, "paired device ID");
+  if (value.schema_version !== 2 || value.owner_id !== ownerId || value.signing_key_id !== signingKeyId) {
     return fail("Owner approval schema or pinned identity does not match.");
+  }
+  if (approvedDeviceId !== expectedDeviceId) {
+    return fail("Owner approval is bound to a different paired device.");
   }
   const approvalId = safeString(value.approval_id, /^[A-Za-z0-9._:-]{8,96}$/, "ID");
   const toolName = safeString(value.tool_name, /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,4}$/, "tool name");

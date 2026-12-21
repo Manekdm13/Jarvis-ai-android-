@@ -1318,7 +1318,7 @@ export async function handleOwnerActionExecution(
   catch { return json({ error: "Owner approval request is not valid JSON." }, 400); }
   let approval;
   try {
-    approval = await verifyOwnerActionApprovalEnvelope(env, envelope);
+    approval = await verifyOwnerActionApprovalEnvelope(env, envelope, deviceId);
   } catch (error) {
     return json({
       error: error instanceof Error ? error.message : "Owner approval verification failed.",

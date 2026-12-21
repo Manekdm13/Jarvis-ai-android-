@@ -41,9 +41,9 @@ Do not enable the route until all three values have been independently verified.
 
 1. JARVIS shows the exact registered dotted tool name and canonical JSON input in a review dialog.
 2. The owner chooses confirm and completes a fresh Android biometric prompt backed by the non-exportable P-256 Keystore key.
-3. Android signs a version-1 envelope containing the owner/key identity, random approval ID, exact tool name, exact JSON input, issue time, and expiry. The envelope is valid for at most two minutes.
+3. Android obtains the device ID from the already-paired installation and signs a version-2 envelope containing the owner/key identity, paired `device_id`, random approval ID, exact tool name, exact JSON input, issue time, and expiry. The envelope is valid for at most two minutes. Schema version 1 is rejected; this protocol update must be deployed to Android and Worker together, with old clients failing closed until updated.
 4. Android posts it over the existing paired-device signed-request channel.
-5. The Worker authenticates the paired device, verifies the pinned owner signature, and rejects altered, expired, malformed, or unknown-field envelopes.
+5. The Worker authenticates the paired device, verifies the pinned owner signature, and requires the signed `device_id` to exactly equal the authenticated request's device ID. This prevents a captured short-lived approval from being relayed through a different paired installation. It also rejects altered, expired, malformed, or unknown-field envelopes.
 6. Only a server-registered tool requiring `owner:approval` can proceed. The route grants no other scopes.
 7. The Worker registry checks that the tool name and canonical input match the signed approval, then atomically consumes the approval in D1 before idempotency reads or any tool side effect.
 
@@ -63,6 +63,7 @@ If the Android device is lost, compromised, or its owner key must be replaced:
 
 - Do not add the private key to Worker variables or GitHub secrets.
 - Do not treat paired-device authentication alone as owner approval.
+- Never omit or substitute the signed `device_id`; Worker-side verification binds the owner approval to the exact paired device that authenticated the request.
 - Do not treat owner approval as authorization for unrelated scopes.
 - Do not reuse Firecracker mission approval envelopes for Worker tool execution.
 - Do not execute an action different from the exact reviewed and signed input.
