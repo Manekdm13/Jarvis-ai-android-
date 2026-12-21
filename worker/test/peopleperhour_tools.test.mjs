@@ -1420,3 +1420,25 @@ test("PeoplePerHour 5xx POST outcomes remain ambiguous and are never blindly ret
   assert.equal(calls, 1);
   assert.equal(sentKey, key);
 });
+
+
+test("PeoplePerHour upload handle must pass exact metadata and expiry read-back before it can be delivered", async () => {
+  let calls = 0;
+  const client = new PeoplePerHourClient({ PPH_API_KEY: "pph-live-key" }, async (url, options) => {
+    calls++;
+    const path = new URL(url).pathname;
+    if (options.method === "POST" && path === "/v3/uploads") {
+      return json({ id: "upload-meta-001", purpose: "message", name: "checked.txt" }, 201);
+    }
+    if (options.method === "GET" && path === "/v3/uploads/upload-meta-001") {
+      return json({ id: "upload-meta-001", purpose: "message", name: "checked.txt",
+        expires_at: new Date(Date.now() - 1).toISOString() });
+    }
+    throw new Error("Unexpected request " + options.method + " " + path);
+  });
+  await assert.rejects(
+    client.uploadMessageFile("checked.txt", "A valid text attachment.", "jarvis-upload-meta-0001"),
+    /metadata read-back could not confirm/i,
+  );
+  assert.equal(calls, 2);
+});
