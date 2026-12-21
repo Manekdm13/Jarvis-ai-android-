@@ -45,11 +45,19 @@ test("PeoplePerHour tools remain unavailable without a member key or explicit sa
 });
 
 
-test("live PeoplePerHour consequential actions fail closed without independent end-to-end qualification", async () => {
+test("live PeoplePerHour consequential actions fail closed without independent stage qualification", async () => {
   const registry = new ToolRegistry(undefined, new MemoryOwnerApprovalConsumptionStore());
   let providerCalls = 0;
   const fetcher = async () => { providerCalls += 1; return json({}); };
-  registerPeoplePerHourToolsRaw(registry, { PPH_API_KEY: "pph-live-key" }, fetcher);
+  const unqualifiedReadiness = async () => ({
+    capabilities: [
+      { id: "marketplace_access", status: "wired_unqualified" },
+      { id: "owner_authenticated_session", status: "qualified" },
+      { id: "owner_delegation_policy", status: "qualified" },
+    ],
+    qualificationAttestation: { status: "verified" },
+  });
+  registerPeoplePerHourToolsRaw(registry, { PPH_API_KEY: "pph-live-key" }, fetcher, undefined, unqualifiedReadiness);
   const input = {
     project_id: 201,
     description: "A sufficiently detailed and specific proposal.",
@@ -66,7 +74,7 @@ test("live PeoplePerHour consequential actions fail closed without independent e
     ownerApproval: ownerApproval(toolName, input),
   });
   assert.equal(result.ok, false);
-  assert.match(result.error, /independently signed stage-specific income capability qualifications/i);
+  assert.match(result.error, /marketplace_access/);
   assert.equal(providerCalls, 0, "an unqualified live action must not contact PeoplePerHour");
 });
 
