@@ -164,32 +164,29 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
                     f"Production deploy requires '{check}', but no current workflow defines that job.",
                 )
 
-    def test_production_hostname_is_verified_before_migrations_with_workers_dev_fallback(self):
+    def test_production_hostname_requires_attached_custom_domain_before_migrations(self):
         preflight = self.source.index("Verify production gateway hostname before migrations")
         migration = self.source.index("Capture pre-migration D1 Time Travel bookmark")
         deployment = self.source.index("npx wrangler deploy")
         self.assertLess(preflight, migration)
         self.assertLess(migration, deployment)
-        preflight_source = self.source[preflight:migration]
+        source = self.source[preflight:migration]
         for required in (
             "JARVIS_PRODUCTION_GATEWAY_URL",
-            "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain",
-            "/workers/scripts/$CLOUDFLARE_SCRIPT_NAME/subdomain",
-            "response.result?.enabled !== true",
-            'if [[ -n "${JARVIS_PRODUCTION_GATEWAY_URL:-}" ]]',
+            "Set GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL",
             'hostname.endsWith(".workers.dev")',
-            'const isIp = hostname.includes(\":\") || /^[0-9.]+$/.test(hostname);',
+            'url.protocol !== "https:"',
+            "url.username || url.password",
             "/workers/domains",
             "domain.hostname?.toLowerCase() === hostname",
             "domain.service === service",
             "domain.enabled === true",
-            'GATEWAY_ORIGIN="https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev"',
-            'echo "origin=$GATEWAY_ORIGIN" >> "$GITHUB_OUTPUT"',
         ):
             with self.subTest(required=required):
-                self.assertIn(required, preflight_source)
-        self.assertNotIn("Set the GitHub Actions variable JARVIS_PRODUCTION_GATEWAY_URL", preflight_source)
-
+                self.assertIn(required, source)
+        self.assertNotIn("workers/subdomain", source)
+        self.assertNotIn("$SUBDOMAIN.workers.dev", source)
+        self.assertNotIn('if [[ -n "${JARVIS_PRODUCTION_GATEWAY_URL:-}" ]]', source)
     def test_post_deploy_health_uses_the_preflight_verified_custom_origin(self):
         deployment = self.source.index("npx wrangler deploy")
         health = self.source.index("Verify deployed gateway public health endpoint after rollout")
