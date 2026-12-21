@@ -128,6 +128,24 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn("'" + table + "'", self.source)
 
+    def test_every_required_ci_check_name_is_a_real_workflow_job(self):
+        root = WORKFLOW.parents[2]
+        android = (root / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        firecracker = (root / ".github" / "workflows" / "firecracker-kvm-qualification.yml").read_text(encoding="utf-8")
+        required_block = self.source.split("const required = [", 1)[1].split("];", 1)[0]
+        required = [
+            line.strip().strip('",')
+            for line in required_block.splitlines()
+            if line.strip().startswith('"')
+        ]
+        self.assertTrue(required, "The production required-check list must not be empty.")
+        for check in required:
+            with self.subTest(check=check):
+                self.assertTrue(
+                    f"  {check}:" in android or f"  {check}:" in firecracker,
+                    f"Production deploy requires '{check}', but no current workflow defines that job.",
+                )
+
     def test_deployment_verifies_public_worker_health_after_upload(self):
         deployment = self.source.index("npx wrangler deploy")
         health = self.source.index("Verify deployed gateway public health endpoint")
