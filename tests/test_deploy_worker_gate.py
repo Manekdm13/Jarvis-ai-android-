@@ -153,6 +153,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             "https://$CLOUDFLARE_SCRIPT_NAME.$SUBDOMAIN.workers.dev/health",
             'value.ok === true',
             'value.service === "JARVIS AI Gateway"',
+            'value.checks?.device_db === "ok"',
             "HEALTH_OK",
             "sleep 5",
         ):
