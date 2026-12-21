@@ -1306,6 +1306,9 @@ test("TXT writing artifact completes the approved PeoplePerHour delivery chain w
   assert.equal(delivered.ok, true, delivered.ok ? "" : delivered.error);
   assert.equal(delivered.data.delivered, true);
   assert.equal(delivered.data.filename, "completed-essay.txt");
+  assert.equal(delivered.data.attachmentLinked, true);
+  assert.equal(delivered.data.uploadedContentBytes, new TextEncoder().encode(artifact.content).byteLength);
+  assert.equal(delivered.data.remoteContentReadbackVerified, false);
   assert.equal(upload.filename, "completed-essay.txt");
   assert.equal(upload.mime, "text/plain");
   assert.equal(upload.content, artifact.content);
