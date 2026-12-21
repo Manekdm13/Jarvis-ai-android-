@@ -6,8 +6,10 @@ export interface PeoplePerHourEnv {
 }
 
 type IncomeWorkflowQualification = {
-  incomeWorkflowReady: boolean;
-  endToEndOperatorReady: boolean;
+  capabilities: Array<{
+    id: string;
+    status: "missing" | "wired_unqualified" | "qualified";
+  }>;
   qualificationAttestation: { status: "not_configured" | "rejected" | "verified" };
 };
 type IncomeWorkflowQualificationReader = () => Promise<IncomeWorkflowQualification>;
@@ -681,13 +683,14 @@ function positiveId(value: unknown): number | null {
 
 async function requireQualifiedLiveIncomeWorkflow(
   mode: "live" | "sandbox" | "not_configured",
-  readQualification?: IncomeWorkflowQualificationReader,
+  readQualification: IncomeWorkflowQualificationReader | undefined,
+  requiredCapabilityIds: readonly string[],
 ): Promise<void> {
   // Sandbox writes are fictional/non-persistent and never qualify live execution.
   if (mode === "sandbox") return;
   if (mode !== "live" || !readQualification) {
     throw new ToolExecutionError(
-      "Live PeoplePerHour actions are disabled until the independently signed end-to-end income workflow qualification is available. No marketplace action was sent.",
+      "Live PeoplePerHour actions are disabled until the required independently signed stage-specific income capability qualifications are available. No marketplace action was sent.",
       false,
     );
   }
@@ -700,11 +703,13 @@ async function requireQualifiedLiveIncomeWorkflow(
       false,
     );
   }
-  if (readiness.incomeWorkflowReady !== true ||
-      readiness.endToEndOperatorReady !== true ||
-      readiness.qualificationAttestation?.status !== "verified") {
+  const qualified = new Map(readiness.capabilities.map((capability) => [capability.id, capability.status]));
+  const missing = requiredCapabilityIds.filter((id) => qualified.get(id) !== "qualified");
+  if (readiness.qualificationAttestation?.status !== "verified" || missing.length > 0) {
     throw new ToolExecutionError(
-      "Live PeoplePerHour actions are disabled because one or more critical income capabilities remain unqualified. No marketplace action was sent.",
+      "Live PeoplePerHour action is disabled because required stage capabilities are not independently qualified: " +
+      (missing.length ? missing.join(", ") : "qualification attestation") +
+      ". No marketplace action was sent.",
       false,
     );
   }
@@ -936,7 +941,7 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateProposalInput,
     execute: async (input, context) => {
-      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
+      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [\n        "marketplace_access",\n        "owner_authenticated_session",\n        "owner_delegation_policy",\n      ]);
       const projectResult = await client.request("GET", "/projects/" + input.project_id, { signal: context.signal });
       const project = projectResult.data;
       if (!isProjectOpen(project)) {
@@ -1201,7 +1206,7 @@ export function registerPeoplePerHourTools(
       maxAttempts: 1,
       validate: validateDeliverableInput,
       execute: async (input, context) => {
-        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
+        await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [\n          "marketplace_access",\n          "owner_authenticated_session",\n          "owner_delegation_policy",\n          "dedicated_work_executor",\n          "artifact_quality_and_delivery",\n        ]);
         const [workstreamContext, artifact] = await Promise.all([
           requireFundedWorkstream(client, input.workstream_id, context.signal),
           artifactReader(input.artifact_id),
@@ -1363,7 +1368,7 @@ export function registerPeoplePerHourTools(
     maxAttempts: 1,
     validate: validateInvoiceInput,
     execute: async (input, context) => {
-      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification);
+      await requireQualifiedLiveIncomeWorkflow(client.mode, readQualification, [\n        "marketplace_access",\n        "owner_authenticated_session",\n        "owner_delegation_policy",\n        "dedicated_work_executor",\n        "artifact_quality_and_delivery",\n        "earnings_and_payout_tracking",\n      ]);
       const { workstream, project } = await requireInvoiceableWorkstream(client, input.workstream_id, context.signal);
       const body: PphRecord = { items: input.items };
       if (input.message) body.message = input.message;
