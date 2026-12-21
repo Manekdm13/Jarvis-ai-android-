@@ -111,6 +111,9 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertIn('PRIOR_CERT=', self.source)
         self.assertIn('NEW_CERT=', self.source)
         self.assertIn('test "$PRIOR_CERT" = "$NEW_CERT"', self.source)
+        self.assertIn('PRIOR_VERSION_CODE=', self.source)
+        self.assertIn('NEW_VERSION_CODE=', self.source)
+        self.assertIn('test "$NEW_VERSION_CODE" -gt "$PRIOR_VERSION_CODE"', self.source)
 
 
 if __name__ == "__main__":
