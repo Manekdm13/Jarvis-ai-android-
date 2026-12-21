@@ -544,10 +544,17 @@ test("Cloudflare rate-limit binding receives the documented key object", async (
   assert.equal(res.status, 429);
 });
 
-test("health reports Cloudflare Browser Run binding without exposing credentials", async () => {
-  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({ BROWSER: {} }));
+test("health reports Cloudflare Browser Run binding without exposing credentials when D1 is ready", async () => {
+  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({
+    BROWSER: {},
+    DEVICE_DB: { prepare: sql => ({
+      first: async () => sql === "SELECT 1 AS ready" ? { ready: 1 } : null,
+    }) },
+  }));
   const data = await res.json();
   assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.checks.device_db, "ok");
   assert.equal(data.providers.cloudflare_browser, true);
 });
 
