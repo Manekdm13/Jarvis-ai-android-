@@ -186,7 +186,9 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
 
     def test_production_gateway_url_rejects_workers_dev_and_ip_literals(self):
         health_start = self.source.index("Verify deployed gateway public health endpoint on production domain")
-        health_end = self.source.index("      - name:", health_start + 10)
+        health_end = self.source.find("      - name:", health_start + 10)
+        if health_end < 0:
+            health_end = len(self.source)
         health_step = self.source[health_start:health_end]
         self.assertIn("hostname.endsWith(\".workers.dev\")", health_step)
         self.assertIn("url.protocol !== \"https:\"", health_step)
