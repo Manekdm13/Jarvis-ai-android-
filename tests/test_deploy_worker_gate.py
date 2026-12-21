@@ -197,6 +197,38 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("sleep 5", health_source)
         self.assertIn("verified gateway /health endpoint", health_source)
 
+    def test_pending_device_bridge_migrations_are_additive_only(self):
+        root = WORKFLOW.parents[2]
+        migration_dir = root / "worker" / "migrations" / "device-bridge"
+        migrations = (
+            "0006_income_artifacts.sql",
+            "0007_canonical_missions.sql",
+            "0008_owner_action_approvals.sql",
+        )
+        allowed_prefixes = (
+            "CREATE TABLE IF NOT EXISTS ",
+            "CREATE INDEX IF NOT EXISTS ",
+        )
+        for filename in migrations:
+            sql_file = migration_dir / filename
+            self.assertTrue(sql_file.is_file(), f"Missing pending migration: {filename}")
+            source = "\n".join(
+                line for line in sql_file.read_text(encoding="utf-8").splitlines()
+                if not line.strip().startswith("--")
+            )
+            statements = [item.strip() for item in source.split(";") if item.strip()]
+            self.assertTrue(statements, f"Migration {filename} contains no SQL statements.")
+            for statement in statements:
+                normalized = " ".join(statement.split()).upper()
+                with self.subTest(migration=filename, statement=normalized[:120]):
+                    additive_alter = normalized.startswith("ALTER TABLE ") and " ADD COLUMN " in normalized
+                    additive_create = normalized.startswith(allowed_prefixes)
+                    self.assertTrue(
+                        additive_alter or additive_create,
+                        f"Pending production migration contains a non-additive statement: {normalized}",
+                    )
+                    self.assertNotRegex(normalized, r"\\b(DROP|DELETE|UPDATE|RENAME|TRUNCATE)\\b")
+
     def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
         root = WORKFLOW.parents[2]
         for name in ("android.yml", "direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
