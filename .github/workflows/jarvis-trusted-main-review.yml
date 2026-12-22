@@ -1,0 +1,43 @@
+name: JARVIS trusted main-branch static review
+
+on:
+  workflow_run:
+    workflows:
+      - "Android debug APK, signed installable APK, and emulator tests"
+      - "JARVIS direct-provider routing validation"
+      - "Income research Worker validation"
+      - "JARVIS Firecracker sandbox qualification"
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-trusted-static-review-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  trusted-static-review:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Check out the default-branch workflow revision only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Review exact current PR head without executing PR code
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          JARVIS_TARGET_BRANCH: main
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 scripts/jarvis_trusted_pr_review.py
