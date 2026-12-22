@@ -103,7 +103,7 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     response: { ...response, receipt: { ...receipt, teardown: { ...receipt.teardown, vm_destroyed: false } } },
     snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
     verifyReceipt: async () => true,
-  }), /does not prove/);
+  }), /did not confirm complete VM and process teardown/);
   await assert.rejects(verifyPinnedMissionHostResult({
     response, snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
     verifyReceipt: async () => false,
