@@ -1934,7 +1934,9 @@ private fun JarvisApp(
                                                     val missionMirrorNote = if (toolName == "income.operator.improvement.create") {
                                                         runCatching {
                                                             val mirror = requireNotNull(
-                                                                JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(response)
+                                                                JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                                                    JarvisOwnerApprovalCanonicalizer.toPlainObject(response)
+                                                )
                                                             ) { "The Worker response did not contain a canonical income mission." }
                                                             val store = JarvisSelfImprovementMissionStore(context)
                                                             check(store.loadError == null) {
