@@ -19,11 +19,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep only the newest candidate for a PR/ref. Rapid fix commits must not leave
-  # obsolete emulator runs queued with no jobs behind the current acceptance run.
-  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
-  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
-  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
+  # Isolate each commit's acceptance run so a queued emulator from an older SHA
+  # cannot block validation of the current integration snapshot.
+  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.sha }}
+  # Never cancel active tests; commit-specific groups let independent SHAs progress.
   cancel-in-progress: false
 
 jobs:
