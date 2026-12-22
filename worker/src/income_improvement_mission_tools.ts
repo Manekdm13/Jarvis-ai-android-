@@ -379,6 +379,13 @@ export function registerIncomeImprovementMissionTools(
           plan.assessment.blockers.join(" "), false);
       }
       const persisted = await persistMission(plan.input, ownerDeviceId);
+      if (!Number.isSafeInteger(persisted.createdAtMillis) || persisted.createdAtMillis < 0) {
+        throw new ToolExecutionError(
+          "Canonical mission creation was persisted but its immutable D1 timestamp could not be verified. Reconcile mission " +
+          input.mission_id + " before retrying.",
+          false,
+        );
+      }
       return {
         provider: "jarvis-canonical-mission",
         status: "created",
@@ -409,7 +416,12 @@ export function registerIncomeImprovementMissionTools(
         result.executionEnabled === false &&
         result.marketplaceActionsEnabled === false &&
         typeof result.contractSha256 === "string" && /^[a-f0-9]{64}$/.test(result.contractSha256) &&
-        typeof result.workflowId === "string" && result.workflowId.length > 0;
+        typeof result.workflowId === "string" && result.workflowId.length > 0 &&
+        typeof result.createdAtMillis === "number" && Number.isSafeInteger(result.createdAtMillis) &&
+        typeof result.expiresAtMillis === "number" && Number.isSafeInteger(result.expiresAtMillis) &&
+        result.expiresAtMillis === result.createdAtMillis + 7 * 24 * 60 * 60 * 1000 &&
+        Array.isArray(result.allowedPaths) && result.allowedPaths.length === planPathsCount() &&
+        result.allowedPaths.every((path) => typeof path === "string");
     },
   });
 }
