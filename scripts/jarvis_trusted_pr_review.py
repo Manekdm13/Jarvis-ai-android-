@@ -87,6 +87,13 @@ def current_main_pr_numbers(pull_requests: Any, head_sha: str) -> list[int]:
     return sorted(set(selected))
 
 
+def github_api_content_path(path: str) -> str:
+    """Validate and URL-encode a repository-relative path for GitHub contents APIs."""
+    if not canonical_changed_path(path):
+        raise ReviewError("Refusing a noncanonical GitHub contents path.")
+    return urllib.parse.quote(path, safe="/")
+
+
 def canonical_changed_path(path: Any) -> bool:
     if not isinstance(path, str) or not path or path.startswith("/") or "\\" in path:
         return False
