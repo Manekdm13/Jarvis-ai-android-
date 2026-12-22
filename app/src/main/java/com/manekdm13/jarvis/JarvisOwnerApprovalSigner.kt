@@ -151,6 +151,8 @@ internal class JarvisOwnerApprovalSigner {
             return
         }
         try {
+            val keyguardManager = activity.getSystemService(Activity.KEYGUARD_SERVICE) as KeyguardManager
+            check(keyguardManager.isDeviceSecure) { "Set a secure device PIN before enabling JARVIS owner approval." }
             val registration = registration()
             check(registration.hardwareBacked) {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
@@ -166,14 +168,14 @@ internal class JarvisOwnerApprovalSigner {
             val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
             signature.initSign(privateKey)
             // Android Keystore per-use authentication requires the data update
-            // after BiometricPrompt has authorized the CryptoObject.
+            // after the Android device-credential prompt has authorized the CryptoObject.
             val approvalBytes = JarvisOwnerApprovalCanonicalizer.approvalBytes(unsigned)
 
             val executor: Executor = activity.mainExecutor
             val prompt = BiometricPrompt.Builder(activity)
                 .setTitle("Sign JARVIS execution approval")
                 .setSubtitle("Enter your device PIN to authorize this exact bounded mission and task.")
-                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .setAllowedAuthenticators(JarvisOwnerApprovalAuthPolicy.deviceCredentialAuthenticator(Build.VERSION.SDK_INT))
                 .build()
             prompt.authenticate(
                 BiometricPrompt.CryptoObject(signature),
@@ -354,7 +356,7 @@ internal object JarvisOwnerApprovalCanonicalizer {
 }
 
 
-/** Update and finalize an Android Keystore Signature only after biometric authorization. */
+/** Update and finalize an Android Keystore Signature only after device-credential authorization. */
 internal object JarvisOwnerApprovalSignatureOperation {
     fun signAfterAuthentication(signature: Signature, approvalBytes: ByteArray): ByteArray {
         signature.update(approvalBytes)
