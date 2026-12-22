@@ -1,12 +1,6 @@
 name: Deploy JARVIS Cloudflare gateway (planning-only)
 
 on:
-  push:
-    branches:
-      - "main"
-    paths:
-      - ".github/workflows/deploy-worker-planning.yml"
-      - "worker/**"
   workflow_dispatch:
     inputs:
       source_ref:
@@ -25,14 +19,14 @@ permissions:
 
 jobs:
   deploy:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_planning_only == true && inputs.source_ref != '') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[deploy-planning-only]'))
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'Manekdm13' && github.ref == 'refs/heads/main' && inputs.deploy_planning_only == true && inputs.source_ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Check out exact approved source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.source_ref || github.sha }}
+          ref: ${{ inputs.source_ref }}
           fetch-depth: 0
 
       - name: Verify exact source is merged and planning-only CI passed
@@ -41,9 +35,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ -z "$SOURCE_REF" && "$GITHUB_EVENT_NAME" == "push" ]]; then
-            SOURCE_REF="$(git rev-parse HEAD^2)"
-          fi
           if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::source_ref must be an exact 40-character lowercase commit SHA."
             exit 1
@@ -54,11 +45,13 @@ jobs:
             exit 1
           fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/status" > status.json
           node - checks.json <<'NODE'
           const fs = require("node:fs");
           const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
           const required = [
+            "strict-review",
             "income-research-validation",
             "worker-typecheck",
             "build",
@@ -79,6 +72,7 @@ jobs:
           }
           console.log("Exact merged source passed Worker, income, Android, and sandbox unit/image checks.");
           NODE
+          node scripts/jarvis_verify_trusted_review_status.mjs status.json
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

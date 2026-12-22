@@ -1,15 +1,17 @@
 name: JARVIS signed Android release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
+      confirm_release:
+        description: "Explicitly authorize signing and publishing this JARVIS APK release"
+        required: true
+        type: boolean
+        default: false
       tag_name:
         description: "Merged, CI-qualified release tag, for example v0.2.0"
         required: true
-        default: "v0.2.0"
+        default: "v0.3.3"
 
 permissions:
   contents: write
@@ -18,7 +20,7 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'Manekdm13' && github.ref == 'refs/heads/main' && inputs.confirm_release == true && inputs.tag_name != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -30,7 +32,7 @@ jobs:
 
       - name: Verify exact release source is merged and fully CI-qualified
         env:
-          TAG_NAME: ${{ github.event.inputs.tag_name || github.ref_name }}
+          TAG_NAME: ${{ inputs.tag_name }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
@@ -56,11 +58,16 @@ jobs:
           fi
           export SOURCE_SHA
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/check-runs?per_page=100" > checks.json
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/status" > status.json
           node - checks.json <<'NODE'
           const fs = require("node:fs");
           const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
           const required = [
+            "strict-review",
+            "worker-validation",
+            "income-research-validation",
+            "live-browser-run",
             "worker-typecheck",
             "build",
             "emulator-smoke-test",
@@ -83,6 +90,7 @@ jobs:
           console.log("Tagged source " + process.env.SOURCE_SHA +
             " is merged into main and passed every required release check.");
           NODE
+          node scripts/jarvis_verify_trusted_review_status.mjs status.json
 
       - name: Verify live Worker bindings and D1 schema
         env:
@@ -187,7 +195,7 @@ jobs:
       - name: Check out exact qualified tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag_name || github.ref_name }}
+          ref: ${{ inputs.tag_name }}
           fetch-depth: 0
 
       - name: Validate signing secrets and prepare keystore
@@ -212,7 +220,7 @@ jobs:
           JARVIS_STORE_PASSWORD: ${{ secrets.JARVIS_STORE_PASSWORD }}
           JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
-          JARVIS_VERSION: ${{ github.event.inputs.tag_name || github.ref_name }}
+          JARVIS_VERSION: ${{ inputs.tag_name }}
         run: |
           set -euo pipefail
           VERSION="${JARVIS_VERSION#v}"
@@ -237,7 +245,7 @@ jobs:
       - name: Verify APK upgrade signer continuity
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
+          TARGET_TAG: ${{ inputs.tag_name }}
           APK_PATH: app/build/outputs/apk/release/app-release.apk
         run: |
           set -euo pipefail
@@ -309,7 +317,7 @@ jobs:
       - name: Publish APK as a GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: JARVIS ${{ github.event.inputs.tag_name || github.ref_name }}
+          tag_name: ${{ inputs.tag_name }}
+          name: JARVIS ${{ inputs.tag_name }}
           generate_release_notes: true
           files: app/build/outputs/apk/release/app-release.apk

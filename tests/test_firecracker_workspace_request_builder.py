@@ -2,6 +2,7 @@ import hashlib
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from sandbox.firecracker_host.approval import approval_scope_digest
@@ -179,6 +180,20 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
             self._build()
         self.assertEqual([], self.ledger.registrations)
 
+    def test_file_reader_rejects_symlinked_parent_component_without_following_it(self):
+        external = Path(self.temp.name) / "external-parent"
+        external.mkdir()
+        outside_file = external / "voice.py"
+        outside_file.write_bytes(self.files["scripts/voice.py"])
+        outside_file.chmod(0o644)
+        scripts = self.root / "scripts"
+        (scripts / "voice.py").unlink()
+        scripts.rmdir()
+        scripts.symlink_to(external, target_is_directory=True)
+        with self.assertRaises(WorkspaceRequestBuilderError):
+            self.builder._read_regular_file(scripts / "voice.py", root=self.root)
+        self.assertEqual([], self.ledger.registrations)
+
     def test_unsupported_profile_is_rejected_before_ledger_registration(self):
         with self.assertRaises(WorkspaceRequestBuilderError):
             self.builder(
@@ -188,6 +203,43 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
                 base_revision="c" * 40,
             )
         self.assertEqual([], self.ledger.registrations)
+
+
+    def test_snapshot_bounds_file_count_before_reading_unbounded_workspace(self):
+        for index in range(3):
+            (self.root / "scripts" / f"extra_{index}.py").write_bytes(b"")
+        with patch("sandbox.firecracker_host.workspace_request_builder._MAX_SNAPSHOT_FILES", 2):
+            with patch.object(self.builder, "_read_regular_file", wraps=self.builder._read_regular_file) as reader:
+                with self.assertRaisesRegex(WorkspaceRequestBuilderError, "file-count"):
+                    self.builder._snapshot(str(self.root), ["scripts"], 1024 * 1024)
+                self.assertEqual(2, reader.call_count)
+
+    def test_snapshot_bounds_directory_traversal(self):
+        nested = self.root / "scripts" / "one" / "two"
+        nested.mkdir(parents=True)
+        with patch("sandbox.firecracker_host.workspace_request_builder._MAX_SNAPSHOT_DIRECTORIES", 1):
+            with self.assertRaisesRegex(WorkspaceRequestBuilderError, "directory-traversal"):
+                self.builder._snapshot(str(self.root), ["scripts"], 1024 * 1024)
+
+
+    def test_approval_scope_rejects_windows_control_and_credential_paths(self):
+        unsafe_paths = [
+            "C:/private/source",
+            "scripts/" + "\\\\" + "private.py",
+            "scripts/" + chr(1) + "hidden.py",
+            "scripts/credentials.json",
+            "scripts/service-account.json",
+            "scripts/firebase-adminsdk-prod.json",
+            "scripts/gradle.properties",
+            "scripts/signing.mobileprovision",
+            "scripts/" + ("a" * 181),
+        ]
+        for path in unsafe_paths:
+            with self.subTest(path=path):
+                approval = self._make_approval()
+                approval["allowed_paths"] = [path]
+                with self.assertRaises(WorkspaceRequestBuilderError):
+                    self._build(approval)
 
 
 if __name__ == "__main__":

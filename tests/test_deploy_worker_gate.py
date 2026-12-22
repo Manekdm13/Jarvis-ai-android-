@@ -15,10 +15,13 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("default: false", self.source)
         self.assertIn("inputs.deploy_production == true", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
+        self.assertIn("github.actor == 'Manekdm13'", self.source)
         self.assertNotIn("\n  push:", self.source)
         self.assertNotIn("\n  pull_request:", self.source)
 
     def test_source_must_be_an_exact_merged_commit(self):
+        self.assertIn('commits/$SOURCE_REF/status', self.source)
+        self.assertIn('node scripts/jarvis_verify_trusted_review_status.mjs status.json', self.source)
         self.assertIn("SOURCE_REF", self.source)
         self.assertIn("^[0-9a-f]{40}$", self.source)
         self.assertIn('git merge-base --is-ancestor "$SOURCE_REF" origin/main', self.source)
@@ -26,6 +29,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
 
     def test_all_production_checks_are_required_to_succeed(self):
         for check in (
+            "strict-review",
             "worker-validation",
             "income-research-validation",
             "worker-typecheck",
@@ -182,11 +186,24 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("vars.JARVIS_CI_DEVICE_ID != ''", job)
         self.assertIn('JARVIS_LIVE_GATEWAY_SMOKE: "1"', job)
 
+    def test_direct_provider_worker_validation_covers_main_and_stacked_prs(self):
+        root = WORKFLOW.parents[2]
+        direct = (root / ".github" / "workflows" / "direct-provider-routing.yml").read_text(encoding="utf-8")
+        pull_request = direct.split("\n  pull_request:\n", 1)[1].split("\n\npermissions:", 1)[0]
+        for branch in ('"main"', '"feat/**"', '"fix/**"'):
+            with self.subTest(branch=branch):
+                self.assertIn(branch, pull_request)
+        strict_review = direct.index("  strict-review:")
+        worker_validation = direct.index("  worker-validation:")
+        self.assertLess(strict_review, worker_validation)
+        self.assertIn("needs: [strict-review]", direct[worker_validation:])
+
     def test_manual_signed_apk_dispatch_runs_live_preflight_on_main(self):
         android = WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml"
         source = android.read_text(encoding="utf-8")
         self.assertIn(
             "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || "
+            "(github.event_name == 'pull_request') || "
             "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
             source,
         )

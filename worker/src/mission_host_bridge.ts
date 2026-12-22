@@ -49,17 +49,19 @@ export async function missionHostSha256(value: string): Promise<string> {
 
 export interface OwnerAttemptApproval {
   schema_version: 1;
-  mission_id: string;
-  task_id: string;
-  attempt_id: string;
   owner_id: string;
-  signing_key_id: string;
+  mission_id: string;
+  attempt_id: string;
+  task_id: string;
+  workspace_digest: string;
+  fencing_token: string;
+  command_profile: string;
+  allowed_paths: string[];
+  resource_limits: Record<string, number>;
+  network_policy: "deny_all";
   issued_at_ms: number;
   expires_at_ms: number;
-  base_revision: string;
-  workspace_digest: string;
-  command_profile: string;
-  fencing_token: string;
+  signing_key_id: string;
   signature: string;
 }
 
@@ -107,6 +109,86 @@ function validateLimits(value: unknown): Record<string, number> {
   return result;
 }
 
+function validateMissionBudgets(value: unknown): {
+  max_attempts: number; max_wall_seconds: number;
+  max_parallel_tasks: number; max_output_bytes: number;
+} {
+  let decoded = value;
+  if (typeof decoded === "string") {
+    try { decoded = JSON.parse(decoded); }
+    catch { throw new MissionHostBridgeError("Canonical mission resource budgets are malformed JSON."); }
+  }
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
+    throw new MissionHostBridgeError("Canonical mission resource budgets are missing.");
+  }
+  const budgets = decoded as Record<string, unknown>;
+  const keys = ["max_attempts", "max_wall_seconds", "max_parallel_tasks", "max_output_bytes"];
+  if (Object.keys(budgets).sort().join(",") !== [...keys].sort().join(",")) {
+    throw new MissionHostBridgeError("Canonical mission resource budgets do not have the exact required fields.");
+  }
+  const result: Record<string, number> = {};
+  const caps: Record<string, number> = {
+    max_attempts: 5, max_wall_seconds: 3600, max_parallel_tasks: 4, max_output_bytes: 20_000_000,
+  };
+  for (const key of keys) {
+    const number = budgets[key];
+    if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0 || number > caps[key]) {
+      throw new MissionHostBridgeError("Canonical mission resource budget " + key + " is invalid.");
+    }
+    result[key] = number;
+  }
+  return result as {
+    max_attempts: number; max_wall_seconds: number;
+    max_parallel_tasks: number; max_output_bytes: number;
+  };
+}
+
+function validatePathList(value: unknown, field: string): string[] {
+  let decoded = value;
+  if (typeof decoded === "string") {
+    try { decoded = JSON.parse(decoded); }
+    catch { throw new MissionHostBridgeError(field + " is malformed JSON."); }
+  }
+  if (!Array.isArray(decoded) || decoded.length < 1 || decoded.length > 40) {
+    throw new MissionHostBridgeError(field + " must contain 1–40 paths.");
+  }
+  const forbiddenSegments = new Set([
+    ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+    ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential",
+  ]);
+  const forbiddenNames = new Set([
+    ".env", ".env.local", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
+    "authorized_keys", "google-services.json", "local.properties", "gradle.properties",
+    "credentials.json", "service-account.json", "serviceaccount.json",
+    "secrets.json", "token.json", "oauth.json",
+  ]);
+  const paths = decoded.map((path) => {
+    if (typeof path !== "string" || !path || path.length > 180 || path.startsWith("/") ||
+        path.includes("\\") ||
+        path.includes(String.fromCharCode(0)) || Array.from(path).some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127) ||
+        /^[A-Za-z]:/.test(path) ||
+        path.split("/").some(part => !part || part === "." || part === "..")) {
+      throw new MissionHostBridgeError(field + " contains an unsafe path.");
+    }
+    const lowered = path.split("/").map(part => part.toLowerCase());
+    const name = lowered[lowered.length - 1];
+    if (lowered.some(part => forbiddenSegments.has(part)) || forbiddenNames.has(name) ||
+        name.startsWith(".env.") || name.startsWith("firebase-adminsdk-") ||
+        [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".mobileprovision"].some(suffix => name.endsWith(suffix))) {
+      throw new MissionHostBridgeError(field + " contains a protected credential or signing path.");
+    }
+    return path;
+  });
+  if (new Set(paths.map(path => path.toLowerCase())).size !== paths.length) {
+    throw new MissionHostBridgeError(field + " contains duplicate or case-colliding paths.");
+  }
+  return paths;
+}
+
+function pathWithinMissionScope(path: string, missionPaths: string[]): boolean {
+  return missionPaths.some(prefix => path === prefix || path.startsWith(prefix + "/"));
+}
+
 /** Build a snapshot from the verified D1 mission/task rows and a fresh owner signature. */
 export async function buildPinnedMissionAttemptSnapshot(input: AttemptSnapshotInput): Promise<{
   snapshot: Record<string, unknown>; snapshotJson: string; snapshotSha256: string;
@@ -151,31 +233,39 @@ export async function buildPinnedMissionAttemptSnapshot(input: AttemptSnapshotIn
       attempt.lease_expires_at_ms <= now || attempt.lease_expires_at_ms > now + 60 * 60 * 1000) {
     throw new MissionHostBridgeError("Attempt lease is expired or exceeds the one-hour hard cap.");
   }
-  const allowedPaths = mission.allowed_paths_json;
-  const resourceLimits = validateLimits(mission.resource_limits_json);
-  let parsedPaths: unknown;
-  try { parsedPaths = typeof allowedPaths === "string" ? JSON.parse(allowedPaths) : allowedPaths; }
-  catch { throw new MissionHostBridgeError("Canonical allowed-path contract is malformed."); }
-  if (!Array.isArray(parsedPaths) || parsedPaths.length < 1 || parsedPaths.length > 40 ||
-      !parsedPaths.every(path => typeof path === "string" && path.length > 0 && path.length <= 200 &&
-        !path.startsWith("/") && !path.includes("\\") &&
-        !path.split("/").some((part: string) => !part || part === "." || part === ".."))) {
-    throw new MissionHostBridgeError("Canonical allowed-path contract is unsafe.");
+  const missionPaths = validatePathList(mission.allowed_paths_json, "Canonical mission path scope");
+  const missionBudgets = validateMissionBudgets(mission.resource_limits_json);
+  const allowedPaths = validatePathList(ownerApproval?.allowed_paths, "Owner-approved path scope");
+  if (!allowedPaths.every(path => pathWithinMissionScope(path, missionPaths))) {
+    throw new MissionHostBridgeError("Owner-approved path scope exceeds the immutable canonical mission paths.");
+  }
+  const resourceLimits = validateLimits(ownerApproval?.resource_limits);
+  const leaseDurationMs = attempt.lease_expires_at_ms - now;
+  const maximumLeaseMs = Math.min(60 * 60 * 1000, missionBudgets.max_wall_seconds * 1000 + 60_000);
+  if (ownerApproval?.network_policy !== "deny_all") {
+    throw new MissionHostBridgeError("Owner-approved network policy must be deny_all.");
+  }
+  if (resourceLimits.wall_clock_ms > missionBudgets.max_wall_seconds * 1000 ||
+      resourceLimits.output_bytes > missionBudgets.max_output_bytes ||
+      leaseDurationMs < resourceLimits.wall_clock_ms ||
+      leaseDurationMs > maximumLeaseMs) {
+    throw new MissionHostBridgeError("Owner-approved host limits or attempt lease exceed the canonical mission budgets.");
   }
 
   const approvalFields = [
-    "schema_version", "mission_id", "task_id", "attempt_id", "owner_id", "signing_key_id",
-    "issued_at_ms", "expires_at_ms", "base_revision", "workspace_digest", "command_profile",
-    "fencing_token", "signature",
+    "schema_version", "owner_id", "mission_id", "attempt_id", "task_id", "workspace_digest",
+    "fencing_token", "command_profile", "allowed_paths", "resource_limits", "network_policy",
+    "issued_at_ms", "expires_at_ms", "signing_key_id", "signature",
   ].sort();
   if (!ownerApproval || Object.keys(ownerApproval).sort().join(",") !== approvalFields.join(",") ||
       ownerApproval.schema_version !== 1 || ownerApproval.mission_id !== missionId ||
       ownerApproval.task_id !== taskId || ownerApproval.attempt_id !== attemptId ||
-      ownerApproval.base_revision !== baseRevision || ownerApproval.workspace_digest !== workspaceDigest ||
+      ownerApproval.workspace_digest !== workspaceDigest ||
       ownerApproval.command_profile !== commandProfile || ownerApproval.fencing_token !== fencingToken ||
       typeof ownerApproval.owner_id !== "string" || !ownerApproval.owner_id ||
       typeof ownerApproval.signing_key_id !== "string" || !ownerApproval.signing_key_id ||
       typeof ownerApproval.signature !== "string" || !ownerApproval.signature ||
+      ownerApproval.network_policy !== "deny_all" ||
       !Number.isSafeInteger(ownerApproval.issued_at_ms) || !Number.isSafeInteger(ownerApproval.expires_at_ms) ||
       ownerApproval.issued_at_ms > now || ownerApproval.expires_at_ms <= now ||
       ownerApproval.expires_at_ms <= ownerApproval.issued_at_ms ||
@@ -188,7 +278,13 @@ export async function buildPinnedMissionAttemptSnapshot(input: AttemptSnapshotIn
   if (await input.verifyOwnerApproval(approvalPayload, ownerApproval.signature, ownerApproval.signing_key_id) !== true) {
     throw new MissionHostBridgeError("Owner approval signature was not verified by the pinned owner key.");
   }
-  const ownerApprovalSha256 = await missionHostSha256(canonicalMissionJson(ownerApproval));
+  // Match the host's approval_scope_digest: bind all authorization fields,
+  // but exclude the detached signature and final workspace digest to avoid a
+  // manifest/signature cycle. The full signature remains inside the snapshot.
+  const approvalScope = { ...ownerApproval } as Record<string, unknown>;
+  delete approvalScope.signature;
+  delete approvalScope.workspace_digest;
+  const ownerApprovalSha256 = await missionHostSha256(canonicalMissionJson(approvalScope));
   const snapshot = {
     schema_version: 1, mission_id: missionId, owner_device_id: ownerDeviceId,
     mission_revision: mission.revision, contract_sha256: mission.contract_sha256,
@@ -197,7 +293,7 @@ export async function buildPinnedMissionAttemptSnapshot(input: AttemptSnapshotIn
     fencing_token: fencingToken, lease_expires_at_ms: attempt.lease_expires_at_ms,
     base_revision: baseRevision, workspace_sha256: workspaceDigest,
     command_profile: commandProfile, checks: [...attempt.checks],
-    allowed_paths: [...parsedPaths], resource_limits: resourceLimits,
+    allowed_paths: [...allowedPaths], resource_limits: resourceLimits,
     host_identity: hostIdentity, guest_image_sha256: guestImageDigest,
     owner_approval_sha256: ownerApprovalSha256,
     approval: ownerApproval, created_at_ms: now,
@@ -287,6 +383,12 @@ export async function verifyPinnedMissionHostResult(input: HostResultVerificatio
       typeof response.results[0]?.output !== "string" ||
       new TextEncoder().encode(response.results[0].output).byteLength > snapshot.resource_limits.output_bytes) {
     throw new MissionHostBridgeError("Host result payload does not match the fixed approved profile/check.");
+  }
+  const verifiedOutput = response.results[0].output as string;
+  const verifiedOutputBytes = new TextEncoder().encode(verifiedOutput);
+  if (verifiedOutputBytes.byteLength !== receipt.output_bytes ||
+      await missionHostSha256(verifiedOutput) !== receipt.output_digest) {
+    throw new MissionHostBridgeError("Execution receipt output byte count or digest does not bind the returned result text.");
   }
   const unsignedReceipt = { ...receipt } as Record<string, unknown>;
   delete unsignedReceipt.signature;

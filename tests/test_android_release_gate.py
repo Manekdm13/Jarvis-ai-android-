@@ -10,15 +10,24 @@ class AndroidReleaseGateTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_release_is_only_tag_push_or_manual_dispatch_from_main(self):
-        self.assertIn("push:", self.source)
-        self.assertIn('tags:', self.source)
-        self.assertIn('"v*"', self.source)
+    def test_release_requires_explicit_manual_dispatch_from_main(self):
+        self.assertNotIn("\n  push:", self.source)
         self.assertIn("workflow_dispatch:", self.source)
+        self.assertIn("confirm_release:", self.source)
+        self.assertIn("type: boolean", self.source)
+        self.assertIn("inputs.confirm_release == true", self.source)
+        self.assertIn("inputs.tag_name != ''", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
+        self.assertIn("github.actor == 'Manekdm13'", self.source)
         self.assertNotIn("\n  pull_request:", self.source)
 
+    def test_default_release_tag_matches_current_android_version_floor(self):
+        self.assertIn('default: "v0.3.3"', self.source)
+        self.assertIn('test "$VERSION_CODE" -ge 302', self.source)
+
     def test_release_source_must_be_a_tag_merged_into_main(self):
+        self.assertIn('commits/$SOURCE_SHA/status', self.source)
+        self.assertIn('node scripts/jarvis_verify_trusted_review_status.mjs status.json', self.source)
         self.assertIn("TAG_NAME", self.source)
         self.assertIn("git check-ref-format", self.source)
         self.assertIn("git merge-base --is-ancestor", self.source)
@@ -32,6 +41,10 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertLess(gate, signing)
         self.assertLess(signing, publishing)
         for check in (
+            "strict-review",
+            "worker-validation",
+            "income-research-validation",
+            "live-browser-run",
             "worker-typecheck",
             "build",
             "emulator-smoke-test",

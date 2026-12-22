@@ -29,6 +29,8 @@ _IGNORED_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".gradl
 _RESOURCE_LIMIT_KEYS = {
     "cpu_millis", "memory_bytes", "disk_bytes", "pids", "wall_clock_ms", "output_bytes",
 }
+_MAX_SNAPSHOT_FILES = 2_000
+_MAX_SNAPSHOT_DIRECTORIES = 10_000
 
 
 class OwnerApprovedWorkspaceRequestBuilder:
@@ -57,38 +59,69 @@ class OwnerApprovedWorkspaceRequestBuilder:
 
     @staticmethod
     def _read_regular_file(path: Path, *, root: Path) -> tuple[bytes, int]:
-        before = path.lstat()
-        if not stat.S_ISREG(before.st_mode) or stat.S_ISLNK(before.st_mode):
-            raise WorkspaceRequestBuilderError("Approved workspace contains a non-regular file or symlink.")
-        if before.st_mode & 0o022 or before.st_nlink != 1:
-            raise WorkspaceRequestBuilderError("Approved workspace file is writable by others or hard-linked.")
-        if before.st_size < 0 or before.st_size > _MAX_FILE_BYTES:
-            raise WorkspaceRequestBuilderError("Approved workspace file exceeds the per-file byte budget.")
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(path, flags)
         try:
-            opened = os.fstat(fd)
-            if (not stat.S_ISREG(opened.st_mode) or opened.st_ino != before.st_ino
-                    or opened.st_dev != before.st_dev or opened.st_nlink != 1):
-                raise WorkspaceRequestBuilderError("Workspace file identity changed while opening.")
+            relative = path.relative_to(root).as_posix()
+        except ValueError as exc:
+            raise WorkspaceRequestBuilderError("Approved workspace file is outside the pinned root.") from exc
+        try:
+            relative = _safe_relative_path(relative)
+        except ProtocolError as exc:
+            raise WorkspaceRequestBuilderError("Approved workspace file path is not canonical.") from exc
+        if not all(hasattr(os, name) for name in ("O_NOFOLLOW", "O_DIRECTORY")):
+            raise WorkspaceRequestBuilderError("Safe descriptor-relative workspace reads are unavailable.")
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | os.O_NOFOLLOW
+        directory_flags = flags | os.O_DIRECTORY
+        root_fd = parent_fd = file_fd = None
+        try:
+            root_fd = os.open(root, directory_flags)
+            parent_fd = root_fd
+            parts = relative.split("/")
+            for component in parts[:-1]:
+                child_fd = os.open(component, directory_flags, dir_fd=parent_fd)
+                if parent_fd != root_fd:
+                    os.close(parent_fd)
+                parent_fd = child_fd
+            file_fd = os.open(
+                parts[-1], flags | getattr(os, "O_NONBLOCK", 0), dir_fd=parent_fd
+            )
+            opened = os.fstat(file_fd)
+            if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+                raise WorkspaceRequestBuilderError("Approved workspace contains a non-regular file, symlink, or hardlink.")
+            if opened.st_mode & 0o022:
+                raise WorkspaceRequestBuilderError("Approved workspace file is writable by others.")
+            if opened.st_size < 0 or opened.st_size > _MAX_FILE_BYTES:
+                raise WorkspaceRequestBuilderError("Approved workspace file exceeds the per-file byte budget.")
             chunks = []
             total = 0
             while True:
-                chunk = os.read(fd, min(1024 * 1024, _MAX_FILE_BYTES + 1 - total))
+                chunk = os.read(file_fd, min(1024 * 1024, _MAX_FILE_BYTES + 1 - total))
                 if not chunk:
                     break
                 chunks.append(chunk)
                 total += len(chunk)
                 if total > _MAX_FILE_BYTES:
                     raise WorkspaceRequestBuilderError("Approved workspace file exceeded its read budget.")
-            payload = b"".join(chunks)
-            if len(payload) != opened.st_size:
+            after = os.fstat(file_fd)
+            if ((opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns)
+                    != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                    or total != after.st_size):
                 raise WorkspaceRequestBuilderError("Workspace file changed while being snapshotted.")
-            relative = path.relative_to(root).as_posix()
-            mode = 0o755 if opened.st_mode & 0o111 else 0o644
+            payload = b"".join(chunks)
+            mode = 0o755 if after.st_mode & 0o111 else 0o644
             return payload, mode
+        except WorkspaceRequestBuilderError:
+            raise
+        except OSError as exc:
+            raise WorkspaceRequestBuilderError(
+                "Approved workspace path contains a symlink, changed during access, or is unavailable."
+            ) from exc
         finally:
-            os.close(fd)
+            if file_fd is not None:
+                os.close(file_fd)
+            if parent_fd is not None and parent_fd != root_fd:
+                os.close(parent_fd)
+            if root_fd is not None:
+                os.close(root_fd)
 
     def _snapshot(
         self, target: str, allowed_paths: list[str], disk_budget: int
@@ -102,6 +135,7 @@ class OwnerApprovedWorkspaceRequestBuilder:
         entries: list[dict[str, Any]] = []
         seen: set[str] = set()
         total = 0
+        visited_directories = 0
 
         def add_file(path: Path) -> None:
             nonlocal total
@@ -110,6 +144,8 @@ class OwnerApprovedWorkspaceRequestBuilder:
             key = relative.casefold()
             if key in seen:
                 return
+            if len(entries) >= _MAX_SNAPSHOT_FILES:
+                raise WorkspaceRequestBuilderError("Approved workspace exceeds the file-count safety limit.")
             payload, mode = self._read_regular_file(path, root=root)
             total += len(payload)
             if total > min(disk_budget, _MAX_TOTAL_BYTES):
@@ -140,6 +176,9 @@ class OwnerApprovedWorkspaceRequestBuilder:
             if not start.is_dir():
                 raise WorkspaceRequestBuilderError("Owner-approved workspace path is not a file or directory.")
             for current, directories, files in os.walk(start, topdown=True, followlinks=False):
+                visited_directories += 1
+                if visited_directories > _MAX_SNAPSHOT_DIRECTORIES:
+                    raise WorkspaceRequestBuilderError("Approved workspace exceeds the directory-traversal safety limit.")
                 current_path = Path(current)
                 retained = []
                 for name in directories:

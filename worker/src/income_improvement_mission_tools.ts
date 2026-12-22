@@ -345,7 +345,7 @@ export function registerIncomeImprovementMissionTools(
         },
         assessment: plan.assessment as unknown as JsonValue,
         approvalCommand: commandFor(approvalInput),
-        nextStep: "Review the full listing and exact mission limits. Send the complete approvalCommand unchanged only when ready for a fresh Android biometric approval. The mission remains blocked from source execution until the dedicated host is independently qualified and a separate per-attempt approval is signed.",
+        nextStep: "Review the full listing and exact mission limits. Send the complete approvalCommand unchanged only when ready for a fresh Android device-credential approval. The mission remains blocked from source execution until the dedicated host is independently qualified and a separate per-attempt approval is signed.",
       } as unknown as JsonValue;
     },
     verify: (_input, output) => {
@@ -362,7 +362,7 @@ export function registerIncomeImprovementMissionTools(
   registry.register<IncomeImprovementApprovalInput, JsonValue>({
     name: "income.operator.improvement.create",
     version: "1.0.0",
-    description: "Create the exact canonical income-capability improvement mission after fresh owner biometric approval. It only persists the D1 mission and starts its planning workflow; it does not execute source code or take marketplace actions.",
+    description: "Create the exact canonical income-capability improvement mission after fresh owner device-credential approval. It only persists the D1 mission and starts its planning workflow; it does not execute source code or take marketplace actions.",
     requiredScopes: ["owner:approval"],
     timeoutMs: 30_000,
     idempotent: false,
@@ -379,9 +379,13 @@ export function registerIncomeImprovementMissionTools(
           plan.assessment.blockers.join(" "), false);
       }
       const persisted = await persistMission(plan.input, ownerDeviceId);
-      if (!Number.isSafeInteger(persisted.createdAtMillis) || persisted.createdAtMillis < 0) {
+      if (persisted.missionId !== input.mission_id ||
+          persisted.workflowId !== input.mission_id ||
+          persisted.state !== "created" ||
+          typeof persisted.contractSha256 !== "string" || !/^[a-f0-9]{64}$/.test(persisted.contractSha256) ||
+          !Number.isSafeInteger(persisted.createdAtMillis) || persisted.createdAtMillis < 0) {
         throw new ToolExecutionError(
-          "Canonical mission creation was persisted but its immutable D1 timestamp could not be verified. Reconcile mission " +
+          "Canonical mission may have been persisted but its mission identity, Workflow identity, state, contract digest or D1 timestamp read-back did not match. Reconcile mission " +
           input.mission_id + " before retrying.",
           false,
         );
@@ -409,14 +413,26 @@ export function registerIncomeImprovementMissionTools(
     verify: (input, output) => {
       if (!output || typeof output !== "object" || Array.isArray(output)) return false;
       const result = output as Record<string, JsonValue>;
+      const limits = result.resourceLimits;
+      const exactLimits = limits !== null && typeof limits === "object" && !Array.isArray(limits) &&
+        Object.keys(limits).sort().join(",") ===
+          ["max_attempts", "max_output_bytes", "max_parallel_tasks", "max_wall_seconds"].join(",") &&
+        limits.max_attempts === 2 &&
+        limits.max_wall_seconds === 1800 &&
+        limits.max_parallel_tasks === 1 &&
+        limits.max_output_bytes === 1_000_000;
       return result.provider === "jarvis-canonical-mission" &&
         result.status === "created" &&
         result.missionId === input.mission_id &&
+        result.missionState === "created" &&
+        result.workflowId === input.mission_id &&
         result.externalActionPerformed === false &&
         result.executionEnabled === false &&
         result.marketplaceActionsEnabled === false &&
+        typeof result.objective === "string" && result.objective.length >= 100 && result.objective.length <= 4000 &&
+        result.sourceUrl === input.listing_url &&
+        result.sourceEvidence === "unverified_full_listing_text" &&
         typeof result.contractSha256 === "string" && /^[a-f0-9]{64}$/.test(result.contractSha256) &&
-        typeof result.workflowId === "string" && result.workflowId.length > 0 &&
         typeof result.createdAtMillis === "number" && Number.isSafeInteger(result.createdAtMillis) &&
         typeof result.expiresAtMillis === "number" && Number.isSafeInteger(result.expiresAtMillis) &&
         result.expiresAtMillis === result.createdAtMillis + 7 * 24 * 60 * 60 * 1000 &&
@@ -426,7 +442,7 @@ export function registerIncomeImprovementMissionTools(
           typeof path === "string" &&
           path === ["worker/src", "worker/test", "scripts", "tests", "docs"][index]
         ) &&
-        Boolean(result.resourceLimits) && typeof result.resourceLimits === "object";
+        exactLimits;
     },
   });
 }

@@ -18,8 +18,11 @@ class JarvisIncomeImprovementMissionMirrorTest {
         val data = mutableMapOf<String, Any?>(
             "provider" to provider,
             "status" to "created",
+            "missionState" to "created",
             "missionId" to "income-0123456789abcdef0123456789abcdef",
-            "objective" to "Improve the missing Google Sheets delivery capability.",
+            "workflowId" to "income-0123456789abcdef0123456789abcdef",
+            "contractSha256" to "a".repeat(64),
+            "objective" to "Improve the missing Google Sheets delivery capability by building, testing, and validating a reliable spreadsheet automation workflow for real client deliverables.",
             "createdAtMillis" to now,
             "expiresAtMillis" to now + JarvisSelfImprovementCommand.MAX_MISSION_LIFETIME_MILLIS,
             "allowedPaths" to listOf("worker/src", "worker/test", "scripts", "tests", "docs"),
@@ -46,7 +49,7 @@ class JarvisIncomeImprovementMissionMirrorTest {
         val mission = requireNotNull(JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(response()))
 
         assertEquals("income-0123456789abcdef0123456789abcdef", mission.id)
-        assertEquals("Improve the missing Google Sheets delivery capability.", mission.goal)
+        assertEquals("Improve the missing Google Sheets delivery capability by building, testing, and validating a reliable spreadsheet automation workflow for real client deliverables.", mission.goal)
         assertTrue(mission.approvedByUser)
         assertEquals(now, mission.createdAtMillis)
         assertEquals(now + JarvisSelfImprovementCommand.MAX_MISSION_LIFETIME_MILLIS, mission.expiresAtMillis)
@@ -76,6 +79,22 @@ class JarvisIncomeImprovementMissionMirrorTest {
     }
 
     @Test
+    fun rejectsMissionWorkflowDigestLifetimeAndObjectiveContractMismatches() {
+        val invalidMetadata = listOf(
+            mapOf("missionState" to "dispatching"),
+            mapOf("workflowId" to "different-workflow"),
+            mapOf("contractSha256" to "not-a-digest"),
+            mapOf("expiresAtMillis" to now + 60_000L),
+            mapOf("objective" to "Too short"),
+        )
+        for (override in invalidMetadata) {
+            assertThrows(IllegalArgumentException::class.java) {
+                JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(response(overrides = override))
+            }
+        }
+    }
+
+    @Test
     fun rejectsUnsafePathsAndInvalidResourceBudgets() {
         assertThrows(IllegalArgumentException::class.java) {
             JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
@@ -87,11 +106,47 @@ class JarvisIncomeImprovementMissionMirrorTest {
                 response(overrides = mapOf(
                     "resourceLimits" to mapOf(
                         "max_attempts" to 2,
-                        "max_wall_seconds" to 999_999,
+                        "max_wall_seconds" to 2_400,
                         "max_parallel_tasks" to 1,
                         "max_output_bytes" to 1_000_000,
                     )
                 ))
+            )
+        }
+    }
+
+
+    @Test
+    fun rejectsWindowsCaseCollidingAndCredentialBearingPathsAndNonExactBudgets() {
+        val unsafePaths = listOf(
+            "C:/private",
+            "worker\\\\src",
+            "worker/src/credentials.json",
+            "worker/src/service-account.json",
+            "worker/src/firebase-adminsdk-prod.json",
+            "worker/src/gradle.properties",
+            "worker/src/signing.mobileprovision",
+            "worker/" + 1.toChar() + "hidden.py",
+            listOf("worker/src", "WORKER/SRC").joinToString("|"),
+        )
+        for (path in unsafePaths) {
+            val paths = if (path.contains("|")) path.split("|") else listOf(path)
+            assertThrows(IllegalArgumentException::class.java) {
+                JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                    response(overrides = mapOf("allowedPaths" to paths))
+                )
+            }
+        }
+        val extraBudget = mapOf(
+            "max_attempts" to 2,
+            "max_wall_seconds" to 1800,
+            "max_parallel_tasks" to 1,
+            "max_output_bytes" to 1_000_000,
+            "unexpected" to 1,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                response(overrides = mapOf("resourceLimits" to extraBudget))
             )
         }
     }

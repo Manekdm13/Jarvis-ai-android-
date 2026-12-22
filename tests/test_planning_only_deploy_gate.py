@@ -15,21 +15,24 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
         self.assertIn("default: false", self.source)
         self.assertIn("inputs.deploy_planning_only == true", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
-        self.assertIn("push:", self.source)
-        self.assertIn("paths:", self.source)
+        self.assertIn("github.actor == 'Manekdm13'", self.source)
+        self.assertNotIn("\n  push:", self.source)
         self.assertNotIn("\n  pull_request:", self.source)
 
-    def test_automatic_push_rollout_requires_explicit_merge_marker(self):
-        self.assertIn("contains(github.event.head_commit.message, '[deploy-planning-only]')", self.source)
-        self.assertIn('".github/workflows/deploy-worker-planning.yml"', self.source)
-        self.assertIn('"worker/**"', self.source)
-        self.assertIn('git rev-parse HEAD^2', self.source)
+    def test_planning_rollout_has_no_automatic_push_or_commit_marker_path(self):
+        self.assertNotIn("contains(github.event.head_commit.message, '[deploy-planning-only]')", self.source)
+        self.assertNotIn('".github/workflows/deploy-worker-planning.yml"', self.source)
+        self.assertNotIn('"worker/**"', self.source)
+        self.assertNotIn("git rev-parse HEAD^2", self.source)
+
 
     def test_exact_source_must_be_merged_and_checks_pass(self):
+        self.assertIn('commits/$SOURCE_REF/status', self.source)
+        self.assertIn('node scripts/jarvis_verify_trusted_review_status.mjs status.json', self.source)
         self.assertIn("SOURCE_REF", self.source)
         self.assertIn("^[0-9a-f]{40}$", self.source)
         self.assertIn('git merge-base --is-ancestor "$SOURCE_REF" origin/main', self.source)
-        for check in ("income-research-validation", "worker-typecheck", "build",
+        for check in ("strict-review", "income-research-validation", "worker-typecheck", "build",
                       "emulator-smoke-test", "live-self-improvement-integration",
                       "firecracker-unit-tests", "guest-image-build"):
             self.assertIn('"' + check + '"', self.source)

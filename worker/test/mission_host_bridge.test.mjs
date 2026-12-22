@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   buildPinnedMissionAttemptSnapshot,
   verifyPinnedMissionHostResult,
@@ -15,8 +16,8 @@ const mission = {
   state: "dispatching", revision: 7, contract_sha256: "a".repeat(64),
   allowed_paths_json: JSON.stringify(["worker/src", "worker/test"]),
   resource_limits_json: JSON.stringify({
-    cpu_millis: 1000, memory_bytes: 512 * 1024 * 1024, disk_bytes: 1024 ** 3,
-    pids: 64, wall_clock_ms: 60_000, output_bytes: 1024 * 1024,
+    max_attempts: 2, max_wall_seconds: 60, max_parallel_tasks: 1,
+    max_output_bytes: 1024 * 1024,
   }),
 };
 const task = {
@@ -28,13 +29,18 @@ const approval = {
   schema_version: 1, mission_id: mission.mission_id, task_id: task.task_id,
   attempt_id: "attempt-bridge-001", owner_id: "faizan-owner",
   signing_key_id: "owner-key-01", issued_at_ms: now - 1000, expires_at_ms: now + 60_000,
-  base_revision: "b".repeat(40), workspace_digest: "c".repeat(64),
-  command_profile: "python-tests", fencing_token: "d".repeat(64), signature: "owner-signature",
+  workspace_digest: "c".repeat(64), command_profile: "python-tests",
+  allowed_paths: ["worker/src", "worker/test"],
+  resource_limits: {
+    cpu_millis: 1000, memory_bytes: 512 * 1024 * 1024, disk_bytes: 1024 ** 3,
+    pids: 64, wall_clock_ms: 60_000, output_bytes: 1024 * 1024,
+  },
+  network_policy: "deny_all", fencing_token: "d".repeat(64), signature: "owner-signature",
 };
 const attempt = {
   attempt_id: approval.attempt_id, dispatch_id: "dispatch-bridge-001",
-  fencing_token: approval.fencing_token, lease_expires_at_ms: now + 30_000,
-  base_revision: approval.base_revision, workspace_sha256: approval.workspace_digest,
+  fencing_token: approval.fencing_token, lease_expires_at_ms: now + 120_000,
+  base_revision: "b".repeat(40), workspace_sha256: approval.workspace_digest,
   command_profile: "python-tests", checks: ["python_tests"],
   host_identity: "jarvis-host-01", guest_image_sha256: "e".repeat(64),
 };
@@ -51,9 +57,46 @@ test("builds a canonical snapshot only after exact owner approval verification",
   const result = await snapshot();
   assert.equal(result.snapshot.mission_revision, 7);
   assert.equal(result.snapshot.task_id, task.task_id);
-  assert.equal(result.snapshot.owner_approval_sha256.length, 64);
+  assert.equal(result.snapshot.owner_approval_sha256, "e5c0ff8060b91e1a19618e48fbce0789d5cd36b1db03015868c24d293cbb021b");
   assert.equal(result.snapshotSha256.length, 64);
   assert.equal(JSON.parse(result.snapshotJson).attempt_id, attempt.attempt_id);
+});
+
+test("rejects attempt leases shorter than the signed execution budget", async () => {
+  await assert.rejects(snapshot({ attempt: { lease_expires_at_ms: now + 59_999 } }), /attempt lease/);
+  await assert.rejects(snapshot({ attempt: { lease_expires_at_ms: now + 361_000 } }), /attempt lease/);
+});
+
+test("approval scope digest matches host canonicalization and excludes signature and workspace digest", async () => {
+  const original = await snapshot();
+  const changedSignature = await snapshot({ approval: { signature: "another-valid-signature" } });
+  const changedWorkspace = await snapshot({
+    approval: { workspace_digest: "9".repeat(64) },
+    attempt: { workspace_sha256: "9".repeat(64) },
+  });
+  assert.equal(original.snapshot.owner_approval_sha256, changedSignature.snapshot.owner_approval_sha256);
+  assert.equal(original.snapshot.owner_approval_sha256, changedWorkspace.snapshot.owner_approval_sha256);
+  assert.notEqual(original.snapshotSha256, changedSignature.snapshotSha256);
+  assert.notEqual(original.snapshotSha256, changedWorkspace.snapshotSha256);
+});
+
+test("rejects approval paths, network policy and OS limits outside the canonical mission", async () => {
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["../secrets"] } }), /unsafe path/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["docs"] } }), /exceeds the immutable canonical mission paths/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src", "WORKER/SRC"] } }), /case-colliding/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["C:/private"] } }), /unsafe path/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker\\\\src"] } }), /unsafe path/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/credentials.json"] } }), /protected credential/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/service-account.json"] } }), /protected credential/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/firebase-adminsdk-prod.json"] } }), /protected credential/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/gradle.properties"] } }), /protected credential/);
+  await assert.rejects(snapshot({ approval: { network_policy: "allow_all" } }), /network policy/);
+  await assert.rejects(snapshot({ approval: { resource_limits: {
+    ...approval.resource_limits, wall_clock_ms: 60_001,
+  } } }), /mission budgets/);
+  await assert.rejects(snapshot({ approval: { resource_limits: {
+    ...approval.resource_limits, output_bytes: 1_048_577,
+  } } }), /mission budgets/);
 });
 
 test("rejects stale, mismatched, unsupported, and unverified owner approvals", async () => {
@@ -71,7 +114,7 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     workspace_digest: attempt.workspace_sha256, fencing_token: attempt.fencing_token,
     sandbox_id: "sandbox-001", exit_code: 0,
     started_at_ms: now - 5000, finished_at_ms: now - 1000,
-    output_bytes: 12, output_digest: "f".repeat(64),
+    output_bytes: Buffer.byteLength("all tests passed"), output_digest: createHash("sha256").update("all tests passed").digest("hex"),
     network_policy: "deny_all", secrets_exposed: false,
     enforced_limits: pinned.snapshot.resource_limits,
     resource_enforcement: { cpu: true, memory: true, disk: true, pids: true, wall_clock: true, output: true },
@@ -111,6 +154,20 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     response, snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
     verifyReceipt: async () => false,
   }), /signature is invalid/);
+
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response: { ...response, receipt: { ...receipt, output_bytes: receipt.output_bytes + 1 } },
+    snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  }), /output byte count or digest/);
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response: {
+      ...response,
+      results: [{ ...response.results[0], output: "tampered output" }],
+    },
+    snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  }), /output byte count or digest/);
 });
 
 test("rejects snapshot tampering before receipt verification", async () => {
@@ -155,7 +212,7 @@ async function verifiedFixture() {
     workspace_digest: attempt.workspace_sha256, fencing_token: attempt.fencing_token,
     sandbox_id: "sandbox-001", exit_code: 0,
     started_at_ms: now - 5000, finished_at_ms: now - 1000,
-    output_bytes: 12, output_digest: "f".repeat(64),
+    output_bytes: Buffer.byteLength("all tests passed"), output_digest: createHash("sha256").update("all tests passed").digest("hex"),
     network_policy: "deny_all", secrets_exposed: false,
     enforced_limits: pinned.snapshot.resource_limits,
     resource_enforcement: { cpu: true, memory: true, disk: true, pids: true, wall_clock: true, output: true },

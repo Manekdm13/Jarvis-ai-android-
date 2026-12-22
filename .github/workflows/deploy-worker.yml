@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.source_ref != ''
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'Manekdm13' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.source_ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -45,11 +45,13 @@ jobs:
             exit 1
           fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/status" > status.json
           node - checks.json <<'NODE'
           const fs = require("node:fs");
           const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
           const required = [
+            "strict-review",
             "worker-validation",
             "income-research-validation",
             "worker-typecheck",
@@ -73,6 +75,7 @@ jobs:
           }
           console.log("Exact merged source commit passed all required Android, Worker, live gateway and Firecracker checks.");
           NODE
+          node scripts/jarvis_verify_trusted_review_status.mjs status.json
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
