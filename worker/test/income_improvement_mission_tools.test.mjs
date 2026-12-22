@@ -259,7 +259,7 @@ test("changed JARVIS capability inventory invalidates the prepared mission appro
     "approve tool income.operator.create_improvement_mission ".length,
   ));
   registry.register({
-    name: "google.sheets.create",
+    name: "new.capability.tool",
     version: "test",
     description: "New Google Sheets integration",
     requiredScopes: [],
