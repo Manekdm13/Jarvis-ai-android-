@@ -63,6 +63,7 @@ function setup(options = {}) {
         state: "created",
         contractSha256: "b".repeat(64),
         workflowId: input.mission_id,
+        createdAtMillis: 1_800_000_000_000,
       };
     },
   );
