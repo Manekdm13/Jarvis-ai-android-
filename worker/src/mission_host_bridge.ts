@@ -126,7 +126,7 @@ function validateMissionBudgets(value: unknown): {
   if (Object.keys(budgets).sort().join(",") !== [...keys].sort().join(",")) {
     throw new MissionHostBridgeError("Canonical mission resource budgets do not have the exact required fields.");
   }
-  const result = {} as ReturnType<typeof validateMissionBudgets>;
+  const result: Record<string, number> = {};
   const caps: Record<string, number> = {
     max_attempts: 5, max_wall_seconds: 3600, max_parallel_tasks: 4, max_output_bytes: 20_000_000,
   };
@@ -135,9 +135,12 @@ function validateMissionBudgets(value: unknown): {
     if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0 || number > caps[key]) {
       throw new MissionHostBridgeError("Canonical mission resource budget " + key + " is invalid.");
     }
-    (result as Record<string, number>)[key] = number;
+    result[key] = number;
   }
-  return result;
+  return result as {
+    max_attempts: number; max_wall_seconds: number;
+    max_parallel_tasks: number; max_output_bytes: number;
+  };
 }
 
 function validatePathList(value: unknown, field: string): string[] {
