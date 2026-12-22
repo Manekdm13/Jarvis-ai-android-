@@ -278,7 +278,7 @@ export function buildIncomeImprovementMissionPlan(
 }
 
 function commandFor(input: IncomeImprovementApprovalInput): string {
-  return "approve tool income.operator.create_improvement_mission " + JSON.stringify(input);
+  return "approve tool income.operator.improvement.create " + JSON.stringify(input);
 }
 
 export function registerIncomeImprovementMissionTools(
@@ -304,7 +304,7 @@ export function registerIncomeImprovementMissionTools(
   };
 
   registry.register<IncomeImprovementListingDetails, JsonValue>({
-    name: "income.operator.prepare_improvement_mission",
+    name: "income.operator.improvement.prepare",
     version: "1.0.0",
     description: "Prepare a bounded, owner-reviewable internal improvement mission from a complete listing. It does not persist a mission, edit code, contact a client or perform marketplace actions.",
     requiredScopes: [],
@@ -353,13 +353,13 @@ export function registerIncomeImprovementMissionTools(
       if (result.status !== "ready_for_owner_review") return result.externalActionPerformed === false;
       return result.externalActionPerformed === false &&
         typeof result.approvalCommand === "string" &&
-        result.approvalCommand.startsWith("approve tool income.operator.create_improvement_mission ") &&
+        result.approvalCommand.startsWith("approve tool income.operator.improvement.create ") &&
         Boolean(result.missionPreview) && Boolean(result.assessment);
     },
   });
 
   registry.register<IncomeImprovementApprovalInput, JsonValue>({
-    name: "income.operator.create_improvement_mission",
+    name: "income.operator.improvement.create",
     version: "1.0.0",
     description: "Create the exact canonical income-capability improvement mission after fresh owner biometric approval. It only persists the D1 mission and starts its planning workflow; it does not execute source code or take marketplace actions.",
     requiredScopes: ["owner:approval"],
