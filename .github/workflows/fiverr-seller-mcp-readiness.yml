@@ -16,7 +16,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  strict-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Check out exact pull request or commit snapshot
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Run fail-closed static review before any tests
+        env:
+          JARVIS_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          JARVIS_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          JARVIS_REQUIRE_TEST_PAIRING: ${{ github.event_name == 'pull_request' || github.ref_name == 'main' }}
+        run: python3 scripts/jarvis_strict_review_ci.py
+
   worker-validation:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
