@@ -7,7 +7,9 @@ on:
       - "feat/jarvis-direct-provider-routing-20261219"
   pull_request:
     branches:
-      - "feat/fiverr-seller-mcp-readiness-20261219"
+      - "main"
+      - "feat/**"
+      - "fix/**"
 
 permissions:
   contents: read
