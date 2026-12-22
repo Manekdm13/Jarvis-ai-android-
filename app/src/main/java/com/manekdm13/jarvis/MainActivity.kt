@@ -792,10 +792,10 @@ private fun JarvisApp(
                             val heartbeat = host?.optBoolean("heartbeatFresh", false) == true
                             "Dedicated host $deviceId: " +
                                 (if (eligible) "readiness checks passed." else "not ready for dispatch.") +
-                                "\\nAdministrator qualification flag: $adminFlag." +
-                                "\\nActive enrollment: $enrolled; paired signing key: $paired; fresh broker heartbeat: $heartbeat." +
-                                "\\n" + response.optString("reason", "No readiness reason was provided.") +
-                                "\\nNo source execution is authorized by this status check."
+                                "\nAdministrator qualification flag: $adminFlag." +
+                                "\nActive enrollment: $enrolled; paired signing key: $paired; fresh broker heartbeat: $heartbeat." +
+                                "\n" + response.optString("reason", "No readiness reason was provided.") +
+                                "\nNo source execution is authorized by this status check."
                         },
                         { "Dedicated-host readiness check failed: ${it.message ?: "unknown gateway error"}." }
                     ))
