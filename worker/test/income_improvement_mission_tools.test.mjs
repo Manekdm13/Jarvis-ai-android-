@@ -75,7 +75,7 @@ function setup(options = {}) {
 
 async function prepare(router, listing = baseListing) {
   const result = await router.route({
-    tool: "income.operator.prepare_improvement_mission",
+    tool: "income.operator.improvement.prepare",
     input: listing,
   }, { grantedScopes: [], requestId: "income-prepare-test" });
   assert.equal(result.routed, true);
@@ -88,7 +88,7 @@ test("income improvement plan binds the full listing into a bounded evaluator-gr
     ...baseListing,
     mission_id: "income-0123456789abcdef0123456789abcdef",
     capability_snapshot_sha256: "a".repeat(64),
-  }, ["math.calculate", "income.operator.prepare_improvement_mission"]);
+  }, ["math.calculate", "income.operator.improvement.prepare"]);
 
   assert.equal(plan.assessment.status, "improvement_candidate");
   assert.deepEqual(plan.assessment.missing_tools, [
@@ -182,7 +182,7 @@ test("preparation returns an exact approval command but never persists or starts
     /^approve tool income\.operator\.create_improvement_mission \{/);
 
   const input = JSON.parse(prepared.approvalCommand.slice(
-    "approve tool income.operator.create_improvement_mission ".length,
+    "approve tool income.operator.improvement.create ".length,
   ));
   assert.match(input.mission_id, /^income-[a-f0-9]{32}$/);
   assert.match(input.capability_snapshot_sha256, /^[a-f0-9]{64}$/);
@@ -208,10 +208,10 @@ test("canonical mission creation is impossible without fresh owner approval scop
   const { router, persisted } = setup();
   const prepared = await prepare(router);
   const input = JSON.parse(prepared.approvalCommand.slice(
-    "approve tool income.operator.create_improvement_mission ".length,
+    "approve tool income.operator.improvement.create ".length,
   ));
   const result = await router.route({
-    tool: "income.operator.create_improvement_mission",
+    tool: "income.operator.improvement.create",
     input,
   }, { grantedScopes: [], requestId: "income-create-unauthorized" });
 
@@ -224,9 +224,9 @@ test("exact biometric approval persists one canonical mission but keeps source e
   const { router, persisted } = setup();
   const prepared = await prepare(router);
   const input = JSON.parse(prepared.approvalCommand.slice(
-    "approve tool income.operator.create_improvement_mission ".length,
+    "approve tool income.operator.improvement.create ".length,
   ));
-  const toolName = "income.operator.create_improvement_mission";
+  const toolName = "income.operator.improvement.create";
   const result = await router.route({
     tool: toolName,
     input,
@@ -256,7 +256,7 @@ test("changed JARVIS capability inventory invalidates the prepared mission appro
   const { router, registry, persisted } = setup();
   const prepared = await prepare(router);
   const input = JSON.parse(prepared.approvalCommand.slice(
-    "approve tool income.operator.create_improvement_mission ".length,
+    "approve tool income.operator.improvement.create ".length,
   ));
   registry.register({
     name: "new.capability.tool",
@@ -270,7 +270,7 @@ test("changed JARVIS capability inventory invalidates the prepared mission appro
     execute: async () => ({ ok: true }),
     verify: (_value, output) => output.ok === true,
   });
-  const toolName = "income.operator.create_improvement_mission";
+  const toolName = "income.operator.improvement.create";
   const result = await router.route({
     tool: toolName,
     input,
