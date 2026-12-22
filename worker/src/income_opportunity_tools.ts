@@ -16,11 +16,35 @@ export type IncomeChannel =
 
 type IncomeDiscoveryInput = { country: string; channels: IncomeChannel[] };
 
+type IncomeLeadAssessment = {
+  status: "owner_requirement_review" | "insufficient_listing_details" |
+    "self_improvement_candidate" | "candidate_capability_match_requires_test";
+  capabilityMatches: Array<{
+    id: string;
+    label: string;
+    registeredTools: string[];
+    missingTools: string[];
+    qualification: "qualified" | "wired_unqualified" | "missing";
+    missingQualifications: string[];
+  }>;
+  capabilityGaps: string[];
+  ownerRequirements: string[];
+  globalExecutionBlockers: string[];
+  selfImprovementPotential: boolean;
+  recommendedNextStep:
+    | "owner_review_required"
+    | "verify_full_listing_before_fit"
+    | "send_gap_to_three_engine_evaluator"
+    | "run_practical_task_test_before_commitment";
+  evidenceBasis: "title_and_search_snippet_only";
+};
+
 type IncomeLead = {
   title: string;
   url: string;
   snippet: string;
   channel: IncomeChannel | "other";
+  operatorAssessment: IncomeLeadAssessment;
 };
 
 type IncomeDiscoveryOutput = {
@@ -42,6 +66,144 @@ const CHANNELS: IncomeChannel[] = [
   "freelance", "remote_employment", "microtasks",
   "creator_monetization", "google_programs", "local_services",
 ];
+
+
+const CAPABILITY_MATCH_RULES: Array<{
+  id: string;
+  label: string;
+  terms: RegExp;
+  tools: string[];
+  qualificationLabels: string[];
+}> = [
+  {
+    id: "business_research",
+    label: "Source-linked business research and lead-list production",
+    terms: /\b(?:business lead|lead generation|prospect list|company contact research|business directory|supplier research|company list)\b/i,
+    tools: ["business.research.deliver"],
+    qualificationLabels: [
+      "Research business websites, extract public business contacts and create a source-linked CSV deliverable",
+      "Create source-linked research CSVs, validate them and deliver the exact artifact through an active PeoplePerHour WorkStream",
+    ],
+  },
+  {
+    id: "writing_deliverables",
+    label: "Writing and client-ready document production",
+    terms: /\b(?:content writing|copywriting|blog post|article writing|proofread(?:ing)?|edit(?:ing)?|write a report|research brief|technical writing)\b/i,
+    tools: ["income.writing.artifact.create"],
+    qualificationLabels: [
+      "Create structurally checked JARVIS-authored TXT writing deliverables and deliver the exact artifact through an active PeoplePerHour WorkStream",
+    ],
+  },
+  {
+    id: "proposal_drafting",
+    label: "Truthful freelance proposal drafting",
+    terms: /\b(?:freelance proposal|project proposal|proposal writing|bid writing)\b/i,
+    tools: ["freelance.proposal.draft"],
+    qualificationLabels: [],
+  },
+  {
+    id: "web_research",
+    label: "Public web research and source comparison",
+    terms: /\b(?:web research|online research|internet research|market research|product research|desk research|competitor research)\b/i,
+    tools: ["web.search", "research.run", "research.compare"],
+    qualificationLabels: [],
+  },
+  {
+    id: "spreadsheet_delivery",
+    label: "Spreadsheet and Google Sheets delivery",
+    terms: /\b(?:spreadsheet|google sheets|excel|xlsx|workbook|pivot table)\b/i,
+    tools: ["google.sheets.create", "google.sheets.write", "google.sheets.share"],
+    qualificationLabels: [
+      "Create and populate the client-required Google Sheet, then provide a shareable deliverable",
+    ],
+  },
+  {
+    id: "calculation",
+    label: "Deterministic arithmetic and calculation",
+    terms: /\b(?:calculations?|arithmetic|financial model|numeric analysis|cost estimate)\b/i,
+    tools: ["math.calculate"],
+    qualificationLabels: [],
+  },
+];
+
+const OWNER_REQUIREMENT_PATTERNS: Array<[RegExp, string]> = [
+  [/\\b(?:licensed?|licen[cs]e|certified|certification|professional registration)\\b/i,
+    "The listing names a licence, certification or professional registration; the account owner's genuine status must be checked."],
+  [/\\b(?:degree required|bachelor'?s degree required|master'?s degree required|phd required)\\b/i,
+    "The listing requires a formal degree; JARVIS cannot substitute its capabilities for the human account holder's qualification."],
+  [/\\b(?:citizen only|must be a citizen|work authorization required|visa sponsorship unavailable|right to work)\\b/i,
+    "The listing has a citizenship or work-authorization condition that must be checked for the account owner."],
+  [/\\b(?:on[- ]site|in[- ]person|physical presence|must be human|human only|native speaker|personal video|voice recording)\\b/i,
+    "The listing appears to require human presence, identity, speech or judgment; JARVIS must not impersonate a person."],
+];
+
+function assessIncomeLeadForJarvis(
+  lead: Pick<IncomeLead, "title" | "snippet">,
+  registeredToolNames: string[],
+  capabilitySummary: IncomeOperatorCapabilitySummary,
+): IncomeLeadAssessment {
+  const text = (lead.title + " " + lead.snippet).replace(/\s+/g, " ").trim();
+  const registered = new Set(registeredToolNames);
+  const capabilityMatches = CAPABILITY_MATCH_RULES
+    .filter((rule) => rule.terms.test(text))
+    .map((rule) => {
+      const registeredTools = rule.tools.filter((name) => registered.has(name));
+      const missingTools = rule.tools.filter((name) => !registered.has(name));
+      const missingQualifications = rule.qualificationLabels.filter((label) =>
+        !capabilitySummary.qualified.includes(label)
+      );
+      const qualification = missingTools.length > 0 ? "missing" as const :
+        missingQualifications.length > 0 || rule.qualificationLabels.length === 0
+          ? "wired_unqualified" as const : "qualified" as const;
+      return {
+        id: rule.id,
+        label: rule.label,
+        registeredTools,
+        missingTools,
+        qualification,
+        missingQualifications,
+      };
+    });
+  const ownerRequirements = OWNER_REQUIREMENT_PATTERNS
+    .filter(([pattern]) => pattern.test(text))
+    .map(([, explanation]) => explanation);
+  const capabilityGaps = capabilityMatches
+    .filter((match) => match.qualification !== "qualified")
+    .map((match) => match.label + (
+      match.missingTools.length
+        ? " (missing tools: " + match.missingTools.join(", ") + ")"
+        : " (registered, but not independently qualified)"
+    ));
+  const globalExecutionBlockers = [
+    ...capabilitySummary.missing,
+    ...capabilitySummary.wiredUnqualified,
+  ].slice(0, 8);
+  const enoughDetails = lead.title.trim().length >= 8 && lead.snippet.trim().length >= 40;
+  const selfImprovementPotential = ownerRequirements.length === 0 &&
+    (capabilityGaps.length > 0 || capabilityMatches.length === 0);
+  const status: IncomeLeadAssessment["status"] = ownerRequirements.length > 0
+    ? "owner_requirement_review"
+    : !enoughDetails
+      ? "insufficient_listing_details"
+      : capabilityGaps.length > 0 || capabilityMatches.length === 0
+        ? "self_improvement_candidate"
+        : "candidate_capability_match_requires_test";
+  const recommendedNextStep: IncomeLeadAssessment["recommendedNextStep"] =
+    status === "owner_requirement_review" ? "owner_review_required" :
+    status === "insufficient_listing_details" ? "verify_full_listing_before_fit" :
+    status === "self_improvement_candidate" ? "send_gap_to_three_engine_evaluator" :
+    "run_practical_task_test_before_commitment";
+  return {
+    status,
+    capabilityMatches,
+    capabilityGaps,
+    ownerRequirements,
+    globalExecutionBlockers,
+    selfImprovementPotential,
+    recommendedNextStep,
+    evidenceBasis: "title_and_search_snippet_only",
+  };
+}
 
 const CHANNEL_GUIDANCE: Record<IncomeChannel, string> = {
   freelance: "freelance projects and client contracts on official marketplace pages",
@@ -83,7 +245,7 @@ function classifyLead(url: URL): IncomeLead["channel"] {
   return "other";
 }
 
-function safeResults(value: unknown): IncomeLead[] {
+function safeResults(value: unknown, registeredToolNames: string[], capabilitySummary: IncomeOperatorCapabilitySummary): IncomeLead[] {
   if (!value || typeof value !== "object" || !Array.isArray((value as {results?: unknown}).results)) {
     throw new Error("Income research provider returned an invalid result payload.");
   }
@@ -99,11 +261,12 @@ function safeResults(value: unknown): IncomeLead[] {
       if (url.protocol !== "https:" || url.username || url.password ||
           url.href.length > 2048 || !title || title.length > 240 || seen.has(url.href)) continue;
       seen.add(url.href);
+      const snippet = typeof item.snippet === "string"
+        ? item.snippet.replace(/\s+/g, " ").trim().slice(0, 600) : "";
+      const lead = { title, url: url.href, snippet, channel: classifyLead(url) as IncomeLead["channel"] };
       output.push({
-        title,
-        url: url.href,
-        snippet: typeof item.snippet === "string" ? item.snippet.replace(/\s+/g, " ").trim().slice(0, 600) : "",
-        channel: classifyLead(url),
+        ...lead,
+        operatorAssessment: assessIncomeLeadForJarvis(lead, registeredToolNames, capabilitySummary),
       });
       if (output.length >= 8) break;
     } catch { /* Ignore malformed result URLs. */ }
@@ -186,13 +349,18 @@ export function registerIncomeOpportunityTools(
       );
       const query = buildQuery(input, capabilitySummary);
       const result = await search(query, context.signal);
+      const results = safeResults(
+        result,
+        registry.list().map((tool) => tool.name),
+        capabilitySummary,
+      );
       return {
         query,
         country: input.country.trim(),
         checkedAt: new Date().toISOString(),
         verification: "candidate_unverified",
         capabilitySummary,
-        results: safeResults(result),
+        results,
         limitations: [
           "Search results are leads, not proof that a job, program or client is genuine, active, available in the selected country, or accepting applications.",
           "Verify country eligibility, age requirements, fees, workload, platform terms and supported withdrawal methods on the official provider site before creating an account.",
@@ -211,10 +379,16 @@ export function registerIncomeOpportunityTools(
       output.results.every((lead) => {
         try {
           const url = new URL(lead.url);
+          const expectedAssessment = assessIncomeLeadForJarvis(
+            lead,
+            registry.list().map((tool) => tool.name),
+            output.capabilitySummary,
+          );
           return url.protocol === "https:" && !url.username && !url.password &&
             typeof lead.title === "string" && lead.title.length <= 240 &&
             typeof lead.snippet === "string" && lead.snippet.length <= 600 &&
-            lead.channel === classifyLead(url);
+            lead.channel === classifyLead(url) &&
+            JSON.stringify(lead.operatorAssessment) === JSON.stringify(expectedAssessment);
         } catch { return false; }
       }) &&
       output.limitations.length === 4,
