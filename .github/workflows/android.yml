@@ -26,7 +26,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  strict-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check out exact pull request or commit snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Run fail-closed static review before any tests
+        env:
+          JARVIS_REVIEW_BASE_SHA: \${{ github.event.pull_request.base.sha || github.event.before }}
+          JARVIS_REVIEW_HEAD_SHA: \${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/jarvis_strict_review_ci.py
+
   worker-typecheck:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -93,6 +109,7 @@ jobs:
           if-no-files-found: error
 
   live-self-improvement-integration:
+    needs: [strict-review]
     # Always qualify deterministic patch planning and the fail-closed execution
     # boundary. Provider availability must not mask a security regression.
     if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -116,6 +133,7 @@ jobs:
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -193,6 +211,7 @@ jobs:
           echo "Verified package, version 0.3.3 (code $CODE), 21-section UI, and copy-reply UI."
 
   emulator-smoke-test:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
