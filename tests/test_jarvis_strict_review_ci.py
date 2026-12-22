@@ -51,11 +51,11 @@ class StrictReviewCiTests(unittest.TestCase):
 
     def test_deleted_test_file_assertions_are_reviewed(self):
         diff = (
-            "diff --git a/tests/test_removed.py b/tests/test_removed.py\\n"
-            "--- a/tests/test_removed.py\\n"
-            "+++ /dev/null\\n"
-            "@@ -1 +0,0 @@\\n"
-            "-assert result == expected\\n"
+            "diff --git a/tests/test_removed.py b/tests/test_removed.py\n"
+            "--- a/tests/test_removed.py\n"
+            "+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n"
+            "-assert result == expected\n"
         )
         self.assertIn(
             "test_assertion_regression",
