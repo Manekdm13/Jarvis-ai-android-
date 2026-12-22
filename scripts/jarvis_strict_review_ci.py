@@ -62,7 +62,7 @@ def main() -> int:
         head = git("rev-parse", "HEAD").strip()
     if not re.fullmatch(r"[0-9a-f]{40}", base) or set(base) == {"0"}:
         base = git("rev-parse", head + "^").strip()
-    changed = git("diff", "--name-only", "--diff-filter=ACMR", base + "..." + head).splitlines()
+    changed = git("diff", "--name-only", "--diff-filter=ACDMR", base + "..." + head).splitlines()
     diff = git("diff", "--no-ext-diff", "--no-renames", "--unified=0", base + "..." + head)
     whitespace_result = subprocess.run(
         ["git", "diff", "--check", base + "..." + head],
@@ -78,8 +78,8 @@ def main() -> int:
     summary = [
         "# JARVIS strict pre-test review",
         "",
-        f"- Base: \`{base}\`",
-        f"- Head: \`{head}\`",
+        f"- Base: `{base}`",
+        f"- Head: `{head}`",
         f"- Changed files: {len(changed)}",
         "- Scope: static diff review, unsafe-pattern scan, Python AST parsing, and source/test pairing.",
         "- No project tests or application code were executed by this gate.",
@@ -89,7 +89,7 @@ def main() -> int:
         summary += ["## Blocking findings", ""]
         for finding in findings:
             summary.append(
-                f"- **{finding.get('rule', 'unknown')}** — \`{finding.get('path', '')}\`: "
+                f"- **{finding.get('rule', 'unknown')}** — `{finding.get('path', '')}`: "
                 + finding.get("detail", "")
             )
         status = "BLOCKED"
