@@ -1222,6 +1222,8 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     approval = mission.get("execution_approval")
     if not isinstance(approval, dict):
         raise WorkspaceError("Receipt-bound workspace manifest has no persisted owner approval context.")
+    if approval.get("workspace_digest") != workspace_digest:
+        raise WorkspaceError("Verified workspace digest is not bound to the persisted owner execution approval.")
     try:
         from sandbox.firecracker_host.approval import approval_scope_digest
         from sandbox.firecracker_host.protocol import validate_workspace_manifest
