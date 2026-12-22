@@ -35,7 +35,7 @@ class StrictReviewCiTests(unittest.TestCase):
     def test_python_syntax_is_parsed_without_executing_source(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "broken.py").write_text("def broken(:\\n", encoding="utf-8")
+            (root / "broken.py").write_text("def broken(:\n", encoding="utf-8")
             original = review.ROOT
             review.ROOT = root
             try:
@@ -60,7 +60,7 @@ class StrictReviewCiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             outside = root.parent / (root.name + "-outside.py")
-            outside.write_text("print('not repository source')\\n", encoding="utf-8")
+            outside.write_text("print('not repository source')\n", encoding="utf-8")
             (root / "linked.py").symlink_to(outside)
             original = review.ROOT
             review.ROOT = root
@@ -75,7 +75,7 @@ class StrictReviewCiTests(unittest.TestCase):
 
     def test_noncanonical_git_paths_are_rejected(self):
         findings = review.review_change_set([
-            "worker\\..\\secrets.py", "scripts/bad\\nname.py",
+            "worker\\..\\secrets.py", "scripts/bad\nname.py",
         ], require_test_pairing=False)
         self.assertGreaterEqual(
             sum(item["rule"] == "unsafe_changed_path" for item in findings), 2,
@@ -88,17 +88,22 @@ class StrictReviewCiTests(unittest.TestCase):
             ("tls_verification_bypass", "+context = ssl._create_unverified_" + "context()"),
         ]
         for expected, line in cases:
-            diff = "diff --git a/scripts/example.py b/scripts/example.py\\n--- a/scripts/example.py\\n+++ b/scripts/example.py\\n@@ -1 +1 @@\\n" + line + "\\n"
+            diff = (
+                "diff --git a/scripts/example.py b/scripts/example.py\n"
+                "--- a/scripts/example.py\n"
+                "+++ b/scripts/example.py\n"
+                "@@ -1 +1 @@\n" + line + "\n"
+            )
             with self.subTest(rule=expected):
                 self.assertIn(expected, {item["rule"] for item in review.review_diff(diff)})
 
     def test_deleted_test_file_assertions_are_reviewed(self):
         diff = (
-            "diff --git a/tests/test_removed.py b/tests/test_removed.py\\n"
-            "--- a/tests/test_removed.py\\n"
-            "+++ /dev/null\\n"
-            "@@ -1 +0,0 @@\\n"
-            "-assert result == expected\\n"
+            "diff --git a/tests/test_removed.py b/tests/test_removed.py\n"
+            "--- a/tests/test_removed.py\n"
+            "+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n"
+            "-assert result == expected\n"
         )
         self.assertIn(
             "test_assertion_regression",
