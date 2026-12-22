@@ -1456,8 +1456,27 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
             if result.returncode:
                 return {"ok": False, "operation": "validate", "mission_id": mission["id"],
                         "results": results, "evidence": "Validation failed; no success state was reported."}
+    # The private test-only local runner exposes hashes so orchestration fixtures
+    # exercise the same exact-byte packaging contract as the qualified guest path.
+    test_changed = sorted(set(
+        git(target, "diff", "--name-only", "HEAD", "--", *mission["allowed_paths"]).splitlines()
+        + git(target, "ls-files", "--others", "--exclude-standard", "--", *mission["allowed_paths"]).splitlines()
+    ))
+    test_file_sha256 = {}
+    root = target.resolve(strict=True)
+    for relative in test_changed:
+        path = target / relative
+        if path.is_symlink() or not path.is_file():
+            raise WorkspaceError("Test-only validation cannot hash a non-regular changed file.")
+        try:
+            resolved = path.resolve(strict=True)
+            resolved.relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise WorkspaceError("Test-only validation file escaped its workspace.") from exc
+        test_file_sha256[relative] = hashlib.sha256(resolved.read_bytes()).hexdigest()
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
             "revision": git(target, "rev-parse", "HEAD"), "results": results,
+            "workspace_file_sha256": test_file_sha256,
             "evidence": "Every requested allowlisted validation command exited successfully."}
 
 
@@ -1927,6 +1946,11 @@ def autonomous_improve(request, mission):
                     "validation_attempt_id": supervisor_evidence["attempt_id"],
                     "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
                     "validation_workspace_digest": supervisor_evidence["workspace_digest"],
+                    "validation_file_sha256": {
+                        path: result.get("workspace_file_sha256", {})[path]
+                        for path in changed_files
+                        if path in result.get("workspace_file_sha256", {})
+                    },
                     "evidence": "AI-generated scoped patch passed the applicable validation checks (" + ", ".join(checks) + "), then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     ledger_finish(mission["id"], "failed",
@@ -2185,6 +2209,22 @@ def execute_next_task(request, mission):
                       "checks": checks, "results": result.get("results", [])},
         )
         if result.get("ok"):
+            validated_hashes = result.get("workspace_file_sha256")
+            if not isinstance(validated_hashes, dict) or any(
+                path not in validated_hashes for path in applied["paths"]
+            ):
+                record = _task_transition(
+                    mission_id, task["id"], "blocked",
+                    checkpoint={"phase": "validated_file_manifest_incomplete", "attempt": attempt},
+                    evidence={"passed": False, "attempt": attempt,
+                              "error": "Verified workspace manifest omitted one or more changed-file hashes."},
+                )
+                return {
+                    "ok": False, "operation": "execute_next_task", "mission_id": mission_id,
+                    "task_id": task["id"], "status": "blocked", "attempts": attempts,
+                    "error": "Verified workspace manifest omitted one or more changed-file hashes.",
+                    "next_task": _LEDGER.next_ready_task(record),
+                }
             changed, revision = commit_isolated_changes(target, mission, summary)
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
