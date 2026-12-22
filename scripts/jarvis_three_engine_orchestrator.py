@@ -41,6 +41,17 @@ def execute_evaluated_cycle(
     attempt_id = result.get("validation_attempt_id")
     receipt_digest = result.get("validation_receipt_sha256")
     workspace_digest = result.get("validation_workspace_digest")
+    validated_file_digests = result.get("validation_file_sha256")
+    file_digest_binding = (
+        isinstance(changed_files, list)
+        and all(isinstance(item, str) and item for item in changed_files)
+        and len(changed_files) == len(set(changed_files))
+        and isinstance(validated_file_digests, dict)
+        and set(validated_file_digests) == set(changed_files)
+        and all(isinstance(digest, str) and len(digest) == 64
+                and all(char in "0123456789abcdef" for char in digest)
+                for digest in validated_file_digests.values())
+    )
     passed = (
         result.get("ok") is True
         and status == "completed"
@@ -49,6 +60,7 @@ def execute_evaluated_cycle(
         and all(char in "0123456789abcdef" for char in revision)
         and isinstance(changed_files, list)
         and bool(changed_files)
+        and file_digest_binding
         and isinstance(attempt_id, str)
         and 1 <= len(attempt_id) <= 64
         and isinstance(receipt_digest, str)
@@ -64,7 +76,10 @@ def execute_evaluated_cycle(
         # propagate a blocked state so the continuous loop cannot count growth.
         result["ok"] = False
         result["status"] = "blocked"
-        result["error"] = "Executor reported completion without a verified supervisor receipt and workspace digest."
+        result["error"] = (
+            "Executor reported completion without a verified supervisor receipt, workspace digest, "
+            "and exact per-file content bindings."
+        )
         result["evidence"] = "Fail-closed: the self-reported completion was rejected; no verified improvement or capability growth was recorded."
         status = "blocked"
 
@@ -89,6 +104,7 @@ def execute_evaluated_cycle(
             and all(isinstance(item, str) and item for item in candidate_files)
             and len(candidate_files) == len(set(candidate_files))
             and sorted(candidate_files) == sorted(validated_files)
+            and file_digest_binding
         )
         if (not isinstance(executor_workspace, str) or not executor_workspace
                 or not isinstance(candidate_workspace, str)
@@ -108,6 +124,7 @@ def execute_evaluated_cycle(
                     manifest=candidate.get("manifest"),
                     workspace=candidate_workspace,
                     changed_files=candidate_files,
+                    expected_file_digests=validated_file_digests,
                 )
                 candidate_state = "candidate_proposed"
             except Exception as exc:
