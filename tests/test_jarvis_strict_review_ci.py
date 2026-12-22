@@ -20,6 +20,12 @@ class StrictReviewCiTests(unittest.TestCase):
         findings = review.review_change_set(["worker/src/new_tool.ts"])
         self.assertIn("missing_regression_test_changes", {item["rule"] for item in findings})
 
+    def test_push_commit_scan_can_run_without_pr_level_test_pairing(self):
+        findings = review.review_change_set(
+            ["worker/src/new_tool.ts"], require_test_pairing=False,
+        )
+        self.assertNotIn("missing_regression_test_changes", {item["rule"] for item in findings})
+
     def test_matching_test_change_satisfies_source_test_pair(self):
         findings = review.review_change_set([
             "worker/src/new_tool.ts", "worker/test/new_tool.test.mjs",
