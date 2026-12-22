@@ -11,7 +11,7 @@ class AndroidReleaseGateTests(unittest.TestCase):
         cls.source = WORKFLOW.read_text(encoding="utf-8")
 
     def test_release_requires_explicit_manual_dispatch_from_main(self):
-        self.assertNotIn("\\n  push:", self.source)
+        self.assertNotIn("\n  push:", self.source)
         self.assertIn("workflow_dispatch:", self.source)
         self.assertIn("confirm_release:", self.source)
         self.assertIn("type: boolean", self.source)
@@ -19,7 +19,7 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertIn("inputs.tag_name != ''", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
         self.assertIn("github.actor == 'Manekdm13'", self.source)
-        self.assertNotIn("\\n  pull_request:", self.source)
+        self.assertNotIn("\n  pull_request:", self.source)
 
     def test_release_source_must_be_a_tag_merged_into_main(self):
         self.assertIn('commits/$SOURCE_SHA/status', self.source)
