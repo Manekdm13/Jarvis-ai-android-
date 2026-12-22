@@ -61,6 +61,19 @@ test("builds a canonical snapshot only after exact owner approval verification",
   assert.equal(JSON.parse(result.snapshotJson).attempt_id, attempt.attempt_id);
 });
 
+test("approval scope digest matches host canonicalization and excludes signature and workspace digest", async () => {
+  const original = await snapshot();
+  const changedSignature = await snapshot({ approval: { signature: "another-valid-signature" } });
+  const changedWorkspace = await snapshot({
+    approval: { workspace_digest: "9".repeat(64) },
+    attempt: { workspace_sha256: "9".repeat(64) },
+  });
+  assert.equal(original.snapshot.owner_approval_sha256, changedSignature.snapshot.owner_approval_sha256);
+  assert.equal(original.snapshot.owner_approval_sha256, changedWorkspace.snapshot.owner_approval_sha256);
+  assert.notEqual(original.snapshotSha256, changedSignature.snapshotSha256);
+  assert.notEqual(original.snapshotSha256, changedWorkspace.snapshotSha256);
+});
+
 test("rejects approval paths, network policy and OS limits outside the canonical mission", async () => {
   await assert.rejects(snapshot({ approval: { allowed_paths: ["../secrets"] } }), /unsafe path/);
   await assert.rejects(snapshot({ approval: { allowed_paths: ["docs"] } }), /exceeds the immutable canonical mission paths/);
