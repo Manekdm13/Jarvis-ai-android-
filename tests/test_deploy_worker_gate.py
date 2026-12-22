@@ -186,7 +186,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
     def test_direct_provider_worker_validation_covers_main_and_stacked_prs(self):
         root = WORKFLOW.parents[2]
         direct = (root / ".github" / "workflows" / "direct-provider-routing.yml").read_text(encoding="utf-8")
-        pull_request = direct.split("\\n  pull_request:\\n", 1)[1].split("\\n\\npermissions:", 1)[0]
+        pull_request = direct.split("\n  pull_request:\n", 1)[1].split("\n\npermissions:", 1)[0]
         for branch in ('"main"', '"feat/**"', '"fix/**"'):
             with self.subTest(branch=branch):
                 self.assertIn(branch, pull_request)
