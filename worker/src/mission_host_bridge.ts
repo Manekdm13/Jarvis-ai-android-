@@ -151,7 +151,7 @@ function validatePathList(value: unknown, field: string): string[] {
   }
   const paths = decoded.map((path) => {
     if (typeof path !== "string" || !path || path.length > 200 || path.startsWith("/") ||
-        path.includes("\\") || path.includes("\\x00") ||
+        path.includes("\\") || path.includes(String.fromCharCode(0)) ||
         path.split("/").some(part => !part || part === "." || part === "..")) {
       throw new MissionHostBridgeError(field + " contains an unsafe path.");
     }
@@ -164,7 +164,7 @@ function validatePathList(value: unknown, field: string): string[] {
 }
 
 function pathWithinMissionScope(path: string, missionPaths: string[]): boolean {
-  return missionPaths.some(prefix => path === prefix || path.startsWith(prefix.replace(/\\/$/, "") + "/"));
+  return missionPaths.some(prefix => path === prefix || path.startsWith(prefix + "/"));
 }
 
 /** Build a snapshot from the verified D1 mission/task rows and a fresh owner signature. */
