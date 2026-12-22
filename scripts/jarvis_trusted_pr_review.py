@@ -305,6 +305,7 @@ def main() -> int:
     for number in numbers:
         pending = False
         try:
+            validate_canonical_pull_request(api.get_pull_request(number), number, run.head_sha, repository)
             api.set_status(run.head_sha, "pending", "Independent static review is running.", run.html_url)
             pending = True
             findings = fetch_and_review_pr(api, number, run.head_sha)
