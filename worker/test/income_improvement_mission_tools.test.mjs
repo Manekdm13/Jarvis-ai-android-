@@ -179,7 +179,7 @@ test("preparation returns an exact approval command but never persists or starts
     "worker/src", "worker/test", "scripts", "tests", "docs",
   ]);
   assert.match(prepared.approvalCommand,
-    /^approve tool income\.operator\.create_improvement_mission \{/);
+    /^approve tool income\.operator\.improvement\.create \{/);
 
   const input = JSON.parse(prepared.approvalCommand.slice(
     "approve tool income.operator.improvement.create ".length,
@@ -215,8 +215,9 @@ test("canonical mission creation is impossible without fresh owner approval scop
     input,
   }, { grantedScopes: [], requestId: "income-create-unauthorized" });
 
-  assert.equal(result.routed, false);
-  assert.match(result.reason, /permission|scope|approval/i);
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, false);
+  assert.match(result.result.error, /permission is not granted|approval/i);
   assert.equal(persisted.length, 0);
 });
 
