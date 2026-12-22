@@ -45,7 +45,7 @@ def _canonical_changed_path(path: str) -> bool:
 def _read_python_source(path: str, *, head_sha: str | None = None) -> str | None:
     """Read exact regular Python source bytes; missing/deleted paths are ignored."""
     if head_sha:
-        records = git_bytes("ls-tree", "-z", head_sha, "--", path).split(b"\0")
+        records = git_bytes("--literal-pathspecs", "ls-tree", "-z", head_sha, "--", path).split(b"\0")
         selected: bytes | None = None
         for record in records:
             if not record:
