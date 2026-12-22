@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_release == true && inputs.tag_name != ''
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'Manekdm13' && github.ref == 'refs/heads/main' && inputs.confirm_release == true && inputs.tag_name != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
