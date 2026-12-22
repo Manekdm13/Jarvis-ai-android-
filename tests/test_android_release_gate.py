@@ -21,6 +21,10 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertIn("github.actor == 'Manekdm13'", self.source)
         self.assertNotIn("\n  pull_request:", self.source)
 
+    def test_default_release_tag_matches_current_android_version_floor(self):
+        self.assertIn('default: "v0.3.3"', self.source)
+        self.assertIn('test "$VERSION_CODE" -ge 302', self.source)
+
     def test_release_source_must_be_a_tag_merged_into_main(self):
         self.assertIn('commits/$SOURCE_SHA/status', self.source)
         self.assertIn('node scripts/jarvis_verify_trusted_review_status.mjs status.json', self.source)
