@@ -25,7 +25,7 @@ def git(*args: str) -> str:
     return result.stdout
 
 
-def review_change_set(paths: list[str]) -> list[dict[str, str]]:
+def review_change_set(paths: list[str], *, require_test_pairing: bool = True) -> list[dict[str, str]]:
     findings: list[dict[str, str]] = []
     for path in paths:
         candidate = Path(path)
@@ -46,7 +46,7 @@ def review_change_set(paths: list[str]) -> list[dict[str, str]]:
     for source_prefixes, test_prefixes in required_pairs:
         source_changed = any(path.startswith(source_prefixes) for path in paths)
         matching_test_changed = any(path.startswith(test_prefixes) for path in paths)
-        if source_changed and not matching_test_changed:
+        if require_test_pairing and source_changed and not matching_test_changed:
             findings.append({
                 "rule": "missing_regression_test_changes",
                 "path": ", ".join(source_prefixes),
@@ -71,7 +71,8 @@ def main() -> int:
     whitespace = (whitespace_result.stdout + whitespace_result.stderr).strip()
     from jarvis_patch_review import review_diff
     findings = review_diff(diff, whitespace)
-    findings.extend(review_change_set(changed))
+    require_test_pairing = os.environ.get("JARVIS_REQUIRE_TEST_PAIRING", "true").lower() == "true"
+    findings.extend(review_change_set(changed, require_test_pairing=require_test_pairing))
     if whitespace_result.returncode and not whitespace:
         findings.append({"rule": "diff_whitespace_error", "path": "", "detail": "git diff --check failed."})
 
@@ -82,6 +83,7 @@ def main() -> int:
         f"- Head: `{head}`",
         f"- Changed files: {len(changed)}",
         "- Scope: static diff review, unsafe-pattern scan, Python AST parsing, and source/test pairing.",
+        f"- Regression-test pairing required: {require_test_pairing}.",
         "- No project tests or application code were executed by this gate.",
         "",
     ]
