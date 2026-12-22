@@ -11,6 +11,21 @@ function createRouter(search) {
   return new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
 }
 
+function registerStubTool(registry, name) {
+  registry.register({
+    name,
+    version: "test",
+    description: "Registered test capability",
+    requiredScopes: [],
+    timeoutMs: 500,
+    idempotent: true,
+    maxAttempts: 1,
+    validate: (value) => Boolean(value && typeof value === "object" && !Array.isArray(value)),
+    execute: async () => ({ ok: true }),
+    verify: (_input, output) => output.ok === true,
+  });
+}
+
 const input = {
   country: "Pakistan",
   channels: ["freelance", "remote_employment", "microtasks", "google_programs"],
@@ -98,6 +113,168 @@ test("Income discovery labels only capabilities covered by a fresh owner-bound a
     "Read official eligibility, fees, terms and payout pages; retain human verification gate"
   ));
   assert.equal(result.result.data.capabilitySummary.attestationStatus, "verified");
+});
+
+
+test("each income lead reports registered but unqualified JARVIS skills as improvement gaps", async () => {
+  const registry = new ToolRegistry();
+  registerIncomeOpportunityTools(
+    registry,
+    async (query) => ({
+      query,
+      results: [{
+        title: "Business lead research for food packaging suppliers",
+        url: "https://www.upwork.com/jobs/business-lead-research",
+        snippet: "Build a source-linked list of food packaging companies, public business contacts and supplier decision makers.",
+      }],
+    }),
+  );
+  registerStubTool(registry, "business.research.deliver");
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-lead-capability-gap" },
+  );
+
+  assert.equal(result.result.ok, true);
+  const assessment = result.result.data.results[0].operatorAssessment;
+  assert.equal(assessment.status, "self_improvement_candidate");
+  assert.equal(assessment.evidenceBasis, "title_and_search_snippet_only");
+  assert.equal(assessment.capabilityMatches.length, 1);
+  assert.equal(assessment.capabilityMatches[0].id, "business_research");
+  assert.deepEqual(assessment.capabilityMatches[0].registeredTools, ["business.research.deliver"]);
+  assert.equal(assessment.capabilityMatches[0].qualification, "wired_unqualified");
+  assert.equal(assessment.capabilityMatches[0].missingTools.length, 0);
+  assert.equal(assessment.capabilityMatches[0].missingQualifications.length, 2);
+  assert.match(assessment.capabilityGaps[0], /not independently qualified/i);
+  assert.equal(assessment.selfImprovementPotential, true);
+  assert.equal(assessment.recommendedNextStep, "send_gap_to_three_engine_evaluator");
+  assert.ok(assessment.globalExecutionBlockers.length > 0);
+});
+
+test("spreadsheet work is a concrete improvement gap when the required Sheets tools are absent", async () => {
+  const router = createRouter(async (query) => ({
+    query,
+    results: [{
+      title: "Prepare Excel workbook and Google Sheets dashboard",
+      url: "https://www.freelancer.com/jobs/spreadsheet-dashboard",
+      snippet: "Create and deliver an Excel workbook with pivot tables, formulas and a shareable Google Sheets dashboard for client review.",
+    }],
+  }));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-spreadsheet-gap" },
+  );
+  assert.equal(result.result.ok, true);
+  const assessment = result.result.data.results[0].operatorAssessment;
+  assert.equal(assessment.status, "self_improvement_candidate");
+  assert.equal(assessment.capabilityMatches[0].id, "spreadsheet_delivery");
+  assert.equal(assessment.capabilityMatches[0].qualification, "missing");
+  assert.deepEqual(assessment.capabilityMatches[0].missingTools, [
+    "google.sheets.create", "google.sheets.write", "google.sheets.share",
+  ]);
+  assert.equal(assessment.selfImprovementPotential, true);
+  assert.equal(assessment.recommendedNextStep, "send_gap_to_three_engine_evaluator");
+});
+
+test("human licence or presence requirements block automatic self-improvement matching", async () => {
+  const router = createRouter(async (query) => ({
+    query,
+    results: [{
+      title: "Licensed medical reviewer required on site",
+      url: "https://www.linkedin.com/jobs/view/medical-reviewer",
+      snippet: "The worker must hold an active professional licence, attend in person and provide clinical decisions for patient care.",
+    }],
+  }));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-human-requirement" },
+  );
+  assert.equal(result.result.ok, true);
+  const assessment = result.result.data.results[0].operatorAssessment;
+  assert.equal(assessment.status, "owner_requirement_review");
+  assert.equal(assessment.selfImprovementPotential, false);
+  assert.equal(assessment.recommendedNextStep, "owner_review_required");
+  assert.ok(assessment.ownerRequirements.length >= 2);
+});
+
+test("sparse search snippets cannot be promoted to fit or self-improvement claims", async () => {
+  const router = createRouter(async (query) => ({
+    query,
+    results: [{
+      title: "Remote online work",
+      url: "https://www.upwork.com/jobs/remote-work",
+      snippet: "Details available.",
+    }],
+  }));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-insufficient-details" },
+  );
+  assert.equal(result.result.ok, true);
+  const assessment = result.result.data.results[0].operatorAssessment;
+  assert.equal(assessment.status, "insufficient_listing_details");
+  assert.equal(assessment.selfImprovementPotential, false);
+  assert.equal(assessment.recommendedNextStep, "verify_full_listing_before_fit");
+});
+
+test("qualified capability matches still require a practical task test before commitment", async () => {
+  const now = Date.now();
+  const qualifications = {
+    evidence: {
+      businessResearchDeliveryQualified: true,
+      marketplaceOAuthScopesQualified: true,
+    },
+    attestation: {
+      status: "verified",
+      issuerId: "independent-qualification-authority",
+      signingKeyId: "income-qualification-p256-v1",
+      issuedAt: new Date(now - 1_000).toISOString(),
+      expiresAt: new Date(now + 60_000).toISOString(),
+      qualifiedCapabilities: ["businessResearchDeliveryQualified", "marketplaceOAuthScopesQualified"],
+      evidenceReferences: [
+        {
+          qualification: "businessResearchDeliveryQualified",
+          evidenceId: "business-research-qualification",
+          evidenceSha256: "a".repeat(64),
+          qualifiedAt: new Date(now - 2_000).toISOString(),
+        },
+        {
+          qualification: "marketplaceOAuthScopesQualified",
+          evidenceId: "marketplace-delivery-qualification",
+          evidenceSha256: "b".repeat(64),
+          qualifiedAt: new Date(now - 2_000).toISOString(),
+        },
+      ],
+    },
+  };
+  const registry = new ToolRegistry();
+  registerIncomeOpportunityTools(
+    registry,
+    async (query) => ({
+      query,
+      results: [{
+        title: "Business lead research for food packaging companies",
+        url: "https://www.upwork.com/jobs/business-lead-research-qualified",
+        snippet: "Research suppliers, verify company websites and create a source-linked list of public business contact details for a client.",
+      }],
+    }),
+    async () => qualifications,
+  );
+  registerStubTool(registry, "business.research.deliver");
+  registerStubTool(registry, "marketplace.peopleperhour.deliverables.submit");
+  const router = new BrainToolRouter(registry, registry.list().map((tool) => tool.name));
+  const result = await router.route(
+    { tool: "income.opportunities.discover", input },
+    { grantedScopes: [], requestId: "income-qualified-still-test" },
+  );
+  assert.equal(result.result.ok, true);
+  const assessment = result.result.data.results[0].operatorAssessment;
+  assert.equal(assessment.status, "candidate_capability_match_requires_test");
+  assert.equal(assessment.capabilityMatches[0].qualification, "qualified");
+  assert.equal(assessment.selfImprovementPotential, false);
+  assert.equal(assessment.recommendedNextStep, "run_practical_task_test_before_commitment");
+  assert.equal(assessment.evidenceBasis, "title_and_search_snippet_only");
 });
 
 test("discovery refuses to return a result when its qualification expires during the search", async () => {
