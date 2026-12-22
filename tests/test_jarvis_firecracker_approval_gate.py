@@ -146,7 +146,7 @@ class FirecrackerApprovalGateTests(unittest.TestCase):
         self.assertEqual("attempt-001", result["attempt_id"])
         self.assertEqual(
             {"scripts/validated.py": manifest["files"][0]["sha256"]},
-            result["validation_file_sha256"],
+            result["workspace_file_sha256"],
         )
 
 
