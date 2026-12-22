@@ -192,7 +192,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
              "changed_files": ["worker/src/verified_improvement.ts"],
              "validation_attempt_id": "attempt-test-cycle-002",
              "validation_receipt_sha256": "c" * 64,
-             "validation_workspace_digest": "d" * 64},
+             "validation_workspace_digest": "d" * 64,
+             "validation_file_sha256": {"worker/src/verified_improvement.ts": "1" * 64}},
         ]
         with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
@@ -1111,6 +1112,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                 "validation_attempt_id": "attempt-three-engine-001",
                 "validation_receipt_sha256": "f" * 64,
                 "validation_workspace_digest": "e" * 64,
+                "validation_file_sha256": {"worker/src/sample.ts": "1" * 64},
                 "evidence": "The bounded executor returned a receipt-bound validation result.",
             }
 
