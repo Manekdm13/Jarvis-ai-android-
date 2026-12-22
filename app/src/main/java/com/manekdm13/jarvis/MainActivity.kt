@@ -691,7 +691,7 @@ private fun JarvisApp(
                 val rawApproval = question.substringAfter("approve tool ").trim()
                 val separator = rawApproval.indexOf(' ')
                 if (separator <= 0) {
-                    record(question, "Use: approve tool <registered.tool.name> <exact JSON input>. JARVIS will show the complete action before requesting biometrics.")
+                    record(question, "Use: approve tool <registered.tool.name> <exact JSON input>. JARVIS will show the complete action before requesting your device PIN.")
                 } else {
                     val toolName = rawApproval.substring(0, separator).trim()
                     val inputJson = rawApproval.substring(separator + 1).trim()
@@ -1908,7 +1908,7 @@ private fun JarvisApp(
                         val activity = context as? ComponentActivity
                         if (activity == null) {
                             pendingOwnerApproval = null
-                            record("Owner approval for $toolName", "This Android screen cannot start biometric authentication. No action was sent.")
+                            record("Owner approval for $toolName", "This Android screen cannot start device PIN authentication. No action was sent.")
                         } else {
                             isExecutingOwnerApproval = true
                             AiGatewayClient.configure(context)
