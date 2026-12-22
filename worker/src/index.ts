@@ -780,6 +780,12 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
     const now = new Date().toISOString();
+    // An authenticated idle poll is the host broker's heartbeat. The production
+    // deployment gate checks last_seen_at within five minutes; without this write,
+    // a healthy host with an empty queue becomes permanently "offline" between jobs.
+    await env.DEVICE_DB.prepare(
+      "UPDATE devices SET last_seen_at = ? WHERE device_id = ? AND revoked_at IS NULL"
+    ).bind(now, deviceId).run();
     const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
     const claimToken = crypto.randomUUID();
     // Atomically claim queued work or reclaim a lease abandoned for 10 minutes.
