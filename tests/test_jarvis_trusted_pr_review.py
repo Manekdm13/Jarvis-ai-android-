@@ -44,22 +44,24 @@ class TrustedReviewTests(unittest.TestCase):
         prs = [
             {"number": 1, "base": {"ref": "main"}, "head": {"sha": SHA}},
             {"number": 2, "base": {"ref": "fix/stacked"}, "head": {"sha": SHA}},
-            {"number": 3, "base": {"ref": "main"}, "head": {"sha": "b" * 40},
+            {"number": 3, "base": {"ref": "main"}, "head": {"sha": "b" * 40}},
         ]
         self.assertEqual(current_main_pr_numbers(prs, SHA), [1])
 
     def test_canonical_pull_request_must_remain_open_on_exact_main_head(self):
-        pr = {"number": 9, "state": "open",
-              "head": {"sha": SHA, "repo": {"full_name": REPO}},
-              "base": {"ref": "main", "repo": {"full_name": REPO}}, "changed_files": 2}
+        pr = {
+            "number": 9, "state": "open",
+            "head": {"sha": SHA, "repo": {"full_name": REPO}},
+            "base": {"ref": "main", "repo": {"full_name": REPO}}, "changed_files": 2,
+        }
         self.assertEqual(validate_canonical_pull_request(pr, 9, SHA, REPO), (2, REPO))
         variants = (
             {**pr, "state": "closed"},
-            {**pr, "head": {"sha": "b" * 40, "repo": {"full_name": REPO}},
-            {**pr, "base": {"ref": "fix/stacked", "repo": {"full_name": REPO}},
+            {**pr, "head": {"sha": "b" * 40, "repo": {"full_name": REPO}}},
+            {**pr, "base": {"ref": "fix/stacked", "repo": {"full_name": REPO}}},
             {**pr, "changed_files": 301},
-            {**pr, "base": {"ref": "main", "repo": {"full_name": "someone/else"}},
-            {**pr, "head": {"sha": SHA, "repo": {"full_name": "fork/Jarvis-ai-android-"}},
+            {**pr, "base": {"ref": "main", "repo": {"full_name": "someone/else"}}},
+            {**pr, "head": {"sha": SHA, "repo": {"full_name": "fork/Jarvis-ai-android-"}}},
         )
         for variant in variants:
             with self.assertRaises(ReviewError):
