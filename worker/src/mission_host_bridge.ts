@@ -240,8 +240,10 @@ export async function buildPinnedMissionAttemptSnapshot(input: AttemptSnapshotIn
   const resourceLimits = validateLimits(ownerApproval?.resource_limits);
   const leaseDurationMs = attempt.lease_expires_at_ms - now;
   const maximumLeaseMs = Math.min(60 * 60 * 1000, missionBudgets.max_wall_seconds * 1000 + 60_000);
-  if (ownerApproval?.network_policy !== "deny_all" ||
-      resourceLimits.wall_clock_ms > missionBudgets.max_wall_seconds * 1000 ||
+  if (ownerApproval?.network_policy !== "deny_all") {
+    throw new MissionHostBridgeError("Owner-approved network policy must be deny_all.");
+  }
+  if (resourceLimits.wall_clock_ms > missionBudgets.max_wall_seconds * 1000 ||
       resourceLimits.output_bytes > missionBudgets.max_output_bytes ||
       leaseDurationMs < resourceLimits.wall_clock_ms ||
       leaseDurationMs > maximumLeaseMs) {
