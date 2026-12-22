@@ -63,7 +63,7 @@ internal object JarvisIncomeImprovementMissionMirror {
             ) { "The canonical mission contains an unsafe repository path." }
             value
         }.toSet()
-        require(allowedPaths.size == pathsJson.length) {
+        require(allowedPaths.size == pathsJson.length()) {
             "The canonical mission contains duplicate allowed paths."
         }
 
