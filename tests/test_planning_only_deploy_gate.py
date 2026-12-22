@@ -48,6 +48,11 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
         self.assertNotIn("JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK=", self.source)
         self.assertNotIn("INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK=", self.source)
 
+    def test_deployment_verifies_workflow_binding_and_resource(self):
+        self.assertIn('binding.name === "MISSION_WORKFLOW"', self.source)
+        self.assertIn('workflow.name === "jarvis-mission-coordinator"', self.source)
+        self.assertIn("No host dispatch was enabled.", self.source)
+
 
 if __name__ == "__main__":
     unittest.main()
