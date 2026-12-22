@@ -328,7 +328,7 @@ export function registerIncomeImprovementMissionTools(
           nextStep: plan.assessment.status === "owner_review_required"
             ? "Stop and ask the account owner to review the human eligibility requirement."
             : "Do not start a code-change mission. Resolve external qualification or select a listing with a genuine missing software capability.",
-        };
+        } as unknown as JsonValue;
       }
       return {
         status: "ready_for_owner_review",
@@ -345,7 +345,7 @@ export function registerIncomeImprovementMissionTools(
         assessment: plan.assessment as unknown as JsonValue,
         approvalCommand: commandFor(approvalInput),
         nextStep: "Review the full listing and exact mission limits. Send the complete approvalCommand unchanged only when ready for a fresh Android biometric approval. The mission remains blocked from source execution until the dedicated host is independently qualified and a separate per-attempt approval is signed.",
-      };
+      } as unknown as JsonValue;
     },
     verify: (_input, output) => {
       if (!output || typeof output !== "object" || Array.isArray(output)) return false;
