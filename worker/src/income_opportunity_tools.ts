@@ -279,6 +279,76 @@ function safeResults(value: unknown, registeredToolNames: string[], capabilitySu
   return output;
 }
 
+export function formatIncomeLeadOperatorAssessment(value: unknown): string[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return ["JARVIS capability assessment unavailable; do not infer fit from the search result."];
+  }
+  const assessment = value as Record<string, unknown>;
+  const allowedStatuses = new Set([
+    "owner_requirement_review",
+    "insufficient_listing_details",
+    "self_improvement_candidate",
+    "candidate_capability_match_requires_test",
+  ]);
+  if (typeof assessment.status !== "string" || !allowedStatuses.has(assessment.status) ||
+      assessment.evidenceBasis !== "title_and_search_snippet_only" ||
+      !Array.isArray(assessment.capabilityMatches) ||
+      !Array.isArray(assessment.capabilityGaps) ||
+      !Array.isArray(assessment.ownerRequirements) ||
+      !Array.isArray(assessment.globalExecutionBlockers) ||
+      typeof assessment.selfImprovementPotential !== "boolean" ||
+      typeof assessment.recommendedNextStep !== "string") {
+    return ["JARVIS capability assessment malformed; treat this lead as unassessed."];
+  }
+  const lines = [
+    "JARVIS capability assessment: " + assessment.status,
+    "Next step: " + assessment.recommendedNextStep,
+    "Evidence basis: listing title and search snippet only; this is not a practical test.",
+  ];
+  for (const raw of assessment.capabilityMatches.slice(0, 6)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const match = raw as Record<string, unknown>;
+    if (typeof match.label !== "string" || typeof match.qualification !== "string") continue;
+    lines.push(
+      "Capability: " + match.label.slice(0, 180) + " — " + match.qualification
+    );
+    const missingTools = Array.isArray(match.missingTools)
+      ? match.missingTools.filter((item): item is string => typeof item === "string").slice(0, 8)
+      : [];
+    if (missingTools.length) lines.push("Missing tools: " + missingTools.join(", "));
+    const missingQualifications = Array.isArray(match.missingQualifications)
+      ? match.missingQualifications.filter((item): item is string => typeof item === "string").slice(0, 4)
+      : [];
+    if (missingQualifications.length) {
+      lines.push("Missing independent qualifications: " + missingQualifications.map(item => item.slice(0, 160)).join("; "));
+    }
+  }
+  const gaps = assessment.capabilityGaps
+    .filter((item): item is string => typeof item === "string")
+    .slice(0, 6);
+  if (gaps.length) lines.push("Capability gaps: " + gaps.map(item => item.slice(0, 200)).join("; "));
+  const ownerRequirements = assessment.ownerRequirements
+    .filter((item): item is string => typeof item === "string")
+    .slice(0, 4);
+  if (ownerRequirements.length) {
+    lines.push("Owner/human requirements requiring review: " + ownerRequirements.map(item => item.slice(0, 200)).join("; "));
+  }
+  const blockers = assessment.globalExecutionBlockers
+    .filter((item): item is string => typeof item === "string")
+    .slice(0, 6);
+  if (blockers.length) lines.push("Global execution blockers: " + blockers.map(item => item.slice(0, 160)).join("; "));
+  if (assessment.status === "self_improvement_candidate") {
+    lines.push("Three-engine handoff candidate: send the exact full listing and bounded missing capability to the evaluator; execution still requires an existing owner-approved mission and qualified isolated host.");
+  } else if (assessment.status === "candidate_capability_match_requires_test") {
+    lines.push("Do not promise delivery yet: run a representative practical task and independent quality check first.");
+  } else if (assessment.status === "owner_requirement_review") {
+    lines.push("Stop automatic matching: the human/account-owner requirement must be checked by the owner.");
+  } else {
+    lines.push("The full listing is needed before capability matching or self-improvement can be assessed.");
+  }
+  return lines;
+}
+
 function buildQuery(input: IncomeDiscoveryInput, capabilitySummary: IncomeOperatorCapabilitySummary): string {
   const channels = input.channels.map((channel) => CHANNEL_GUIDANCE[channel]).join("; ");
   const qualifiedEvidence = capabilitySummary.qualified.slice(0, 30).join("; ");
