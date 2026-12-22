@@ -11,6 +11,7 @@ def load(name, path):
     return module
 
 growth = load("jarvis_capability_growth_orchestration_test", "scripts/jarvis_capability_growth.py")
+evaluator = load("jarvis_three_engine_evaluator_test", "scripts/jarvis_self_improvement_evaluator.py")
 orchestrator = load("jarvis_three_engine_orchestrator_test", "scripts/jarvis_three_engine_orchestrator.py")
 
 
@@ -49,6 +50,35 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertEqual("identified", result["engine_handoffs"]["capability_growth"]["status"])
         self.assertEqual("completed", result["engine_handoffs"]["self_improvement"]["status"])
         self.assertTrue(result["engine_handoffs"]["self_improvement"]["validated_execution"])
+        self.assertFalse(result["engine_handoffs"]["capability_growth"]["permissions_granted"])
+
+    def test_real_evaluator_decision_flows_into_capability_growth_and_executor(self):
+        mission = {"mission_id": "three-engine-e2e", "tasks": [
+            {"id": "brain", "title": "Brain orchestration", "status": "completed",
+             "depends_on": [], "evidence": [{"passed": True, "revision": "a" * 40}]},
+            {"id": "voice", "title": "Voice specialist", "status": "failed",
+             "depends_on": [], "evidence": [{"passed": False, "check": "wake_word"}]},
+        ]}
+        decision = evaluator.evaluate_and_decide(mission, {})
+        self.assertEqual("voice", decision["selected"]["target_id"])
+
+        observed_gap_counts = []
+        def execute():
+            observed_gap_counts.append(len(self.engine.list_gaps()))
+            return {
+                "ok": True, "status": "completed", "revision": "b" * 40,
+                "changed_files": ["app/src/main/Voice.kt", "app/src/test/VoiceTest.kt"],
+                "validation_attempt_id": "attempt-e2e-001",
+                "validation_receipt_sha256": "f" * 64,
+                "validation_workspace_digest": "c" * 64,
+            }
+
+        result = orchestrator.execute_evaluated_cycle(decision, self.engine, execute)
+        self.assertEqual([1], observed_gap_counts)
+        self.assertEqual(decision["evaluation_id"], result["engine_handoffs"]["evaluation"]["evaluation_id"])
+        self.assertEqual("voice", result["engine_handoffs"]["evaluation"]["target_id"])
+        self.assertTrue(result["engine_handoffs"]["self_improvement"]["validated_execution"])
+        self.assertEqual("identified", self.engine.list_gaps()[0]["status"])
         self.assertFalse(result["engine_handoffs"]["capability_growth"]["permissions_granted"])
 
     def test_verified_supervisor_receipt_identity_reaches_three_engine_handoff(self):
@@ -126,6 +156,7 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         def execute():
             return {
                 "ok": True, "status": "completed", "revision": "c" * 40,
+                "workspace": str(workspace),
                 "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
                 "validation_attempt_id": "attempt-candidate-001",
                 "validation_receipt_sha256": "a" * 64,
@@ -148,6 +179,72 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertEqual("candidate_proposed", self.engine.list_gaps()[0]["status"])
         self.assertFalse(handoff["permissions_granted"])
         self.assertIsNone(self.engine.list_records()[0]["validation"])
+
+    def test_candidate_file_manifest_must_match_the_validated_execution(self):
+        workspace = Path(self.temp.name) / "workspace-mismatch"
+        (workspace / "scripts").mkdir(parents=True)
+        (workspace / "tests").mkdir()
+        (workspace / "scripts" / "voice.py").write_text("def transcribe(audio): return audio\\n")
+        (workspace / "tests" / "test_voice.py").write_text("def test_transcribe(): assert True\\n")
+
+        def execute():
+            return {
+                "ok": True, "status": "completed", "revision": "c" * 40,
+                "workspace": str(workspace),
+                "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "validation_attempt_id": "attempt-candidate-mismatch",
+                "validation_receipt_sha256": "a" * 64,
+                "validation_workspace_digest": "b" * 64,
+                "capability_candidate": {
+                    "manifest": {
+                        "name": "voice-unbound", "version": "1.0.0",
+                        "description": "Candidate with a mismatched validated file manifest.",
+                        "required_scopes": ["jarvis:internal"],
+                    },
+                    "workspace": str(workspace),
+                    "changed_files": ["scripts/voice.py"],
+                },
+            }
+
+        result = orchestrator.execute_evaluated_cycle(self.decision, self.engine, execute)
+        handoff = result["engine_handoffs"]["capability_growth"]
+        self.assertTrue(result["engine_handoffs"]["self_improvement"]["validated_execution"])
+        self.assertEqual("candidate_blocked_unbound_to_validation", handoff["candidate_state"])
+        self.assertEqual([], self.engine.list_records())
+        self.assertEqual("identified", self.engine.list_gaps()[0]["status"])
+
+    def test_candidate_workspace_must_match_the_validated_executor_workspace(self):
+        workspace = Path(self.temp.name) / "validated-workspace"
+        other_workspace = Path(self.temp.name) / "other-workspace"
+        for root in (workspace, other_workspace):
+            (root / "scripts").mkdir(parents=True)
+            (root / "tests").mkdir()
+            (root / "scripts" / "voice.py").write_text("def transcribe(audio): return audio\\n")
+            (root / "tests" / "test_voice.py").write_text("def test_transcribe(): assert True\\n")
+
+        def execute():
+            return {
+                "ok": True, "status": "completed", "revision": "d" * 40,
+                "workspace": str(workspace),
+                "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "validation_attempt_id": "attempt-candidate-workspace",
+                "validation_receipt_sha256": "e" * 64,
+                "validation_workspace_digest": "f" * 64,
+                "capability_candidate": {
+                    "manifest": {
+                        "name": "voice-other-workspace", "version": "1.0.0",
+                        "description": "Candidate from a different workspace than the validated run.",
+                        "required_scopes": ["jarvis:internal"],
+                    },
+                    "workspace": str(other_workspace),
+                    "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                },
+            }
+
+        result = orchestrator.execute_evaluated_cycle(self.decision, self.engine, execute)
+        handoff = result["engine_handoffs"]["capability_growth"]
+        self.assertEqual("candidate_blocked_unbound_to_validation", handoff["candidate_state"])
+        self.assertEqual([], self.engine.list_records())
 
     def test_gap_recording_is_idempotent_for_same_evaluation_and_target(self):
         first = self.engine.identify_gap(self.decision)
