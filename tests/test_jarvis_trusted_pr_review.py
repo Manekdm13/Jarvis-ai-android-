@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from jarvis_trusted_pr_review import (
     ReviewError, canonical_changed_path, current_main_pr_numbers,
-    decode_python_content, parse_workflow_run_event, review_changed_files,
+    decode_python_content, github_api_content_path, parse_workflow_run_event, review_changed_files,
     validate_canonical_pull_request, validate_regular_git_blob_entry,
 )
 
@@ -71,6 +71,14 @@ class TrustedReviewTests(unittest.TestCase):
         for path in ("../secret", "/etc/passwd", "a\\b", "a//b", "a/./b", "a/../b", "a\nb"):
             self.assertFalse(canonical_changed_path(path), path)
         self.assertTrue(canonical_changed_path("worker/src/mission.ts"))
+
+    def test_github_api_content_path_escapes_query_and_fragment_characters(self):
+        self.assertEqual(
+            "scripts/a%3Fb%23c.py",
+            github_api_content_path("scripts/a?b#c.py"),
+        )
+        with self.assertRaises(ReviewError):
+            github_api_content_path("../escape.py")
 
     def test_requires_regression_tests_for_worker_and_python_sources(self):
         worker_findings = review_changed_files([
