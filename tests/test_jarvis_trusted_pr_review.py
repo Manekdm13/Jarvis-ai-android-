@@ -144,6 +144,14 @@ class TrustedReviewTests(unittest.TestCase):
         self.assertIn(("trusted_review_control_changed", ".github/workflows/android.yml"), flagged)
         self.assertIn(("trusted_review_control_changed", "scripts/jarvis_trusted_pr_review.py"), flagged)
 
+    def test_removed_file_without_patch_is_not_silently_ignored(self):
+        findings = review_changed_files([
+            {"filename": "worker/src/deleted.ts", "status": "removed"},
+            {"filename": "worker/test/deleted.test.ts", "status": "modified",
+             "patch": "@@ -1 +1 @@\n-old\n+assert.equal(true, true);"},
+        ], {})
+        self.assertIn("review_patch_unavailable", {f["rule"] for f in findings})
+
     def test_refuses_more_than_300_changed_files(self):
         findings = review_changed_files([{}] * 301, {})
         self.assertIn("changed_file_list_invalid", {f["rule"] for f in findings})
