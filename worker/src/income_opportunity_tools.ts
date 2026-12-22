@@ -127,13 +127,13 @@ const CAPABILITY_MATCH_RULES: Array<{
 ];
 
 const OWNER_REQUIREMENT_PATTERNS: Array<[RegExp, string]> = [
-  [/\\b(?:licensed?|licen[cs]e|certified|certification|professional registration)\\b/i,
+  [/\b(?:licensed?|licen[cs]e|certified|certification|professional registration)\b/i,
     "The listing names a licence, certification or professional registration; the account owner's genuine status must be checked."],
-  [/\\b(?:degree required|bachelor'?s degree required|master'?s degree required|phd required)\\b/i,
+  [/\b(?:degree required|bachelor'?s degree required|master'?s degree required|phd required)\b/i,
     "The listing requires a formal degree; JARVIS cannot substitute its capabilities for the human account holder's qualification."],
-  [/\\b(?:citizen only|must be a citizen|work authorization required|visa sponsorship unavailable|right to work)\\b/i,
+  [/\b(?:citizen only|must be a citizen|work authorization required|visa sponsorship unavailable|right to work)\b/i,
     "The listing has a citizenship or work-authorization condition that must be checked for the account owner."],
-  [/\\b(?:on[- ]site|in[- ]person|physical presence|must be human|human only|native speaker|personal video|voice recording)\\b/i,
+  [/\b(?:on[- ]site|in[- ]person|physical presence|must be human|human only|native speaker|personal video|voice recording)\b/i,
     "The listing appears to require human presence, identity, speech or judgment; JARVIS must not impersonate a person."],
 ];
 
@@ -174,12 +174,17 @@ function assessIncomeLeadForJarvis(
         ? " (missing tools: " + match.missingTools.join(", ") + ")"
         : " (registered, but not independently qualified)"
     ));
+  if (capabilityMatches.length === 0) {
+    capabilityGaps.push(
+      "No registered JARVIS execution tool matched the listing text; the three-engine evaluator must map the full brief to a bounded capability gap.",
+    );
+  }
   const globalExecutionBlockers = [
     ...capabilitySummary.missing,
     ...capabilitySummary.wiredUnqualified,
   ].slice(0, 8);
   const enoughDetails = lead.title.trim().length >= 8 && lead.snippet.trim().length >= 40;
-  const selfImprovementPotential = ownerRequirements.length === 0 &&
+  const selfImprovementPotential = enoughDetails && ownerRequirements.length === 0 &&
     (capabilityGaps.length > 0 || capabilityMatches.length === 0);
   const status: IncomeLeadAssessment["status"] = ownerRequirements.length > 0
     ? "owner_requirement_review"
