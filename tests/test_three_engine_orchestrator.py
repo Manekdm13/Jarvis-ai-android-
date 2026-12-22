@@ -201,6 +201,60 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
         self.assertFalse(handoff["permissions_granted"])
         self.assertIsNone(self.engine.list_records()[0]["validation"])
 
+    def test_post_validation_file_mutation_blocks_capability_packaging(self):
+        workspace = Path(self.temp.name) / "workspace-mutated-after-validation"
+        (workspace / "scripts").mkdir(parents=True)
+        (workspace / "tests").mkdir()
+        source = workspace / "scripts" / "voice.py"
+        test_file = workspace / "tests" / "test_voice.py"
+        source.write_text("def transcribe(audio): return audio\n")
+        test_file.write_text("def test_transcribe(): assert True\n")
+        files = ["scripts/voice.py", "tests/test_voice.py"]
+
+        def execute():
+            validated_hashes = _file_hashes(workspace, files)
+            # Simulate a concurrent change after the signed snapshot passed tests.
+            source.write_text("def transcribe(audio): return 'tampered'\n")
+            return {
+                "ok": True, "status": "completed", "revision": "c" * 40,
+                "workspace": str(workspace), "changed_files": files,
+                "validation_attempt_id": "attempt-candidate-race",
+                "validation_receipt_sha256": "a" * 64,
+                "validation_workspace_digest": "b" * 64,
+                "validation_file_sha256": validated_hashes,
+                "capability_candidate": {
+                    "manifest": {
+                        "name": "voice-race-blocked", "version": "1.0.0",
+                        "description": "Must not package bytes changed after the validation receipt.",
+                        "required_scopes": ["jarvis:internal"],
+                    },
+                    "workspace": str(workspace), "changed_files": files,
+                },
+            }
+
+        result = orchestrator.execute_evaluated_cycle(self.decision, self.engine, execute)
+        handoff = result["engine_handoffs"]["capability_growth"]
+        self.assertTrue(result["engine_handoffs"]["self_improvement"]["validated_execution"])
+        self.assertEqual("candidate_packaging_blocked", handoff["candidate_state"])
+        self.assertIn("differ from the independently validated workspace snapshot", handoff["candidate_error"])
+        self.assertEqual([], self.engine.list_records())
+        self.assertEqual("identified", self.engine.list_gaps()[0]["status"])
+
+    def test_verified_cycle_without_per_file_hashes_is_not_marked_validated(self):
+        result = orchestrator.execute_evaluated_cycle(
+            self.decision, self.engine,
+            lambda: {
+                "ok": True, "status": "completed", "revision": "d" * 40,
+                "changed_files": ["scripts/voice.py", "tests/test_voice.py"],
+                "validation_attempt_id": "attempt-missing-file-hashes",
+                "validation_receipt_sha256": "e" * 64,
+                "validation_workspace_digest": "f" * 64,
+            },
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual("blocked", result["status"])
+        self.assertFalse(result["engine_handoffs"]["self_improvement"]["validated_execution"])
+
     def test_candidate_file_manifest_must_match_the_validated_execution(self):
         workspace = Path(self.temp.name) / "workspace-mismatch"
         (workspace / "scripts").mkdir(parents=True)
