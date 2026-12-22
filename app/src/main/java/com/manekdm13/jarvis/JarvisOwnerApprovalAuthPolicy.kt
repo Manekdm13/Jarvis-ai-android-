@@ -23,10 +23,12 @@ internal object JarvisOwnerApprovalAuthPolicy {
         sdkInt: Int,
         userAuthenticationRequired: Boolean,
         userAuthenticationType: Int,
-        validityDurationSeconds: Int
+        validityDurationSeconds: Int,
+        authenticationEnforcedBySecureHardware: Boolean
     ): Boolean =
         sdkInt >= MIN_SUPPORTED_API &&
             userAuthenticationRequired &&
             userAuthenticationType == KeyProperties.AUTH_DEVICE_CREDENTIAL &&
-            validityDurationSeconds == -1
+            validityDurationSeconds == -1 &&
+            authenticationEnforcedBySecureHardware
 }
