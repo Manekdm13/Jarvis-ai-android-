@@ -38,6 +38,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test autonomous pre-test patch review gate
         run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
+      - name: Test trusted main-branch static review
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_trusted_pr_review.py' -v
+      - name: Compile trusted static review implementation
+        run: python3 -m py_compile scripts/jarvis_trusted_pr_review.py
       - name: Test self-improvement validation subprocess runner
         timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
