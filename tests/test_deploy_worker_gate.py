@@ -15,6 +15,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("default: false", self.source)
         self.assertIn("inputs.deploy_production == true", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
+        self.assertIn("github.actor == 'Manekdm13'", self.source)
         self.assertNotIn("\n  push:", self.source)
         self.assertNotIn("\n  pull_request:", self.source)
 
