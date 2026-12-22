@@ -259,7 +259,8 @@ internal class JarvisOwnerApprovalSigner {
             sdkInt = Build.VERSION.SDK_INT,
             userAuthenticationRequired = info.isUserAuthenticationRequired,
             userAuthenticationType = info.userAuthenticationType,
-            validityDurationSeconds = info.userAuthenticationValidityDurationSeconds
+            validityDurationSeconds = info.userAuthenticationValidityDurationSeconds,
+            authenticationEnforcedBySecureHardware = info.isUserAuthenticationRequirementEnforcedBySecureHardware
         )
     }
 
