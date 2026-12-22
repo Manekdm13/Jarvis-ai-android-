@@ -50,6 +50,19 @@ internal class JarvisSelfImprovementMissionStore(context: Context) :
                 it.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
         }
 
+    /**
+     * Return owner-approved missions that are still waiting for the external
+     * dedicated-host gate. This never changes their execution state; a caller
+     * must independently query the Worker readiness gate and supply a fresh,
+     * host-verifiable per-attempt owner approval before dispatch.
+     */
+    fun findApprovedWaitingForDedicatedHostMissions(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST
+        }
+
     /** Only explicitly recorded pre-gate Termux missions may use its pause queue. */
     fun findLegacyTermuxMissionsToPause(nowMillis: Long): List<JarvisSelfImprovementMission> =
         loadAll().filter {
