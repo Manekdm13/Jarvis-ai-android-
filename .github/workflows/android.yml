@@ -49,12 +49,14 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_jarvis_capability_growth.py' -v
       - name: Test integrated three-engine execution hand-offs
         run: python3 -m unittest discover -s tests -p 'test_three_engine_orchestrator.py' -v
+      - name: Test safe Hugging Face model discovery
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_hf_model_lab.py' -v
       - name: Test signed capability trust providers
         run: python3 -m unittest discover -s tests -p 'test_jarvis_trust_providers.py' -v
       - name: Test workspace capability trust wiring
         run: python3 -m unittest discover -s tests -p 'test_jarvis_workspace_trust_wiring.py' -v
       - name: Compile autonomous self-improvement and capability-growth scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_trust_providers.py scripts/jarvis_life_improvement.py
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_hf_model_lab.py scripts/jarvis_trust_providers.py scripts/jarvis_life_improvement.py
       - name: Test production Worker deployment gates
         run: python3 -m unittest discover -s tests -p 'test_deploy_worker_gate.py' -v
       - name: Test Android release source and signing gates
