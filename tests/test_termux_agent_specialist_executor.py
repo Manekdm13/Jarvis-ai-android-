@@ -1016,7 +1016,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("proposed", candidates[0]["status"])
         self.assertRegex(candidates[0]["artifact_sha256"], r"^[0-9a-f]{64}$")
         self.assertIsNone(candidates[0]["validation"])
-        self.assertEqual("identified", growth_engine.list_gaps()[0]["status"])
+        self.assertEqual("candidate_proposed", growth_engine.list_gaps()[0]["status"])
 
         cycle_id = self.mission["id"] + "-c1"
         cycle_record = workspace._LEDGER.load_mission(
