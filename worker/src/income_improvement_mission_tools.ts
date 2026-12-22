@@ -38,6 +38,7 @@ export type PersistIncomeMission = (
   state: string;
   contractSha256: string;
   workflowId: string;
+  createdAtMillis: number;
 }>;
 
 type ImprovementRule = {
@@ -386,6 +387,10 @@ export function registerIncomeImprovementMissionTools(
         missionState: persisted.state,
         workflowId: persisted.workflowId,
         contractSha256: persisted.contractSha256,
+        createdAtMillis: persisted.createdAtMillis,
+        expiresAtMillis: persisted.createdAtMillis + 7 * 24 * 60 * 60 * 1000,
+        allowedPaths: plan.input.allowed_paths,
+        resourceLimits: plan.input.resource_limits,
         sourceUrl: input.listing_url,
         sourceEvidence: "unverified_full_listing_text",
         externalActionPerformed: false,
