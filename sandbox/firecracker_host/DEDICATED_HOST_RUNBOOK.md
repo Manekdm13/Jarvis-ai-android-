@@ -74,10 +74,12 @@ receipt-bound summary is reported.
    device access, KVM access, shell interface, or permission to modify the host
    runtime configuration.
 5. Queue a `firecracker_execution` task to the dedicated host's device ID only
-   after a real owner-signed mission envelope has been prepared. The current
-   bootstrap-only queue route is an administrative provisioning/test path; the
-   Android signed-dispatch flow has not yet been extended to select a host target.
-   Do not use this as a production mission dispatch path.
+   after a real owner-signed mission envelope has been prepared. Android now has a
+   separate paired-host identity and a guarded signed-dispatch adapter; the adapter
+   first checks the Worker readiness gate and then validates the exact per-attempt
+   owner approval. It is not yet driven by a complete trusted attempt-snapshot
+   provider or canonical mission/result synchronizer, so it is not yet a production
+   mission dispatch path.
 
 ### Broker acceptance and remaining integration
 
@@ -91,10 +93,11 @@ receipt-bound summary is reported.
   provisioned runtime factory must still verify the owner signature and exact
   mission/task/profile binding before the supervisor launches a guest.
 - This transport code and its CI tests do not provision the dedicated host,
-  create production credentials, qualify the host, or enable execution. Android
-  mission approval → host-target selection → signed Worker dispatch remains the
-  next integration task. Until that is implemented and independently qualified,
-  missions must remain waiting/blocked.
+  create production credentials, qualify the host, or enable execution. The Android
+  paired-host dispatch adapter now supports the signed queue hand-off, but a trusted
+  attempt-snapshot provider and canonical D1/Workflow result synchronization are
+  still missing. No main-chat command may dispatch a guest until those services are
+  integrated and independently qualified.
 
 
 ## Production deployment gate
@@ -105,6 +108,47 @@ The manual Worker deployment workflow is fail-closed until the dedicated host is
 - Set `JARVIS_FIRECRACKER_HOST_QUALIFIED=true` only after the host, runtime factory, observer, immutable image, owner-key pinning, teardown, and receipt-binding acceptance tests have all passed on the actual production host.
 - The workflow checks that the configured host ID has an active Worker device record, a non-empty device-token hash, an active paired P-256 app key, and a broker heartbeat within the last five minutes before applying D1 migrations or deploying the Worker.
 - The GitHub-hosted KVM smoke test is necessary but does not qualify a production host. Never set the qualification variable based only on CI.
+
+## Paired Android readiness and dispatch preflight
+
+The paired-device API now exposes `POST /v1/missions/host/status`. It requires the
+Android installation's paired P-256 request signature and reports a dispatch
+readiness snapshot only when all of these conditions hold:
+
+- The administrator-controlled `JARVIS_FIRECRACKER_HOST_QUALIFIED` value is
+  exactly `true`.
+- `JARVIS_FIRECRACKER_HOST_DEVICE_ID` is a valid configured device identity.
+- The matching Worker device is active, has a non-empty token hash, and has an
+  active paired P-256 app key.
+- The broker has refreshed `devices.last_seen_at` within the previous five
+  minutes. An authenticated idle `/v1/device/tasks/next` poll now refreshes this
+  heartbeat as well as the existing claim/renew operations.
+
+The manual deploy workflow passes those same checked GitHub Actions variables
+into the Worker through Wrangler `--var` arguments. This prevents the deploy
+preflight from passing while the runtime endpoint silently sees an empty host
+configuration. In the Android app, `host status` displays this readiness result.
+
+`dispatchDedicatedHost` no longer trusts a locally stored
+`DEDICATED_HOST_QUALIFIED` enum. It accepts only a persisted, owner-approved,
+unexpired mission that is still waiting for the host gate, confirms the server
+readiness result refers to the exact paired host ID, validates the bounded
+per-attempt approval envelope, and then signs the Worker queue request with the
+host-specific Android Keystore identity. Local mission state is never promoted
+by this check.
+
+This endpoint is **not** a host attestation and does not authorize execution:
+`executionEnabled` remains false. The root-owned host service still independently
+verifies its signed qualification manifest, pinned owner key, exact source
+revision, workspace digest, fencing token, resource limits, and detached
+per-attempt owner signature before a guest may start.
+
+The remaining phone-to-host integration blockers are a trusted source of the
+fresh attempt snapshot (attempt/task IDs, exact workspace digest, fencing token,
+fixed profile/check, resource limits and network policy) and a verifier-backed
+canonical D1/Workflow hand-off for host claim, result, receipt and completion.
+Until those are connected, the Android readiness command is diagnostic and the
+signed dispatch helper is not presented as an end-to-end user workflow.
 
 ## Safety gate
 
