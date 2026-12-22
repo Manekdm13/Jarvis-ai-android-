@@ -253,7 +253,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertRegex(result["receipt_sha256"], r"^[0-9a-f]{64}$")
         self.assertEqual(
             {"scripts/validated.py": manifest["files"][0]["sha256"]},
-            result["validation_file_sha256"],
+            result["workspace_file_sha256"],
         )
 
     def test_configured_supervisor_adapter_rejects_unverified_or_wrong_revision_evidence(self):
