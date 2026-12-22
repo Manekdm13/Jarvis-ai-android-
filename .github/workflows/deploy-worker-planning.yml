@@ -59,6 +59,7 @@ jobs:
           const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
           const required = [
+            "strict-review",
             "income-research-validation",
             "worker-typecheck",
             "build",
