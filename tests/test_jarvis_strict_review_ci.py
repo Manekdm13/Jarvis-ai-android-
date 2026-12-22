@@ -8,6 +8,12 @@ SPEC = importlib.util.spec_from_file_location("jarvis_strict_review_ci_test", RE
 review = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(review)
 
+PATCH_REVIEW = REVIEW.parent / "jarvis_patch_review.py"
+PATCH_SPEC = importlib.util.spec_from_file_location("jarvis_patch_review_test", PATCH_REVIEW)
+patch_review = importlib.util.module_from_spec(PATCH_SPEC)
+PATCH_SPEC.loader.exec_module(patch_review)
+review.review_diff = patch_review.review_diff
+
 
 class StrictReviewCiTests(unittest.TestCase):
     def test_missing_matching_tests_blocks_source_change(self):
