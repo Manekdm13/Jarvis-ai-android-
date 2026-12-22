@@ -223,7 +223,7 @@ test("qualified capability matches still require a practical task test before co
   const qualifications = {
     evidence: {
       businessResearchDeliveryQualified: true,
-      marketplaceOAuthScopesQualified: true,
+      artifactDeliveryQualified: true,
     },
     attestation: {
       status: "verified",
@@ -231,7 +231,7 @@ test("qualified capability matches still require a practical task test before co
       signingKeyId: "income-qualification-p256-v1",
       issuedAt: new Date(now - 1_000).toISOString(),
       expiresAt: new Date(now + 60_000).toISOString(),
-      qualifiedCapabilities: ["businessResearchDeliveryQualified", "marketplaceOAuthScopesQualified"],
+      qualifiedCapabilities: ["businessResearchDeliveryQualified", "artifactDeliveryQualified"],
       evidenceReferences: [
         {
           qualification: "businessResearchDeliveryQualified",
@@ -240,8 +240,8 @@ test("qualified capability matches still require a practical task test before co
           qualifiedAt: new Date(now - 2_000).toISOString(),
         },
         {
-          qualification: "marketplaceOAuthScopesQualified",
-          evidenceId: "marketplace-delivery-qualification",
+          qualification: "artifactDeliveryQualified",
+          evidenceId: "artifact-delivery-qualification",
           evidenceSha256: "b".repeat(64),
           qualifiedAt: new Date(now - 2_000).toISOString(),
         },
