@@ -149,6 +149,13 @@ class StrictReviewCiTests(unittest.TestCase):
     def test_empty_diff_fails_closed(self):
         self.assertIn("empty_review_diff", {item["rule"] for item in review.review_diff("")})
 
+    def test_live_gateway_signing_secret_is_never_injected_into_pull_request_runs(self):
+        workflow = (REVIEW.parents[1] / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        self.assertEqual(2, workflow.count("github.event_name == 'push' && github.ref == 'refs/heads/main'"))
+        self.assertEqual(2, workflow.count("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"))
+        self.assertNotIn("if: vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE", workflow)
+        self.assertEqual(1, workflow.count("JARVIS_CI_PRIVATE_KEY_PEM: ${{ secrets.JARVIS_CI_PRIVATE_KEY_PEM }}"))
+
 
 if __name__ == "__main__":
     unittest.main()
