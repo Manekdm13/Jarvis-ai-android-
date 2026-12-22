@@ -225,8 +225,8 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
     def test_approval_scope_rejects_windows_control_and_credential_paths(self):
         unsafe_paths = [
             "C:/private/source",
-            "scripts/\\\\private.py",
-            "scripts/\\x01hidden.py",
+            "scripts/" + "\\\\" + "private.py",
+            "scripts/" + chr(1) + "hidden.py",
             "scripts/credentials.json",
             "scripts/service-account.json",
             "scripts/firebase-adminsdk-prod.json",
