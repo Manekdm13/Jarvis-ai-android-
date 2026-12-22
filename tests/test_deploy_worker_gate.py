@@ -26,6 +26,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
 
     def test_all_production_checks_are_required_to_succeed(self):
         for check in (
+            "strict-review",
             "worker-validation",
             "income-research-validation",
             "worker-typecheck",
