@@ -38,6 +38,7 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertLess(signing, publishing)
         for check in (
             "strict-review",
+            "worker-validation",
             "income-research-validation",
             "live-browser-run",
             "worker-typecheck",
