@@ -122,6 +122,46 @@ internal class JarvisDevicePairingClient(context: Context) {
         signer.update(canonical.toByteArray(Charsets.UTF_8))
         return mapOf("X-Jarvis-Device-Id" to deviceId, "X-Jarvis-Timestamp" to timestamp, "X-Jarvis-Nonce" to nonce, "X-Jarvis-Signature" to base64Url(signer.sign()))
     }
+    /**
+     * Read the server-side dedicated-host readiness gate using this Android
+     * installation's paired-device P-256 key. The response is informational;
+     * the host service still verifies its own signed qualification and each
+     * exact owner approval before running any guest.
+     */
+    fun dedicatedHostReadiness(baseUrl: String): JSONObject {
+        val path = "/v1/missions/host/status"
+        val body = JSONObject()
+        val base = baseUrl.trim().trimEnd('/')
+        require(base.startsWith("https://")) { "Dedicated-host readiness requires an HTTPS gateway URL." }
+        val signedHeaders = signGatewayRequest("POST", path, body.toString())
+        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+            signedHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
+            val result = runCatching { JSONObject(text) }.getOrElse {
+                throw IllegalStateException("Dedicated-host readiness returned HTTP $status without valid JSON.")
+            }
+            if (status !in 200..299) {
+                throw IllegalStateException(
+                    result.optString("error").ifBlank { "Dedicated-host readiness returned HTTP $status." }
+                )
+            }
+            return result
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
     fun dispatch(baseUrl: String, payload: JSONObject): String {
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
