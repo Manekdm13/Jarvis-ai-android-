@@ -88,7 +88,7 @@ test("rejects approval paths, network policy and OS limits outside the canonical
     ...approval.resource_limits, wall_clock_ms: 60_001,
   } } }), /mission budgets/);
   await assert.rejects(snapshot({ approval: { resource_limits: {
-    ...approval.resource_limits, output_bytes: 1_000_001,
+    ...approval.resource_limits, output_bytes: 1_048_577,
   } } }), /mission budgets/);
 });
 
