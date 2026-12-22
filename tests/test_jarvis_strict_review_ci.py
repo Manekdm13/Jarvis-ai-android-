@@ -73,6 +73,23 @@ class StrictReviewCiTests(unittest.TestCase):
                 outside.unlink(missing_ok=True)
         self.assertIn("python_source_not_regular", {item["rule"] for item in findings})
 
+    def test_non_python_symlinked_source_is_rejected_from_exact_git_tree(self):
+        original_bytes = review.git_bytes
+
+        def fake_git_bytes(*args):
+            if args[:2] == ("--literal-pathspecs", "ls-tree"):
+                return b"120000 blob " + b"a" * 40 + b"\\tworker/src/link.ts\\0"
+            raise AssertionError("Unexpected git byte command: " + repr(args))
+
+        review.git_bytes = fake_git_bytes
+        try:
+            findings = review.review_change_set(
+                ["worker/src/link.ts"], require_test_pairing=False, head_sha="b" * 40,
+            )
+        finally:
+            review.git_bytes = original_bytes
+        self.assertIn("changed_path_not_regular", {item["rule"] for item in findings})
+
     def test_python_git_tree_lookup_treats_pathspec_magic_as_literal(self):
         calls = []
         original_bytes = review.git_bytes
@@ -157,7 +174,7 @@ class StrictReviewCiTests(unittest.TestCase):
         )
         for step_name in step_names:
             start = workflow.index(f"- name: {step_name}")
-            end = workflow.find("\\n      - name:", start + 1)
+            end = workflow.find("\n      - name:", start + 1)
             block = workflow[start:] if end < 0 else workflow[start:end]
             self.assertIn("if: >-", block)
             self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", block)
