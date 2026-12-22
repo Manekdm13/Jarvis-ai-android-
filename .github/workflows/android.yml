@@ -2,9 +2,9 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    # Feature/fix/docs branches are validated by pull_request; avoid duplicate full
-    # Android emulator runs for the same commit on both push and pull_request.
-    branches: [ "main", "feat/jarvis-direct-provider-routing-20261219" ]
+    # Stacked PR base filters are evaluated from the default-branch workflow.
+    # Run full acceptance directly on active development branches as well.
+    branches: [ "main", "feat/**", "fix/**", "docs/**", "test/**", "ci/**" ]
   pull_request:
     # Run acceptance on every PR target branch. Stacked PRs may target docs, fix,
     # feature, or integration branches, so a narrow base-branch allowlist is unsafe.
