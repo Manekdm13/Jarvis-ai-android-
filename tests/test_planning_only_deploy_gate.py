@@ -29,7 +29,7 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
         self.assertIn("SOURCE_REF", self.source)
         self.assertIn("^[0-9a-f]{40}$", self.source)
         self.assertIn('git merge-base --is-ancestor "$SOURCE_REF" origin/main', self.source)
-        for check in ("income-research-validation", "worker-typecheck", "build",
+        for check in ("strict-review", "income-research-validation", "worker-typecheck", "build",
                       "emulator-smoke-test", "live-self-improvement-integration",
                       "firecracker-unit-tests", "guest-image-build"):
             self.assertIn('"' + check + '"', self.source)
