@@ -162,8 +162,8 @@ function validatePathList(value: unknown, field: string): string[] {
   ]);
   const paths = decoded.map((path) => {
     if (typeof path !== "string" || !path || path.length > 180 || path.startsWith("/") ||
-        path.startsWith("\\\\") || path.includes("\\\\") ||
-        path.includes(String.fromCharCode(0)) || /[\\u0001-\\u001f\\u007f]/.test(path) ||
+        path.includes("\\\\") ||
+        path.includes(String.fromCharCode(0)) || Array.from(path).some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127) ||
         /^[A-Za-z]:/.test(path) ||
         path.split("/").some(part => !part || part === "." || part === "..")) {
       throw new MissionHostBridgeError(field + " contains an unsafe path.");
