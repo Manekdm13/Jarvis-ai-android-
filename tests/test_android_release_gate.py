@@ -18,6 +18,7 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertIn("inputs.confirm_release == true", self.source)
         self.assertIn("inputs.tag_name != ''", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
+        self.assertIn("github.actor == 'Manekdm13'", self.source)
         self.assertNotIn("\\n  pull_request:", self.source)
 
     def test_release_source_must_be_a_tag_merged_into_main(self):
