@@ -28,8 +28,7 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
 
     def test_exact_source_must_be_merged_and_checks_pass(self):
         self.assertIn('commits/$SOURCE_REF/status', self.source)
-        self.assertIn('item.context === "jarvis/trusted-static-review"', self.source)
-        self.assertIn('trustedReviews[0].state !== "success"', self.source)
+        self.assertIn('node scripts/jarvis_verify_trusted_review_status.mjs status.json', self.source)
         self.assertIn("SOURCE_REF", self.source)
         self.assertIn("^[0-9a-f]{40}$", self.source)
         self.assertIn('git merge-base --is-ancestor "$SOURCE_REF" origin/main', self.source)
