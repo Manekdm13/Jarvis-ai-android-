@@ -17,6 +17,7 @@ import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.t
 import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
 import { createD1TextArtifactCreator, registerIncomeWritingArtifactTool } from "./income_writing_artifact_tool.ts";
+import { registerIncomeImprovementMissionTools } from "./income_improvement_mission_tools.ts";
 import { createCsvArtifact, readIncomeArtifact, readIncomeArtifactForOwner } from "./income_artifact_store.ts";
 import {
   classifyProviderFailure,
@@ -1265,6 +1266,35 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   }
   registerFoodScienceTools(registry);
   registerServiceBusinessTools(registry);
+  if (env.DEVICE_DB && env.MISSION_WORKFLOW) {
+    registerIncomeImprovementMissionTools(
+      registry,
+      deviceId,
+      () => registry.list().map((tool) => tool.name),
+      loadIncomeQualification,
+      async (input, ownerDeviceId) => {
+        const mission = await createCanonicalMission(env.DEVICE_DB as any, input, ownerDeviceId);
+        try {
+          await env.MISSION_WORKFLOW!.create({
+            id: input.mission_id,
+            params: { missionId: input.mission_id, ownerDeviceId },
+          });
+        } catch {
+          try {
+            await env.MISSION_WORKFLOW!.get(input.mission_id);
+          } catch {
+            throw new Error("Canonical mission was persisted but its Workflow instance could not be confirmed. Reconcile mission " + input.mission_id + " before retrying.");
+          }
+        }
+        return {
+          missionId: input.mission_id,
+          state: String(mission.state),
+          contractSha256: String(mission.contract_sha256),
+          workflowId: input.mission_id,
+        };
+      },
+    );
+  }
   return { registry, router: new BrainToolRouter(registry, registry.list().map(tool => tool.name)) };
 }
 
