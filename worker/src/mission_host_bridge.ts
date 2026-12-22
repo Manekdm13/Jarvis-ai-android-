@@ -432,26 +432,26 @@ export async function recordVerifiedMissionHostResult(
   const receiptJson = canonicalMissionJson(input.response.receipt);
   const attemptUpdate = db.prepare(
     "UPDATE jarvis_mission_attempts SET status = 'succeeded', receipt_sha256 = ?, artifact_sha256 = ?, execution_receipt_json = ?, result_json = ?, result_sha256 = ?, updated_at_ms = ? WHERE attempt_id = ? AND mission_id = ? AND task_id = ? AND status IN ('issued','running') AND attempt_snapshot_sha256 = ? AND lease_expires_at_ms > ?"
-  ).bind(input.verified.receiptSha256, input.response.receipt.output_digest, receiptJson,
-    resultJson, input.verified.resultSha256, now, input.attemptId, input.missionId,
+  ).bind(verified.receiptSha256, input.response.receipt.output_digest, receiptJson,
+    resultJson, verified.resultSha256, now, input.attemptId, input.missionId,
     input.taskId, input.snapshotSha256, now);
   const taskUpdate = db.prepare(
     "UPDATE jarvis_mission_tasks SET state = 'completed', output_reference = ?, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND task_id = ? AND state IN ('assigned','running','validating') AND EXISTS (SELECT 1 FROM jarvis_mission_attempts WHERE attempt_id = ? AND status = 'succeeded' AND receipt_sha256 = ?)"
   ).bind("jarvis-attempt:" + input.attemptId,
-    JSON.stringify({ attempt_id: input.attemptId, receipt_sha256: input.verified.receiptSha256,
-      result_sha256: input.verified.resultSha256 }), now, input.missionId, input.taskId,
-    input.attemptId, input.verified.receiptSha256);
+    JSON.stringify({ attempt_id: input.attemptId, receipt_sha256: verified.receiptSha256,
+      result_sha256: verified.resultSha256 }), now, input.missionId, input.taskId,
+    input.attemptId, verified.receiptSha256);
   const missionUpdate = db.prepare(
     "UPDATE jarvis_missions SET revision = ?, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND owner_device_id = ? AND state = ? AND revision = ?"
   ).bind(nextRevision, JSON.stringify({ last_verified_attempt_id: input.attemptId,
-    last_verified_receipt_sha256: input.verified.receiptSha256,
-    last_verified_result_sha256: input.verified.resultSha256 }), now,
+    last_verified_receipt_sha256: verified.receiptSha256,
+    last_verified_result_sha256: verified.resultSha256 }), now,
     input.missionId, input.ownerDeviceId, String(mission.state), expectedRevision);
   const event = db.prepare(
     "INSERT INTO jarvis_mission_events (mission_id, sequence, event_type, from_state, to_state, payload_json, created_at_ms) SELECT ?, ?, 'mission.attempt.verified', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ? AND revision = ?)"
   ).bind(input.missionId, nextRevision, String(mission.state), String(mission.state),
     JSON.stringify({ attempt_id: input.attemptId, task_id: input.taskId,
-      receipt_sha256: input.verified.receiptSha256, result_sha256: input.verified.resultSha256 }),
+      receipt_sha256: verified.receiptSha256, result_sha256: verified.resultSha256 }),
     now, input.missionId, input.ownerDeviceId, nextRevision);
   const results = await db.batch([attemptUpdate, taskUpdate, missionUpdate, event]);
   if (results.length !== 4 || results.some(result => result.meta?.changes !== 1)) {
