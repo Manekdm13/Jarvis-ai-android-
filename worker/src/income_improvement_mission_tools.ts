@@ -429,7 +429,7 @@ export function registerIncomeImprovementMissionTools(
         result.externalActionPerformed === false &&
         result.executionEnabled === false &&
         result.marketplaceActionsEnabled === false &&
-        typeof result.objective === "string" && result.objective.length in { min: 100, max: 4000 } &&
+        typeof result.objective === "string" && result.objective.length >= 100 && result.objective.length <= 4000 &&
         result.sourceUrl === input.listing_url &&
         result.sourceEvidence === "unverified_full_listing_text" &&
         typeof result.contractSha256 === "string" && /^[a-f0-9]{64}$/.test(result.contractSha256) &&
