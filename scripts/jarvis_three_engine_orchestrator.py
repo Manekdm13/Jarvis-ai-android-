@@ -1,0 +1,122 @@
+"""Fail-closed hand-off coordinator for JARVIS's three engineering engines.
+
+The evaluator selects work, capability growth records the capability gap, and
+the self-improvement executor attempts the implementation. Artifact binding,
+trusted sandbox attestation, owner approval, and permission grants remain
+separate gates; this coordinator never fabricates any of them.
+"""
+from __future__ import annotations
+
+from typing import Callable
+
+
+class ThreeEngineOrchestrationError(RuntimeError):
+    """A three-engine hand-off was malformed or unsafe."""
+
+
+def execute_evaluated_cycle(
+    decision: dict,
+    capability_engine,
+    executor: Callable[[], dict],
+) -> dict:
+    """Record the evaluator's gap before dispatching one bounded implementation.
+
+    The executor is supplied by the existing isolated self-improvement runner.
+    A capability remains an identified gap until a real digest-pinned artifact
+    and trusted validation/approval evidence are supplied by their authorities.
+    """
+    if not isinstance(decision, dict) or not callable(executor):
+        raise ThreeEngineOrchestrationError("A decision and specialist executor are required.")
+    gap = capability_engine.identify_gap(decision)
+    if not isinstance(gap, dict) or gap.get("status") != "identified":
+        raise ThreeEngineOrchestrationError("Capability growth did not persist the evaluator gap.")
+
+    result = executor()
+    if not isinstance(result, dict):
+        raise ThreeEngineOrchestrationError("Self-improvement executor returned no structured result.")
+
+    status = str(result.get("status") or "unknown")
+    revision = result.get("revision")
+    changed_files = result.get("changed_files")
+    attempt_id = result.get("validation_attempt_id")
+    receipt_digest = result.get("validation_receipt_sha256")
+    workspace_digest = result.get("validation_workspace_digest")
+    passed = (
+        result.get("ok") is True
+        and status == "completed"
+        and isinstance(revision, str)
+        and len(revision) == 40
+        and all(char in "0123456789abcdef" for char in revision)
+        and isinstance(changed_files, list)
+        and bool(changed_files)
+        and isinstance(attempt_id, str)
+        and 1 <= len(attempt_id) <= 64
+        and isinstance(receipt_digest, str)
+        and len(receipt_digest) == 64
+        and all(char in "0123456789abcdef" for char in receipt_digest)
+        and isinstance(workspace_digest, str)
+        and len(workspace_digest) == 64
+        and all(char in "0123456789abcdef" for char in workspace_digest)
+    )
+    candidate = result.get("capability_candidate")
+    candidate_record = None
+    candidate_error = None
+    if candidate is not None and not passed:
+        candidate_state = "candidate_blocked_unverified_execution"
+        candidate_error = "Candidate packaging requires a changed revision and verified supervisor receipt."
+    elif candidate is not None:
+        if not isinstance(candidate, dict):
+            raise ThreeEngineOrchestrationError("Capability candidate metadata must be an object.")
+        try:
+            candidate_record = capability_engine.package_candidate(
+                gap["gap_id"],
+                manifest=candidate.get("manifest"),
+                workspace=candidate.get("workspace"),
+                changed_files=candidate.get("changed_files"),
+            )
+            candidate_state = "candidate_proposed"
+        except Exception as exc:
+            # Preserve the successful execution proof separately from a failed
+            # capability artifact packaging attempt.
+            candidate_error = str(exc)[:500]
+            candidate_state = "candidate_packaging_blocked"
+    else:
+        candidate_state = "awaiting_implementation_artifact"
+
+    handoffs = {
+        "evaluation": {
+            "evaluation_id": decision["evaluation_id"],
+            "decision_type": decision["decision_type"],
+            "target_id": gap["target_id"],
+        },
+        "capability_growth": {
+            "gap_id": gap["gap_id"],
+            "status": gap["status"],
+            "candidate_state": candidate_state,
+            "capability_name": candidate_record["capability"]["name"] if candidate_record else None,
+            "artifact_sha256": candidate_record["capability"]["artifact_sha256"] if candidate_record else None,
+            "candidate_error": candidate_error,
+            "permissions_granted": False,
+            "next_gate": (
+                "independent_research_and_trusted_sandbox_attestation"
+                if candidate_record else "digest_pinned_artifact_and_trusted_sandbox_attestation"
+            ),
+        },
+        "self_improvement": {
+            "status": status,
+            "validated_execution": passed,
+            "revision": result.get("revision"),
+            "validation_attempt_id": result.get("validation_attempt_id"),
+            "validation_receipt_sha256": result.get("validation_receipt_sha256"),
+            "validation_workspace_digest": result.get("validation_workspace_digest"),
+        },
+    }
+    return {
+        **result,
+        "engine_handoffs": handoffs,
+        "evidence": (
+            str(result.get("evidence") or "")
+            + " Three-engine hand-off recorded: evaluator decision persisted as a capability gap before isolated execution. "
+            + "No capability was promoted and no permission was granted."
+        ).strip(),
+    }

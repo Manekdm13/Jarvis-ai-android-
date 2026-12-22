@@ -42,6 +42,19 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
         result = evaluator.evaluate_and_decide(mission, state)
         self.assertEqual("voice", result["selected"]["target_id"])
 
+    def test_recent_verified_improvement_rotates_to_another_specialist(self):
+        mission = {"tasks": [
+            {"id": "brain", "title": "Brain", "status": "pending", "evidence": []},
+            {"id": "voice", "title": "Voice", "status": "pending", "evidence": []},
+        ]}
+        state = {"cycle_history": [
+            {"outcome": "improved", "target_id": "brain", "target": "Brain",
+             "revision": "a" * 40, "changed_files": ["worker/src/brain.ts"]}
+        ]}
+        result = evaluator.evaluate_and_decide(mission, state)
+        self.assertEqual("voice", result["selected"]["target_id"])
+        self.assertEqual(1, result["recent_improvement_count"])
+
     def test_healthy_ledger_selects_cross_specialist_integration(self):
         mission = {"mission_id": "mission-2", "tasks": [
             {"id": "brain", "status": "completed", "evidence": [{"passed": True}]},

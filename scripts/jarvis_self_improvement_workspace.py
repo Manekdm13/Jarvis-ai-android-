@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -34,13 +35,31 @@ PROTECTED = re.compile(
     r"\.(pem|key|p12|pfx|keystore|jks|mobileprovision)$",
     re.IGNORECASE,
 )
-BASE_VALIDATION_CHECKS = ["python_tests", "worker_tests"]
+BASE_VALIDATION_CHECKS = ["python_tests"]
+WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
 
+def normalize_patch_file_separators(patch_text: str) -> str:
+    """Remove model-added blank separators between adjacent unified-diff files.
+
+    Git's apply parser expects the next diff header immediately after the
+    previous file block. Preserve blank lines inside hunks and file content;
+    normalize only whitespace directly before a new file header.
+    """
+    if not isinstance(patch_text, str):
+        raise WorkspaceError("Patch content must be text.")
+    return re.sub(r"\n[ \t]*\n(?=diff --git )", "\n", patch_text)
+
 def validation_checks_for_paths(paths):
-    """Run Android checks only when the changed paths belong to the Android build."""
+    """Select only suites affected by the changed source paths.
+
+    Python-only engine changes can use the currently implemented fixed guest
+    profile. Worker and Android changes retain their own required suites; they
+    are never silently represented as Python validation.
+    """
     normalized = [Path(str(path)).as_posix() for path in paths if isinstance(path, str)]
+    worker_changed = any(path.startswith("worker/") for path in normalized)
     android_changed = any(
         path.startswith(("app/", "gradle/", "buildSrc/")) or
         path in {
@@ -50,7 +69,12 @@ def validation_checks_for_paths(paths):
         }
         for path in normalized
     )
-    return BASE_VALIDATION_CHECKS + (ANDROID_VALIDATION_CHECKS if android_changed else [])
+    checks = list(BASE_VALIDATION_CHECKS)
+    if worker_changed:
+        checks.extend(WORKER_VALIDATION_CHECKS)
+    if android_changed:
+        checks.extend(ANDROID_VALIDATION_CHECKS)
+    return checks
 
 
 def android_sdk_configured():
@@ -100,6 +124,68 @@ if _EVALUATOR_SPEC is None or _EVALUATOR_SPEC.loader is None:
     raise RuntimeError("Self-improvement evaluator module is unavailable.")
 _EVALUATOR = importlib.util.module_from_spec(_EVALUATOR_SPEC)
 _EVALUATOR_SPEC.loader.exec_module(_EVALUATOR)
+
+_GROWTH_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_capability_growth", Path(__file__).with_name("jarvis_capability_growth.py")
+)
+if _GROWTH_SPEC is None or _GROWTH_SPEC.loader is None:
+    raise RuntimeError("Capability growth engine module is unavailable.")
+_GROWTH = importlib.util.module_from_spec(_GROWTH_SPEC)
+_GROWTH_SPEC.loader.exec_module(_GROWTH)
+
+_ORCHESTRATOR_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_three_engine_orchestrator", Path(__file__).with_name("jarvis_three_engine_orchestrator.py")
+)
+if _ORCHESTRATOR_SPEC is None or _ORCHESTRATOR_SPEC.loader is None:
+    raise RuntimeError("Three-engine orchestration module is unavailable.")
+_ORCHESTRATOR = importlib.util.module_from_spec(_ORCHESTRATOR_SPEC)
+_ORCHESTRATOR_SPEC.loader.exec_module(_ORCHESTRATOR)
+
+_TRUST_SPEC = importlib.util.spec_from_file_location(
+    "jarvis_trust_providers", Path(__file__).with_name("jarvis_trust_providers.py")
+)
+if _TRUST_SPEC is None or _TRUST_SPEC.loader is None:
+    raise RuntimeError("Capability trust-provider module is unavailable.")
+_TRUST = importlib.util.module_from_spec(_TRUST_SPEC)
+_TRUST_SPEC.loader.exec_module(_TRUST)
+
+
+def _build_capability_growth_engine():
+    """Connect real independent trust verifiers; keep capability promotion fail-closed.
+
+    Missing external issuers must not disable ordinary self-improvement or
+    specialist execution. They only keep candidate validation/promotion dormant
+    until the trusted runtime is provisioned.
+    """
+    try:
+        attestation_verifier, approval_verifier, permission_verifier = (
+            _TRUST.build_trust_verifiers()
+        )
+        trust_status = "configured"
+    except _TRUST.TrustProviderError as exc:
+        reason = str(exc)
+
+        def unavailable_attestation(_attestation):
+            return False
+
+        def unavailable_approval(_reference, _record):
+            return False
+
+        def unavailable_permission(_scope, _granted_scopes):
+            return False
+
+        attestation_verifier = unavailable_attestation
+        approval_verifier = unavailable_approval
+        permission_verifier = unavailable_permission
+        trust_status = "unavailable: " + reason
+
+    engine = _GROWTH.CapabilityGrowthEngine(
+        MISSION_LEDGER_ROOT / "capability-growth",
+        attestation_verifier=attestation_verifier,
+        approval_verifier=approval_verifier,
+        permission_verifier=permission_verifier,
+    )
+    return engine, trust_status
 
 
 _PATCH_REVIEW_SPEC = importlib.util.spec_from_file_location(
@@ -379,12 +465,32 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
                          evaluation_decision=decision,
                          specialist_target_id=str(target_id))
     result = execute_next_task({"base_revision": base_revision}, cycle_mission)
+    changed_files = result.get("changed_files", [])
+    capability_candidate = None
+    if result.get("ok") is True and result.get("status") == "completed" and isinstance(changed_files, list):
+        target_slug = re.sub(r"[^a-z0-9-]+", "-", str(target_id).lower()).strip("-")
+        target_slug = (target_slug or "specialist")[:38].strip("-")
+        candidate_name = target_slug + "-" + hashlib.sha256(cycle_id.encode("utf-8")).hexdigest()[:8]
+        capability_candidate = {
+            "manifest": {
+                "name": candidate_name,
+                "version": "1.0.0",
+                "description": goal[:500],
+                "required_scopes": ["jarvis:internal"],
+            },
+            "workspace": str(workspace_for(cycle_mission)),
+            "changed_files": changed_files,
+        }
     return {
         "ok": bool(result.get("ok")),
         "status": result.get("status", "failed"),
         "revision": result.get("revision"),
-        "changed_files": result.get("changed_files", []),
+        "changed_files": changed_files,
+        "capability_candidate": capability_candidate,
         "attempts": result.get("attempts", []),
+        "validation_attempt_id": result.get("validation_attempt_id"),
+        "validation_receipt_sha256": result.get("validation_receipt_sha256"),
+        "validation_workspace_digest": result.get("validation_workspace_digest"),
         "summary": title,
         "specialist_target_id": str(target_id),
         "error": result.get("error"),
@@ -465,10 +571,20 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         goal=decision["objective"],
         evaluation_decision=decision,
     )
-    result = _execute_evaluated_specialist_cycle(
-        {"base_revision": maintenance_base}, mission, root_record,
-        decision, cycle_id, maintenance_base,
+    # Persist the evaluator's capability gap before dispatching the existing
+    # isolated specialist/self-improvement executor. Real independent trust
+    # verifiers are wired when provisioned; absent authorities block only
+    # capability promotion, never the already-authorized improvement cycle.
+    capability_growth, capability_trust_status = _build_capability_growth_engine()
+    result = _ORCHESTRATOR.execute_evaluated_cycle(
+        decision,
+        capability_growth,
+        lambda: _execute_evaluated_specialist_cycle(
+            {"base_revision": maintenance_base}, mission, root_record,
+            decision, cycle_id, maintenance_base,
+        ),
     )
+    result["capability_trust_provider_status"] = capability_trust_status
     if result.get("ok") and result.get("status") in ("completed", "no_change"):
         completed_revision = result.get("revision") or maintenance_base
         if isinstance(completed_revision, str) and re.fullmatch(r"[0-9a-f]{40}", completed_revision):
@@ -651,11 +767,50 @@ def inspect(request: dict, mission: dict) -> dict:
             "evidence": "Created a new Git worktree and branch from the verified base commit."}
 
 
+def _hunk_counts_match(header: str, body: list[str]) -> bool:
+    """Check whether a unified hunk body satisfies its declared old/new line counts."""
+    match = re.match(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", header)
+    if not match:
+        return False
+    expected_old = int(match.group(1) or 1)
+    expected_new = int(match.group(2) or 1)
+    actual_old = sum(1 for line in body if line.startswith((" ", "-")))
+    actual_new = sum(1 for line in body if line.startswith((" ", "+")))
+    return actual_old == expected_old and actual_new == expected_new
+
+
 def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
-    """Add Git's required new-file mode header only for an unambiguous /dev/null diff."""
-    # Unified diffs encode blank file lines with a prefix ("+", "-", or space).
-    # Bare empty separator lines between model-generated file blocks are invalid.
-    lines = [line for line in patch.splitlines() if line != ""]
+    """Normalize safe multi-file separators and add Git's required new-file mode header."""
+    raw_lines = patch.splitlines()
+    lines = []
+    current_hunk_header = None
+    hunk_body_start = None
+    for line in raw_lines:
+        candidate = line.lstrip(" \\t")
+        if candidate != line and candidate.startswith("diff --git a/") and current_hunk_header:
+            body = lines[hunk_body_start:] if hunk_body_start is not None else []
+            trimmed_body = list(body)
+            # Remove whitespace-only separators only when the declared hunk is
+            # already complete without them. A genuine blank context line stays.
+            while trimmed_body and not _hunk_counts_match(current_hunk_header, trimmed_body) and not trimmed_body[-1].strip():
+                trimmed_body.pop()
+            if _hunk_counts_match(current_hunk_header, trimmed_body):
+                if hunk_body_start is not None:
+                    del lines[hunk_body_start:]
+                    lines.extend(trimmed_body)
+                line = candidate
+        if line.startswith("diff --git "):
+            current_hunk_header = None
+            hunk_body_start = None
+        elif line.startswith("@@"):
+            current_hunk_header = line
+            hunk_body_start = len(lines) + 1
+        lines.append(line)
+
+    # Unified diffs encode blank source lines with a prefix ("+", "-", or space).
+    # Bare empty lines between model-generated file blocks are not valid patch
+    # content; remove them so Git sees adjacent diff headers without stray lines.
+    lines = [line for line in lines if line != ""]
     output = []
     index = 0
     while index < len(lines):
@@ -699,8 +854,7 @@ def normalize_new_file_modes(target: Path, patch: str, mission: dict) -> str:
                     block[hunk_index] = f"@@ -0,0 +1,{added_lines} @@{header_match.group(1)}"
         output.extend(block)
         index = block_end
-    return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
-
+    return chr(10).join(output) + (chr(10) if output else "")
 
 def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> str:
     """Repair only unambiguous model diff omissions using the current file as evidence."""
@@ -934,13 +1088,219 @@ def review_before_tests(target: Path, mission: dict) -> dict:
     }
 
 
-def validate(request: dict, mission: dict) -> dict:
+_SECURE_VALIDATION_EXECUTOR = None
+
+
+def configure_secure_validation_executor(executor) -> None:
+    """Install the provisioned Firecracker validation adapter at service startup.
+
+    The adapter must call AttemptSupervisor.run(AttemptRequest) and return only
+    output released after the supervisor has verified the signed receipt and
+    independent teardown attestation. This module deliberately does not build
+    host credentials or provide a local fallback.
+    """
+    global _SECURE_VALIDATION_EXECUTOR
+    if executor is not None and not callable(executor):
+        raise WorkspaceError("Secure validation executor must be a callable adapter.")
+    _SECURE_VALIDATION_EXECUTOR = executor
+
+
+def configure_firecracker_supervisor(supervisor, request_builder, output_decoder):
+    """Wire an already-qualified supervisor into workspace validation.
+
+    This function does not create or qualify a host. The caller must supply a
+    provisioned AttemptSupervisor, trusted approval/request builder, and decoder
+    for the host's quarantined output format.
+    """
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        from sandbox.firecracker_host.workspace_adapter import SupervisorWorkspaceAdapter
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=request_builder,
+            output_decoder=output_decoder,
+        )
+    except Exception as exc:
+        raise WorkspaceError("Unable to configure the qualified Firecracker supervisor adapter.") from exc
+    configure_secure_validation_executor(adapter)
+    return adapter
+
+
+def _validate_secure_executor_result(result, mission, checks, expected_revision):
+    """Reject unbound, incomplete, or unverified guest results before acceptance."""
+    if not isinstance(result, dict):
+        raise WorkspaceError("Secure executor returned no structured result.")
+    if result.get("state") != "verified":
+        raise WorkspaceError("Firecracker supervisor did not return a verified attempt.")
+    receipt = result.get("receipt")
+    if not isinstance(receipt, dict) or not receipt:
+        raise WorkspaceError("Verified Firecracker result is missing its signed execution receipt.")
+    workspace_digest = result.get("workspace_digest")
+    if (not isinstance(workspace_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
+            or receipt.get("workspace_digest") != workspace_digest):
+        raise WorkspaceError("Verified execution receipt is not bound to the exact staged workspace digest.")
+    if result.get("mission_id") != mission["id"]:
+        raise WorkspaceError("Secure validation result is bound to a different mission.")
+    if result.get("base_revision") != expected_revision:
+        raise WorkspaceError("Secure validation result is bound to a different base revision.")
+    if result.get("checks") != checks:
+        raise WorkspaceError("Secure validation result does not cover the exact requested checks.")
+    attempt_id = result.get("attempt_id")
+    if not isinstance(attempt_id, str) or not MISSION_ID.fullmatch(attempt_id):
+        raise WorkspaceError("Secure validation result has no valid attempt identity.")
+    results = result.get("results")
+    if not isinstance(results, list) or not results:
+        raise WorkspaceError("Secure validation result contains no test evidence.")
+    if any(not isinstance(item, dict) or not isinstance(item.get("output"), str)
+           or isinstance(item.get("exit_code"), bool)
+           or not isinstance(item.get("exit_code"), int)
+           for item in results):
+        raise WorkspaceError("Guest validation evidence contains a malformed result entry.")
+    expected_profiles = ["python-tests"]
+    actual_profiles = [item.get("profile") for item in results]
+    if (actual_profiles != expected_profiles
+            or any(item.get("check") != "python_tests" for item in results)):
+        raise WorkspaceError("Guest evidence does not match the qualified fixed command profile and validation check.")
+    if any(item.get("exit_code") != 0 for item in results):
+        return {"ok": False, "operation": "validate", "mission_id": mission["id"],
+                "attempt_id": attempt_id, "workspace_digest": workspace_digest,
+                "results": results, "receipt": receipt,
+                "evidence": "The independently verified guest completed, but one or more validation checks failed."}
+    revision = result.get("revision")
+    if revision != expected_revision or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise WorkspaceError("Guest validation evidence is not bound to the approved source revision.")
+    try:
+        receipt_bytes = json.dumps(
+            receipt, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise WorkspaceError("Supervisor receipt is not canonical JSON evidence.") from exc
+    if not receipt_bytes or len(receipt_bytes) > 65536:
+        raise WorkspaceError("Supervisor receipt exceeds the bounded evidence size.")
+    return {"ok": True, "operation": "validate", "mission_id": mission["id"],
+            "attempt_id": attempt_id, "revision": revision,
+            "workspace_digest": workspace_digest, "results": results,
+            "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
+            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
+
+
+def attach_execution_approval_operation(request: dict, mission: dict) -> dict:
+    """Persist a fresh owner-signed per-attempt grant before a specialist task runs."""
+    approval = request.get("execution_approval")
+    expected_revision = request.get("expected_mission_revision")
+    if not isinstance(approval, dict):
+        raise WorkspaceError("An owner-signed execution_approval object is required.")
+    if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 1:
+        raise WorkspaceError("A positive expected_mission_revision is required.")
+    attached = attach_execution_approval(
+        mission["id"], approval, expected_revision=expected_revision
+    )
+    return {
+        "ok": True,
+        "operation": "attach_execution_approval",
+        "mission_id": mission["id"],
+        "mission_revision": attached["revision"],
+        "attempt_id": approval["attempt_id"],
+        "expires_at_ms": approval["expires_at_ms"],
+        "evidence": "The short-lived owner-signed grant was structurally checked and persisted. The dedicated host must still verify its signature and exact workspace digest before execution.",
+    }
+
+
+def attach_execution_approval(mission_id: str, approval: dict, *, expected_revision: int) -> dict:
+    """Persist an owner-signed per-attempt grant; host verification remains mandatory."""
+    try:
+        return _LEDGER.attach_execution_approval(
+            mission_id, approval, expected_revision=expected_revision, root=MISSION_LEDGER_ROOT
+        )
+    except Exception as exc:
+        raise WorkspaceError("Unable to attach owner execution approval: " + str(exc)[:300]) from exc
+
+
+def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: bool = False) -> dict:
+    """Validate in the qualified guest only; local execution is test-fixture-only.
+
+    Model-generated source and dependency code must never run in the Android,
+    Termux, Worker, or ordinary host process. Until the dedicated Firecracker
+    supervisor is provisioned and wired, validation fails closed. The private
+    test-only override exists solely for controlled stub-executable unit tests.
+    """
     target = workspace_for(mission)
     if not target.is_dir():
         raise WorkspaceError("Mission workspace does not exist.")
     checks = request.get("checks")
-    if not isinstance(checks, list) or not checks or any(c not in CHECKS for c in checks):
-        raise WorkspaceError("Validation checks must use the fixed allowlist: " + ", ".join(CHECKS))
+    if (not isinstance(checks, list) or not checks or len(set(checks)) != len(checks)
+            or any(c not in CHECKS for c in checks)):
+        raise WorkspaceError("Validation checks must be unique entries from the fixed allowlist: " + ", ".join(CHECKS))
+    if _allow_local_execution_for_test is not True:
+        executor = _SECURE_VALIDATION_EXECUTOR
+        if executor is None:
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": (
+                    "Secure Firecracker execution is not provisioned. Refusing to run repository "
+                    "tests, build scripts, package tools, or model-generated code as local subprocesses."
+                ),
+                "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
+            }
+        # The current guest daemon exposes only fixed Python profiles. Never
+        # translate npm/Gradle commands into arbitrary guest argv or pretend they
+        # ran: those profiles must be implemented and qualified separately.
+        unsupported = [check for check in checks if check != "python_tests"]
+        if unsupported:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": "Qualified guest profiles are not yet available for: " + ", ".join(unsupported),
+                    "evidence": "No guest or local command was launched for unsupported validation profiles."}
+        try:
+            persisted_mission = _LEDGER.load_mission(mission["id"], root=MISSION_LEDGER_ROOT)
+            execution_approval = persisted_mission.get("execution_approval")
+            persisted_tasks = persisted_mission.get("tasks")
+        except Exception:
+            execution_approval = None
+            persisted_tasks = None
+        if not isinstance(execution_approval, dict):
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": "A fresh owner-signed execution approval is required for this exact workspace snapshot.",
+                "evidence": "Fail-closed: no supervisor request or local command was created without a persisted owner grant.",
+            }
+        if execution_approval.get("mission_id") != mission["id"]:
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": "The persisted owner approval is bound to a different mission.",
+                "evidence": "Fail-closed: no supervisor request or local command was created for a cross-mission grant.",
+            }
+        task_ids = {
+            task.get("id") for task in persisted_tasks if isinstance(task, dict)
+        } if isinstance(persisted_tasks, list) else set()
+        if execution_approval.get("task_id") not in task_ids:
+            return {
+                "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                "results": [],
+                "error": "The persisted owner approval does not target a task in this mission.",
+                "evidence": "Fail-closed: no supervisor request or local command was created for an unbound task grant.",
+            }
+        base_revision = git(target, "rev-parse", "HEAD")
+        secure_mission = dict(mission)
+        secure_mission["tasks"] = persisted_tasks
+        secure_mission["execution_approval"] = execution_approval
+        try:
+            guest_result = executor(target=target, mission=secure_mission, checks=list(checks),
+                                    profiles=["python-tests"], base_revision=base_revision)
+        except Exception as exc:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": "Secure Firecracker attempt failed: " + str(exc)[:500],
+                    "evidence": "No local fallback was attempted after secure executor failure."}
+        try:
+            return _validate_secure_executor_result(guest_result, mission, checks, base_revision)
+        except WorkspaceError as exc:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": str(exc),
+                    "evidence": "Guest output was rejected; no local fallback or success state was recorded."}
     if any(check in ANDROID_VALIDATION_CHECKS for check in checks) and not android_sdk_configured():
         return {
             "ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
@@ -998,6 +1358,7 @@ def validate(request: dict, mission: dict) -> dict:
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
             "revision": git(target, "rev-parse", "HEAD"), "results": results,
             "evidence": "Every requested allowlisted validation command exited successfully."}
+
 
 def redact_model_context(value):
     value = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}", r"\1[REDACTED]", value)
@@ -1307,6 +1668,9 @@ def autonomous_improve(request, mission):
                            "changed_files": applied.get("paths", []),
                            "review": review,
                            "workspace_revision": git(target, "rev-parse", "HEAD")})
+        # Select every suite required by the actual changed paths. A Python-only
+        # result must never stand in for Worker or Android validation.
+        checks = validation_checks_for_paths(applied.get("paths", []))
         minutes = max(1, int((deadline - time.monotonic()) / 60))
         result = validate({"checks": checks}, dict(mission, max_build_minutes=min(mission["max_build_minutes"], minutes)))
         attempts.append({"attempt": number, "summary": summary, "changed_files": applied.get("paths", []),
@@ -1331,15 +1695,27 @@ def autonomous_improve(request, mission):
                           {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
             changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, checks, result.get("results", []), commit_revision, base)
+            supervisor_evidence = {
+                "attempt_id": result.get("attempt_id"),
+                "receipt_sha256": result.get("receipt_sha256"),
+                "workspace_digest": result.get("workspace_digest"),
+            }
+            record_validation_evidence(
+                target, mission, summary, checks, result.get("results", []),
+                commit_revision, base, supervisor_evidence=supervisor_evidence,
+            )
             ledger_finish(mission["id"], "completed",
                           {"phase": "committed_and_validated", "revision": commit_revision,
                            "base_revision": base},
-                          {"passed": True, "checks": result.get("results", [])})
+                          {"passed": True, "checks": result.get("results", []),
+                           "supervisor_evidence": supervisor_evidence})
             return {"ok": True, "operation": "autonomous", "mission_id": mission["id"],
                     "workspace": str(target), "branch": branch, "base_revision": base,
                     "revision": commit_revision, "summary": summary,
                     "changed_files": changed_files, "attempts": attempts,
+                    "validation_attempt_id": supervisor_evidence["attempt_id"],
+                    "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
+                    "validation_workspace_digest": supervisor_evidence["workspace_digest"],
                     "evidence": "AI-generated scoped patch passed the applicable validation checks (" + ", ".join(checks) + "), then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     ledger_finish(mission["id"], "failed",
@@ -1599,18 +1975,30 @@ def execute_next_task(request, mission):
         )
         if result.get("ok"):
             changed, revision = commit_isolated_changes(target, mission, summary)
-            record_validation_evidence(target, mission, summary, checks, result["results"], revision, base)
+            supervisor_evidence = {
+                "attempt_id": result.get("attempt_id"),
+                "workspace_digest": result.get("workspace_digest"),
+                "receipt_sha256": result.get("receipt_sha256"),
+                "workspace_digest": result.get("workspace_digest"),
+            }
+            record_validation_evidence(
+                target, mission, summary, checks, result["results"], revision, base,
+                supervisor_evidence=supervisor_evidence,
+            )
             record = _task_transition(
                 mission_id, task["id"], "completed",
                 checkpoint={"phase": "committed_and_validated", "revision": revision,
                             "base_revision": base},
                 evidence={"passed": True, "revision": revision, "changed_files": changed,
-                          "checks": result["results"]},
+                          "checks": result["results"], "supervisor_evidence": supervisor_evidence},
             )
             return {
                 "ok": True, "operation": "execute_next_task", "mission_id": mission_id,
                 "task_id": task["id"], "status": "completed", "revision": revision,
                 "changed_files": changed, "attempts": attempts,
+                "validation_attempt_id": supervisor_evidence["attempt_id"],
+                "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
+                "validation_workspace_digest": supervisor_evidence["workspace_digest"],
                 "next_task": _LEDGER.next_ready_task(record),
                 "evidence": "One specialist task was implemented in an isolated worktree, passed the applicable checks (" + ", ".join(checks) + "), and was committed locally. Nothing was pushed, merged, or deployed.",
             }
@@ -1694,12 +2082,16 @@ def validation_report_path(mission):
     return WORKSPACES / (mission["id"] + ".validation.json")
 
 
-def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision):
+def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision,
+                               *, supervisor_evidence=None):
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
         "checks": checks,
-        "results": results, "validated_at_ms": int(time.time() * 1000),
+        "results": results,
+        "workspace_digest": (supervisor_evidence or {}).get("workspace_digest"),
+        "supervisor_evidence": supervisor_evidence or {},
+        "validated_at_ms": int(time.time() * 1000),
     }
     path = validation_report_path(mission)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1745,14 +2137,26 @@ def publish_draft_pr(request, mission):
         report = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raise WorkspaceError("The validation evidence report is unreadable.")
+    supervisor_evidence = report.get("supervisor_evidence")
+    workspace_digest = report.get("workspace_digest")
     if (report.get("mission_id") != mission["id"] or report.get("revision") != head
             or report.get("base_revision") != base
             or report.get("checks") != expected_checks
             or not isinstance(report.get("results"), list) or not report["results"]
             or any(item.get("exit_code") != 0 for item in report["results"])
             or not set(expected_checks).issubset(
-                {item.get("check") for item in report["results"]})):
-        raise WorkspaceError("Validation evidence does not match the exact committed revision.")
+                {item.get("check") for item in report["results"]})
+            or not isinstance(workspace_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
+            or not isinstance(supervisor_evidence, dict)
+            or supervisor_evidence.get("workspace_digest") != workspace_digest
+            or not isinstance(supervisor_evidence.get("attempt_id"), str)
+            or not MISSION_ID.fullmatch(supervisor_evidence["attempt_id"])
+            or not isinstance(supervisor_evidence.get("receipt_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", supervisor_evidence["receipt_sha256"])):
+        raise WorkspaceError(
+            "Draft PR delivery requires exact-revision validation plus a verified supervisor receipt bound to the staged workspace."
+        )
     remote = git(target, "remote", "get-url", "origin")
     if not re.search(r"(?:github\.com[:/])Manekdm13/Jarvis-ai-android-(?:\.git)?$", remote, re.IGNORECASE):
         raise WorkspaceError("Origin is not the exact approved JARVIS GitHub repository.")
@@ -1823,7 +2227,7 @@ def mission_execution_lock(mission_id: str):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"))
+    parser.add_argument("operation", choices=("inspect", "apply", "validate", "autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "attach_execution_approval", "publish_draft_pr"))
     parser.add_argument("--request", required=True, help="JSON request from the authenticated device task bridge")
     args = parser.parse_args()
     try:
@@ -1831,8 +2235,8 @@ def main() -> int:
         if not isinstance(request, dict):
             raise WorkspaceError("Request must be a JSON object.")
         mission = validate_mission(request)
-        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "publish_draft_pr": publish_draft_pr}[args.operation]
-        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "publish_draft_pr"}:
+        operation = {"inspect": inspect, "apply": apply_patch, "validate": validate, "autonomous": autonomous_improve, "plan_specialists": plan_specialists, "execute_next_task": execute_next_task, "run_mission": run_mission, "start_or_resume_mission": start_or_resume_mission, "attach_execution_approval": attach_execution_approval_operation, "publish_draft_pr": publish_draft_pr}[args.operation]
+        if args.operation in {"autonomous", "plan_specialists", "execute_next_task", "run_mission", "start_or_resume_mission", "attach_execution_approval", "publish_draft_pr"}:
             with mission_execution_lock(mission["id"]):
                 result = operation(request, mission)
         else:

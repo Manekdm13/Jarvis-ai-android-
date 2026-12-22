@@ -64,6 +64,55 @@ class RealValidationRunnerTests(unittest.TestCase):
         )
         path.chmod(0o755)
 
+    def test_validation_profiles_follow_changed_engine_paths(self):
+        self.assertEqual(
+            ["python_tests"],
+            workspace.validation_checks_for_paths([
+                "scripts/jarvis_three_engine_orchestrator.py",
+                "tests/test_three_engine_orchestrator.py",
+            ]),
+        )
+        self.assertEqual(
+            ["python_tests", "worker_tests"],
+            workspace.validation_checks_for_paths([
+                "worker/src/specialist.ts",
+                "worker/test/specialist_execution.integration.test.mjs",
+            ]),
+        )
+        self.assertEqual(
+            ["python_tests", "android_unit", "android_build"],
+            workspace.validation_checks_for_paths(["app/src/main/java/Jarvis.kt"]),
+        )
+        self.assertEqual(
+            ["python_tests", "worker_tests", "android_unit", "android_build"],
+            workspace.validation_checks_for_paths(["worker/src/specialist.ts", "app/build.gradle.kts"]),
+        )
+
+    def test_model_patch_blank_separator_between_file_blocks_is_normalized(self):
+        source = self.target / "worker" / "src" / "answer.py"
+        source.parent.mkdir(parents=True)
+        source.write_text("answer = 1\n", encoding="utf-8")
+        test_file = self.target / "tests" / "test_answer.py"
+        test_file.parent.mkdir()
+        test_file.write_text("assert 'answer = 1' in open('worker/src/answer.py').read()\n", encoding="utf-8")
+        patch_text = (
+            "diff --git a/worker/src/answer.py b/worker/src/answer.py\n"
+            "--- a/worker/src/answer.py\n+++ b/worker/src/answer.py\n"
+            "@@ -1 +1 @@\n-answer = 1\n+answer = 42\n\n"
+            "diff --git a/tests/test_answer.py b/tests/test_answer.py\n"
+            "--- a/tests/test_answer.py\n+++ b/tests/test_answer.py\n"
+            "@@ -1 +1 @@\n-assert 'answer = 1' in open('worker/src/answer.py').read()\n"
+            "+assert 'answer = 42' in open('worker/src/answer.py').read()\n"
+        )
+        normalized = workspace.normalize_patch_file_separators(patch_text)
+        self.assertNotIn("@@ -1 +1 @@\n-answer = 1\n+answer = 42\n\ndiff --git", normalized)
+        patch_path = Path(self.temp.name) / "fixture.patch"
+        patch_path.write_text(normalized, encoding="utf-8")
+        subprocess.run(["git", "apply", "--check", str(patch_path)], cwd=self.target, check=True)
+        subprocess.run(["git", "apply", str(patch_path)], cwd=self.target, check=True)
+        self.assertEqual("answer = 42\n", source.read_text(encoding="utf-8"))
+        self.assertIn("answer = 42", test_file.read_text(encoding="utf-8"))
+
     def test_allowlisted_commands_really_execute_and_capture_results(self):
         self._command("npm")
         gradle = self.target / "gradlew"
@@ -83,6 +132,7 @@ class RealValidationRunnerTests(unittest.TestCase):
         result = workspace.validate(
             {"checks": ["python_tests", "worker_tests", "android_unit", "android_build"]},
             self.mission,
+            _allow_local_execution_for_test=True,
         )
 
         self.assertTrue(result["ok"])
@@ -103,7 +153,10 @@ class RealValidationRunnerTests(unittest.TestCase):
         (worker / "package.json").write_text('{"name":"validation-fixture"}', encoding="utf-8")
         self._command("npm")
 
-        result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+        result = workspace.validate(
+            {"checks": ["worker_tests"]}, self.mission,
+            _allow_local_execution_for_test=True,
+        )
 
         self.assertTrue(result["ok"], result)
         self.assertEqual(3, len(result["results"]))
@@ -119,13 +172,95 @@ class RealValidationRunnerTests(unittest.TestCase):
             self.log.read_text(encoding="utf-8").splitlines(),
         )
 
+    def test_configured_supervisor_adapter_accepts_only_verified_revision_bound_guest_evidence(self):
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.target,
+                              check=True, text=True, capture_output=True).stdout.strip()
+        calls = []
+        def executor(**kwargs):
+            calls.append(kwargs)
+            return {
+                "state": "verified", "mission_id": self.mission["id"],
+                "attempt_id": "attempt-validation-001", "base_revision": base,
+                "revision": base, "workspace_digest": "f" * 64, "checks": ["python_tests"],
+                "results": [{"check": "python_tests", "profile": "python-tests",
+                             "exit_code": 0, "output": "Ran 1 test"}],
+                "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "f" * 64},
+            }
+        workspace.configure_secure_validation_executor(executor)
+        try:
+            with patch.object(
+                workspace._LEDGER, "load_mission",
+                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-001", "task_id": "specialist-voice"},
+                              "tasks": [{"id": "specialist-voice", "status": "running"}]},
+            ):
+                result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+        finally:
+            workspace.configure_secure_validation_executor(None)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("attempt-validation-001", result["attempt_id"])
+        self.assertEqual(base, result["revision"])
+        self.assertEqual(1, len(calls))
+        self.assertEqual(self.target, calls[0]["target"])
+        self.assertEqual(["python-tests"], calls[0]["profiles"])
+        self.assertEqual("specialist-voice", calls[0]["mission"]["execution_approval"]["task_id"])
+        self.assertEqual("specialist-voice", calls[0]["mission"]["tasks"][0]["id"])
+        self.assertRegex(result["receipt_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_configured_supervisor_adapter_rejects_unverified_or_wrong_revision_evidence(self):
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.target,
+                              check=True, text=True, capture_output=True).stdout.strip()
+        payload = {
+            "state": "verified", "mission_id": self.mission["id"],
+            "attempt_id": "attempt-validation-002", "base_revision": base,
+            "revision": "f" * 40, "workspace_digest": "a" * 64,
+            "checks": ["python_tests"],
+            "results": [{"check": "python_tests", "profile": "python-tests",
+                         "exit_code": 0, "output": "Ran 1 test"}],
+            "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "a" * 64},
+        }
+        workspace.configure_secure_validation_executor(lambda **_kwargs: payload)
+        try:
+            with patch.object(
+                workspace._LEDGER, "load_mission",
+                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-002", "task_id": "specialist-voice"},
+                              "tasks": [{"id": "specialist-voice", "status": "running"}]},
+            ):
+                result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+        finally:
+            workspace.configure_secure_validation_executor(None)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("approved source revision", result["error"])
+
+    def test_secure_executor_does_not_claim_unqualified_worker_or_android_profiles(self):
+        calls = []
+        workspace.configure_secure_validation_executor(lambda **kwargs: calls.append(kwargs))
+        try:
+            result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+        finally:
+            workspace.configure_secure_validation_executor(None)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("worker_tests", result["error"])
+        self.assertEqual([], calls)
+
+    def test_validation_fails_closed_without_qualified_firecracker_executor(self):
+        self._command("npm")
+        result = workspace.validate({"checks": ["worker_tests"]}, self.mission)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("Secure Firecracker execution is not provisioned", result["error"])
+        self.assertEqual([], result["results"])
+        self.assertFalse(self.log.exists())
+
     def test_validation_subprocess_disables_python_bytecode_artifacts(self):
         self.assertEqual("1", workspace._safe_subprocess_environment()["PYTHONDONTWRITEBYTECODE"])
 
     def test_android_validation_blocks_closed_without_an_sdk(self):
         with patch.dict(os.environ, {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""}):
             result = workspace.validate(
-                {"checks": ["android_unit", "android_build"]}, self.mission
+                {"checks": ["android_unit", "android_build"]}, self.mission,
+                _allow_local_execution_for_test=True,
             )
         self.assertFalse(result["ok"])
         self.assertTrue(result["blocked"])
@@ -138,7 +273,10 @@ class RealValidationRunnerTests(unittest.TestCase):
         gradle.write_text("#!/bin/sh\necho should-not-run\nexit 0\n", encoding="utf-8")
         gradle.chmod(0o755)
 
-        result = workspace.validate({"checks": ["worker_tests", "android_unit"]}, self.mission)
+        result = workspace.validate(
+            {"checks": ["worker_tests", "android_unit"]}, self.mission,
+            _allow_local_execution_for_test=True,
+        )
 
         self.assertFalse(result["ok"])
         self.assertEqual(1, len(result["results"]))

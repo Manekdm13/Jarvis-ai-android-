@@ -1,0 +1,70 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+
+from sandbox.firecracker_host.independent_observer import (
+    IndependentTeardownObserver, ObservationError,
+)
+
+
+class IndependentObserverMountTests(unittest.TestCase):
+    def make_observer(self, root, mountinfo):
+        proc = root / "proc"
+        process = proc / "123"
+        process.mkdir(parents=True)
+        (process / "cmdline").write_bytes(b"sleep\x00")
+        (process / "cgroup").write_text("0::/user.slice\n")
+        if mountinfo is not None:
+            (process / "mountinfo").write_text(mountinfo)
+        cgroups = root / "cgroups"
+        cgroups.mkdir()
+        netns = root / "netns"
+        netns.mkdir()
+        observer = IndependentTeardownObserver(
+            cgroup_parent=str(cgroups),
+            netns_root=str(netns),
+            proc_root=str(proc),
+            run=lambda *args, **kwargs: SimpleNamespace(returncode=1),
+        )
+        return observer
+
+    def observe(self, observer):
+        return observer.observe(
+            attempt_id="attempt-1",
+            netns_name="jarvis-attempt-1",
+            tap_name="tapjarvis1",
+            cgroup_path=str(observer.cgroup_parent / "attempt-1"),
+            jail_root="/var/lib/jarvis/jail/attempt-1/root",
+        )
+
+    def test_remaining_mount_under_jail_root_blocks_teardown(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(
+                root,
+                "36 25 0:32 / /var/lib/jarvis/jail/attempt-1/root rw,relatime - ext4 /dev/root rw\n",
+            )
+            evidence = self.observe(observer)
+            self.assertFalse(evidence.writable_mounts_absent)
+
+    def test_no_remaining_jail_mount_can_be_observed(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(
+                root,
+                "36 25 0:32 / / rw,relatime - ext4 /dev/root rw\n",
+            )
+            evidence = self.observe(observer)
+            self.assertTrue(evidence.writable_mounts_absent)
+
+    def test_unreadable_mount_table_fails_closed(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            observer = self.make_observer(root, None)
+            with self.assertRaises(ObservationError):
+                self.observe(observer)
+
+
+if __name__ == "__main__":
+    unittest.main()
