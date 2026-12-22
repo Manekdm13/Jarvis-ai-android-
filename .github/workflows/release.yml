@@ -58,7 +58,8 @@ jobs:
           fi
           export SOURCE_SHA
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/check-runs?per_page=100" > checks.json
-          node - checks.json <<'NODE'
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/status" > status.json
+          node - checks.json status.json <<'NODE'
           const fs = require("node:fs");
           const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
@@ -84,6 +85,12 @@ jobs:
                 "' is missing or not successful (status=" + (latest?.status || "missing") +
                 ", conclusion=" + (latest?.conclusion || "missing") + ").");
             }
+          }
+          const status = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+          const trustedReviews = (status.statuses || []).filter((item) => item.context === "jarvis/trusted-static-review")
+            .sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
+          if (!trustedReviews[0] || trustedReviews[0].state !== "success") {
+            throw new Error("Release blocked: trusted static review status is missing or not successful.");
           }
           console.log("Tagged source " + process.env.SOURCE_SHA +
             " is merged into main and passed every required release check.");
