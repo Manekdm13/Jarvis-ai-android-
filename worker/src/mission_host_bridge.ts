@@ -264,7 +264,7 @@ export async function verifyPinnedMissionHostResult(input: HostResultVerificatio
       !SHA256.test(String(receipt.output_digest))) {
     throw new MissionHostBridgeError("Execution receipt timing, output budget, or output digest is invalid.");
   }
-  if (JSON.stringify(receipt.enforced_limits) !== JSON.stringify(snapshot.resource_limits) ||
+  if (canonicalMissionJson(receipt.enforced_limits) !== canonicalMissionJson(snapshot.resource_limits) ||
       !receipt.resource_enforcement || ["cpu", "memory", "disk", "pids", "wall_clock", "output"]
         .some(key => receipt.resource_enforcement[key] !== true)) {
     throw new MissionHostBridgeError("Host did not attest every exact approved OS-enforced resource limit.");
