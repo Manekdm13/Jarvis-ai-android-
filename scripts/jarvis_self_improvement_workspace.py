@@ -499,6 +499,7 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
         "validation_attempt_id": result.get("validation_attempt_id"),
         "validation_receipt_sha256": result.get("validation_receipt_sha256"),
         "validation_workspace_digest": result.get("validation_workspace_digest"),
+        "validation_file_sha256": result.get("validation_file_sha256"),
         "summary": title,
         "specialist_target_id": str(target_id),
         "error": result.get("error"),
@@ -1218,6 +1219,32 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     attempt_id = result.get("attempt_id")
     if not isinstance(attempt_id, str) or not MISSION_ID.fullmatch(attempt_id):
         raise WorkspaceError("Secure validation result has no valid attempt identity.")
+    approval = mission.get("execution_approval")
+    if not isinstance(approval, dict):
+        raise WorkspaceError("Receipt-bound workspace manifest has no persisted owner approval context.")
+    try:
+        from sandbox.firecracker_host.approval import approval_scope_digest
+        from sandbox.firecracker_host.protocol import validate_workspace_manifest
+        limits = approval.get("resource_limits")
+        workspace_manifest = result.get("workspace_manifest")
+        validated_manifest = validate_workspace_manifest(
+            workspace_manifest,
+            expected_attempt_id=attempt_id,
+            expected_task_id=approval.get("task_id"),
+            expected_approval_scope_digest=approval_scope_digest(approval),
+            expected_fencing_token=approval.get("fencing_token"),
+            allowed_paths=approval.get("allowed_paths"),
+            max_total_bytes=limits.get("disk_bytes") if isinstance(limits, dict) else 0,
+        )
+    except Exception as exc:
+        raise WorkspaceError(
+            "Receipt-bound workspace file manifest failed owner-scope or canonical digest verification."
+        ) from exc
+    if validated_manifest["workspace_digest"] != workspace_digest:
+        raise WorkspaceError("Receipt-bound file manifest does not match the signed workspace digest.")
+    workspace_file_sha256 = {
+        item["path"]: item["sha256"] for item in validated_manifest["files"]
+    }
     results = result.get("results")
     if not isinstance(results, list) or not results:
         raise WorkspaceError("Secure validation result contains no test evidence.")
@@ -1250,8 +1277,9 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
             "attempt_id": attempt_id, "revision": revision,
             "workspace_digest": workspace_digest, "results": results,
+            "workspace_file_sha256": workspace_file_sha256,
             "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
-            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
+            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt, exact staged file manifest and independent teardown proof."}
 
 
 def attach_execution_approval_operation(request: dict, mission: dict) -> dict:
@@ -1369,7 +1397,7 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                     "results": [], "error": "Secure Firecracker attempt failed: " + str(exc)[:500],
                     "evidence": "No local fallback was attempted after secure executor failure."}
         try:
-            return _validate_secure_executor_result(guest_result, mission, checks, base_revision)
+            return _validate_secure_executor_result(guest_result, secure_mission, checks, base_revision)
         except WorkspaceError as exc:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": str(exc),
@@ -2181,6 +2209,11 @@ def execute_next_task(request, mission):
                 "validation_attempt_id": supervisor_evidence["attempt_id"],
                 "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
                 "validation_workspace_digest": supervisor_evidence["workspace_digest"],
+                "validation_file_sha256": {
+                    path: result["workspace_file_sha256"][path]
+                    for path in changed
+                    if path in result.get("workspace_file_sha256", {})
+                },
                 "next_task": _LEDGER.next_ready_task(record),
                 "evidence": "One specialist task was implemented in an isolated worktree, passed the applicable checks (" + ", ".join(checks) + "), and was committed locally. Nothing was pushed, merged, or deployed.",
             }
