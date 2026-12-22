@@ -96,7 +96,7 @@ internal object JarvisIncomeImprovementMissionMirror {
             val loweredParts = parts.map { it.lowercase(Locale.ROOT) }
             val fileName = loweredParts.lastOrNull().orEmpty()
             require(path.isNotBlank() && path.length <= 180 &&
-                !path.startsWith("/") && !path.contains('\\') && !path.contains('\\u0000') &&
+                !path.startsWith("/") && !path.contains('\\') && path.none { it.code == 0 } &&
                 !path.matches(Regex("^[A-Za-z]:.*")) &&
                 path.none { it.code < 32 || it.code == 127 } &&
                 parts.none { it.isBlank() || it == "." || it == ".." } &&
