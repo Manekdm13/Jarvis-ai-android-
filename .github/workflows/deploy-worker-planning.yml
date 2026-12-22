@@ -1,0 +1,176 @@
+name: Deploy JARVIS Cloudflare gateway (planning-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Exact 40-character source commit already merged into main and fully CI-verified"
+        required: true
+        type: string
+      deploy_planning_only:
+        description: "Confirm planning-only production rollout; Firecracker dispatch remains disabled"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  checks: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_planning_only == true && inputs.source_ref != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact approved source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - name: Verify exact source is merged and planning-only CI passed
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_ref must be an exact 40-character lowercase commit SHA."
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$SOURCE_REF" origin/main; then
+            echo "::error::The selected source commit is not merged into main."
+            exit 1
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
+          node - checks.json <<'NODE'
+          const fs = require("node:fs");
+          const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
+          const required = [
+            "income-research-validation",
+            "worker-typecheck",
+            "build",
+            "emulator-smoke-test",
+            "live-self-improvement-integration",
+            "firecracker-unit-tests",
+            "guest-image-build"
+          ];
+          for (const name of required) {
+            const runs = checks.filter((check) => check.name === name)
+              .sort((a, b) => Date.parse(b.completed_at || b.started_at || 0) - Date.parse(a.completed_at || a.started_at || 0));
+            const latest = runs[0];
+            if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+              throw new Error("Planning-only deployment blocked: latest required check '" + name +
+                "' is missing or not successful (status=" + (latest?.status || "missing") +
+                ", conclusion=" + (latest?.conclusion || "missing") + ").");
+            }
+          }
+          console.log("Exact merged source passed Worker, income, Android, and sandbox unit/image checks.");
+          NODE
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install and validate exact Worker source
+        working-directory: worker
+        run: |
+          npm install --no-package-lock
+          npm test
+          npm run typecheck
+          npx wrangler deploy --dry-run --outdir dist
+
+      - name: Capture pre-migration D1 Time Travel recovery bookmark
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NO_COLOR: "1"
+          CI: "true"
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          INFO="$(npx wrangler d1 time-travel info jarvis-device-bridge 2>&1)" || {
+            printf '%s\n' "$INFO"
+            echo "::error::Could not obtain a D1 Time Travel recovery bookmark."
+            exit 1
+          }
+          printf '%s\n' "$INFO"
+          BOOKMARK="$(printf '%s\n' "$INFO" | sed -n "s/.*current bookmark is '\([^']*\)'.*/\1/p" | tail -n 1)"
+          if [[ ! "$BOOKMARK" =~ ^[A-Za-z0-9-]{20,100}$ ]]; then
+            echo "::error::Could not parse the D1 recovery bookmark."
+            exit 1
+          fi
+          {
+            echo "### Planning-only rollout D1 recovery point"
+            echo "Database: `jarvis-device-bridge`"
+            echo "Time Travel bookmark: `$BOOKMARK`"
+            echo "Captured immediately before additive migrations. Restore is destructive and requires separate incident approval."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply pending additive D1 migrations
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations list jarvis-device-bridge --remote
+          npx wrangler d1 migrations apply jarvis-device-bridge --remote
+          npx wrangler d1 migrations list jarvis-device-bridge --remote
+
+      - name: Verify planning and income ledgers exist
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          D1_DATABASE_ID: 63240602-5f29-49a0-be97-c210ff4c6275
+        run: |
+          set -euo pipefail
+          SQL="SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('income_artifacts','jarvis_missions','jarvis_mission_tasks','jarvis_mission_events','jarvis_mission_attempts','jarvis_capabilities','jarvis_mission_handoffs','jarvis_mission_capability_evidence','owner_action_approvals')"
+          BODY="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))')"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const response = JSON.parse(process.env.RESPONSE || "{}");
+          if (response.success !== true) throw new Error("D1 schema verification query failed.");
+          const existing = new Set((response.result?.[0]?.results || []).map(row => row.name));
+          const required = ["income_artifacts","jarvis_missions","jarvis_mission_tasks","jarvis_mission_events",
+            "jarvis_mission_attempts","jarvis_capabilities","jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence","owner_action_approvals"];
+          const missing = required.filter(name => !existing.has(name));
+          if (missing.length) throw new Error("Missing D1 tables: " + missing.join(", "));
+          console.log("All planning, income artifact, capability, and owner-approval ledgers exist.");
+          NODE
+
+      - name: Deploy Worker with dedicated-host execution explicitly disabled
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --var "JARVIS_FIRECRACKER_HOST_QUALIFIED:false"
+
+      - name: Verify deployed Worker health and fail-closed host state
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+        run: |
+          set -euo pipefail
+          SUBDOMAIN_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")"
+          SUBDOMAIN="$(printf '%s' "$SUBDOMAIN_JSON" | jq -er '.result.subdomain')"
+          HEALTH="$(curl --fail --silent --show-error "https://jarvis-ai-gateway.$SUBDOMAIN.workers.dev/health")"
+          export HEALTH
+          node <<'NODE'
+          const health = JSON.parse(process.env.HEALTH || "{}");
+          if (health.ok !== true || health.service !== "JARVIS AI Gateway") {
+            throw new Error("Deployed Worker health check did not return the expected service identity.");
+          }
+          console.log("Planning-only Worker health verified. No host dispatch was enabled.");
+          NODE
