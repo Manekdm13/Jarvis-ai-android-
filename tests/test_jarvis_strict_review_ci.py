@@ -78,7 +78,7 @@ class StrictReviewCiTests(unittest.TestCase):
 
         def fake_git_bytes(*args):
             if args[:2] == ("--literal-pathspecs", "ls-tree"):
-                return b"120000 blob " + b"a" * 40 + b"\\tworker/src/link.ts\\0"
+                return b"120000 blob " + b"a" * 40 + b"\tworker/src/link.ts\0"
             raise AssertionError("Unexpected git byte command: " + repr(args))
 
         review.git_bytes = fake_git_bytes
