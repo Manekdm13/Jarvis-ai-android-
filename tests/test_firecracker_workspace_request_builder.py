@@ -179,6 +179,20 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
             self._build()
         self.assertEqual([], self.ledger.registrations)
 
+    def test_file_reader_rejects_symlinked_parent_component_without_following_it(self):
+        external = Path(self.temp.name) / "external-parent"
+        external.mkdir()
+        outside_file = external / "voice.py"
+        outside_file.write_bytes(self.files["scripts/voice.py"])
+        outside_file.chmod(0o644)
+        scripts = self.root / "scripts"
+        (scripts / "voice.py").unlink()
+        scripts.rmdir()
+        scripts.symlink_to(external, target_is_directory=True)
+        with self.assertRaises(WorkspaceRequestBuilderError):
+            self.builder._read_regular_file(scripts / "voice.py", root=self.root)
+        self.assertEqual([], self.ledger.registrations)
+
     def test_unsupported_profile_is_rejected_before_ledger_registration(self):
         with self.assertRaises(WorkspaceRequestBuilderError):
             self.builder(
