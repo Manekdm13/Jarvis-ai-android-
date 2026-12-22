@@ -161,16 +161,27 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
         run: |
           set -euo pipefail
-          SUBDOMAIN_JSON="$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")"
+          BASE="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          SUBDOMAIN_JSON="$(curl --fail --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$BASE/workers/subdomain")"
           SUBDOMAIN="$(printf '%s' "$SUBDOMAIN_JSON" | jq -er '.result.subdomain')"
           HEALTH="$(curl --fail --silent --show-error "https://jarvis-ai-gateway.$SUBDOMAIN.workers.dev/health")"
-          export HEALTH
+          SETTINGS="$(curl --fail --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$BASE/workers/scripts/jarvis-ai-gateway/settings")"
+          WORKFLOWS="$(curl --fail --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$BASE/workflows")"
+          export HEALTH SETTINGS WORKFLOWS
           node <<'NODE'
           const health = JSON.parse(process.env.HEALTH || "{}");
+          const settings = JSON.parse(process.env.SETTINGS || "{}");
+          const workflows = JSON.parse(process.env.WORKFLOWS || "{}");
           if (health.ok !== true || health.service !== "JARVIS AI Gateway") {
             throw new Error("Deployed Worker health check did not return the expected service identity.");
           }
-          console.log("Planning-only Worker health verified. No host dispatch was enabled.");
+          if (settings.success !== true || !(settings.result?.bindings || []).some(binding =>
+              binding.name === "MISSION_WORKFLOW" && binding.type === "workflow")) {
+            throw new Error("Mission Workflow binding is missing from the deployed Worker.");
+          }
+          if (workflows.success !== true || !(workflows.result || []).some(workflow =>
+              workflow.name === "jarvis-mission-coordinator")) {
+            throw new Error("Cloudflare Mission Workflow resource was not created by deployment.");
+          }
+          console.log("Worker health, Mission Workflow binding, and deployed Workflow resource verified. Host execution remains disabled.");
           NODE
