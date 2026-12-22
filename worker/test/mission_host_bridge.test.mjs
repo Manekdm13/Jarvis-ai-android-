@@ -63,6 +63,7 @@ test("builds a canonical snapshot only after exact owner approval verification",
 
 test("rejects approval paths, network policy and OS limits outside the canonical mission", async () => {
   await assert.rejects(snapshot({ approval: { allowed_paths: ["../secrets"] } }), /unsafe path/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["docs"] } }), /exceeds the immutable canonical mission paths/);
   await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src", "WORKER/SRC"] } }), /case-colliding/);
   await assert.rejects(snapshot({ approval: { network_policy: "allow_all" } }), /network policy/);
   await assert.rejects(snapshot({ approval: { resource_limits: {
