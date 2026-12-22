@@ -22,6 +22,9 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertNotIn("\\n  pull_request:", self.source)
 
     def test_release_source_must_be_a_tag_merged_into_main(self):
+        self.assertIn('commits/$SOURCE_SHA/status', self.source)
+        self.assertIn('item.context === "jarvis/trusted-static-review"', self.source)
+        self.assertIn('trustedReviews[0].state !== "success"', self.source)
         self.assertIn("TAG_NAME", self.source)
         self.assertIn("git check-ref-format", self.source)
         self.assertIn("git merge-base --is-ancestor", self.source)
