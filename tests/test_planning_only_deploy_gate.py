@@ -41,7 +41,7 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
         deploy = self.source.index("Deploy Worker with dedicated-host execution explicitly disabled")
         self.assertIn('JARVIS_FIRECRACKER_HOST_QUALIFIED:false', self.source[deploy:])
         self.assertNotIn("JARVIS_FIRECRACKER_HOST_DEVICE_ID", self.source)
-        self.assertIn("No host dispatch was enabled.", self.source)
+        self.assertIn("Host execution remains disabled.", self.source)
 
     def test_no_owner_or_host_credentials_are_fabricated(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
@@ -51,7 +51,7 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
     def test_deployment_verifies_workflow_binding_and_resource(self):
         self.assertIn('binding.name === "MISSION_WORKFLOW"', self.source)
         self.assertIn('workflow.name === "jarvis-mission-coordinator"', self.source)
-        self.assertIn("No host dispatch was enabled.", self.source)
+        self.assertIn("Host execution remains disabled.", self.source)
 
 
 if __name__ == "__main__":
