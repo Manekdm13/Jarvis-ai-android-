@@ -152,11 +152,28 @@ function validatePathList(value: unknown, field: string): string[] {
   if (!Array.isArray(decoded) || decoded.length < 1 || decoded.length > 40) {
     throw new MissionHostBridgeError(field + " must contain 1–40 paths.");
   }
+  const forbiddenSegments = new Set([
+    ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+    ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential",
+  ]);
+  const forbiddenNames = new Set([
+    ".env", ".env.local", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
+    "authorized_keys", "google-services.json", "local.properties", "gradle.properties",
+  ]);
   const paths = decoded.map((path) => {
-    if (typeof path !== "string" || !path || path.length > 200 || path.startsWith("/") ||
-        path.includes("\\") || path.includes(String.fromCharCode(0)) ||
+    if (typeof path !== "string" || !path || path.length > 180 || path.startsWith("/") ||
+        path.startsWith("\\\\") || path.includes("\\\\") ||
+        path.includes(String.fromCharCode(0)) || /[\\u0001-\\u001f\\u007f]/.test(path) ||
+        /^[A-Za-z]:/.test(path) ||
         path.split("/").some(part => !part || part === "." || part === "..")) {
       throw new MissionHostBridgeError(field + " contains an unsafe path.");
+    }
+    const lowered = path.split("/").map(part => part.toLowerCase());
+    const name = lowered[lowered.length - 1];
+    if (lowered.some(part => forbiddenSegments.has(part)) || forbiddenNames.has(name) ||
+        name.startsWith(".env.") ||
+        [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".mobileprovision"].some(suffix => name.endsWith(suffix))) {
+      throw new MissionHostBridgeError(field + " contains a protected credential or signing path.");
     }
     return path;
   });
