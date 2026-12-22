@@ -29,6 +29,8 @@ _IGNORED_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".gradl
 _RESOURCE_LIMIT_KEYS = {
     "cpu_millis", "memory_bytes", "disk_bytes", "pids", "wall_clock_ms", "output_bytes",
 }
+_MAX_SNAPSHOT_FILES = 2_000
+_MAX_SNAPSHOT_DIRECTORIES = 10_000
 
 
 class OwnerApprovedWorkspaceRequestBuilder:
@@ -133,6 +135,7 @@ class OwnerApprovedWorkspaceRequestBuilder:
         entries: list[dict[str, Any]] = []
         seen: set[str] = set()
         total = 0
+        visited_directories = 0
 
         def add_file(path: Path) -> None:
             nonlocal total
@@ -141,6 +144,8 @@ class OwnerApprovedWorkspaceRequestBuilder:
             key = relative.casefold()
             if key in seen:
                 return
+            if len(entries) >= _MAX_SNAPSHOT_FILES:
+                raise WorkspaceRequestBuilderError("Approved workspace exceeds the file-count safety limit.")
             payload, mode = self._read_regular_file(path, root=root)
             total += len(payload)
             if total > min(disk_budget, _MAX_TOTAL_BYTES):
@@ -171,6 +176,9 @@ class OwnerApprovedWorkspaceRequestBuilder:
             if not start.is_dir():
                 raise WorkspaceRequestBuilderError("Owner-approved workspace path is not a file or directory.")
             for current, directories, files in os.walk(start, topdown=True, followlinks=False):
+                visited_directories += 1
+                if visited_directories > _MAX_SNAPSHOT_DIRECTORIES:
+                    raise WorkspaceRequestBuilderError("Approved workspace exceeds the directory-traversal safety limit.")
                 current_path = Path(current)
                 retained = []
                 for name in directories:
