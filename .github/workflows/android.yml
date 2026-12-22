@@ -289,7 +289,7 @@ jobs:
           retention-days: 7
 
   live-browser-run:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: [worker-typecheck, build, emulator-smoke-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
