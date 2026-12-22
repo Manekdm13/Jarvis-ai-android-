@@ -141,10 +141,15 @@ function validateMissionBudgets(value: unknown): {
 }
 
 function validatePathList(value: unknown, field: string): string[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 40) {
+  let decoded = value;
+  if (typeof decoded === "string") {
+    try { decoded = JSON.parse(decoded); }
+    catch { throw new MissionHostBridgeError(field + " is malformed JSON."); }
+  }
+  if (!Array.isArray(decoded) || decoded.length < 1 || decoded.length > 40) {
     throw new MissionHostBridgeError(field + " must contain 1–40 paths.");
   }
-  const paths = value.map((path) => {
+  const paths = decoded.map((path) => {
     if (typeof path !== "string" || !path || path.length > 200 || path.startsWith("/") ||
         path.includes("\\") || path.includes("\\x00") ||
         path.split("/").some(part => !part || part === "." || part === "..")) {
