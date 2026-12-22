@@ -1897,8 +1897,8 @@ private fun JarvisApp(
                         ),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("This signature expires in two minutes and authorizes this tool and input only. Android biometrics are required.")
-                    if (isExecutingOwnerApproval) Text("Waiting for biometric confirmation or Worker verification…")
+                    Text("This signature expires in two minutes and authorizes this tool and input only. Your Android device PIN is required.")
+                    if (isExecutingOwnerApproval) Text("Waiting for device PIN confirmation or Worker verification…")
                 }
             },
             confirmButton = {
@@ -1912,7 +1912,7 @@ private fun JarvisApp(
                         } else {
                             isExecutingOwnerApproval = true
                             AiGatewayClient.configure(context)
-                            JarvisOwnerApprovalSigner().signToolActionWithBiometric(
+                            JarvisOwnerApprovalSigner().signToolActionWithDevicePin(
                                 activity = activity,
                                 toolName = toolName,
                                 input = actionInput,
