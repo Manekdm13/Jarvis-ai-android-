@@ -264,7 +264,7 @@ export async function verifyPinnedMissionHostResult(input: HostResultVerificatio
       !SHA256.test(String(receipt.output_digest))) {
     throw new MissionHostBridgeError("Execution receipt timing, output budget, or output digest is invalid.");
   }
-  if (JSON.stringify(receipt.enforced_limits) !== JSON.stringify(snapshot.resource_limits) ||
+  if (canonicalMissionJson(receipt.enforced_limits) !== canonicalMissionJson(snapshot.resource_limits) ||
       !receipt.resource_enforcement || ["cpu", "memory", "disk", "pids", "wall_clock", "output"]
         .some(key => receipt.resource_enforcement[key] !== true)) {
     throw new MissionHostBridgeError("Host did not attest every exact approved OS-enforced resource limit.");
@@ -381,17 +381,37 @@ export async function recordVerifiedMissionHostResult(
   input: {
     missionId: string; ownerDeviceId: string; attemptId: string; taskId: string;
     snapshotSha256: string; response: Record<string, any>;
-    verified: { accepted: true; attemptId: string; receiptSha256: string; resultSha256: string };
+    verifyReceipt: HostResultVerificationInput["verifyReceipt"];
   },
 ): Promise<void> {
+  const persisted = await loadPersistedMissionAttemptSnapshot(
+    db, input.missionId, input.ownerDeviceId, input.attemptId,
+  );
+  if (!persisted || persisted.snapshotSha256 !== input.snapshotSha256 ||
+      persisted.snapshot.mission_id !== input.missionId ||
+      persisted.snapshot.owner_device_id !== input.ownerDeviceId ||
+      persisted.snapshot.attempt_id !== input.attemptId ||
+      persisted.snapshot.task_id !== input.taskId) {
+    throw new MissionHostBridgeError("Verified result has no matching owner-scoped persisted attempt snapshot.");
+  }
+  const pinned = persisted.snapshot;
+  // Never trust a caller-supplied "verified" boolean or digest. Re-run the
+  // complete receipt verifier inside the persistence boundary against the
+  // exact snapshot read back from D1 and a verifier backed by pinned key config.
+  const verified = await verifyPinnedMissionHostResult({
+    response: input.response,
+    snapshot: pinned,
+    snapshotSha256: persisted.snapshotSha256,
+    verifyReceipt: input.verifyReceipt,
+  });
   const mission = await db.prepare(
     "SELECT state, revision FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?"
   ).bind(input.missionId, input.ownerDeviceId).first<Record<string, unknown>>();
   if (!mission || !["dispatching", "running", "recovering"].includes(String(mission.state)) ||
       !Number.isSafeInteger(mission.revision) || Number(mission.revision) < 1 ||
-      input.verified.accepted !== true || input.verified.attemptId !== input.attemptId ||
-      !SHA256.test(input.snapshotSha256) || !SHA256.test(input.verified.receiptSha256) ||
-      !SHA256.test(input.verified.resultSha256) ||
+      verified.accepted !== true || verified.attemptId !== input.attemptId ||
+      !SHA256.test(input.snapshotSha256) || !SHA256.test(verified.receiptSha256) ||
+      !SHA256.test(verified.resultSha256) ||
       input.response.attempt_id !== input.attemptId ||
       input.response.mission_id !== input.missionId) {
     throw new MissionHostBridgeError("Verified host result does not match an active canonical mission attempt.");
@@ -404,34 +424,34 @@ export async function recordVerifiedMissionHostResult(
     mission_id: input.response.mission_id, host_id: input.response.host_id,
     base_revision: input.response.base_revision, revision: input.response.revision,
     workspace_digest: input.response.workspace_digest, checks: input.response.checks,
-    results: input.response.results, receipt_sha256: input.verified.receiptSha256,
+    results: input.response.results, receipt_sha256: verified.receiptSha256,
   });
-  if (await missionHostSha256(resultJson) !== input.verified.resultSha256) {
+  if (await missionHostSha256(resultJson) !== verified.resultSha256) {
     throw new MissionHostBridgeError("Verified result digest does not match the canonical result payload.");
   }
   const receiptJson = canonicalMissionJson(input.response.receipt);
   const attemptUpdate = db.prepare(
     "UPDATE jarvis_mission_attempts SET status = 'succeeded', receipt_sha256 = ?, artifact_sha256 = ?, execution_receipt_json = ?, result_json = ?, result_sha256 = ?, updated_at_ms = ? WHERE attempt_id = ? AND mission_id = ? AND task_id = ? AND status IN ('issued','running') AND attempt_snapshot_sha256 = ? AND lease_expires_at_ms > ?"
-  ).bind(input.verified.receiptSha256, input.response.receipt.output_digest, receiptJson,
-    resultJson, input.verified.resultSha256, now, input.attemptId, input.missionId,
+  ).bind(verified.receiptSha256, input.response.receipt.output_digest, receiptJson,
+    resultJson, verified.resultSha256, now, input.attemptId, input.missionId,
     input.taskId, input.snapshotSha256, now);
   const taskUpdate = db.prepare(
     "UPDATE jarvis_mission_tasks SET state = 'completed', output_reference = ?, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND task_id = ? AND state IN ('assigned','running','validating') AND EXISTS (SELECT 1 FROM jarvis_mission_attempts WHERE attempt_id = ? AND status = 'succeeded' AND receipt_sha256 = ?)"
   ).bind("jarvis-attempt:" + input.attemptId,
-    JSON.stringify({ attempt_id: input.attemptId, receipt_sha256: input.verified.receiptSha256,
-      result_sha256: input.verified.resultSha256 }), now, input.missionId, input.taskId,
-    input.attemptId, input.verified.receiptSha256);
+    JSON.stringify({ attempt_id: input.attemptId, receipt_sha256: verified.receiptSha256,
+      result_sha256: verified.resultSha256 }), now, input.missionId, input.taskId,
+    input.attemptId, verified.receiptSha256);
   const missionUpdate = db.prepare(
     "UPDATE jarvis_missions SET revision = ?, checkpoint_json = ?, updated_at_ms = ? WHERE mission_id = ? AND owner_device_id = ? AND state = ? AND revision = ?"
   ).bind(nextRevision, JSON.stringify({ last_verified_attempt_id: input.attemptId,
-    last_verified_receipt_sha256: input.verified.receiptSha256,
-    last_verified_result_sha256: input.verified.resultSha256 }), now,
+    last_verified_receipt_sha256: verified.receiptSha256,
+    last_verified_result_sha256: verified.resultSha256 }), now,
     input.missionId, input.ownerDeviceId, String(mission.state), expectedRevision);
   const event = db.prepare(
     "INSERT INTO jarvis_mission_events (mission_id, sequence, event_type, from_state, to_state, payload_json, created_at_ms) SELECT ?, ?, 'mission.attempt.verified', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ? AND revision = ?)"
   ).bind(input.missionId, nextRevision, String(mission.state), String(mission.state),
     JSON.stringify({ attempt_id: input.attemptId, task_id: input.taskId,
-      receipt_sha256: input.verified.receiptSha256, result_sha256: input.verified.resultSha256 }),
+      receipt_sha256: verified.receiptSha256, result_sha256: verified.resultSha256 }),
     now, input.missionId, input.ownerDeviceId, nextRevision);
   const results = await db.batch([attemptUpdate, taskUpdate, missionUpdate, event]);
   if (results.length !== 4 || results.some(result => result.meta?.changes !== 1)) {
