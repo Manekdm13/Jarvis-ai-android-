@@ -61,6 +61,14 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         deployment = self.source.index("npx wrangler deploy")
         self.assertLess(migration, deployment)
 
+    def test_host_readiness_variables_checked_by_ci_are_injected_into_worker_runtime(self):
+        deploy = self.source.index("Deploy gateway with existing production bindings, secrets, and host readiness variables")
+        deploy_block = self.source[deploy:self.source.index("\\n      - name:", deploy + 1)]
+        self.assertIn("HOST_DEVICE_ID: ${{ vars.JARVIS_FIRECRACKER_HOST_DEVICE_ID }}", deploy_block)
+        self.assertIn("HOST_QUALIFIED: ${{ vars.JARVIS_FIRECRACKER_HOST_QUALIFIED }}", deploy_block)
+        self.assertIn("JARVIS_FIRECRACKER_HOST_DEVICE_ID:'$HOST_DEVICE_ID'", deploy_block)
+        self.assertIn("JARVIS_FIRECRACKER_HOST_QUALIFIED:'$HOST_QUALIFIED'", deploy_block)
+
     def test_time_travel_recovery_bookmark_is_captured_before_remote_migrations(self):
         backup = self.source.index("Capture pre-migration D1 Time Travel bookmark")
         migration = self.source.index("wrangler d1 migrations apply")
