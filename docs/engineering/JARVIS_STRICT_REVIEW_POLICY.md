@@ -69,6 +69,8 @@ The static reviewer is not a trusted enforcement boundary if a pull request can 
 - `guest-image-build`
 - `firecracker-kvm-vsock-smoke`
 
+Require the independent commit-status context `jarvis/trusted-static-review` in addition to the GitHub Actions checks below; the planning deploy, production deploy, and signed-release workflows also verify this context on the exact source SHA.
+
 The ruleset must apply to administrators and automation identities, prevent bypass, dismiss stale approvals when new commits are pushed, and require the branch to be current with its base before merging. Bind required checks to GitHub Actions as their expected source where the ruleset interface permits it.
 
 The workflow-level release gates independently re-check exact-source CI evidence, but they do not replace protected-branch enforcement. A trusted strict-review implementation should ultimately be maintained on a protected base or supplied by an independently controlled reusable workflow/action; a reviewer executing only the pull request's own mutable code is not a sufficient trust anchor.
