@@ -146,8 +146,8 @@ class PreTestPatchReviewTests(unittest.TestCase):
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         validator.assert_not_called()
         self.assertFalse(result["ok"])
-        self.assertIn("pretest_review", result["attempts"][0])
-        self.assertFalse(result["attempts"][0]["pretest_review"]["ok"])
+        self.assertIn("pre_implementation_review", result["attempts"][0])
+        self.assertFalse(result["attempts"][0]["pre_implementation_review"]["ok"])
 
     def test_whitespace_diagnostics_block_pretest_review(self):
         findings = workspace._PATCH_REVIEW.review_diff(

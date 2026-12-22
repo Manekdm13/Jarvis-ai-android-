@@ -2,12 +2,25 @@ name = "jarvis-ai-gateway"
 main = "src/index.ts"
 compatibility_date = "2026-11-20"
 
+[observability]
+enabled = true
+head_sampling_rate = 0.2
+redact_query_string = true
+
+[observability.logs]
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.05
+
 [vars]
-GEMINI_MODEL = "gemini-3.1-flash-lite"
-OPENROUTER_MODEL = "openrouter/free"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 GROQ_MODEL = "openai/gpt-oss-20b"
 GROK_MODEL = "grok-4.7"
-WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct"
+GROK_ENABLED = "false"
+WORKERS_AI_MODEL = "@cf/zai-org/glm-4.7-flash"
+WORKERS_AI_ENABLED = "false"
 
 [ai]
 binding = "AI"
@@ -28,3 +41,11 @@ binding = "DEVICE_DB"
 database_name = "jarvis-device-bridge"
 database_id = "63240602-5f29-49a0-be97-c210ff4c6275"
 migrations_dir = "migrations/device-bridge"
+
+[[workflows]]
+name = "jarvis-mission-coordinator"
+binding = "MISSION_WORKFLOW"
+class_name = "MissionWorkflow"
+
+[workflows.concurrency]
+limit = 3

@@ -9,7 +9,7 @@ Read-only inspection of the connected Cloudflare account found:
 - Worker `jarvis-ai-gateway` exists.
 - D1 database `jarvis-device-bridge` exists and matches the UUID in `wrangler.toml`.
 - The Worker currently has the expected `DEVICE_DB`, `AI`, `BROWSER`, and `CHAT_LIMITER` bindings.
-- The expected secret *names* are present: `JARVIS_DEVICE_TOKEN`, `JARVIS_APP_TOKEN`, `JARVIS_AI_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, and `GROK_API_KEY`. Secret values were not read.
+- At the time of this historical inspection, the secret *names* included `JARVIS_DEVICE_TOKEN`, `JARVIS_APP_TOKEN`, `JARVIS_AI_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, and `GROK_API_KEY`. Secret values were not read. OpenRouter is no longer used by the current Worker source; remove any obsolete provider secrets only after verifying no deployed Worker version still references them.
 - The live database has `devices`, `task_events`, and `device_checkpoints`, but does **not** yet have `device_tasks`.
 - The live database has four active device records. Two store legacy 16-character fingerprints and two store 64-character SHA-256 fingerprints. PR #94 requires a 64-character fingerprint, so the two legacy devices must be re-enrolled with the bootstrap token after the new Worker is deployed.
 - The live database did not contain the Wrangler `d1_migrations` history table at inspection time. Its existing base tables match the idempotent `0001_init.sql` schema, but migration history must be reconciled before applying remote migrations.

@@ -1,7 +1,13 @@
 package com.manekdm13.jarvis
 
+import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.net.URL
 
 /** Structured Worker response used when Brain identifies a missing capability. */
@@ -23,7 +29,52 @@ internal class AiGatewayHttpException(
         get() = statusCode == 408 || statusCode == 425 || statusCode == 429 || statusCode in 500..599
 }
 
+/**
+ * Read a response with a strict byte cap. An oversized reply after a
+ * consequential action requires reconciliation, not an unbounded read/retry.
+ */
+internal fun readBoundedGatewayResponse(stream: InputStream?, maxBytes: Int): String {
+    require(maxBytes > 0) { "Gateway response limit must be positive." }
+    if (stream == null) return ""
+    val output = ByteArrayOutputStream(minOf(maxBytes, 4096))
+    stream.use { input ->
+        val buffer = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            if (read > maxBytes - total) {
+                throw IllegalStateException(
+                    "Gateway response exceeded the $maxBytes-byte safety limit. Reconcile the action before retrying."
+                )
+            }
+            output.write(buffer, 0, read)
+            total += read
+        }
+    }
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(output.toByteArray()))
+            .toString()
+    } catch (error: Exception) {
+        throw IllegalStateException("Gateway response was not valid UTF-8.", error)
+    }
+}
+
 internal object AiGatewayClient {
+    private const val MAX_HEALTH_RESPONSE_BYTES = 64 * 1024
+    private const val MAX_GATEWAY_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
+    private const val MAX_MISSION_STATUS_RESPONSE_BYTES = 6 * 1024 * 1024
+    private const val MAX_TTS_RESPONSE_BYTES = 18 * 1024 * 1024
+    private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
+    @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
+    fun configure(context: Context) { pairedDeviceSigner = JarvisDevicePairingClient(context.applicationContext) }
+    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> =
+        (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized.")).signGatewayRequest(method, path, body)
+
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -42,26 +93,25 @@ internal object AiGatewayClient {
         try {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val body = readBoundedGatewayResponse(stream, MAX_HEALTH_RESPONSE_BYTES)
             val json = runCatching { JSONObject(body) }.getOrNull()
-            if (status == 401) return "Gateway rejected this request. Check that the Worker has the tokenless app routes deployed."
+            if (status == 401) return "Gateway rejected this request. Pair this Android installation with an enrolled JARVIS device."
             if (status !in 200..299) {
                 val detail = json?.optString("error")?.takeIf { it.isNotBlank() }
                 return detail ?: "Gateway health check returned HTTP $status."
             }
-            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("publicAccess", false)) {
-                return "Gateway responded, but did not confirm tokenless public access."
+            if (json == null || !json.optBoolean("ok", false) || !json.optBoolean("authenticationRequired", false)) {
+                return "Gateway responded, but did not confirm paired-device authentication."
             }
             val providers = json.optJSONObject("providers")
-            val configured = listOf("gemini", "groq", "openrouter", "workers_ai", "grok")
+            val configured = listOf("gemini", "groq", "workers_ai", "grok")
                 .filter { providers?.optBoolean(it, false) == true }
             val providerStatus = if (configured.isEmpty()) "No AI providers are configured." else "Configured AI providers: " + configured.joinToString(", ") + "."
             val browserStatus = when {
                 providers?.optBoolean("cloudflare_browser", false) == true -> "Cloudflare Browser is configured."
-                providers?.optBoolean("tinyfish", false) == true -> "TinyFish is configured."
                 else -> "No browser provider is configured."
             }
-            return "Gateway reached successfully. No private token is required. $providerStatus $browserStatus"
+            return "Public gateway health is reachable and reports paired-device authentication is required. This check does not verify that this Android installation is paired or that a signed request succeeds. $providerStatus $browserStatus"
         } finally {
             connection.disconnect()
         }
@@ -86,12 +136,13 @@ internal object AiGatewayClient {
             readTimeout = 60_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/chat", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val responseText = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 val messageText = response?.optString("error")?.takeIf { it.isNotBlank() }
@@ -136,6 +187,161 @@ internal object AiGatewayClient {
     }
 
 
+
+    /** Creates the same owner-scoped mission in the canonical D1 ledger and durable Workflow. */
+    fun createCanonicalMission(baseUrl: String, mission: JarvisSelfImprovementMission): JSONObject {
+        require(mission.approvedByUser) { "An explicitly approved mission is required." }
+        require(mission.expiresAtMillis > System.currentTimeMillis()) { "Mission approval has expired." }
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val tasks = JSONArray()
+        fun addTask(
+            id: String, specialist: String, dependencies: List<String>,
+            postcondition: String, risk: String
+        ) {
+            tasks.put(JSONObject()
+                .put("id", id)
+                .put("specialist_id", specialist)
+                .put("depends_on", JSONArray(dependencies))
+                .put("input_schema", JSONObject().put("type", "object").put("additionalProperties", false))
+                .put("postcondition", postcondition)
+                .put("risk", risk))
+        }
+        addTask("evaluate", "improvement.evaluator", emptyList(),
+            "Persist a measurable weakness supported by actual system or test evidence.", "low")
+        addTask("research", "research.specialist", listOf("evaluate"),
+            "Persist traceable research references and a bounded implementation proposal.", "low")
+        addTask("implement", "self_improvement.executor", listOf("research"),
+            "Produce a scoped candidate patch that passes the independent pre-test review.", "high")
+        addTask("capability", "capability.growth", listOf("implement"),
+            "Persist a digest-pinned capability artifact and its isolated validation evidence.", "high")
+        addTask("specialists", "specialist.coordinator", listOf("capability"),
+            "Complete dependent specialist tasks with validated handoffs and postconditions.", "high")
+        addTask("acceptance", "validation.specialist", listOf("specialists"),
+            "Verify the final artifact, recovery evidence, and reusable capability record.", "high")
+        val payload = JSONObject()
+            .put("mission_id", mission.id)
+            .put("objective", mission.goal)
+            .put("plan", tasks)
+            .put("capability_requirements", JSONArray(listOf(
+                "self_improvement.evidence_evaluator",
+                "capability_growth.verified_artifacts",
+                "specialist_execution.typed_handoffs",
+                "execution.firecracker_qualified_host"
+            )))
+            .put("resource_limits", JSONObject()
+                .put("max_attempts", 3)
+                .put("max_wall_seconds", mission.maxBuildMinutes.coerceAtMost(60) * 60)
+                .put("max_parallel_tasks", 2)
+                .put("max_output_bytes", 5_000_000))
+            .put("allowed_paths", JSONArray(mission.allowedPaths.sorted()))
+            .put("retry_budget", 2)
+        val connection = (URL("$cleanBase/v1/missions/create").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/missions/create", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
+            val response = runCatching { JSONObject(body) }.getOrNull()
+            if (status !in 200..299) {
+                throw AiGatewayHttpException(status, response?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "Canonical mission creation returned HTTP $status.")
+            }
+            val confirmedResponse = response
+                ?: throw IllegalStateException("Gateway returned an unreadable canonical mission response.")
+            require(confirmedResponse.optBoolean("ok", false) &&
+                confirmedResponse.optString("missionId") == mission.id &&
+                !confirmedResponse.optBoolean("executionEnabled", true)) {
+                "Gateway did not confirm the expected persisted, execution-disabled mission."
+            }
+            return confirmedResponse
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Reads canonical progress; the Worker scopes the result to this paired Android device. */
+    fun getCanonicalMissionStatus(baseUrl: String, missionId: String): JSONObject {
+        require(missionId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,99}"))) { "Mission ID is invalid." }
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val payload = JSONObject().put("mission_id", missionId)
+        val connection = (URL("$cleanBase/v1/missions/status").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/missions/status", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = readBoundedGatewayResponse(stream, MAX_MISSION_STATUS_RESPONSE_BYTES)
+            val response = runCatching { JSONObject(body) }.getOrNull()
+            if (status !in 200..299) {
+                throw AiGatewayHttpException(status, response?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "Canonical mission status returned HTTP $status.")
+            }
+            val confirmedResponse = response
+                ?: throw IllegalStateException("Gateway returned an unreadable mission status response.")
+            require(confirmedResponse.optBoolean("ok", false)) { "Gateway returned an invalid mission status response." }
+            return confirmedResponse
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Sends an owner-signed exact tool action over the already paired Android device channel. */
+    fun executeOwnerApprovedAction(baseUrl: String, signedApproval: JSONObject): JSONObject {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val payload = JSONObject(signedApproval.toString())
+        val endpoint = "$cleanBase/v1/owner/actions/execute"
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            instanceFollowRedirects = false
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/owner/actions/execute", payload.toString())
+                .forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val responseText = readBoundedGatewayResponse(stream, MAX_OWNER_ACTION_RESPONSE_BYTES)
+            val response = runCatching { JSONObject(responseText) }.getOrNull()
+            if (status !in 200..299) {
+                throw AiGatewayHttpException(
+                    status,
+                    response?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "Owner-approved tool execution returned HTTP $status."
+                )
+            }
+            val confirmed = response
+                ?: throw IllegalStateException("Gateway returned an unreadable owner-action response.")
+            require(confirmed.optBoolean("ok", false) &&
+                confirmed.optString("tool") == signedApproval.optString("tool_name") &&
+                confirmed.optString("approvalId") == signedApproval.optString("approval_id")) {
+                "Gateway did not confirm the exact owner-approved tool action."
+            }
+            return confirmed
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Returns model-generated PCM audio while keeping the Gemini key on the Worker. */
     fun synthesizeSpeech(baseUrl: String, text: String, voice: String = "Kore"): Pair<ByteArray, Int> {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -149,12 +355,13 @@ internal object AiGatewayClient {
             readTimeout = 50_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/tts", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val responseText = readBoundedGatewayResponse(stream, MAX_TTS_RESPONSE_BYTES)
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 throw IllegalStateException(response?.optString("error")?.takeIf { it.isNotBlank() } ?: "Voice service returned HTTP $status.")
@@ -185,16 +392,17 @@ internal object AiGatewayClient {
             readTimeout = 180_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            signedHeaders("POST", "/v1/web-agent", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val responseText = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
             val response = runCatching { JSONObject(responseText) }.getOrNull()
             if (status !in 200..299) {
                 val message = response?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: "TinyFish web agent returned HTTP $status."
+                    ?: "Cloudflare Browser Run returned HTTP $status."
                 val details = response?.optString("details")?.takeIf { it.isNotBlank() }
                 throw AiGatewayHttpException(status, if (details != null) "$message $details" else message)
             }

@@ -163,7 +163,8 @@ class MainActivity : ComponentActivity() {
         Thread {
             try {
                 val client = JarvisDevicePairingClient(applicationContext)
-                val updates = client.reconcilePendingDispatches(gateway)
+                val updates = client.reconcilePendingDispatches(gateway) +
+                    client.reconcilePendingDedicatedHostDispatches(gateway)
                 val outbox = TaskConversationEventStore(applicationContext)
                 updates.forEach { update ->
                     val taskId = update.optString("task_id")
@@ -229,6 +230,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AiGatewayClient.configure(applicationContext)
         // Reconcile the encrypted task ledger with WorkManager after process restart.
         try {
             recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext))
@@ -399,7 +401,14 @@ class MainActivity : ComponentActivity() {
             val value = intent?.getStringExtra(JarvisVoiceSessionService.EXTRA_VALUE).orEmpty()
             when (intent?.action) {
                 JarvisVoiceSessionService.ACTION_TRANSCRIPT -> { voicePartialTranscript?.invoke(""); dispatchPendingVoiceEvents() }
-                JarvisVoiceSessionService.ACTION_PARTIAL -> voicePartialTranscript?.invoke(value)
+                JarvisVoiceSessionService.ACTION_PARTIAL -> {
+                    if (value.isNotBlank() && voiceTurnGuard.isLikelyUserBargeIn(
+                            value, currentSpokenText.orEmpty(), cloudPlaybackActive || localTtsPlaybackActive
+                        )) {
+                        stopCurrentSpeech()
+                    }
+                    voicePartialTranscript?.invoke(value)
+                }
                 JarvisTaskWorker.ACTION_TASK_EVENT_AVAILABLE -> dispatchPendingTaskConversationEvents()
                 JarvisVoiceSessionService.ACTION_ERROR -> {
                     // A fatal service startup/recognition error must also end the visible call state.
@@ -531,6 +540,8 @@ private fun JarvisApp(
         onDispose { researchTools.close() }
     }
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
+    var pendingOwnerApproval by remember { mutableStateOf<Pair<String, org.json.JSONObject>?>(null) }
+    var isExecutingOwnerApproval by remember { mutableStateOf(false) }
     var pendingTapTarget by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
@@ -655,6 +666,69 @@ private fun JarvisApp(
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
         when {
+            normalizedCommand in setOf("show owner signing key", "export owner signing key") -> {
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { JarvisOwnerApprovalSigner().registration() }
+                    }
+                    record(question, result.fold(
+                        onSuccess = { registration ->
+                            "Owner public key registration (public key only; private key never leaves Android Keystore): " +
+                                "owner_id=${registration.ownerId}; signing_key_id=${registration.signingKeyId}; " +
+                                "fingerprint_sha256=${registration.fingerprintSha256}; " +
+                                "hardware_backed=${registration.hardwareBacked}; jwk=${registration.publicKeyJwk}. " +
+                                "The dedicated host administrator must pin these exact values before any owner-signed execution can be accepted. " +
+                                "This does not provision or qualify a host."
+                        },
+                        onFailure = { error ->
+                            "Owner signing key could not be prepared: ${error.message ?: "unknown error"}. No key registration was exported."
+                        }
+                    ))
+                }
+                return
+            }
+            normalizedCommand.startsWith("approve tool ") -> {
+                val rawApproval = question.substringAfter("approve tool ").trim()
+                val separator = rawApproval.indexOf(' ')
+                if (separator <= 0) {
+                    record(question, "Use: approve tool <registered.tool.name> <exact JSON input>. JARVIS will show the complete action before requesting biometrics.")
+                } else {
+                    val toolName = rawApproval.substring(0, separator).trim()
+                    val inputJson = rawApproval.substring(separator + 1).trim()
+                    val actionInput = runCatching { org.json.JSONObject(inputJson) }.getOrNull()
+                    val canonicalInput = actionInput?.let { candidate ->
+                        runCatching {
+                            JarvisOwnerApprovalCanonicalizer.canonical(
+                                JarvisOwnerApprovalCanonicalizer.toPlainObject(candidate)
+                            )
+                        }.getOrNull()
+                    }
+                    if (canonicalInput == null ||
+                        canonicalInput.toByteArray(Charsets.UTF_8).size > 12_000) {
+                        record(question, "The action input must be a bounded JSON object with safe integer values. Nothing was approved or sent.")
+                    } else {
+                        pendingOwnerApproval = toolName to actionInput!!
+                        record(question, "Review the exact tool and input in the approval dialog. Nothing has been sent yet.")
+                    }
+                }
+                return
+            }
+            normalizedCommand.startsWith("pair dedicated host ") -> {
+                val parts = question.trim().split(Regex("\\s+"), limit = 5)
+                if (parts.size != 5) {
+                    record(question, "Use: pair dedicated host <host device ID> <one-time pairing code>. Generate the code on the separately provisioned host device. Pairing does not qualify or enable execution.")
+                } else {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                JarvisDevicePairingClient(context).pairDedicatedHost(gatewayUrl, parts[3], parts[4])
+                            }
+                        }
+                        record(question, result.getOrElse { "Dedicated-host pairing failed: ${it.message ?: "unknown error"}. No host was paired." })
+                    }
+                }
+                return
+            }
             normalizedCommand.startsWith("pair device ") -> {
                 val parts = question.trim().split(Regex("\\s+"), limit = 4)
                 if (parts.size != 4) {
@@ -676,13 +750,13 @@ private fun JarvisApp(
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
                             val store = JarvisSelfImprovementMissionStore(context)
-                            val activeCandidate = store.findRunnable(System.currentTimeMillis())
+                            val activeCandidate = store.findLegacyTermuxMissionsToPause(System.currentTimeMillis())
                                 .maxByOrNull { it.createdAtMillis }
                             check(store.loadError == null) {
                                 store.loadError ?: "The encrypted mission ledger is unavailable."
                             }
                             val mission = requireNotNull(activeCandidate) {
-                                "No unexpired approved self-improvement mission is saved on this device."
+                                "No unexpired mission previously dispatched to the legacy Termux worker is available to pause."
                             }
                             JarvisDevicePairingClient(context).dispatch(
                                 gatewayUrl,
@@ -699,46 +773,87 @@ private fun JarvisApp(
                 }
                 return
             }
-            JarvisSelfImprovementCommand.isDirectApproval(question) -> {
-                try {
-                    val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
-                    JarvisSelfImprovementMissionStore(context).save(mission)
-                    val pairingClient = JarvisDevicePairingClient(context)
-                    val missionPayload = org.json.JSONObject()
-                        .put("operation", "start_or_resume_mission")
-                        .put("max_tasks", 2)
-                        .put("mission", org.json.JSONObject()
-                            .put("id", mission.id)
-                            .put("goal", mission.goal)
-                            .put("approved_by_user", true)
-                            .put("created_at_ms", mission.createdAtMillis)
-                            .put("expires_at_ms", mission.expiresAtMillis)
-                            .put("max_changed_files", mission.maxChangedFiles)
-                            .put("max_build_minutes", mission.maxBuildMinutes)
-                            .put("max_network_megabytes", mission.maxNetworkMegabytes)
-                            .put("allowed_paths", org.json.JSONArray(mission.allowedPaths.sorted())))
-                    val approvalLedger = EncryptedJarvisActionApprovalLedger(context)
-                    val taskId = "self-improvement-${mission.id}"
-                    val fingerprint = "sha256:${mission.id}:self_improvement_workspace"
-                    approvalLedger.grantAfterExplicitConfirmation(mission.id, taskId, fingerprint)
-                    check(approvalLedger.consumeIfValid(mission.id, taskId, fingerprint, System.currentTimeMillis())) {
-                        "The one-time self-improvement approval could not be consumed safely."
-                    }
-                    scope.launch {
-                        val dispatch = runCatching {
-                            withContext(Dispatchers.IO) {
-                                pairingClient.dispatch(gatewayUrl, missionPayload)
-                            }
+            normalizedCommand in setOf("host status", "dedicated host status") -> {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            JarvisDevicePairingClient(context).dedicatedHostReadiness(gatewayUrl)
                         }
-                        record(
-                            question,
-                            dispatch.getOrElse { error ->
-                                "Your self-improvement approval is saved securely, but execution was not queued: ${error.message ?: "unknown error"}. Pair the Termux device with 'pair device <device ID> <code>' if it is not paired, then give JARVIS the improvement instruction again."
-                            }
-                        )
                     }
-                } catch (error: Exception) {
-                    record(question, "I could not safely prepare the self-improvement mission: ${error.message ?: "unknown storage error"}. No task was dispatched.")
+                    record(question, result.fold(
+                        { response ->
+                            val host = response.optJSONObject("host")
+                            val deviceId = host?.optString("deviceId")?.takeIf { it.isNotBlank() }
+                                ?: "not configured"
+                            val eligible = host?.optBoolean("dispatchEligible", false) == true
+                            val adminFlag = host?.optBoolean("adminQualificationFlag", false) == true
+                            val enrolled = host?.optBoolean("enrollmentPresent", false) == true
+                            val paired = host?.optBoolean("pairedKeyPresent", false) == true
+                            val heartbeat = host?.optBoolean("heartbeatFresh", false) == true
+                            "Dedicated host $deviceId: " +
+                                (if (eligible) "readiness checks passed." else "not ready for dispatch.") +
+                                "\nAdministrator qualification flag: $adminFlag." +
+                                "\nActive enrollment: $enrolled; paired signing key: $paired; fresh broker heartbeat: $heartbeat." +
+                                "\n" + response.optString("reason", "No readiness reason was provided.") +
+                                "\nNo source execution is authorized by this status check."
+                        },
+                        { "Dedicated-host readiness check failed: ${it.message ?: "unknown gateway error"}." }
+                    ))
+                }
+                return
+            }
+            normalizedCommand.startsWith("mission status ") -> {
+                val missionId = normalizedCommand.substringAfter("mission status ").trim()
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            AiGatewayClient.configure(context)
+                            AiGatewayClient.getCanonicalMissionStatus(gatewayUrl, missionId)
+                        }
+                    }
+                    record(question, result.fold(
+                        { response ->
+                            val mission = response.optJSONObject("mission")
+                            val state = mission?.optString("state")?.takeIf { it.isNotBlank() } ?: "unknown"
+                            val tasks = mission?.optJSONArray("tasks")
+                            val taskSummary = tasks?.let { array ->
+                                (0 until array.length()).mapNotNull { index ->
+                                    array.optJSONObject(index)?.let { task ->
+                                        "${task.optString("task_id")}: ${task.optString("state")} (${task.optString("specialist_id")})"
+                                    }
+                                }.joinToString("\n")
+                            }.orEmpty()
+                            "Canonical mission $missionId is $state. Execution enabled: ${response.optBoolean("executionEnabled", false)}." +
+                                if (taskSummary.isNotBlank()) "\n$taskSummary" else ""
+                        },
+                        { "Canonical mission status is unavailable: ${it.message ?: "unknown gateway error"}." }
+                    ))
+                }
+                return
+            }
+            JarvisSelfImprovementCommand.isDirectApproval(question) -> {
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val mission = JarvisSelfImprovementCommand.createApprovedMission(question)
+                            val store = JarvisSelfImprovementMissionStore(context)
+                            store.save(mission)
+                            check(mission.executionState == JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST) {
+                                "A new self-improvement mission must remain waiting until the dedicated host is independently qualified."
+                            }
+                            AiGatewayClient.configure(context)
+                            val canonical = AiGatewayClient.createCanonicalMission(gatewayUrl, mission)
+                            mission to canonical
+                        }
+                    }
+                    record(question, result.fold(
+                        { (mission, canonical) ->
+                            "Your approved mission is saved locally and in the canonical Cloudflare D1 ledger. Status: ${canonical.optString("state", "created")}; execution enabled: ${canonical.optBoolean("executionEnabled", false)}. Mission ID: ${mission.id}. The workflow remains approval-gated; no source execution was dispatched. A fresh hardware-backed owner approval and independent dedicated-host qualification are still required for each attempt."
+                        },
+                        { error ->
+                            "The mission could not be fully synchronized. Local approval may be saved, but the canonical D1/Workflow record was not confirmed: ${error.message ?: "unknown error"}. No source execution was dispatched."
+                        }
+                    ))
                 }
                 return
             }
@@ -837,12 +952,12 @@ private fun JarvisApp(
                     isThinking = true
                     val history = buildString {
                         if (activeUserProfile.isNotBlank()) {
-                            append("USER PROFILE (saved by the user):\\n")
+                            append("USER PROFILE (saved by the user):\n")
                             append(activeUserProfile.trim())
-                            append("\\n\\n")
+                            append("\n\n")
                         }
-                        append("RECENT CONVERSATION:\\n")
-                        append(messages.takeLast(20).joinToString("\\n"))
+                        append("RECENT CONVERSATION:\n")
+                        append(messages.takeLast(20).joinToString("\n"))
                     }
                     scope.launch {
                         try {
@@ -863,7 +978,7 @@ private fun JarvisApp(
                                     withContext(Dispatchers.IO) {
                                         AiGatewayClient.reply(
                                             gatewayUrl,
-                                            "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\\n\\nUSER QUESTION:\\n$question\\n\\nBROWSER EVIDENCE:\\n$evidence",
+                                            "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\n\nUSER QUESTION:\n$question\n\nBROWSER EVIDENCE:\n$evidence",
                                             history,
                                             "research"
                                         )
@@ -871,7 +986,7 @@ private fun JarvisApp(
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\\n\\nRaw browser evidence:\\n$evidence"
+                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\n\nRaw browser evidence:\n$evidence"
                                 }
                             }
                             record(question, answer)
@@ -1764,6 +1879,84 @@ private fun JarvisApp(
                     taskEngine.updateStatus(task.id, JarvisTaskStatus.PLANNED, "User declined the approval checkpoint.")
                     agentTasks = taskEngine.load()
                 }) { Text("Deny") }
+            }
+        )
+    }
+
+    pendingOwnerApproval?.let { (toolName, actionInput) ->
+        AlertDialog(
+            onDismissRequest = { if (!isExecutingOwnerApproval) pendingOwnerApproval = null },
+            title = { Text("Review exact JARVIS action") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tool: $toolName", style = MaterialTheme.typography.titleMedium)
+                    Text("Exact input:", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        JarvisOwnerApprovalCanonicalizer.canonical(
+                            JarvisOwnerApprovalCanonicalizer.toPlainObject(actionInput)
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("This signature expires in two minutes and authorizes this tool and input only. Android biometrics are required.")
+                    if (isExecutingOwnerApproval) Text("Waiting for biometric confirmation or Worker verification…")
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isExecutingOwnerApproval,
+                    onClick = {
+                        val activity = context as? ComponentActivity
+                        if (activity == null) {
+                            pendingOwnerApproval = null
+                            record("Owner approval for $toolName", "This Android screen cannot start biometric authentication. No action was sent.")
+                        } else {
+                            isExecutingOwnerApproval = true
+                            AiGatewayClient.configure(context)
+                            JarvisOwnerApprovalSigner().signToolActionWithBiometric(
+                                activity = activity,
+                                toolName = toolName,
+                                input = actionInput,
+                                onSigned = { signedEnvelope ->
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                AiGatewayClient.executeOwnerApprovedAction(gatewayUrl, signedEnvelope)
+                                            }
+                                        }
+                                        isExecutingOwnerApproval = false
+                                        pendingOwnerApproval = null
+                                        record(
+                                            "Owner-approved action: $toolName",
+                                            result.fold(
+                                                onSuccess = { response ->
+                                                    "Worker confirmed the exact owner-approved action. Result: " +
+                                                        (response.optJSONObject("result")?.toString() ?: "No result details returned.")
+                                                },
+                                                onFailure = { error ->
+                                                    "Owner-approved action was not confirmed: ${error.message ?: "unknown error"}. Check the Worker result before retrying."
+                                                }
+                                            )
+                                        )
+                                    }
+                                },
+                                onError = { message ->
+                                    isExecutingOwnerApproval = false
+                                    pendingOwnerApproval = null
+                                    record("Owner approval for $toolName", "$message No action was sent.")
+                                }
+                            )
+                        }
+                    }
+                ) { Text(if (isExecutingOwnerApproval) "Authenticating…" else "Confirm & authenticate") }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    enabled = !isExecutingOwnerApproval,
+                    onClick = {
+                        pendingOwnerApproval = null
+                        record("Owner approval for $toolName", "Denied. No action was sent.")
+                    }
+                ) { Text("Deny") }
             }
         )
     }

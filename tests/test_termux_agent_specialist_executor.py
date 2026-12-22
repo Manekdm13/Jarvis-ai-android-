@@ -15,6 +15,19 @@ workspace = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(workspace)
 
 
+def passing_validation():
+    return {
+        "ok": True,
+        "results": [
+            {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
+            {"check": "worker_tests", "command": "fixture Worker tests", "exit_code": 0},
+        ],
+        "attempt_id": "attempt-test-supervisor",
+        "receipt_sha256": "a" * 64,
+        "workspace_digest": "b" * 64,
+    }
+
+
 class SpecialistExecutorAcceptanceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -104,15 +117,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = {
-            "ok": True,
-            "results": [
-                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
-                {"check": "worker_tests", "command": "fixture Worker tests", "exit_code": 0},
-                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
-                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
-            ],
-        }
+        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", side_effect=[
                 json.dumps({"summary": "First patch omits regression coverage", "patch": source_patch}),
@@ -134,7 +139,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             result["changed_files"],
         )
 
-    def test_android_improve_command_dispatches_the_durable_specialist_mission(self):
+    def test_android_improve_command_waits_for_dedicated_host_without_termux_dispatch(self):
         root = Path(__file__).resolve().parents[1]
         activity = (root / "app/src/main/java/com/manekdm13/jarvis/MainActivity.kt").read_text(
             encoding="utf-8"
@@ -142,8 +147,22 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         command = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementCommand.kt").read_text(
             encoding="utf-8"
         )
-        self.assertIn('.put("operation", "start_or_resume_mission")', activity)
-        self.assertIn('.put("max_tasks", 2)', activity)
+        mission = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementMission.kt").read_text(
+            encoding="utf-8"
+        )
+        store = (root / "app/src/main/java/com/manekdm13/jarvis/JarvisSelfImprovementMissionStore.kt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("store.save(mission)", activity)
+        self.assertIn("AiGatewayClient.createCanonicalMission(gatewayUrl, mission)", activity)
+        self.assertIn("executionEnabled", activity)
+        self.assertIn("WAITING_FOR_DEDICATED_HOST", activity)
+        self.assertIn("getCanonicalMissionStatus(gatewayUrl, missionId)", activity)
+        self.assertNotIn('.put("operation", "start_or_resume_mission")', activity)
+        self.assertNotIn("pairingClient.dispatch(gatewayUrl, missionPayload)", activity)
+        self.assertNotIn("dispatchDedicatedHostMission(gatewayUrl, mission)", activity)
+        self.assertIn("WAITING_FOR_DEDICATED_HOST", mission)
+        self.assertIn("findLegacyTermuxMissionsToPause", store)
         self.assertNotIn('.put("operation", "autonomous")', activity)
         self.assertNotIn("createCapabilityAcquisitionMission", command)
 
@@ -194,16 +213,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         model_reply = json.dumps({"summary": "Implement a verified tools specialist slice", "patch": patch_text})
-        validation = {
-            "ok": True,
-            "results": [
-                {"check": "python_tests", "command": "python -m unittest", "exit_code": 0},
-                {"check": "worker_tests", "command": "npm --prefix worker test", "exit_code": 0},
-                {"check": "worker_tests", "command": "npm --prefix worker run typecheck", "exit_code": 0},
-                {"check": "android_unit", "command": "./gradlew testDebugUnitTest", "exit_code": 0},
-                {"check": "android_build", "command": "./gradlew assembleDebug", "exit_code": 0},
-            ],
-        }
+        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", return_value=model_reply),
             patch.object(workspace, "validate", return_value=validation),
@@ -269,9 +279,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         with (
             patch.object(workspace, "ask_model", return_value=model_reply) as ask,
             patch.object(workspace, "CHECKS", real_checks),
-            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
-                req, mission, _allow_local_execution_for_test=True
-            )),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: {
+                **real_validate(req, mission, _allow_local_execution_for_test=True),
+                "attempt_id": "attempt-test-local",
+                "receipt_sha256": "c" * 64,
+                "workspace_digest": "d" * 64,
+            }),
         ):
             result = workspace._execute_evaluated_specialist_cycle(
                 {"base_revision": self.base}, self.mission, root_record,
@@ -327,15 +340,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = {
-            "ok": True,
-            "results": [
-                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
-                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
-                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
-                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
-            ],
-        }
+        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", side_effect=[
                 "not JSON",
@@ -433,9 +438,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         with (
             patch.object(workspace, "ask_model", side_effect=replies),
             patch.object(workspace, "CHECKS", real_checks),
-            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
-                req, mission, _allow_local_execution_for_test=True
-            )),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: {
+                **real_validate(req, mission, _allow_local_execution_for_test=True),
+                "attempt_id": "attempt-test-local",
+                "receipt_sha256": "c" * 64,
+                "workspace_digest": "d" * 64,
+            }),
         ):
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
@@ -588,15 +596,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = {
-            "ok": True,
-            "results": [
-                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
-                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
-                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
-                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
-            ],
-        }
+        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", side_effect=[
                 "not JSON", json.dumps({"summary": "Retry with a valid patch", "patch": valid_patch})
@@ -669,15 +669,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = {
-            "ok": True,
-            "results": [
-                {"check": "python_tests", "command": "fixture Python tests", "exit_code": 0},
-                {"check": "worker_tests", "command": "fixture worker tests", "exit_code": 0},
-                {"check": "android_unit", "command": "fixture Android unit tests", "exit_code": 0},
-                {"check": "android_build", "command": "fixture Android build", "exit_code": 0},
-            ],
-        }
+        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", return_value=json.dumps({
                 "summary": "Complete the tools specialist fixture", "patch": first_patch,
@@ -981,9 +973,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         with (
             patch.object(workspace, "ask_model", side_effect=replies) as ask,
             patch.object(workspace, "CHECKS", real_checks),
-            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
-                req, mission, _allow_local_execution_for_test=True
-            )),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: {
+                **real_validate(req, mission, _allow_local_execution_for_test=True),
+                "attempt_id": "attempt-test-local",
+                "receipt_sha256": "c" * 64,
+                "workspace_digest": "d" * 64,
+            }),
         ):
             result = workspace._run_continuous_improvement_cycle(
                 {"base_revision": self.base}, self.mission
@@ -1002,6 +997,26 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("improved", state["cycle_history"][-1]["outcome"])
         self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
         self.assertNotEqual(self.base, state["latest_revision"])
+
+        # Verify the real continuous loop persisted all three engine hand-offs.
+        handoffs = state.get("last_engine_handoffs")
+        self.assertIsInstance(handoffs, dict)
+        self.assertEqual("brain", handoffs["evaluation"]["target_id"])
+        self.assertEqual("identified", handoffs["capability_growth"]["status"])
+        self.assertEqual("candidate_proposed", handoffs["capability_growth"]["candidate_state"])
+        self.assertTrue(handoffs["self_improvement"]["validated_execution"])
+        self.assertEqual(state["latest_revision"], handoffs["self_improvement"]["revision"])
+        self.assertFalse(handoffs["capability_growth"]["permissions_granted"])
+
+        # A validated patch becomes a digest-pinned proposed capability, but is
+        # not promoted or activated merely because implementation tests passed.
+        growth_engine, _trust_status = workspace._build_capability_growth_engine()
+        candidates = growth_engine.list_records()
+        self.assertEqual(1, len(candidates))
+        self.assertEqual("proposed", candidates[0]["status"])
+        self.assertRegex(candidates[0]["artifact_sha256"], r"^[0-9a-f]{64}$")
+        self.assertIsNone(candidates[0]["validation"])
+        self.assertEqual("candidate_proposed", growth_engine.list_gaps()[0]["status"])
 
         cycle_id = self.mission["id"] + "-c1"
         cycle_record = workspace._LEDGER.load_mission(
@@ -1063,9 +1078,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             })) as second_ask,
             patch.object(workspace, "CHECKS", second_checks),
             patch.object(workspace, "MIN_CONTINUOUS_CYCLE_INTERVAL_MS", 0),
-            patch.object(workspace, "validate", side_effect=lambda req, mission: real_validate(
-                req, mission, _allow_local_execution_for_test=True
-            )),
+            patch.object(workspace, "validate", side_effect=lambda req, mission: {
+                **real_validate(req, mission, _allow_local_execution_for_test=True),
+                "attempt_id": "attempt-test-local",
+                "receipt_sha256": "c" * 64,
+                "workspace_digest": "d" * 64,
+            }),
         ):
             second = workspace._run_continuous_improvement_cycle(
                 {"base_revision": state["latest_revision"]}, self.mission

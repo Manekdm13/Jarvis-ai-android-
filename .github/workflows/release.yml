@@ -7,22 +7,171 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag, for example v0.2.0"
+        description: "Merged, CI-qualified release tag, for example v0.2.0"
         required: true
         default: "v0.2.0"
 
 permissions:
   contents: write
+  checks: read
+  actions: read
 
 jobs:
   release:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
-      - name: Check out source
+      - name: Check out main for release-source verification
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: main
+          fetch-depth: 0
+
+      - name: Verify exact release source is merged and fully CI-qualified
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag_name || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must use vMAJOR.MINOR.PATCH with an optional prerelease suffix."
+            exit 1
+          fi
+          git fetch origin main --tags
+          git check-ref-format "refs/tags/$TAG_NAME"
+          if ! git show-ref --verify --quiet "refs/tags/$TAG_NAME"; then
+            echo "::error::The requested release tag does not exist."
+            exit 1
+          fi
+          SOURCE_SHA="$(git rev-parse "$TAG_NAME^{commit}")"
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The release tag did not resolve to an exact commit SHA."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
+            echo "::error::Release blocked: tagged source commit is not merged into main."
+            exit 1
+          fi
+          export SOURCE_SHA
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/check-runs?per_page=100" > checks.json
+          node - checks.json <<'NODE'
+          const fs = require("node:fs");
+          const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
+          const required = [
+            "worker-typecheck",
+            "build",
+            "emulator-smoke-test",
+            "live-self-improvement-integration",
+            "firecracker-unit-tests",
+            "guest-image-build",
+            "firecracker-kvm-vsock-smoke"
+          ];
+          for (const name of required) {
+            const matches = checks.filter((check) => check.name === name)
+              .sort((a, b) => Date.parse(b.completed_at || b.started_at || 0) -
+                Date.parse(a.completed_at || a.started_at || 0));
+            const latest = matches[0];
+            if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+              throw new Error("Release blocked: required check '" + name +
+                "' is missing or not successful (status=" + (latest?.status || "missing") +
+                ", conclusion=" + (latest?.conclusion || "missing") + ").");
+            }
+          }
+          console.log("Tagged source " + process.env.SOURCE_SHA +
+            " is merged into main and passed every required release check.");
+          NODE
+
+      - name: Verify live Worker bindings and D1 schema
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          CLOUDFLARE_SCRIPT_NAME: jarvis-ai-gateway
+          D1_DATABASE_ID: 63240602-5f29-49a0-be97-c210ff4c6275
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          BASE="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$CLOUDFLARE_SCRIPT_NAME"
+          SETTINGS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/settings")"
+          SECRETS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/secrets")"
+          BINDINGS_META="$(printf '%s' "$SETTINGS_JSON" | jq -ce '{success, bindings: [.result.bindings[]? | {name, type}]}')"
+          SECRET_META="$(printf '%s' "$SECRETS_JSON" | jq -ce '{success, secrets: [.result[]? | {name, type}]}')"
+          export BINDINGS_META SECRET_META
+          node <<'NODE'
+          const settings = JSON.parse(process.env.BINDINGS_META || "{}");
+          const secretResponse = JSON.parse(process.env.SECRET_META || "{}");
+          if (settings.success !== true || secretResponse.success !== true) {
+            throw new Error("Release blocked: live Worker binding names/types could not be verified.");
+          }
+          const bindings = settings.bindings || [];
+          const byName = new Map(bindings.map(binding => [binding.name, binding]));
+          const required = [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+            "PPH_API_KEY"
+          ];
+          for (const name of required) {
+            if (!byName.has(name)) {
+              throw new Error("Release blocked: live Worker binding '" + name + "' is missing.");
+            }
+          }
+          const secretNames = new Set((secretResponse.secrets || []).map(item => item.name));
+          for (const name of [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "PPH_API_KEY"
+          ]) {
+            if (!secretNames.has(name) || byName.get(name)?.type !== "secret_text") {
+              throw new Error("Release blocked: '" + name + "' must be configured as a secret_text binding.");
+            }
+          }
+          console.log("Live Worker binding names/types verified; no secret values were read.");
+          NODE
+          SQL="SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('income_artifacts','jarvis_missions','jarvis_mission_tasks','jarvis_mission_events','jarvis_mission_attempts','jarvis_capabilities','jarvis_mission_handoffs','jarvis_mission_capability_evidence','owner_action_approvals')"
+          BODY="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))')"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const response = JSON.parse(process.env.RESPONSE || "{}");
+          if (response.success !== true) {
+            throw new Error("Release blocked: live D1 schema verification query failed.");
+          }
+          const rows = response.result?.[0]?.results || [];
+          const existing = new Set(rows.map(row => row.name));
+          const required = [
+            "income_artifacts",
+            "jarvis_missions",
+            "jarvis_mission_tasks",
+            "jarvis_mission_events",
+            "jarvis_mission_attempts",
+            "jarvis_capabilities",
+            "jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence",
+            "owner_action_approvals"
+          ];
+          const missing = required.filter(name => !existing.has(name));
+          if (missing.length) {
+            throw new Error("Release blocked: live D1 tables are missing: " + missing.join(", "));
+          }
+          console.log("Live income, mission and owner-approval D1 schema verified.");
+          NODE
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -35,6 +184,12 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Check out exact qualified tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref_name }}
+          fetch-depth: 0
+
       - name: Validate signing secrets and prepare keystore
         env:
           JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
@@ -42,10 +197,12 @@ jobs:
           JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
-          test -n "$JARVIS_KEYSTORE_BASE64" || (echo "Missing repository secret JARVIS_KEYSTORE_BASE64" && exit 1)
-          test -n "$JARVIS_STORE_PASSWORD" || (echo "Missing JARVIS_STORE_PASSWORD" && exit 1)
-          test -n "$JARVIS_KEY_ALIAS" || (echo "Missing JARVIS_KEY_ALIAS" && exit 1)
-          test -n "$JARVIS_KEY_PASSWORD" || (echo "Missing JARVIS_KEY_PASSWORD" && exit 1)
+          set -euo pipefail
+          test -n "$JARVIS_KEYSTORE_BASE64" || (echo "::error::Missing repository secret JARVIS_KEYSTORE_BASE64" && exit 1)
+          test -n "$JARVIS_STORE_PASSWORD" || (echo "::error::Missing JARVIS_STORE_PASSWORD" && exit 1)
+          test -n "$JARVIS_KEY_ALIAS" || (echo "::error::Missing JARVIS_KEY_ALIAS" && exit 1)
+          test -n "$JARVIS_KEY_PASSWORD" || (echo "::error::Missing JARVIS_KEY_PASSWORD" && exit 1)
+          umask 077
           echo "$JARVIS_KEYSTORE_BASE64" | base64 --decode > app/jarvis-release.jks
           test -s app/jarvis-release.jks
 
@@ -57,8 +214,97 @@ jobs:
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
           JARVIS_VERSION: ${{ github.event.inputs.tag_name || github.ref_name }}
         run: |
+          set -euo pipefail
           VERSION="${JARVIS_VERSION#v}"
           gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName="$VERSION"
+          test -s app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify APK signature and package identity
+        env:
+          APK_PATH: app/build/outputs/apk/release/app-release.apk
+        run: |
+          set -euo pipefail
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$AAPT"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+          BADGING="$("$AAPT" dump badging "$APK_PATH")"
+          printf '%s\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          VERSION_CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
+          test "$VERSION_CODE" -ge 302
+
+      - name: Verify APK upgrade signer continuity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
+          APK_PATH: app/build/outputs/apk/release/app-release.apk
+        run: |
+          set -euo pipefail
+          RELEASES_JSON="$(gh release list --limit 50 --json tagName,isDraft,isPrerelease,publishedAt)"
+          export RELEASES_JSON TARGET_TAG
+          PRIOR_TAG="$(node <<'NODE'
+          const releases = JSON.parse(process.env.RELEASES_JSON || "[]");
+          const target = process.env.TARGET_TAG;
+          const candidates = releases
+            .filter((release) => release && typeof release.tagName === "string" &&
+              release.tagName !== target && release.isDraft === false &&
+              release.isPrerelease === false && typeof release.publishedAt === "string" &&
+              Number.isFinite(Date.parse(release.publishedAt)))
+            .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
+          if (candidates.length === 0) {
+            throw new Error("Release blocked: no previously published stable JARVIS release is available for signer continuity verification.");
+          }
+          process.stdout.write(candidates[0].tagName);
+          NODE
+          )"
+          test -n "$PRIOR_TAG"
+          mkdir -p prior-release
+          gh release download "$PRIOR_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'app-release.apk' --dir prior-release
+          PRIOR_APK="$(find prior-release -type f -name 'app-release.apk' -print -quit)"
+          test -s "$PRIOR_APK" || {
+            echo "::error::Release blocked: the previous stable release has no app-release.apk asset."
+            exit 1
+          }
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$AAPT"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$PRIOR_APK"
+          PRIOR_BADGING="$("$AAPT" dump badging "$PRIOR_APK")"
+          printf '%s\n' "$PRIOR_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          NEW_BADGING="$("$AAPT" dump badging "$APK_PATH")"
+          printf '%s\n' "$NEW_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          PRIOR_VERSION_CODE="$(printf '%s\n' "$PRIOR_BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          NEW_VERSION_CODE="$(printf '%s\n' "$NEW_BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          test -n "$PRIOR_VERSION_CODE" || {
+            echo "::error::Release blocked: the previous APK version code could not be read."
+            exit 1
+          }
+          test -n "$NEW_VERSION_CODE" || {
+            echo "::error::Release blocked: the new APK version code could not be read."
+            exit 1
+          }
+          test "$NEW_VERSION_CODE" -gt "$PRIOR_VERSION_CODE" || {
+            echo "::error::Release blocked: the new APK version code must be greater than the previous published release."
+            exit 1
+          }
+          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
+          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK_PATH" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
+          test -n "$PRIOR_CERT" || {
+            echo "::error::Release blocked: the previous APK signing certificate could not be read."
+            exit 1
+          }
+          test -n "$NEW_CERT" || {
+            echo "::error::Release blocked: the new APK signing certificate could not be read."
+            exit 1
+          }
+          test "$PRIOR_CERT" = "$NEW_CERT" || {
+            echo "::error::Release blocked: the new APK signer does not match the previous published stable JARVIS APK."
+            exit 1
+          }
+          echo "Verified upgrade signer continuity from $PRIOR_TAG to $TARGET_TAG."
 
       - name: Publish APK as a GitHub release
         uses: softprops/action-gh-release@v2

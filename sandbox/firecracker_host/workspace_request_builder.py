@@ -53,7 +53,7 @@ class OwnerApprovedWorkspaceRequestBuilder:
         self.expected_signing_key_id = expected_signing_key_id
         self.signature_verifier = signature_verifier
         self.now_ms = now_ms or (lambda: int(time.time() * 1000))
-        self.allowed_command_profiles = allowed_command_profiles or {"python-tests"}
+        self.allowed_command_profiles = allowed_command_profiles or {"python-tests", "python-compile", "worker-specialists"}
 
     @staticmethod
     def _read_regular_file(path: Path, *, root: Path) -> tuple[bytes, int]:
@@ -170,8 +170,10 @@ class OwnerApprovedWorkspaceRequestBuilder:
         profiles: list[str],
         base_revision: str,
     ) -> AttemptRequest:
-        if checks != ["python_tests"] or profiles != ["python-tests"]:
-            raise WorkspaceRequestBuilderError("Only the currently qualified Python test profile is supported.")
+        profile_to_check = {"python-tests": "python_tests", "python-compile": "python_compile", "worker-specialists": "worker_specialist_tests"}
+        if (len(checks) != 1 or len(profiles) != 1
+                or profile_to_check.get(profiles[0]) != checks[0]):
+            raise WorkspaceRequestBuilderError("Requested check does not map to one qualified fixed guest profile.")
         approval = mission.get("execution_approval") if isinstance(mission, dict) else None
         if not isinstance(approval, dict):
             raise WorkspaceRequestBuilderError("A direct owner-signed execution approval is required.")

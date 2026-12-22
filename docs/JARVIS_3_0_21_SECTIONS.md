@@ -42,7 +42,7 @@ There are **7 foundation sections and 14 AI specialist workspaces**. The 14 work
 ## Browser and provider integration status
 
 - The Worker source supports Cloudflare Browser Run as the preferred read-only browser route when the `BROWSER` binding is deployed.
-- TinyFish is an optional legacy fallback. It requires the `TINYFISH_API_KEY` Worker secret; it is not required when Browser Run is configured.
+- TinyFish integration has been removed from the active Worker route. Browser research uses Cloudflare Browser Run only.
 - The Worker health endpoint reports whether each browser route is configured without exposing secret values.
 - Browser tasks are read-only. Sending, submitting, publishing, purchasing, deleting, signing in, or modifying website data remains blocked until an action-specific approval broker exists.
 - Finance, health, fitness, food science, education and scholarship workspaces use specialist AI instructions; they do not claim a live domain-specific database or professional service integration unless one is explicitly configured.
@@ -54,7 +54,7 @@ There are **7 foundation sections and 14 AI specialist workspaces**. The 14 work
 - Opening a section preserves the shared conversation and sends its specialist ID to the authenticated Worker.
 - The Worker accepts only the 21 server-owned specialist IDs and rejects unknown IDs.
 - The UI distinguishes native foundations from AI specialist workspaces.
-- Browser health reports Cloudflare Browser Run separately from TinyFish configuration.
+- Browser health reports Cloudflare Browser Run binding availability only.
 - Sensitive phone and website actions continue to require explicit, action-specific approval.
 - CI builds the app, runs Worker tests/type-check, and runs the Android emulator suite.
 - A successful CI run does not replace live Worker verification or physical-device validation on the owner's Redmi Note 13 4G.

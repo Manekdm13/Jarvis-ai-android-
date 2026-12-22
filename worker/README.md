@@ -1,21 +1,21 @@
 # JARVIS online AI gateway
 
-This Cloudflare Worker keeps provider API keys and the app's shared gateway token off the Android APK and GitHub. Android sends chat text over HTTPS; the Worker authenticates the app, applies rate limits, and routes requests to configured online providers.
+This Cloudflare Worker keeps provider API keys off the Android APK and GitHub. Chat, read-only browser research, TTS, and food-calculation POST routes require replay-protected P-256 signatures from an enrolled Android Keystore key. Requests are rate-limited by both edge-observed IP and paired-device identity. Only the health GET endpoints are public.
 
 ## Current provider routing
 
-The provider order is task-aware. Unconfigured providers are skipped, and the Worker tries the remaining configured providers in order:
+The provider order is task-aware and direct-to-provider. JARVIS calls each provider's official API directly; no model aggregator or broker is in the routing path. Providers without credentials are skipped. Optional providers that may consume paid quota are also disabled unless explicitly enabled:
 
-- General chat: Gemini → Groq → Cloudflare Workers AI → OpenRouter → Grok.
-- Technical/coding prompts: Groq → OpenRouter → Gemini → Cloudflare Workers AI → Grok.
-- Grok is a final fallback only; it is attempted only when earlier configured providers fail and `GROK_API_KEY` is present.
+- General chat: Gemini → Groq → Workers AI (only when `WORKERS_AI_ENABLED=true`) → Grok (only when `GROK_ENABLED=true`).
+- Technical/coding prompts: Groq → Gemini → Workers AI (only when enabled) → Grok (only when enabled).
+- Grok requires both `GROK_API_KEY` and `GROK_ENABLED=true`; it is disabled by default.
+- Workers AI requires the `AI` binding and `WORKERS_AI_ENABLED=true`; it is disabled by default to prevent unexpected usage or overage charges.
 
 Current default model identifiers are configured in `wrangler.toml`:
 
-- Gemini: `gemini-3.1-flash-lite` (Worker secret: `JARVIS_AI_KEY`; `GEMINI_API_KEY` is also accepted as an alias).
+- Gemini: `gemini-3.5-flash-lite` (Worker secret: `JARVIS_AI_KEY`; `GEMINI_API_KEY` is also accepted as an alias).
 - Groq: `openai/gpt-oss-20b` (optional Worker secret: `GROQ_API_KEY`).
-- OpenRouter: `openrouter/free` (optional Worker secret: `OPENROUTER_API_KEY`).
-- Cloudflare Workers AI: `@cf/meta/llama-3.1-8b-instruct` using the `AI` binding.
+- Cloudflare Workers AI: `@cf/zai-org/glm-4.7-flash` using the `AI` binding. This is an optional fallback; it is disabled by default.
 - xAI Grok: `grok-4.7` through the xAI Responses API (Worker secret: `GROK_API_KEY`; optional model override: `GROK_MODEL`). This provider may incur xAI API charges and is not a free-tier guarantee.
 
 Provider availability, rate limits, quotas, and pricing depend on the provider account and can change. Check each provider's current dashboard before relying on a free quota or enabling a provider that may incur charges.
@@ -23,34 +23,17 @@ Provider availability, rate limits, quotas, and pricing depend on the provider a
 **Important:** Cloudflare Workers AI is still an online service. It is not an offline/on-device fallback. JARVIS does not yet include a local language model.
 
 
-## First connection: Gemini
+## Gemini provider setup
 
-1. In Google AI Studio, create or copy your Gemini API key. Never paste it into the Android app, GitHub, or ChatGPT.
-2. From the repository's `worker` directory, install dependencies and authenticate Wrangler:
-   ```sh
-   npm install
-   npx wrangler login
-   ```
-3. Add the Gemini key as a Cloudflare Worker secret:
-   ```sh
-   npx wrangler secret put JARVIS_AI_KEY
-   ```
-   Paste the key only into the secure Wrangler prompt. The Worker also accepts the standard name `GEMINI_API_KEY`; if you already saved the key under that name, you do not need to add it again.
-4. Generate a separate random app token of at least 32 characters:
-   ```sh
-   node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-   ```
-   Save it privately. Add it to the Worker:
-   ```sh
-   npx wrangler secret put JARVIS_APP_TOKEN
-   ```
-   Enter the same generated app token in JARVIS's **Private gateway access token** field. Never reuse the Gemini API key as this token.
-5. Deploy the Worker:
-   ```sh
-   npx wrangler deploy
-   ```
-6. Open `https://YOUR-WORKER.workers.dev/health`. Expect `ok: true`, `providers.gemini: true`, and `authenticationConfigured: true`. These are configuration flags only; the endpoint never returns secret values.
-7. In JARVIS, enter the Worker base URL and generated app token. The Android client appends `/v1/chat` automatically. Send a short test message.
+Configure `JARVIS_AI_KEY` as a Cloudflare Worker secret through the authenticated Wrangler CLI session. Never paste provider keys into the Android app, GitHub, or ChatGPT. The app does not contain provider credentials.
+
+## Android device authentication and pairing
+
+The chat, read-only browser, TTS and food-calculation POST endpoints require a signature from the Android installation's P-256 key stored in Android Keystore. The private key never leaves the phone. The Worker checks the enrolled device, active paired public key, a 60-second timestamp window, a request-body hash and a one-time nonce. Requests are rate-limited first by edge-observed IP and then by paired device. A shared bearer token is not used by the Android app.
+
+Pairing requires an administrator-enrolled device identity and a short-lived, single-use challenge created through the authorized bootstrap flow. The Android app stores its P-256 private key in Android Keystore and submits only the public key. Dedicated-host pairing must use a distinct host identity and credential; never reuse the Redmi device identity or a Termux credential for the production host. Do not send pairing codes or device credentials in chat or commit them to Git. If a device is revoked, its paired Android key is rejected; re-enrollment requires an authorized owner-controlled recovery.
+
+The public `/v1/health` endpoint reports configuration only and does not authorize gateway operations. CORS is not an authentication control.
 
 ## Optional provider secrets
 
@@ -58,15 +41,14 @@ Only configure providers you intend to use:
 
 ```sh
 npx wrangler secret put GROQ_API_KEY
-npx wrangler secret put OPENROUTER_API_KEY
 npx wrangler secret put GROK_API_KEY
 ```
 
-The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL`, and `WORKERS_AI_MODEL`. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app.
+The model names can be overridden using the corresponding non-secret variables in `wrangler.toml`: `GEMINI_MODEL`, `GROQ_MODEL`, `GROK_MODEL`, and `WORKERS_AI_MODEL`. The explicit enable flags `GROK_ENABLED` and `WORKERS_AI_ENABLED` default to `false`; setting either to `true` opts into that provider. The Cloudflare `AI` binding is declared in `wrangler.toml`; it does not require an API key in the Android app. Cloudflare's Workers AI Free plan currently includes 10,000 neurons per day; usage beyond that on a Paid plan is billable. Keep Workers AI disabled unless that usage is explicitly approved. See [Cloudflare Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/).
 
 ## Cloudflare Browser Run web research (default)
 
-The authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run when the Worker has its `BROWSER` binding. This avoids a separate TinyFish API key and keeps browser execution inside the Cloudflare account. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
+The paired-device-authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
 
 The binding is configured in `wrangler.toml`:
 
@@ -77,56 +59,42 @@ binding = "BROWSER"
 
 The Worker uses `@cloudflare/puppeteer` to connect to Browser Run. Cloudflare documents Browser Run's free included usage and paid overage; check the [current Browser Run pricing](https://developers.cloudflare.com/browser-run/pricing/) before increasing usage. See the [Cloudflare Browser Run integration guide](https://developers.cloudflare.com/browser-run/) for limits and setup.
 
-Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. The endpoint continues to require the same JARVIS bearer token and rate limiter as chat.
-
-## Optional TinyFish browser automation (legacy fallback)
-
-JARVIS exposes an authenticated browser-agent endpoint through the same Cloudflare Worker. The Android app sends a starting URL and a user-written task; the Worker forwards it to TinyFish. The TinyFish API key is never included in the APK or returned to the app.
-
-1. Create or copy a TinyFish API key from the TinyFish API keys page.
-2. Add it to the Cloudflare Worker as a secret (from the `worker` directory):
-   ```sh
-   npx wrangler secret put TINYFISH_API_KEY
-   ```
-3. Deploy the Worker after adding the secret:
-   ```sh
-   npx wrangler deploy
-   ```
-4. Open JARVIS → **TinyFish Web Agent**, enter a starting website URL and a clear task, then run it. The result is added to the conversation.
-
-API: `POST /v1/web-agent`, authenticated with the same `Authorization: Bearer YOUR_JARVIS_APP_TOKEN` header as chat. JSON body:
-
-```json
-{ "url": "https://example.com", "goal": "Summarize the public pricing plans. Do not purchase anything." }
-```
-
-The Worker calls TinyFish's synchronous automation endpoint and returns the provider result. Browser-agent steps are metered against the TinyFish wallet (current account rates are shown in the TinyFish dashboard; the connected account currently reports $0.016 per step). Search/fetch may have different rates. Use specific, read-only goals when possible. Do not ask the agent to submit payments, purchase items, send messages, delete data, or change account/security settings without reviewing the exact action and obtaining fresh user confirmation.
-
-The Worker health endpoint reports only whether the TinyFish secret is configured; it never exposes the key. If the secret is missing, `/v1/web-agent` returns HTTP 503 with setup guidance.
+Health reports `providers.cloudflare_browser` as a boolean binding-availability flag. It does not expose credentials. Chat, browser, TTS and food-calculation POST routes require a fresh P-256 signature from an Android Keystore key paired to an enrolled device. The Worker verifies the signature, a 60-second timestamp window, device revocation state and a one-time nonce before applying a per-device rate limit. Health remains public and reports configuration only.
 
 ## Security and limits
 
-- The Worker rejects chat requests without a matching bearer token of at least 32 characters.
-- The app token is stored on Android using Android Keystore-backed AES-GCM encryption.
+- Protected POST routes require paired-device signatures; no shared app bearer token or provider secret is embedded in the APK.
+- Pairing requires an already-enrolled device, a one-time high-entropy code, and an Android Keystore P-256 public key. Revocation is enforced by the enrolled device and app-key records.
+- The edge limiter is keyed by paired device; TTS and food-calculation handlers also retain endpoint-specific limits.
 - Provider API keys remain Cloudflare Worker secrets and are never sent to Android.
-- The Worker rate-limits authenticated chat requests using Cloudflare's `CHAT_LIMITER` binding and checks request size.
+- Protected POST routes are authenticated with P-256 device signatures, timestamp freshness and nonce replay protection; both IP and device rate limits are applied.
 - The health endpoint reveals configuration status only, never secret values.
 - Phone actions remain local to Android and require user-visible approval. The Worker cannot operate the phone.
 - Treat conversation content sent to an online model as data leaving the device. Do not send passwords, OTPs, authentication tokens, or other secrets.
 
 ## API
 
-`GET /health` returns gateway status and boolean provider/authentication configuration flags.
+The health endpoints are public and configuration-only. Protected POST routes require the Android device-signature headers; a shared bearer Authorization header is not used for chat.
 
-`POST /v1/chat` requires `Authorization: Bearer YOUR_JARVIS_APP_TOKEN` and a JSON body:
+`GET /health` and `GET /v1/health` return gateway status and boolean provider configuration flags.
+
+`POST /v1/chat` accepts a JSON body only after the paired-device signature is verified:
 
 ```json
 { "message": "Hello JARVIS", "history": "Recent local conversation text" }
 ```
 
-Successful responses include `reply`, `provider`, `model`, and the routing strategy. Authentication failures return HTTP 401. If all configured providers fail, the Worker returns a provider error summary without exposing API key values.
+Successful responses include `reply`, `provider`, `model`, and the routing strategy. The route is device-authenticated and rate-limited by IP and device. If all configured providers fail, the Worker returns a provider error summary without exposing API key values.
 
 
 ## Device bridge rollout
 
-The authenticated Termux device queue is intentionally not enabled in production by this README's basic setup steps. Before deploying the device-scoped authentication and D1 task queue, follow the approval-gated [device bridge production rollout runbook](../docs/DEVICE_BRIDGE_PRODUCTION_ROLLOUT.md). It includes the live D1 migration preflight, backup, legacy-device re-enrollment, and harmless diagnostics smoke test.
+The dedicated-host task broker is implemented and tested, but a production host, root-owned host service, immutable guest image, observer identity, host-specific device credential, and independent host qualification are still required. Keep execution disabled until the [dedicated-host runbook](../sandbox/firecracker_host/DEDICATED_HOST_RUNBOOK.md) is completed and the production host passes its acceptance suite. Do not fall back to Termux or a GitHub-hosted runner for source-code execution.
+
+
+## Business research delivery
+
+The `business.research.deliver` tool searches public business websites, reads bounded official-page excerpts, and returns source-linked lead candidates plus an import-ready CSV. Its status is `research_candidates_unverified`: a person must review business identity, relevance, contact details, and outreach permissions before use. If D1 artifact storage is available, the CSV is stored with a short-lived high-entropy bearer download link under `GET /v1/artifacts/{id}?token=...`.
+
+This is a read-only research workflow. It does not contact leads, send messages, publish service listings, create marketplace accounts, submit proposals, accept orders, deliver work, or move money. The income readiness report remains false until the separate Google Sheets integration, authenticated owner principal, independent source/artifact qualification, and other required marketplace capabilities are actually qualified.
+

@@ -50,6 +50,43 @@ class VoiceTurnGuardTest {
     }
 
     @Test
+    fun userCanInterruptPlaybackWithStopCommandInEnglishAndUrdu() {
+        val guard = VoiceTurnGuard()
+        assertTrue(guard.isLikelyUserBargeIn("stop", "I will now explain the result", true))
+        assertTrue(guard.isLikelyUserBargeIn("بس", "میں آپ کو جواب دے رہا ہوں", true))
+        assertFalse(guard.isLikelyUserBargeIn("stop", "I will now explain the result", false))
+    }
+
+    @Test
+    fun shortStopWordsAreNotMistakenForAssistantEchoOrInterruptions() {
+        val guard = VoiceTurnGuard()
+        assertFalse(guard.isLikelyUserBargeIn("stop", "I said stop before continuing", true))
+        assertFalse(guard.isLikelyUserBargeIn("بس", "بس ایک لمحہ، میں وضاحت کرتا ہوں", true))
+        assertTrue(guard.isLikelyUserBargeIn("stop", "I will now explain the result", true))
+    }
+
+    @Test
+    fun partialAssistantEchoDoesNotInterruptPlayback() {
+        val guard = VoiceTurnGuard()
+        assertFalse(guard.isLikelyUserBargeIn("I found three useful", "I found three useful opportunities for you", true))
+        assertFalse(guard.isLikelyUserBargeIn("آپ کا کام مکمل", "آپ کا کام مکمل ہو گیا ہے", true))
+    }
+
+    @Test
+    fun distinctUserSpeechCanInterruptLongAssistantResponse() {
+        val guard = VoiceTurnGuard()
+        assertTrue(guard.isLikelyUserBargeIn("please change the topic", "I found three useful opportunities for you", true))
+    }
+
+    @Test
+    fun ignoresShortBackgroundSpeechButAllowsExplicitStopWords() {
+        val guard = VoiceTurnGuard()
+        assertFalse(guard.isLikelyUserBargeIn("hello", "I am explaining the result now", true))
+        assertTrue(guard.isLikelyUserBargeIn("wait", "I am explaining the result now", true))
+        assertTrue(guard.isLikelyUserBargeIn("نہیں", "میں جواب دے رہا ہوں", true))
+    }
+
+    @Test
     fun suppressesOnlyImmediateDuplicateFinalResults() {
         val guard = VoiceTurnGuard()
         assertFalse(guard.isDuplicateUserTurn("Hello JARVIS", nowMs = 1_000))

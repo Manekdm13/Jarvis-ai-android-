@@ -35,6 +35,28 @@ class JarvisSelfImprovementMissionTest {
     }
 
     @Test
+    fun localMissionPersistenceAllowsWaitingButNotSelfAssertedHostQualification() {
+        val waiting = JarvisSelfImprovementMission(
+            id = "mission-waiting",
+            goal = "Wait for independently qualified host",
+            approvedByUser = true,
+            createdAtMillis = 100L,
+            expiresAtMillis = 10_000L
+        )
+        JarvisSelfImprovementMissionPersistencePolicy.requireLocalSaveAllowed(waiting)
+
+        val qualified = waiting.copy(
+            executionState = JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        )
+        try {
+            JarvisSelfImprovementMissionPersistencePolicy.requireLocalSaveAllowed(qualified)
+            throw AssertionError("Local persistence must not self-assert dedicated-host qualification.")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("verified host attestation"))
+        }
+    }
+
+    @Test
     fun missionBudgetsAreBoundedAndValidated() {
         val mission = JarvisSelfImprovementMission(
             id = "mission-3",

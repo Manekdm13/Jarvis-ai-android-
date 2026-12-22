@@ -9,7 +9,9 @@
       "ES2022",
       "WebWorker"
     ],
-    "types": [],
+    "types": [
+      "./worker-configuration.d.ts"
+    ],
     "allowImportingTsExtensions": true
   },
   "include": [

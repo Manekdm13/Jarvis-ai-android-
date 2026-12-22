@@ -60,6 +60,20 @@ export interface IdempotencyStore {
   put(key: string, value: IdempotencyRecord): Promise<void>;
 }
 
+/** Atomically consumes an owner approval before any consequential side effect. */
+export interface OwnerApprovalConsumptionStore {
+  consume(approval: OwnerActionApproval): Promise<boolean>;
+}
+
+export class MemoryOwnerApprovalConsumptionStore implements OwnerApprovalConsumptionStore {
+  private readonly consumed = new Set<string>();
+  async consume(approval: OwnerActionApproval): Promise<boolean> {
+    if (this.consumed.has(approval.approvalId)) return false;
+    this.consumed.add(approval.approvalId);
+    return true;
+  }
+}
+
 export class MemoryIdempotencyStore implements IdempotencyStore {
   private readonly records = new Map<string, IdempotencyRecord>();
   private readonly maxEntries: number;
@@ -113,12 +127,55 @@ export type ToolDefinition<I extends JsonValue = JsonValue, O extends JsonValue 
   retryOn?(error: unknown): boolean;
 };
 
+export type OwnerActionApproval = {
+  approvalId: string;
+  toolName: string;
+  /** Canonical JSON for the exact input reviewed and signed by the owner. */
+  inputCanonical: string;
+  expiresAt: number;
+};
+
 export type ExecuteToolOptions = {
   grantedScopes?: Iterable<string>;
   requestId?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** Set only by a trusted Worker route after verifying the owner's biometric signature. */
+  ownerApproval?: OwnerActionApproval;
 };
+
+const OWNER_APPROVAL_SCOPE = "owner:approval";
+const OWNER_APPROVAL_ACTIONS = new Set([
+  "send", "submit", "publish", "accept", "share", "pay", "withdraw", "transfer",
+  "purchase", "delete", "remove", "install", "invite", "book", "reserve",
+  "subscribe", "grant", "revoke", "apply", "upload", "dispatch", "execute",
+  "connect", "authorize",
+]);
+const OWNER_APPROVAL_NAMESPACES = new Set([
+  "marketplace", "google", "payment", "payments", "payout", "payouts",
+  "account", "accounts", "device", "external", "client",
+]);
+
+/**
+ * Consequential tool names must declare owner:approval at registration time.
+ * The public chat route deliberately supplies no scopes. Only a future trusted
+ * owner-authenticated route may grant this scope after verifying a fresh,
+ * action-bound biometric signature; model output can never grant it.
+ */
+function requiresOwnerApprovalScope(name: string, requiredScopes: readonly string[] = []): boolean {
+  // An explicit owner:approval scope is itself a security declaration. It must
+  // receive the same exact-action validation and durable one-time consumption
+  // as names classified by the conservative consequential-action heuristic.
+  if (requiredScopes.includes(OWNER_APPROVAL_SCOPE)) return true;
+  const parts = name.split(".");
+  const action = parts[parts.length - 1];
+  if (OWNER_APPROVAL_ACTIONS.has(action)) return true;
+  const namespace = parts[0];
+  return (OWNER_APPROVAL_NAMESPACES.has(namespace) &&
+    (action === "create" || action === "update" || action === "delete" || action === "link")) ||
+    (namespace === "google" && action === "write") ||
+    (namespace === "device" && action === "change");
+}
 
 function stableStringify(value: JsonValue): string {
   if (value === null || typeof value !== "object") return String(JSON.stringify(value));
@@ -129,6 +186,25 @@ function stableStringify(value: JsonValue): string {
   ).join(",") + "}";
 }
 
+function validateOwnerActionApproval(
+  name: string,
+  input: unknown,
+  options: ExecuteToolOptions,
+  requiredScopes: readonly string[] = [],
+): string | null {
+  if (!requiresOwnerApprovalScope(name, requiredScopes)) return null;
+  const approval = options.ownerApproval;
+  if (!approval || approval.toolName !== name ||
+      approval.inputCanonical !== stableStringify(input as JsonValue) ||
+      !/^[A-Za-z0-9._:-]{8,96}$/.test(approval.approvalId) ||
+      !Number.isSafeInteger(approval.expiresAt) ||
+      approval.expiresAt <= Date.now() ||
+      approval.expiresAt > Date.now() + 5 * 60 * 1000) {
+    return "A fresh owner approval bound to this exact tool and input is required.";
+  }
+  return null;
+}
+
 function safeMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "Tool execution failed.";
   return message.replace(/[\r\n\t]+/g, " ").slice(0, 500) || "Tool execution failed.";
@@ -137,13 +213,18 @@ function safeMessage(error: unknown): string {
 export class ToolRegistry {
   private readonly definitions = new Map<string, ToolDefinition>();
   private readonly idempotencyStore: IdempotencyStore;
+  private readonly ownerApprovalStore?: OwnerApprovalConsumptionStore;
 
-  constructor(idempotencyStore: IdempotencyStore = new MemoryIdempotencyStore()) {
+  constructor(
+    idempotencyStore: IdempotencyStore = new MemoryIdempotencyStore(),
+    ownerApprovalStore?: OwnerApprovalConsumptionStore,
+  ) {
     this.idempotencyStore = idempotencyStore;
+    this.ownerApprovalStore = ownerApprovalStore;
   }
 
   register<I extends JsonValue, O extends JsonValue>(definition: ToolDefinition<I, O>): void {
-    if (!/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(definition.name)) {
+    if (!/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,4}$/.test(definition.name)) {
       throw new TypeError("Tool names must use a lowercase dotted identifier.");
     }
     if (this.definitions.has(definition.name)) {
@@ -162,6 +243,12 @@ export class ToolRegistry {
     if (!Array.isArray(definition.requiredScopes) ||
         !definition.requiredScopes.every((scope) => typeof scope === "string" && /^[a-z][a-z0-9:_-]{1,63}$/.test(scope))) {
       throw new TypeError("Tool requiredScopes must contain valid scope identifiers.");
+    }
+    if (requiresOwnerApprovalScope(definition.name) &&
+        !definition.requiredScopes.includes(OWNER_APPROVAL_SCOPE)) {
+      throw new TypeError(
+        "Consequential tools must require the owner:approval scope; it is granted only by a trusted owner-authenticated route."
+      );
     }
     this.definitions.set(definition.name, definition as ToolDefinition);
   }
@@ -206,6 +293,8 @@ export class ToolRegistry {
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return { ok: false, error: "Tool authorization denied: required permission is not granted." };
     }
+    const approvalError = validateOwnerActionApproval(name, input, options, definition.requiredScopes);
+    if (approvalError) return { ok: false, error: approvalError };
     return { ok: true };
   }
 
@@ -238,6 +327,24 @@ export class ToolRegistry {
     const granted = new Set(options.grantedScopes || []);
     if (!definition.requiredScopes.every((scope) => granted.has(scope))) {
       return fail("Tool authorization denied: required permission is not granted.");
+    }
+    const approvalError = validateOwnerActionApproval(name, input, options, definition.requiredScopes);
+    if (approvalError) return fail(approvalError);
+
+    // Consume only after all local validation/authorization checks, but before
+    // idempotency reads or tool execution. Missing/unavailable durable storage
+    // fails closed. A failed downstream action still consumes the approval.
+    if (requiresOwnerApprovalScope(name, definition.requiredScopes)) {
+      if (!this.ownerApprovalStore || !options.ownerApproval) {
+        return fail("Durable one-time owner approval storage is unavailable; consequential execution is blocked.");
+      }
+      try {
+        const consumed = await this.ownerApprovalStore.consume(options.ownerApproval);
+        if (!consumed) return fail("Owner approval was already consumed; obtain a fresh approval.");
+      } catch {
+        return fail("Owner approval storage is unavailable; consequential execution was not started.");
+      }
+      if (options.signal?.aborted) return fail("Tool execution was cancelled.");
     }
 
     const maxAttempts = definition.idempotent ? (definition.maxAttempts ?? 1) : 1;

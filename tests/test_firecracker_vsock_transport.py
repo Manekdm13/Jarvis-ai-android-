@@ -138,12 +138,24 @@ class VsockFrameTests(unittest.TestCase):
 
     def test_guest_agent_uses_only_the_confined_runtime_profile_allowlist(self):
         from sandbox.firecracker_host.guest_runtime import PROFILES
-        self.assertEqual({"python-tests", "python-compile"}, set(PROFILES))
+        self.assertEqual(
+            {"python-tests", "python-compile", "worker-specialists"},
+            set(PROFILES),
+        )
         self.assertNotIn("arbitrary-shell-command", PROFILES)
-        for argv in PROFILES.values():
-            self.assertEqual("/usr/bin/python3", argv[0])
+        for profile, argv in PROFILES.items():
             self.assertNotIn("/bin/sh", argv)
             self.assertNotIn("/bin/bash", argv)
+            if profile.startswith("python-"):
+                self.assertEqual("/usr/bin/python3", argv[0])
+            elif profile == "worker-specialists":
+                self.assertEqual(
+                    ("/usr/bin/node", "--jitless", "--test",
+                     "worker/test/specialist_execution.integration.test.mjs"),
+                    argv,
+                )
+                self.assertNotIn("--experimental-strip-types", argv, profile,
+                )
 
     def test_peer_certificate_fingerprint_is_sha256(self):
         from sandbox.firecracker_host.vsock_transport import _fingerprint

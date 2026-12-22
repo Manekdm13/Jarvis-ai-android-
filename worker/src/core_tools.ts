@@ -107,6 +107,17 @@ function validateResearchComparisonInput(value: unknown): value is { dimensions:
     new Set(record.dimensions.map((item) => (item as string).trim().toLowerCase())).size === record.dimensions.length;
 }
 
+function isSearchEngineHost(hostname: string): boolean {
+  const rawHost = hostname.toLowerCase();
+  const host = rawHost.endsWith(".") ? rawHost.slice(0, -1) : rawHost;
+  const googleHost = host === "google.com" || host.endsWith(".google.com") ||
+    host.startsWith("google.") || host.includes(".google.");
+  return googleHost || host === "bing.com" || host.endsWith(".bing.com") ||
+    host === "search.yahoo.com" || host.endsWith(".search.yahoo.com") ||
+    host === "duckduckgo.com" || host.endsWith(".duckduckgo.com") ||
+    host === "search.brave.com" || host === "yandex.com" || host === "yandex.ru";
+}
+
 function trustedPublicResults(value: unknown): WebSearchResult[] {
   if (!value || typeof value !== "object" || !Array.isArray((value as WebSearchOutput).results)) {
     throw new Error("Research provider returned an invalid result payload.");
@@ -117,8 +128,7 @@ function trustedPublicResults(value: unknown): WebSearchResult[] {
     try {
       const url = new URL(item.url);
       return url.protocol === "https:" && url.hostname.includes(".") &&
-        !url.username && !url.password && url.hostname !== "google.com" &&
-        !url.hostname.endsWith(".google.com");
+        !url.username && !url.password && !isSearchEngineHost(url.hostname);
     } catch { return false; }
   }).slice(0, 8).map((item) => ({
     title: item.title.slice(0, 240), url: item.url.slice(0, 2048), snippet: item.snippet.slice(0, 600),
@@ -138,8 +148,7 @@ function verifyTrustedPublicResults(value: unknown): value is WebSearchOutput {
     try {
       const url = new URL(result.url);
       return url.protocol === "https:" && url.hostname.includes(".") &&
-        !url.username && !url.password && url.hostname !== "google.com" &&
-        !url.hostname.endsWith(".google.com");
+        !url.username && !url.password && !isSearchEngineHost(url.hostname);
     } catch { return false; }
   });
 }
@@ -153,7 +162,7 @@ function validateWebSearchInput(value: unknown): value is { query: string } {
 }
 
 
-type FreelanceDiscoveryInput = { skills: string[]; workSummary: string };
+type FreelanceDiscoveryInput = { country: string };
 type FreelanceDiscoveryOutput = {
   query: string; checkedAt: string; verification: "candidate_unverified";
   results: WebSearchResult[]; limitation: string;
@@ -161,70 +170,119 @@ type FreelanceDiscoveryOutput = {
 function validateFreelanceDiscoveryInput(value: unknown): value is FreelanceDiscoveryInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
-  return Object.keys(record).length === 2 && Array.isArray(record.skills) &&
-    record.skills.length >= 1 && record.skills.length <= 12 &&
-    record.skills.every((skill) => typeof skill === "string" && skill.trim().length >= 2 && skill.length <= 60) &&
-    new Set(record.skills.map((skill) => (skill as string).trim().toLowerCase())).size === record.skills.length &&
-    typeof record.workSummary === "string" && record.workSummary.trim().length >= 10 && record.workSummary.length <= 300;
+  return Object.keys(record).length === 1 && typeof record.country === "string" &&
+    record.country.trim().length >= 2 && record.country.length <= 80;
 }
 function trustedMarketplaceResults(value: unknown): WebSearchResult[] {
-  return trustedPublicResults(value).filter((item) => {
-    try {
-      const host = new URL(item.url).hostname.toLowerCase();
-      return host === "upwork.com" || host.endsWith(".upwork.com") ||
-        host === "freelancer.com" || host.endsWith(".freelancer.com");
-    } catch { return false; }
-  }).slice(0, 8);
+  // Google and other public search providers may surface legitimate project boards,
+  // company task portals, and direct client listings beyond two marketplaces.
+  // Keep only validated HTTPS result URLs; source legitimacy and automation permission
+  // remain unverified until a separate source-specific review is completed.
+  return trustedPublicResults(value).slice(0, 8);
+}
+function jarvisCapabilityContext(registeredTools: Array<{ name: string; description: string }>): string {
+  return registeredTools
+    .filter((tool) => /^(math|web|research|food|freelance|scholarships|capabilities)\./i.test(tool.name))
+    .slice(0, 30)
+    .map((tool) => tool.name + ": " + tool.description.replace(/\s+/g, " ").slice(0, 220))
+    .join("; ");
+}
+function buildFreelanceDiscoveryQuery(country: string, registeredTools: Array<{ name: string; description: string }>): string {
+  const capabilities = jarvisCapabilityContext(registeredTools);
+  return [
+    "Search Google-indexed public web pages and other permitted public job sources worldwide; do not restrict discovery to a single freelance marketplace.",
+    "Find current paid one-off digital tasks, small fixed-price projects, remote contract work, data/research tasks, AI evaluation or annotation projects, spreadsheet work, document work, writing, and web research.",
+    "Prioritize listings open to a worker or account holder residing in " + country.trim() + ", including cross-border remote work. Return the original listing URL, not a search-engine URL.",
+    "Execution operator is JARVIS. Match projects to JARVIS's registered tools and demonstrated capabilities, not the account owner's CV, education, employment history or personal skill list.",
+    "Also identify projects where JARVIS could safely grow a missing capability through bounded self-improvement, a practical test, and independent verification before making any proposal or delivery promise.",
+    capabilities || "No registered specialist tool catalogue was available; do not claim existing skills.",
+    "Prefer work that can be completed digitally with JARVIS's existing research, writing, data, coding and analysis tools. Exclude or clearly flag tasks requiring physical presence, personal recordings, identity impersonation, or human-only judgment.",
+    "Find the project title, client or platform, budget/rate, deadline, country restrictions, payment method, task requirements, and any stated AI/automation policy. If a fact is absent, leave it unknown.",
+    "Never suggest bypassing platform rules, access controls, identity checks, or payment requirements. Search results are leads only; do not claim that any job is active, legitimate, eligible, or AI-permitted without source verification.",
+  ].join(" ");
 }
 
-type FreelanceFitInput = { jobTitle: string; jobDescription: string; profileSkills: string[]; profileSummary: string; relevantExperience: string };
-type FreelanceFitOutput = { status: "screened_not_verified"; textMatchScore: number; matchedSkills: string[]; unmatchedProfileSkills: string[]; explicitRequirements: string[]; reviewWarnings: string[]; recommendation: "strong_text_match" | "partial_text_match" | "weak_text_match" };
-function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const r = value as Record<string, unknown>;
-  const keys = ["jobTitle", "jobDescription", "profileSkills", "profileSummary", "relevantExperience"];
-  return Object.keys(r).length === keys.length && keys.every((key) => Object.hasOwn(r, key)) &&
-    typeof r.jobTitle === "string" && r.jobTitle.trim().length >= 3 && r.jobTitle.length <= 160 &&
-    typeof r.jobDescription === "string" && r.jobDescription.trim().length >= 20 && r.jobDescription.length <= 4000 &&
-    Array.isArray(r.profileSkills) && r.profileSkills.length >= 1 && r.profileSkills.length <= 20 &&
-    r.profileSkills.every((s) => typeof s === "string" && s.trim().length >= 2 && s.length <= 60) &&
-    new Set(r.profileSkills.map((s) => (s as string).trim().toLowerCase())).size === r.profileSkills.length &&
-    typeof r.profileSummary === "string" && r.profileSummary.trim().length >= 10 && r.profileSummary.length <= 1000 &&
-    typeof r.relevantExperience === "string" && r.relevantExperience.length <= 1000;
-}
 function normalizeSkillMatchText(value: string): string {
   return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
 }
 
-function evaluateFreelanceFit(input: FreelanceFitInput): FreelanceFitOutput {
-  // Normalize punctuation and whitespace, then match whole token phrases. Plain
-  // substring matching incorrectly treated "Excel" as present in "excellent".
-  const text = " " + normalizeSkillMatchText(input.jobTitle + " " + input.jobDescription) + " ";
-  const matchedSkills = input.profileSkills.filter((skill) => {
-    const phrase = normalizeSkillMatchText(skill);
-    return phrase.length > 0 && text.includes(" " + phrase + " ");
-  });
-  const unmatchedProfileSkills = input.profileSkills.filter((skill) => !matchedSkills.includes(skill));
-  const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirement[s]?|experience with|proficient in)\s+[^.\n;]{3,100}/gi) || []).map((s) => s.trim()).slice(0, 8))];
-  const textMatchScore = Math.round((matchedSkills.length / input.profileSkills.length) * 100);
-  const reviewWarnings = [
-    "This is keyword overlap, not proof of competence, portfolio quality, client legitimacy, or likelihood of winning the project.",
-    "Manually verify every mandatory requirement, deliverable, budget, deadline, client history and platform terms before applying.",
+type FreelanceFitInput = { jobTitle: string; jobDescription: string };
+type FreelanceFitOutput = {
+  status: "screened_not_verified";
+  executionOperator: "JARVIS";
+  matchedCapabilities: string[];
+  explicitRequirements: string[];
+  ownerFactsRequired: string[];
+  selfImprovementPotential: boolean;
+  recommendation: "ready_for_practical_task_test" | "self_improvement_candidate" | "owner_or_human_requirement";
+  reviewWarnings: string[];
+};
+function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  return Object.keys(r).length === 2 && typeof r.jobTitle === "string" &&
+    r.jobTitle.trim().length >= 3 && r.jobTitle.length <= 160 &&
+    typeof r.jobDescription === "string" && r.jobDescription.trim().length >= 20 &&
+    r.jobDescription.length <= 4000;
+}
+function evaluateFreelanceFit(input: FreelanceFitInput, registeredTools: Array<{ name: string; description: string }>): FreelanceFitOutput {
+  const text = normalizeSkillMatchText(input.jobTitle + " " + input.jobDescription);
+  const aliases: Record<string, string[]> = {
+    "research.run": ["research", "web research", "online research", "product research", "source research"],
+    "research.compare": ["comparison", "compare", "competitive analysis"],
+    "web.search": ["web search", "web research", "internet research", "online research"],
+    "math.calculate": ["calculation", "arithmetic", "mathematical"],
+    "food.calculate": ["food science", "food formulation", "nutrition calculation", "food calculation"],
+    "freelance.evaluate": ["freelance project screening", "job listing evaluation"],
+    "freelance.proposal.draft": ["proposal drafting", "freelance proposal"],
+    "business.research.deliver": [
+      "business research", "company contact research", "public business research",
+      "business lead research", "company leads", "public contact research",
+      "prospect list", "lead list", "business directory research",
+    ],
+    "marketplace.peopleperhour.projects.recommended": ["peopleperhour recommended projects", "people per hour recommended jobs", "recommended freelance projects"],
+    "marketplace.peopleperhour.projects.search": ["peopleperhour project search", "people per hour project search"],
+    "marketplace.peopleperhour.projects.read": ["peopleperhour project review", "people per hour project review"],
+  };
+  const matchedCapabilities = registeredTools
+    .filter((tool) => (aliases[tool.name] || []).some((term) =>
+      text.includes(" " + normalizeSkillMatchText(term) + " ") || text.startsWith(normalizeSkillMatchText(term) + " ")))
+    .map((tool) => tool.name)
+    .slice(0, 12);
+  const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirements?|experience with|proficient in|deliver|provide|create|build)\s+[^.\n;]{3,120}/gi) || []).map((s) => s.trim()).slice(0, 10))];
+  const hardRequirementPatterns = [
+    /\b(?:licensed?|licen[cs]e|certification|certified|professional registration|security clearance)\b/i,
+    /\b(?:degree required|bachelor'?s degree required|master'?s degree required|PhD required)\b/i,
+    /\b(?:citizen only|must be a citizen|work authorization required|visa sponsorship unavailable)\b/i,
+    /\b(?:on[- ]site|in[- ]person|physical presence|must be human|human only)\b/i,
   ];
-  if (!input.relevantExperience.trim()) reviewWarnings.push("No relevant experience was supplied; do not claim prior client work or credentials.");
-  if (explicitRequirements.length === 0) reviewWarnings.push("No clearly phrased explicit requirements were extracted; inspect the full listing manually.");
-  return { status: "screened_not_verified", textMatchScore, matchedSkills, unmatchedProfileSkills, explicitRequirements, reviewWarnings,
-    recommendation: textMatchScore >= 70 ? "strong_text_match" : textMatchScore >= 35 ? "partial_text_match" : "weak_text_match" };
+  const ownerFactsRequired = hardRequirementPatterns.filter((pattern) =>
+    pattern.test(input.jobTitle + " " + input.jobDescription)).map(() =>
+    "This listing contains a human credential, work-authorization or physical-presence requirement that must be checked against the account owner.");
+  const selfImprovementPotential = ownerFactsRequired.length === 0;
+  const recommendation = !selfImprovementPotential ? "owner_or_human_requirement" :
+    matchedCapabilities.length > 0 ? "ready_for_practical_task_test" : "self_improvement_candidate";
+  return {
+    status: "screened_not_verified",
+    executionOperator: "JARVIS",
+    matchedCapabilities,
+    explicitRequirements,
+    ownerFactsRequired,
+    selfImprovementPotential,
+    recommendation,
+    reviewWarnings: [
+      "Registered tools indicate narrow available functions, not proven end-to-end delivery; run a representative task test and quality evaluation before applying.",
+      "If a missing capability is learnable, run bounded self-improvement and independent tests before promising the work.",
+      "Use the owner profile only for account identity and facts genuinely required about the human account holder; never invent owner qualifications.",
+      "Verify the listing, client, budget, deadline, country eligibility, payout and platform rules on official pages before any external commitment.",
+    ],
+  };
 }
 
-type FreelanceProposalInput = {
-  jobTitle: string;
-  jobDescription: string;
-  profileSummary: string;
-  relevantExperience: string;
-};
+type FreelanceProposalInput = { jobTitle: string; jobDescription: string };
 type FreelanceProposalOutput = {
   status: "draft_for_user_review";
+  executionOperator: "JARVIS";
   proposal: string;
   factsToConfirm: string[];
   safety: string;
@@ -232,51 +290,40 @@ type FreelanceProposalOutput = {
 function validateFreelanceProposalInput(value: unknown): value is FreelanceProposalInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
-  const keys = ["jobTitle", "jobDescription", "profileSummary", "relevantExperience"];
-  return Object.keys(record).length === keys.length &&
-    keys.every((key) => Object.hasOwn(record, key) && typeof record[key] === "string") &&
-    (record.jobTitle as string).trim().length >= 3 && (record.jobTitle as string).length <= 160 &&
-    (record.jobDescription as string).trim().length >= 20 && (record.jobDescription as string).length <= 3000 &&
-    (record.profileSummary as string).trim().length >= 10 && (record.profileSummary as string).length <= 800 &&
-    (record.relevantExperience as string).length <= 800;
+  return Object.keys(record).length === 2 &&
+    typeof record.jobTitle === "string" && record.jobTitle.trim().length >= 3 && record.jobTitle.length <= 160 &&
+    typeof record.jobDescription === "string" && record.jobDescription.trim().length >= 20 && record.jobDescription.length <= 3000;
 }
 function draftFreelanceProposal(input: FreelanceProposalInput): FreelanceProposalOutput {
-  const experience = input.relevantExperience.trim();
-  const evidence = experience
-    ? "Relevant experience you supplied: " + experience
-    : "Relevant project examples: [Add a real example, or remove this line if you do not have one.]";
   const proposal = [
     "Hello,",
     "",
-    "I reviewed your project, “" + input.jobTitle.trim() + ",” and would be interested in helping.",
+    "I reviewed your project, “" + input.jobTitle.trim() + ",” and would like to confirm whether my workflow is a fit.",
     "",
     "My understanding of the requested work: " + input.jobDescription.trim().slice(0, 900),
     "",
-    "My background: " + input.profileSummary.trim(),
-    evidence,
+    "Execution approach:",
+    "1. Break the brief into measurable deliverables, acceptance criteria and a clear timeline.",
+    "2. Use the available JARVIS research and specialist tools, and develop/test any missing capability before committing to work that depends on it.",
+    "3. Quality-check the deliverable against your requirements, correct identified issues and provide the agreed files and evidence.",
     "",
-    "My proposed approach:",
-    "1. Confirm the deliverables, acceptance criteria, timeline and any required format.",
-    "2. Complete the work in clear stages and share a progress update before final delivery.",
-    "3. Review the result against your requirements and address agreed revisions.",
+    "I will follow the marketplace's rules on AI-assisted work and disclose JARVIS assistance wherever required. I will confirm the exact scope and feasibility before accepting a contract.",
     "",
-    "A few points I would like to confirm before starting:",
-    "- What is the expected final deliverable and preferred format?",
-    "- What deadline and budget range have you set?",
-    "- Are there reference files, standards or examples I should follow?",
+    "Could you confirm the preferred deliverable format, deadline, budget and any required standards or reference files?",
     "",
-    "Thank you for considering my proposal. I would be happy to discuss the scope.",
+    "Thank you for considering the proposal.",
   ].join("\n");
   return {
     status: "draft_for_user_review",
+    executionOperator: "JARVIS",
     proposal,
     factsToConfirm: [
-      "Confirm every profile and experience statement is accurate.",
-      "Add a specific, genuine portfolio example if available; do not invent client work or credentials.",
-      "Confirm price, delivery time, scope and revision terms before sending.",
-      "Check the marketplace listing and client details directly before applying.",
+      "Verify that the marketplace and client permit JARVIS-assisted execution; follow any required AI disclosure rules.",
+      "Run a representative task test and quality check before making a capability or delivery commitment.",
+      "Confirm the account owner's profile identity and any genuinely required human qualifications without inventing credentials.",
+      "Confirm scope, price, deadline, deliverables and revision terms before sending.",
     ],
-    safety: "Draft only. Nothing has been sent, submitted, accepted or agreed. User review and explicit approval are required before any external action.",
+    safety: "Draft only. Nothing has been sent, submitted, accepted or agreed. External submission and contract actions remain approval-gated.",
   };
 }
 
@@ -510,33 +557,26 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     registry.register<FreelanceDiscoveryInput, FreelanceDiscoveryOutput>({
       name: "freelance.discover", version: "1.0.0",
-      description: "Freelance Marketplace specialist: discover public Upwork and Freelancer project candidates from supplied skills and experience. Returns unverified leads only; it never signs in, contacts clients, accepts work, or submits proposals.",
+      description: "Income Opportunity specialist: discover Google-indexed and other permitted public paid digital-work leads worldwide using JARVIS's registered tools and self-improvement potential, not the owner's CV. Returns unverified leads only; it never signs in, bypasses platform controls, contacts clients, accepts work, or submits proposals.",
       requiredScopes: [], timeoutMs: 25_000, idempotent: true, maxAttempts: 1,
       validate: validateFreelanceDiscoveryInput,
-      execute: async ({ skills, workSummary }, context) => {
-        const query = 'site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects ' +
-          skills.map((skill) => skill.trim()).join(" ") + " " + workSummary.trim() +
-          " freelance project job posting client requirements";
+      execute: async ({ country }, context) => {
+        const query = buildFreelanceDiscoveryQuery(country, registry.list());
         const result = await webSearch(query, context.signal);
         return { query, checkedAt: new Date().toISOString(), verification: "candidate_unverified",
           results: trustedMarketplaceResults(result),
-          limitation: "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal." };
+          limitation: "These are Google-indexed or other public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify the source, client, scope, budget, country eligibility, payout, and explicit AI/automation permission before any commitment or automated interaction. JARVIS has not signed in, bypassed controls, contacted anyone, accepted work or submitted a proposal." };
       },
       verify: (input, output) => {
-        const expectedQuery = 'site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects ' +
-          input.skills.map((skill) => skill.trim()).join(" ") + " " + input.workSummary.trim() +
-          " freelance project job posting client requirements";
+        const expectedQuery = buildFreelanceDiscoveryQuery(input.country, registry.list());
         return output.query === expectedQuery &&
           output.verification === "candidate_unverified" &&
           Number.isFinite(Date.parse(output.checkedAt)) &&
           output.results.length <= 8 &&
-          output.results.every((item) => {
-            if (!verifyTrustedPublicResults({ query: output.query, results: [item] })) return false;
-            const host = new URL(item.url).hostname.toLowerCase();
-            return host === "upwork.com" || host.endsWith(".upwork.com") ||
-              host === "freelancer.com" || host.endsWith(".freelancer.com");
-          }) &&
-          output.limitation === "These are public search leads, not verified active contracts or guaranteed legitimate jobs. Open each listing, verify the client, scope, budget and terms on the marketplace, and prepare a proposal for your review. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal.";
+          output.results.every((item) =>
+            verifyTrustedPublicResults({ query: output.query, results: [item] })
+          ) &&
+          output.limitation === "These are Google-indexed or other public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify the source, client, scope, budget, country eligibility, payout, and explicit AI/automation permission before any commitment or automated interaction. JARVIS has not signed in, bypassed controls, contacted anyone, accepted work or submitted a proposal.";
       },
     });
 
@@ -625,18 +665,18 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     registry.register<FreelanceFitInput, FreelanceFitOutput>({
       name: "freelance.evaluate", version: "1.0.0",
-      description: "Screen a supplied freelance listing against user-provided skills and experience using transparent text overlap. Returns review warnings and extracted requirements; not proof of ability or client legitimacy.",
+      description: "Evaluate a freelance listing against JARVIS registered tools and identify practical-test or self-improvement needs. Does not score the owner's qualifications or prove client legitimacy.",
       requiredScopes: [], timeoutMs: 1_000, idempotent: true, maxAttempts: 1,
       validate: validateFreelanceFitInput,
-      execute: async (input) => evaluateFreelanceFit(input),
+      execute: async (input) => evaluateFreelanceFit(input, registry.list()),
       verify: (input, output) =>
-        JSON.stringify(output) === JSON.stringify(evaluateFreelanceFit(input)),
+        JSON.stringify(output) === JSON.stringify(evaluateFreelanceFit(input, registry.list())),
     });
 
     registry.register<FreelanceProposalInput, FreelanceProposalOutput>({
       name: "freelance.proposal.draft",
       version: "1.0.0",
-      description: "Draft a truthful, tailored freelance proposal from a supplied listing and user-provided profile facts. Returns a review-only draft; never submits or contacts a client.",
+      description: "Draft a truthful JARVIS-execution proposal without relying on the owner's qualifications or inventing human experience. Follows platform AI-assistance disclosure rules; review-only and never submits or contacts a client.",
       requiredScopes: [],
       timeoutMs: 1_000,
       idempotent: true,

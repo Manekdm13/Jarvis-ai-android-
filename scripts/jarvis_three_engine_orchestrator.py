@@ -58,6 +58,16 @@ def execute_evaluated_cycle(
         and len(workspace_digest) == 64
         and all(char in "0123456789abcdef" for char in workspace_digest)
     )
+    if result.get("ok") is True and status == "completed" and not passed:
+        # A specialist's self-reported completion is not an accepted result.
+        # Without the independent supervisor receipt and workspace binding,
+        # propagate a blocked state so the continuous loop cannot count growth.
+        result["ok"] = False
+        result["status"] = "blocked"
+        result["error"] = "Executor reported completion without a verified supervisor receipt and workspace digest."
+        result["evidence"] = "Fail-closed: the self-reported completion was rejected; no verified improvement or capability growth was recorded."
+        status = "blocked"
+
     candidate = result.get("capability_candidate")
     candidate_record = None
     candidate_error = None
@@ -67,19 +77,44 @@ def execute_evaluated_cycle(
     elif candidate is not None:
         if not isinstance(candidate, dict):
             raise ThreeEngineOrchestrationError("Capability candidate metadata must be an object.")
-        try:
-            candidate_record = capability_engine.package_candidate(
-                gap["gap_id"],
-                manifest=candidate.get("manifest"),
-                workspace=candidate.get("workspace"),
-                changed_files=candidate.get("changed_files"),
+        executor_workspace = result.get("workspace")
+        candidate_workspace = candidate.get("workspace")
+        validated_files = result.get("changed_files")
+        candidate_files = candidate.get("changed_files")
+        file_binding_matches = (
+            isinstance(validated_files, list)
+            and all(isinstance(item, str) and item for item in validated_files)
+            and len(validated_files) == len(set(validated_files))
+            and isinstance(candidate_files, list)
+            and all(isinstance(item, str) and item for item in candidate_files)
+            and len(candidate_files) == len(set(candidate_files))
+            and sorted(candidate_files) == sorted(validated_files)
+        )
+        if (not isinstance(executor_workspace, str) or not executor_workspace
+                or not isinstance(candidate_workspace, str)
+                or candidate_workspace != executor_workspace or not file_binding_matches):
+            # A capability artifact must come from the exact workspace and file
+            # manifest covered by the independently verified execution result.
+            # A passing receipt for one patch must never qualify a different bundle.
+            candidate_error = (
+                "Capability candidate workspace and file manifest must exactly match "
+                "the independently validated executor workspace and changed-file set."
             )
-            candidate_state = "candidate_proposed"
-        except Exception as exc:
-            # Preserve the successful execution proof separately from a failed
-            # capability artifact packaging attempt.
-            candidate_error = str(exc)[:500]
-            candidate_state = "candidate_packaging_blocked"
+            candidate_state = "candidate_blocked_unbound_to_validation"
+        else:
+            try:
+                candidate_record = capability_engine.package_candidate(
+                    gap["gap_id"],
+                    manifest=candidate.get("manifest"),
+                    workspace=candidate_workspace,
+                    changed_files=candidate_files,
+                )
+                candidate_state = "candidate_proposed"
+            except Exception as exc:
+                # Preserve the successful execution proof separately from a failed
+                # capability artifact packaging attempt.
+                candidate_error = str(exc)[:500]
+                candidate_state = "candidate_packaging_blocked"
     else:
         candidate_state = "awaiting_implementation_artifact"
 

@@ -14,6 +14,7 @@ import binascii
 import json
 import os
 import signal
+import shutil
 import ssl
 import subprocess
 import sys
@@ -156,8 +157,6 @@ def _validate_response(response: dict[str, object]) -> bytes:
         raise RuntimeError("Guest returned a non-canonical response.")
     if response["schema_version"] != 1 or response["attempt_id"] != "ci-fc-smoke":
         raise RuntimeError("Guest response identity mismatch.")
-    if response["exit_code"] != 0:
-        raise RuntimeError("Guest test profile failed: " + str(response["exit_code"]))
     encoded = response["output_b64"]
     if not isinstance(encoded, str):
         raise RuntimeError("Guest output encoding is invalid.")
@@ -167,6 +166,12 @@ def _validate_response(response: dict[str, object]) -> bytes:
         raise RuntimeError("Guest output is not valid base64.") from exc
     if response["output_bytes"] != len(output) or response["output_sha256"] != hashlib.sha256(output).hexdigest():
         raise RuntimeError("Guest output length or SHA-256 digest mismatch.")
+    if response["exit_code"] != 0:
+        # Preserve the actual command failure in CI logs. Previously the smoke
+        # surfaced only the numeric status, hiding Node's test-runner diagnostics.
+        detail = output.decode("utf-8", errors="replace")[-8000:].strip()
+        suffix = f"; guest output: {detail}" if detail else "; guest output was empty"
+        raise RuntimeError("Guest test profile failed: " + str(response["exit_code"]) + suffix)
     return output
 
 
@@ -192,6 +197,22 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
             "        self.assertTrue(Path('/output').is_dir())\n",
             encoding="utf-8",
         )
+        # Stage the real dependency-free Worker specialist suite; omit packages and secrets.
+        shutil.copytree(ROOT / "worker", workspace / "worker",
+                        ignore=shutil.ignore_patterns("node_modules", "dist", ".wrangler"))
+        # Node's built-in TypeScript stripper requires WebAssembly. The guest
+        # intentionally denies executable-memory transitions, so transpile and
+        # bundle on the disposable host before the workspace is sealed read-only.
+        # Only the resulting self-contained JavaScript test enters the guest.
+        guest_test = workspace / "worker/test/specialist_execution.integration.test.mjs"
+        _run([
+            "npx", "--yes", "esbuild@0.25.11",
+            str(ROOT / "worker/test/specialist_execution.integration.test.mjs"),
+            "--bundle", "--platform=node", "--format=esm", "--target=node24",
+            "--external:node:*", "--outfile=" + str(guest_test),
+        ])
+        _run(["node", "--check", str(guest_test)])
+        _run(["node", "--test", str(guest_test)])
         disk_dir = root / "disks"
         disk_dir.mkdir(mode=0o700)
         disks = GuestDiskBuilder(expected_owner_uid=0).build(
@@ -246,7 +267,7 @@ def run_smoke(firecracker_bin: Path, image_dir: Path) -> None:
                     "schema_version": 1,
                     "attempt_id": attempt_id,
                     "workspace_digest": digest,
-                    "command_profile": "python-tests",
+                    "command_profile": "worker-specialists",
                     "timeout_seconds": 30,
                 }
                 deadline = time.monotonic() + 120

@@ -15,6 +15,13 @@ SPEC.loader.exec_module(workspace)
 
 
 class SelfImprovementWorkspaceTests(unittest.TestCase):
+    def test_worker_specialist_test_uses_the_pinned_node_24_guest_argv(self):
+        command = workspace.CHECKS["worker_specialist_tests"][0]
+        self.assertEqual(
+            ["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+             "worker/test/specialist_execution.integration.test.mjs"],
+            command,
+        )
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name) / "repo"
@@ -182,7 +189,10 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         replies = [
             {"ok": True, "status": "no_change", "revision": revisions[0], "changed_files": []},
             {"ok": True, "status": "completed", "revision": revisions[1],
-             "changed_files": ["worker/src/verified_improvement.ts"]},
+             "changed_files": ["worker/src/verified_improvement.ts"],
+             "validation_attempt_id": "attempt-test-cycle-002",
+             "validation_receipt_sha256": "c" * 64,
+             "validation_workspace_digest": "d" * 64},
         ]
         with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
@@ -418,7 +428,6 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         target = workspace.workspace_for(mission)
         self.assertIn("42", (target / "worker/src/sample.ts").read_text())
         self.assertTrue((target / "tests/test_sample.py").is_file())
-
     def test_patch_outside_scope_is_rejected(self):
         workspace.inspect({"base_revision": self.base}, self.mission)
         patch_text = (
@@ -456,8 +465,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         summary, parsed = workspace.parse_ai_patch(json.dumps({"summary": "Fix sample", "patch": patch_text}))
         self.assertEqual("Fix sample", summary)
         self.assertEqual(patch_text, parsed)
+        fenced = "Here is the requested patch:\\n```json\\n" + json.dumps({"summary": "Fix sample", "patch": patch_text}) + "\\n```"
+        self.assertEqual(("Fix sample", patch_text), workspace.parse_ai_patch(fenced))
         with self.assertRaises(workspace.WorkspaceError):
             workspace.parse_ai_patch(json.dumps({"summary": "bad", "patch": "not a diff"}))
+
+    def test_ai_patch_parser_rejects_oversized_response_before_json_extraction(self):
+        oversized = json.dumps({"summary": "No change", "patch": ""}) + (" " * 24000)
+        with self.assertRaisesRegex(workspace.WorkspaceError, "24 KiB"):
+            workspace.parse_ai_patch(oversized)
 
     def test_model_context_redacts_credentials_and_omits_protected_files(self):
         secret = "ghp_" + "A" * 32
@@ -534,25 +550,69 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             self.assertNotIn(secret_name, captured["env"])
         self.assertFalse(marker.exists(), "Repository-configured hooks must not execute during autonomous commits.")
 
-    def test_ai_gateway_retries_transient_mobile_dns_failure(self):
+    def test_ai_gateway_retries_transient_mobile_dns_failure_with_fresh_signed_nonce(self):
         import json
         import socket
         import urllib.error
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
 
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        private_pem = private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode("ascii")
+
+        read_limits = []
         class FakeResponse:
             def __enter__(self):
                 return self
             def __exit__(self, *_args):
                 return None
-            def read(self, _limit):
+            def read(self, limit):
+                read_limits.append(limit)
                 return json.dumps({"reply": "patch proposal"}).encode()
 
-        with patch.object(workspace.urllib.request, "urlopen",
-                          side_effect=[urllib.error.URLError(socket.gaierror("temporary DNS failure")), FakeResponse()]) as mocked:
-            with patch.object(workspace.time, "sleep"):
-                reply = workspace.ask_model("make a safe improvement", "approved source context")
+        captured = []
+        def capture_request(req, timeout):
+            captured.append(req)
+            if len(captured) == 1:
+                raise urllib.error.URLError(socket.gaierror("temporary DNS failure"))
+            return FakeResponse()
+
+        with patch.dict(os.environ, {
+            "JARVIS_AI_GATEWAY_URL": "https://staging.example.invalid",
+            "JARVIS_CI_DEVICE_ID": "ci-device-test",
+            "JARVIS_CI_PRIVATE_KEY_PEM": private_pem,
+        }, clear=False):
+            with patch.object(workspace.urllib.request, "urlopen", side_effect=capture_request) as mocked:
+                with patch.object(workspace.time, "sleep"):
+                    reply = workspace.ask_model("make a safe improvement", "approved source context")
+
         self.assertEqual("patch proposal", reply)
+        self.assertEqual([24_001], read_limits)
         self.assertEqual(2, mocked.call_count)
+        self.assertEqual(2, len(captured))
+        nonces = [req.get_header("X-jarvis-nonce") for req in captured]
+        self.assertTrue(all(nonces))
+        self.assertNotEqual(nonces[0], nonces[1], "Each retry must use a fresh replay-protected nonce.")
+        for req in captured:
+            self.assertEqual("ci-device-test", req.get_header("X-jarvis-device-id"))
+            self.assertEqual("POST", req.get_method())
+            timestamp = req.get_header("X-jarvis-timestamp")
+            nonce = req.get_header("X-jarvis-nonce")
+            signature_text = req.get_header("X-jarvis-signature")
+            self.assertTrue(signature_text)
+            body = req.data
+            request_payload = __import__("json").loads(body)
+            self.assertEqual("jarvis_patch_v1", request_payload.get("outputFormat"))
+            body_hash = __import__("hashlib").sha256(body).hexdigest()
+            canonical = ".".join((timestamp, nonce, "POST", "/v1/chat", body_hash)).encode("utf-8")
+            signature = __import__("base64").urlsafe_b64decode(
+                signature_text + "=" * (-len(signature_text) % 4)
+            )
+            private_key.public_key().verify(signature, canonical, ec.ECDSA(hashes.SHA256()))
 
     def test_ai_empty_patch_is_reported_as_no_change(self):
         import json
@@ -563,6 +623,71 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual("No safe improvement identified", summary)
         self.assertEqual("", patch_text)
 
+    def test_preimplementation_review_blocks_test_assertion_removal_before_apply(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.ensure_worktree(mission, self.base)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\n"
+            "--- a/tests/test_existing.py\n+++ b/tests/test_existing.py\n"
+            "@@ -1,2 +1,1 @@\n def test_existing():\n-    assert True\n"
+        )
+        with self.assertRaisesRegex(workspace.WorkspaceError, "test_assertion_regression"):
+            workspace.review_patch_before_apply(patch_text, mission)
+        target = workspace.workspace_for(mission)
+        self.assertEqual("export const answer = 1;\n",
+                         (target / "worker/src/sample.ts").read_text())
+        self.assertEqual("def test_existing():\n    assert True\n",
+                         (target / "tests/test_existing.py").read_text())
+
+    def test_preimplementation_review_accepts_scoped_source_and_test_patch_without_applying(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.ensure_worktree(mission, self.base)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\n"
+            "--- a/worker/src/sample.ts\n+++ b/worker/src/sample.ts\n"
+            "@@ -1 +1 @@\n-export const answer = 1;\n+export const answer = 2;\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\n"
+            "--- a/tests/test_existing.py\n+++ b/tests/test_existing.py\n"
+            "@@ -1,2 +1,2 @@\n def test_existing():\n-    assert True\n+    assert 1 == 1\n"
+        )
+        result = workspace.review_patch_before_apply(patch_text, mission)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["tests/test_existing.py", "worker/src/sample.ts"],
+                         result["changed_files"])
+        target = workspace.workspace_for(mission)
+        self.assertEqual("export const answer = 1;\n",
+                         (target / "worker/src/sample.ts").read_text())
+
+    def test_preimplementation_review_normalizes_escaped_headerless_model_patch(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        workspace.ensure_worktree(mission, self.base)
+        patch_text = (
+            "diff --git a/worker/src/sample.ts b/worker/src/sample.ts\\n"
+            "--- a/worker/src/sample.ts\\n"
+            "+++ b/worker/src/sample.ts\\n"
+            "-export const answer = 1;\\n"
+            "+export const answer = 2;\\n"
+            "diff --git a/tests/test_existing.py b/tests/test_existing.py\\n"
+            "--- a/tests/test_existing.py\\n"
+            "+++ b/tests/test_existing.py\\n"
+            "+from pathlib import Path\\n"
+            " def test_existing():\\n"
+            "-    assert True\\n"
+            "+    assert \"answer = 2\" in Path(\"worker/src/sample.ts\").read_text()\\n"
+        )
+        # The model sometimes serializes patch line breaks twice. Review must
+        # normalize exactly the same patch that apply_patch will later consume.
+        result = workspace.review_patch_before_apply(patch_text, mission)
+        self.assertTrue(result["ok"], result)
+        self.assertCountEqual(["tests/test_existing.py", "worker/src/sample.ts"], result["changed_files"])
+        target = workspace.workspace_for(mission)
+        self.assertEqual("export const answer = 1;\n",
+                         (target / "worker/src/sample.ts").read_text())
+        self.assertEqual("def test_existing():\n    assert True\n",
+                         (target / "tests/test_existing.py").read_text())
     def test_autonomous_loop_generates_applies_and_validates_patch(self):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
         patch_text = (
@@ -578,7 +703,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
-             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"exit_code": 0}]}) as validate_mock:
+             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"check": "python_tests", "exit_code": 0}, {"check": "worker_tests", "exit_code": 0}], "attempt_id": "attempt-validation-002", "receipt_sha256": "c" * 64, "workspace_digest": "d" * 64}) as validate_mock:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertEqual(
             ["python_tests", "worker_tests"],
@@ -648,14 +773,26 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                           return_value={"ok": True, "results": [
                               {"exit_code": 0, "check": "python_tests"},
                               {"exit_code": 0, "check": "worker_tests"},
-                          ]}):
+                          ], "attempt_id": "attempt-validation-001",
+                          "receipt_sha256": "a" * 64, "workspace_digest": "b" * 64}):
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertTrue(result["ok"], result)
         report = __import__("json").loads(workspace.validation_report_path(mission).read_text())
         self.assertEqual(result["revision"], report["revision"])
         self.assertEqual(self.base, report["base_revision"])
         self.assertEqual(["python_tests", "worker_tests"], report["checks"])
+        self.assertEqual(0o600, workspace.validation_report_path(mission).stat().st_mode & 0o777)
+        self.assertEqual("attempt-validation-001", report["supervisor_evidence"]["attempt_id"])
 
+
+    def test_validation_report_refuses_to_persist_without_supervisor_receipt(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        with self.assertRaises(workspace.WorkspaceError):
+            workspace.record_validation_evidence(
+                self.root, mission, "Missing receipt",
+                ["python_tests"], [{"check": "python_tests", "exit_code": 0}],
+                self.base, self.base,
+            )
 
     def test_worker_validation_targets_the_actual_worker_package(self):
         self.assertEqual(
@@ -699,7 +836,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             {"ok": True, "results": [
                 {"check": "python_tests", "exit_code": 0},
                 {"check": "worker_tests", "exit_code": 0},
-            ]},
+            ], "attempt_id": "attempt-validation-003",
+             "receipt_sha256": "e" * 64, "workspace_digest": "f" * 64},
         ]
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
              patch.object(workspace, "validate", side_effect=validations) as validator:
@@ -918,10 +1056,86 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(decision, dispatch.call_args.args[3])
         self.assertEqual(self.base, dispatch.call_args.args[5])
         self.assertEqual("brain", result["evaluation"]["selected_target"])
+        self.assertEqual("identified", result["engine_handoffs"]["capability_growth"]["status"])
+        self.assertEqual("no_change", result["engine_handoffs"]["self_improvement"]["status"])
+        self.assertFalse(result["engine_handoffs"]["self_improvement"]["validated_execution"])
         state = workspace._load_continuous_state(self.mission["id"])
         self.assertEqual("evaluator-test-001", state["last_evaluation"]["evaluation_id"])
         self.assertEqual("no_change", state["cycle_history"][-1]["outcome"])
         self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
+        self.assertEqual(result["engine_handoffs"], state["last_engine_handoffs"])
+        self.assertIn("capability_trust_provider_status", result)
+
+
+    def test_real_evaluator_capability_growth_and_self_improvement_executor_handoff(self):
+        plan = workspace._ROADMAP.build_mission_plan()
+        record = workspace._LEDGER.create_mission(
+            self.mission["id"], plan["goal"], plan["tasks"],
+            approved_by_user=True, root=workspace.MISSION_LEDGER_ROOT,
+        )
+        # Keep the roadmap complete while retaining one explicit failed
+        # acceptance signal for the evaluator to rank as the next repair.
+        for task in list(record["tasks"]):
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "running",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+            )
+            evidence = {
+                "passed": task["id"] != "brain",
+                "checks": [{"passed": task["id"] != "brain"}],
+            }
+            record = workspace._LEDGER.transition_task(
+                self.mission["id"], task["id"], "completed",
+                expected_revision=record["revision"], root=workspace.MISSION_LEDGER_ROOT,
+                evidence=evidence,
+            )
+        workspace.ensure_worktree(self.mission, self.base)
+        observed = []
+
+        def isolated_executor(*args):
+            # The capability gap must already be durably recorded before the
+            # isolated implementation executor receives the evaluated task.
+            engine = workspace._GROWTH.CapabilityGrowthEngine(
+                workspace.MISSION_LEDGER_ROOT / "capability-growth",
+                attestation_verifier=lambda _attestation: False,
+            )
+            gaps = engine.list_gaps()
+            observed.extend(gaps)
+            decision = args[3]
+            self.assertEqual("brain", decision["selected"]["target_id"])
+            return {
+                "ok": True,
+                "status": "completed",
+                "revision": "c" * 40,
+                "changed_files": ["worker/src/sample.ts"],
+                "validation_attempt_id": "attempt-three-engine-001",
+                "validation_receipt_sha256": "f" * 64,
+                "validation_workspace_digest": "e" * 64,
+                "evidence": "The bounded executor returned a receipt-bound validation result.",
+            }
+
+        with patch.object(workspace, "_execute_evaluated_specialist_cycle",
+                          side_effect=isolated_executor) as dispatch:
+            result = workspace.start_or_resume_mission(
+                {"base_revision": self.base}, self.mission
+            )
+
+        self.assertEqual(1, len(observed))
+        self.assertEqual("identified", observed[0]["status"])
+        self.assertEqual("brain", observed[0]["target_id"])
+        self.assertEqual(1, dispatch.call_count)
+        self.assertEqual("brain", result["evaluation"]["selected_target"])
+        handoffs = result["engine_handoffs"]
+        self.assertEqual("identified", handoffs["capability_growth"]["status"])
+        self.assertTrue(handoffs["self_improvement"]["validated_execution"])
+        self.assertEqual("attempt-three-engine-001",
+                         handoffs["self_improvement"]["validation_attempt_id"])
+        self.assertFalse(handoffs["capability_growth"]["permissions_granted"])
+        self.assertEqual("awaiting_implementation_artifact",
+                         handoffs["capability_growth"]["candidate_state"])
+        state = workspace._load_continuous_state(self.mission["id"])
+        self.assertEqual(result["engine_handoffs"], state["last_engine_handoffs"])
+        self.assertEqual("improved", state["cycle_history"][-1]["outcome"])
 
 
     def test_failed_cycle_records_attempt_and_reuses_immutable_decision_on_retry(self):
@@ -963,6 +1177,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             second = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
 
         self.assertFalse(first["ok"])
+        self.assertIn("engine_handoffs", first)
+        self.assertEqual("failed", first["engine_handoffs"]["self_improvement"]["status"])
         self.assertTrue(second["ok"])
         self.assertEqual(1, evaluate.call_count)
         self.assertEqual(cycle_id, dispatch.call_args_list[0].args[4])
