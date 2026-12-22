@@ -150,6 +150,34 @@ class FirecrackerApprovalGateTests(unittest.TestCase):
         )
 
 
+    def test_workspace_manifest_cannot_override_persisted_owner_approval_digest(self):
+        record = workspace._LEDGER.load_mission("mission-001", root=self.ledger_root)
+        approval = self.approval
+        approval["workspace_digest"] = "f" * 64
+        workspace.attach_execution_approval(
+            "mission-001", approval, expected_revision=record["revision"]
+        )
+        calls = []
+        def fake_executor(**_kwargs):
+            calls.append(True)
+            return {
+                "state": "verified", "mission_id": "mission-001",
+                "attempt_id": "attempt-001", "base_revision": self.revision,
+                "revision": self.revision, "workspace_digest": "a" * 64,
+                "workspace_manifest": {}, "checks": ["python_tests"],
+                "results": [{
+                    "check": "python_tests", "profile": "python-tests",
+                    "exit_code": 0, "output": "Ran tests",
+                }],
+                "receipt": {"workspace_digest": "a" * 64, "signature": "verified"},
+            }
+        with patch.object(workspace, "_SECURE_VALIDATION_EXECUTOR", fake_executor):
+            result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("not bound to the persisted owner execution approval", result["error"])
+        self.assertEqual([True], calls)
+
     def test_tampered_receipt_bound_workspace_manifest_blocks_validation(self):
         record = workspace._LEDGER.load_mission("mission-001", root=self.ledger_root)
         approval = self.approval
