@@ -85,6 +85,8 @@ internal object JarvisIncomeImprovementMissionMirror {
         val forbiddenNames = setOf(
             ".env", ".env.local", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
             "authorized_keys", "google-services.json", "local.properties", "gradle.properties",
+            "credentials.json", "service-account.json", "serviceaccount.json",
+            "secrets.json", "token.json", "oauth.json",
         )
         val protectedSuffixes = listOf(".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".mobileprovision")
         val allowedPaths = allowedPathsRaw.map { item ->
@@ -100,7 +102,7 @@ internal object JarvisIncomeImprovementMissionMirror {
                 parts.none { it.isBlank() || it == "." || it == ".." } &&
                 loweredParts.none { it in forbiddenSegments } &&
                 fileName !in forbiddenNames &&
-                !fileName.startsWith(".env.") &&
+                !fileName.startsWith(".env.") && !fileName.startsWith("firebase-adminsdk-") &&
                 protectedSuffixes.none { fileName.endsWith(it) }
             ) { "The canonical mission contains an unsafe or protected repository path." }
             path
