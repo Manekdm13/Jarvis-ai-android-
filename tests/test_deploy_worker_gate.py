@@ -183,12 +183,24 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertIn("vars.JARVIS_CI_DEVICE_ID != ''", job)
         self.assertIn('JARVIS_LIVE_GATEWAY_SMOKE: "1"', job)
 
+    def test_direct_provider_worker_validation_covers_main_and_stacked_prs(self):
+        root = WORKFLOW.parents[2]
+        direct = (root / ".github" / "workflows" / "direct-provider-routing.yml").read_text(encoding="utf-8")
+        pull_request = direct.split("\\n  pull_request:\\n", 1)[1].split("\\n\\npermissions:", 1)[0]
+        for branch in ('"main"', '"feat/**"', '"fix/**"'):
+            with self.subTest(branch=branch):
+                self.assertIn(branch, pull_request)
+        strict_review = direct.index("  strict-review:")
+        worker_validation = direct.index("  worker-validation:")
+        self.assertLess(strict_review, worker_validation)
+        self.assertIn("needs: [strict-review]", direct[worker_validation:])
+
     def test_manual_signed_apk_dispatch_runs_live_preflight_on_main(self):
         android = WORKFLOW.parents[2] / ".github" / "workflows" / "android.yml"
         source = android.read_text(encoding="utf-8")
         self.assertIn(
             "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || "
-            "(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') || "
+            "(github.event_name == 'pull_request') || "
             "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
             source,
         )
