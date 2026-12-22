@@ -53,6 +53,7 @@ jobs:
         env:
           JARVIS_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           JARVIS_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          JARVIS_REQUIRE_TEST_PAIRING: ${{ github.event_name == 'pull_request' }}
         run: python3 scripts/jarvis_strict_review_ci.py
 
   firecracker-unit-tests:
