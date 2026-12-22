@@ -66,15 +66,23 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     schema_version: 1, attempt_id: attempt.attempt_id, task_id: task.task_id,
     approval_scope_digest: pinned.snapshot.owner_approval_sha256,
     workspace_digest: attempt.workspace_sha256, fencing_token: attempt.fencing_token,
-    network_policy: "deny_all", secrets_exposed: false, exit_code: 0,
-    teardown: { verified: true }, signing_key_id: "host-receipt-key", signature: "signed",
+    sandbox_id: "sandbox-001", exit_code: 0,
+    started_at_ms: now - 5000, finished_at_ms: now - 1000,
+    output_bytes: 12, output_digest: "f".repeat(64),
+    network_policy: "deny_all", secrets_exposed: false,
+    enforced_limits: pinned.snapshot.resource_limits,
+    resource_enforcement: { cpu: true, memory: true, disk: true, pids: true, wall_clock: true, output: true },
+    checks: { python_tests: "passed" },
+    teardown: { confirmed: true, vm_destroyed: true, cgroup_empty: true,
+      process_tree_empty: true, remaining_processes: 0, observer_id: "observer-01" },
+    signing_key_id: "host-receipt-key", signature: "signed",
   };
   const response = {
     ok: true, status: "verified", request_id: attempt.dispatch_id,
     attempt_id: attempt.attempt_id, mission_id: mission.mission_id,
     host_id: attempt.host_identity, base_revision: attempt.base_revision,
     revision: attempt.base_revision, workspace_digest: attempt.workspace_sha256,
-    checks: attempt.checks, results: [{ check: "python_tests", exit_code: 0 }],
+    checks: attempt.checks, results: [{ profile: "python-tests", check: "python_tests", exit_code: 0, output: "all tests passed" }],
     receipt,
   };
   const verified = await verifyPinnedMissionHostResult({
@@ -92,7 +100,7 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     verifyReceipt: async () => true,
   }), /exact pinned attempt snapshot/);
   await assert.rejects(verifyPinnedMissionHostResult({
-    response: { ...response, receipt: { ...receipt, teardown: { verified: false } } },
+    response: { ...response, receipt: { ...receipt, teardown: { ...receipt.teardown, vm_destroyed: false } } },
     snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
     verifyReceipt: async () => true,
   }), /does not prove/);
