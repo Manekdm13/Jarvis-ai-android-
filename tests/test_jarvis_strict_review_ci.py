@@ -35,7 +35,7 @@ class StrictReviewCiTests(unittest.TestCase):
     def test_python_syntax_is_parsed_without_executing_source(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+            (root / "broken.py").write_text("def broken(:\\n", encoding="utf-8")
             original = review.ROOT
             review.ROOT = root
             try:
@@ -44,6 +44,43 @@ class StrictReviewCiTests(unittest.TestCase):
                 review.ROOT = original
         self.assertIn("python_static_parse", {item["rule"] for item in findings})
 
+    def test_deleted_python_source_is_not_read_from_the_working_tree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            original = review.ROOT
+            review.ROOT = Path(temporary)
+            try:
+                findings = review.review_change_set(
+                    ["scripts/removed.py"], require_test_pairing=False,
+                )
+            finally:
+                review.ROOT = original
+        self.assertNotIn("python_static_parse", {item["rule"] for item in findings})
+
+    def test_symlinked_python_source_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            outside = root.parent / (root.name + "-outside.py")
+            outside.write_text("print('not repository source')\\n", encoding="utf-8")
+            (root / "linked.py").symlink_to(outside)
+            original = review.ROOT
+            review.ROOT = root
+            try:
+                findings = review.review_change_set(
+                    ["linked.py"], require_test_pairing=False,
+                )
+            finally:
+                review.ROOT = original
+                outside.unlink(missing_ok=True)
+        self.assertIn("python_source_not_regular", {item["rule"] for item in findings})
+
+    def test_noncanonical_git_paths_are_rejected(self):
+        findings = review.review_change_set([
+            "worker\\..\\secrets.py", "scripts/bad\\nname.py",
+        ], require_test_pairing=False)
+        self.assertGreaterEqual(
+            sum(item["rule"] == "unsafe_changed_path" for item in findings), 2,
+        )
+
     def test_high_risk_added_patterns_are_blocked(self):
         cases = [
             ("unsafe_deserialization", "+value = pickle." + "loads(payload)"),
@@ -51,17 +88,17 @@ class StrictReviewCiTests(unittest.TestCase):
             ("tls_verification_bypass", "+context = ssl._create_unverified_" + "context()"),
         ]
         for expected, line in cases:
-            diff = "diff --git a/scripts/example.py b/scripts/example.py\n--- a/scripts/example.py\n+++ b/scripts/example.py\n@@ -1 +1 @@\n" + line + "\n"
+            diff = "diff --git a/scripts/example.py b/scripts/example.py\\n--- a/scripts/example.py\\n+++ b/scripts/example.py\\n@@ -1 +1 @@\\n" + line + "\\n"
             with self.subTest(rule=expected):
                 self.assertIn(expected, {item["rule"] for item in review.review_diff(diff)})
 
     def test_deleted_test_file_assertions_are_reviewed(self):
         diff = (
-            "diff --git a/tests/test_removed.py b/tests/test_removed.py\n"
-            "--- a/tests/test_removed.py\n"
-            "+++ /dev/null\n"
-            "@@ -1 +0,0 @@\n"
-            "-assert result == expected\n"
+            "diff --git a/tests/test_removed.py b/tests/test_removed.py\\n"
+            "--- a/tests/test_removed.py\\n"
+            "+++ /dev/null\\n"
+            "@@ -1 +0,0 @@\\n"
+            "-assert result == expected\\n"
         )
         self.assertIn(
             "test_assertion_regression",
