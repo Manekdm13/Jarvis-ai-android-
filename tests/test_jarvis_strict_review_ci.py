@@ -101,6 +101,14 @@ class StrictReviewCiTests(unittest.TestCase):
         self.assertEqual("VALUE = 1\n", source)
         self.assertIn(("--literal-pathspecs", "ls-tree", "-z", "b" * 40, "--", ":(glob)source.py"), calls)
 
+    def test_base_resolution_fails_closed_when_no_baseline_is_provided(self):
+        with self.assertRaises(RuntimeError):
+            review._resolve_base_commit("", "")
+
+    def test_malformed_base_sha_cannot_fall_back_to_another_commit(self):
+        with self.assertRaises(RuntimeError):
+            review._resolve_base_commit("not-a-commit-sha", "refs/remotes/origin/main")
+
     def test_noncanonical_git_paths_are_rejected(self):
         findings = review.review_change_set([
             "worker\\..\\secrets.py", "scripts/bad\nname.py",
