@@ -11,7 +11,7 @@ on:
       tag_name:
         description: "Merged, CI-qualified release tag, for example v0.2.0"
         required: true
-        default: "v0.2.0"
+        default: "v0.3.3"
 
 permissions:
   contents: write
