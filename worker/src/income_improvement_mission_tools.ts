@@ -420,8 +420,13 @@ export function registerIncomeImprovementMissionTools(
         typeof result.createdAtMillis === "number" && Number.isSafeInteger(result.createdAtMillis) &&
         typeof result.expiresAtMillis === "number" && Number.isSafeInteger(result.expiresAtMillis) &&
         result.expiresAtMillis === result.createdAtMillis + 7 * 24 * 60 * 60 * 1000 &&
-        Array.isArray(result.allowedPaths) && result.allowedPaths.length === planPathsCount() &&
-        result.allowedPaths.every((path) => typeof path === "string");
+        Array.isArray(result.allowedPaths) &&
+        result.allowedPaths.length === 5 &&
+        result.allowedPaths.every((path, index) =>
+          typeof path === "string" &&
+          path === ["worker/src", "worker/test", "scripts", "tests", "docs"][index]
+        ) &&
+        Boolean(result.resourceLimits) && typeof result.resourceLimits === "object";
     },
   });
 }
