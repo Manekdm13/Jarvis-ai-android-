@@ -149,9 +149,9 @@ function assessIncomeLeadForJarvis(
     .map((rule) => {
       const registeredTools = rule.tools.filter((name) => registered.has(name));
       const missingTools = rule.tools.filter((name) => !registered.has(name));
-      const missingQualifications = rule.qualificationLabels.filter((label) =>
-        !capabilitySummary.qualified.includes(label)
-      );
+      const missingQualifications = rule.qualificationLabels.length > 0
+        ? rule.qualificationLabels.filter((label) => !capabilitySummary.qualified.includes(label))
+        : ["No independent production qualification is defined for this tool set"];
       const qualification = missingTools.length > 0 ? "missing" as const :
         missingQualifications.length > 0 || rule.qualificationLabels.length === 0
           ? "wired_unqualified" as const : "qualified" as const;
