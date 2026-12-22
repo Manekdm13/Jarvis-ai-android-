@@ -84,10 +84,15 @@ function requireString(value: unknown, pattern: RegExp, field: string): string {
 }
 
 function validateLimits(value: unknown): Record<string, number> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  let decoded = value;
+  if (typeof decoded === "string") {
+    try { decoded = JSON.parse(decoded); }
+    catch { throw new MissionHostBridgeError("Approved resource limits are malformed JSON."); }
+  }
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
     throw new MissionHostBridgeError("Approved resource limits are missing.");
   }
-  const limits = value as Record<string, unknown>;
+  const limits = decoded as Record<string, unknown>;
   if (Object.keys(limits).sort().join(",") !== [...RESOURCE_KEYS].sort().join(",")) {
     throw new MissionHostBridgeError("Approved resource limits do not have the exact required fields.");
   }
