@@ -20,6 +20,9 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         self.assertNotIn("\n  pull_request:", self.source)
 
     def test_source_must_be_an_exact_merged_commit(self):
+        self.assertIn('commits/$SOURCE_REF/status', self.source)
+        self.assertIn('item.context === "jarvis/trusted-static-review"', self.source)
+        self.assertIn('trustedReviews[0].state !== "success"', self.source)
         self.assertIn("SOURCE_REF", self.source)
         self.assertIn("^[0-9a-f]{40}$", self.source)
         self.assertIn('git merge-base --is-ancestor "$SOURCE_REF" origin/main', self.source)
