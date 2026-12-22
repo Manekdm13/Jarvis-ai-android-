@@ -1,0 +1,51 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+REVIEW = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_strict_review_ci.py"
+SPEC = importlib.util.spec_from_file_location("jarvis_strict_review_ci_test", REVIEW)
+review = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(review)
+
+
+class StrictReviewCiTests(unittest.TestCase):
+    def test_missing_matching_tests_blocks_source_change(self):
+        findings = review.review_change_set(["worker/src/new_tool.ts"])
+        self.assertIn("missing_regression_test_changes", {item["rule"] for item in findings})
+
+    def test_matching_test_change_satisfies_source_test_pair(self):
+        findings = review.review_change_set([
+            "worker/src/new_tool.ts", "worker/test/new_tool.test.mjs",
+        ])
+        self.assertNotIn("missing_regression_test_changes", {item["rule"] for item in findings})
+
+    def test_python_syntax_is_parsed_without_executing_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+            original = review.ROOT
+            review.ROOT = root
+            try:
+                findings = review.review_change_set(["broken.py"])
+            finally:
+                review.ROOT = original
+        self.assertIn("python_static_parse", {item["rule"] for item in findings})
+
+    def test_high_risk_added_patterns_are_blocked(self):
+        cases = [
+            ("unsafe_deserialization", "+value = pickle.loads(payload)"),
+            ("weak_hash", "+digest = hashlib.md5(value).hexdigest()"),
+            ("tls_verification_bypass", "+context = ssl._create_unverified_context()"),
+        ]
+        for expected, line in cases:
+            diff = "diff --git a/scripts/example.py b/scripts/example.py\n--- a/scripts/example.py\n+++ b/scripts/example.py\n@@ -1 +1 @@\n" + line + "\n"
+            with self.subTest(rule=expected):
+                self.assertIn(expected, {item["rule"] for item in review.review_diff(diff)})
+
+    def test_empty_diff_fails_closed(self):
+        self.assertIn("empty_review_diff", {item["rule"] for item in review.review_diff("")})
+
+
+if __name__ == "__main__":
+    unittest.main()
