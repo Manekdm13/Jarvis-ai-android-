@@ -123,6 +123,10 @@ class LifeImprovementTests(unittest.TestCase):
                     "validation_attempt_id": "life-plan-attempt-001",
                     "validation_receipt_sha256": "b" * 64,
                     "validation_workspace_digest": "c" * 64,
+                    "validation_file_sha256": {
+                        "scripts/jarvis_life_improvement.py": "1" * 64,
+                        "tests/test_termux_agent_life_improvement.py": "2" * 64,
+                    },
                     "evidence": "Life mission plan and progress evaluator validated.",
                 },
             )
