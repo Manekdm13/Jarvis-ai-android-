@@ -1,20 +1,32 @@
 package com.manekdm13.jarvis
 
+import android.hardware.biometrics.BiometricManager
+import android.security.keystore.KeyProperties
+
 /**
- * Security policy for PIN/device-credential-only owner signing.
+ * Security policy for device-credential-only owner signing.
  *
- * Android exposes PIN, pattern, and password through DEVICE_CREDENTIAL.
- * It does not provide an API to force numeric PIN independently of the
- * secure lock-screen credential configured by the device owner.
+ * Android's DEVICE_CREDENTIAL includes the configured PIN, pattern, or password.
+ * Android does not expose an API for an app to force a numeric PIN specifically.
  */
 internal object JarvisOwnerApprovalAuthPolicy {
     const val MIN_SUPPORTED_API = 30
-    const val DEVICE_CREDENTIAL_AUTHENTICATOR = 0x00008000
 
     fun deviceCredentialAuthenticator(sdkInt: Int): Int {
         require(sdkInt >= MIN_SUPPORTED_API) {
-            "PIN-only owner approval requires Android 11 or later; biometric fallback is disabled."
+            "Device-credential owner approval requires Android 11 or later; biometric fallback is disabled."
         }
-        return DEVICE_CREDENTIAL_AUTHENTICATOR
+        return BiometricManager.Authenticators.DEVICE_CREDENTIAL
     }
+
+    fun isDeviceCredentialPerUseKey(
+        sdkInt: Int,
+        userAuthenticationRequired: Boolean,
+        userAuthenticationType: Int,
+        validityDurationSeconds: Int
+    ): Boolean =
+        sdkInt >= MIN_SUPPORTED_API &&
+            userAuthenticationRequired &&
+            userAuthenticationType == KeyProperties.AUTH_DEVICE_CREDENTIAL &&
+            validityDurationSeconds == -1
 }
