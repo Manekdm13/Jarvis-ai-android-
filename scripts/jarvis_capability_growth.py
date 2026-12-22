@@ -335,7 +335,7 @@ class CapabilityGrowthEngine:
 
 
     def package_candidate(self, gap_id: str, *, manifest: dict, workspace: Path,
-                          changed_files: list[str]) -> dict:
+                          changed_files: list[str], expected_file_digests: dict[str, str]) -> dict:
         """Create a deterministic, bounded source-and-test bundle from an isolated workspace."""
         if not isinstance(manifest, dict) or set(manifest) != {
             "name", "version", "description", "required_scopes"
@@ -344,6 +344,15 @@ class CapabilityGrowthEngine:
         if (not isinstance(changed_files, list) or not 2 <= len(changed_files) <= 32
                 or any(not isinstance(item, str) for item in changed_files)):
             raise CapabilityGrowthError("A candidate must contain 2–32 changed source and test file paths.")
+        if (not isinstance(expected_file_digests, dict)
+                or set(expected_file_digests) != set(changed_files)
+                or any(not isinstance(path, str) or not path
+                       or not isinstance(digest, str)
+                       or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                       for path, digest in expected_file_digests.items())):
+            raise CapabilityGrowthError(
+                "Candidate packaging requires one receipt-bound SHA-256 for every validated changed file."
+            )
         try:
             root = Path(workspace).resolve(strict=True)
         except OSError as exc:
@@ -373,6 +382,12 @@ class CapabilityGrowthEngine:
             if not resolved.is_file():
                 raise CapabilityGrowthError("Candidate entries must be regular files.")
             data = resolved.read_bytes()
+            actual_file_digest = hashlib.sha256(data).hexdigest()
+            if actual_file_digest != expected_file_digests.get(rel.as_posix()):
+                raise CapabilityGrowthError(
+                    "Candidate file bytes differ from the independently validated workspace snapshot: "
+                    + rel.as_posix()
+                )
             total += len(data)
             if not data or len(data) > 2 * 1024 * 1024 or total > 10 * 1024 * 1024:
                 raise CapabilityGrowthError("Candidate bundle exceeds its per-file or total size limit.")
