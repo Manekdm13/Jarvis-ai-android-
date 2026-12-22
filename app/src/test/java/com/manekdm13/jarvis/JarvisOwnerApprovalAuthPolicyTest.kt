@@ -30,22 +30,25 @@ class JarvisOwnerApprovalAuthPolicyTest {
     @Test
     fun keyMustRequirePerUseDeviceCredentialAuthentication() {
         assertTrue(JarvisOwnerApprovalAuthPolicy.isDeviceCredentialPerUseKey(
-            30, true, KeyProperties.AUTH_DEVICE_CREDENTIAL, -1
+            30, true, KeyProperties.AUTH_DEVICE_CREDENTIAL, -1, true
         ))
         assertFalse(JarvisOwnerApprovalAuthPolicy.isDeviceCredentialPerUseKey(
-            30, false, KeyProperties.AUTH_DEVICE_CREDENTIAL, -1
+            30, false, KeyProperties.AUTH_DEVICE_CREDENTIAL, -1, true
         ))
         assertFalse(JarvisOwnerApprovalAuthPolicy.isDeviceCredentialPerUseKey(
-            30, true, KeyProperties.AUTH_BIOMETRIC_STRONG, -1
+            30, true, KeyProperties.AUTH_BIOMETRIC_STRONG, -1, true
         ))
         assertFalse(JarvisOwnerApprovalAuthPolicy.isDeviceCredentialPerUseKey(
-            30, true, KeyProperties.AUTH_DEVICE_CREDENTIAL or KeyProperties.AUTH_BIOMETRIC_STRONG, -1
+            30, true, KeyProperties.AUTH_DEVICE_CREDENTIAL or KeyProperties.AUTH_BIOMETRIC_STRONG, -1, true
         ))
         assertFalse(JarvisOwnerApprovalAuthPolicy.isDeviceCredentialPerUseKey(
-            30, true, KeyProperties.AUTH_DEVICE_CREDENTIAL, 30
+            30, true, KeyProperties.AUTH_DEVICE_CREDENTIAL, 30, true
         ))
         assertFalse(JarvisOwnerApprovalAuthPolicy.isDeviceCredentialPerUseKey(
-            29, true, KeyProperties.AUTH_DEVICE_CREDENTIAL, -1
+            29, true, KeyProperties.AUTH_DEVICE_CREDENTIAL, -1, true
+        ))
+        assertFalse(JarvisOwnerApprovalAuthPolicy.isDeviceCredentialPerUseKey(
+            30, true, KeyProperties.AUTH_DEVICE_CREDENTIAL, -1, false
         ))
     }
 }
