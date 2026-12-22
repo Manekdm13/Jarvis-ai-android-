@@ -2,8 +2,7 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    # Stacked PR base filters are evaluated from the default-branch workflow.
-    # Run full acceptance directly on active development branches as well.
+    # Run the full acceptance suite on active development branches, not only main.
     branches: [ "main", "feat/**", "fix/**", "docs/**", "test/**", "ci/**" ]
   pull_request:
     # Run acceptance on every PR target branch. Stacked PRs may target docs, fix,
@@ -22,9 +21,9 @@ permissions:
 concurrency:
   # Keep only the newest candidate for a PR/ref. Rapid fix commits must not leave
   # obsolete emulator runs queued with no jobs behind the current acceptance run.
-  # Isolate each commit's acceptance run so a stuck emulator from an older SHA cannot block it.
-  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.sha }}
-  # Never cancel an active acceptance run; the commit-specific group prevents stale-run blocking.
+  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
+  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
   cancel-in-progress: false
 
 jobs:
@@ -56,7 +55,9 @@ jobs:
       - name: Test workspace capability trust wiring
         run: python3 -m unittest discover -s tests -p 'test_jarvis_workspace_trust_wiring.py' -v
       - name: Compile autonomous self-improvement and capability-growth scripts
-        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_hf_model_lab.py scripts/jarvis_trust_providers.py scripts/jarvis_life_improvement.py
+        run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_trust_providers.py scripts/jarvis_life_improvement.py
+      - name: Compile Hugging Face model lab
+        run: python3 -m py_compile scripts/jarvis_hf_model_lab.py
       - name: Test production Worker deployment gates
         run: python3 -m unittest discover -s tests -p 'test_deploy_worker_gate.py' -v
       - name: Test Android release source and signing gates
