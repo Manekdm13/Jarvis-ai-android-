@@ -18,6 +18,12 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
         self.assertNotIn("\n  push:", self.source)
         self.assertNotIn("\n  pull_request:", self.source)
 
+    def test_automatic_push_rollout_requires_explicit_merge_marker(self):
+        self.assertIn("contains(github.event.head_commit.message, '[deploy-planning-only]')", self.source)
+        self.assertIn('".github/workflows/deploy-worker-planning.yml"', self.source)
+        self.assertIn('"worker/**"', self.source)
+        self.assertIn('git rev-parse HEAD^2', self.source)
+
     def test_exact_source_must_be_merged_and_checks_pass(self):
         self.assertIn("SOURCE_REF", self.source)
         self.assertIn("^[0-9a-f]{40}$", self.source)
