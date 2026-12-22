@@ -19,11 +19,9 @@ _MAX_PYTHON_SOURCE_BYTES = 2 * 1024 * 1024
 
 
 def git_bytes(*args: str) -> bytes:
-    result = subprocess.run(
-        ["git", *args], cwd=ROOT, capture_output=True, check=False
-    )
+    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=False)
     if result.returncode:
-        detail = (result.stderr or result.stdout or b"git command failed")
+        detail = result.stderr or result.stdout or b"git command failed"
         raise RuntimeError(detail.decode("utf-8", errors="replace")[-2000:])
     return result.stdout
 
@@ -47,12 +45,12 @@ def _canonical_changed_path(path: str) -> bool:
 def _read_python_source(path: str, *, head_sha: str | None = None) -> str | None:
     """Read exact regular Python source bytes; missing/deleted paths are ignored."""
     if head_sha:
-        records = git_bytes("ls-tree", "-z", head_sha, "--", path).split(b"\\0")
-        selected: tuple[bytes, bytes] | None = None
+        records = git_bytes("ls-tree", "-z", head_sha, "--", path).split(b"\0")
+        selected: bytes | None = None
         for record in records:
             if not record:
                 continue
-            metadata, separator, raw_path = record.partition(b"\\t")
+            metadata, separator, raw_path = record.partition(b"\t")
             if not separator:
                 continue
             try:
@@ -60,11 +58,11 @@ def _read_python_source(path: str, *, head_sha: str | None = None) -> str | None
             except UnicodeError as exc:
                 raise ValueError("Git tree contains a non-UTF-8 path.") from exc
             if entry_path == path:
-                selected = (metadata, raw_path)
+                selected = metadata
                 break
         if selected is None:
             return None
-        mode_fields = selected[0].split()
+        mode_fields = selected.split()
         if len(mode_fields) != 3 or mode_fields[1] != b"blob":
             raise ValueError("Python source is not a regular Git blob.")
         if mode_fields[0] not in (b"100644", b"100755"):
@@ -85,7 +83,6 @@ def _read_python_source(path: str, *, head_sha: str | None = None) -> str | None
         if metadata.st_size > _MAX_PYTHON_SOURCE_BYTES:
             raise ValueError("Python source exceeds the static-review size limit.")
         raw = candidate.read_bytes()
-
     return raw.decode("utf-8", errors="strict")
 
 
@@ -158,17 +155,17 @@ def main() -> int:
     if checked_out_head != head:
         raise RuntimeError("Checked-out tree does not match the exact review head SHA.")
 
-    base_value = os.environ.get("JARVIS_REVIEW_BASE_SHA", "").strip()
-    base_ref = os.environ.get("JARVIS_REVIEW_BASE_REF", "").strip()
-    base = _resolve_base_commit(base_value, base_ref)
-
+    base = _resolve_base_commit(
+        os.environ.get("JARVIS_REVIEW_BASE_SHA", "").strip(),
+        os.environ.get("JARVIS_REVIEW_BASE_REF", "").strip(),
+    )
     changed_raw = git_bytes(
         "diff", "--name-only", "-z", "--diff-filter=ACDMRTUXB", base + "..." + head
     )
     try:
         changed = [
             item.decode("utf-8", errors="strict")
-            for item in changed_raw.split(b"\\0") if item
+            for item in changed_raw.split(b"\0") if item
         ]
         diff = git(
             "diff", "--no-ext-diff", "--no-renames", "--unified=0", base + "..." + head
@@ -201,8 +198,7 @@ def main() -> int:
         })
 
     summary = [
-        "# JARVIS strict pre-test review",
-        "",
+        "# JARVIS strict pre-test review", "",
         f"- Base: `{base}`",
         f"- Head: `{head}`",
         f"- Changed files: {len(changed)}",
@@ -226,7 +222,7 @@ def main() -> int:
             "Static pre-test checks passed. Human review and all later validation gates remain required.",
         ]
         status = "PASS"
-    report = "\\n".join(summary) + "\\n"
+    report = "\n".join(summary) + "\n"
     print(report)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
