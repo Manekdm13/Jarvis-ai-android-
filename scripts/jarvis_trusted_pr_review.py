@@ -100,6 +100,12 @@ def canonical_changed_path(path: Any) -> bool:
         return False
 
 
+def github_api_content_path(path: str) -> str:
+    if not canonical_changed_path(path):
+        raise ReviewError("Refusing to encode a non-canonical GitHub content path.")
+    return urllib.parse.quote(path, safe="/")
+
+
 def decode_python_content(item: Any, expected_path: str) -> str:
     if not isinstance(item, dict) or item.get("type") != "file" or item.get("path") != expected_path:
         raise ReviewError("Changed Python source is not a regular file at the expected path.")
