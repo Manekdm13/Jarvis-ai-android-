@@ -349,6 +349,36 @@ export function formatIncomeLeadOperatorAssessment(value: unknown): string[] {
   return lines;
 }
 
+
+export function formatIncomeOpportunityLead(value: unknown, index: number): string[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  const lead = value as Record<string, unknown>;
+  if (typeof lead.title !== "string" || typeof lead.url !== "string") return [];
+
+  let url: string;
+  try {
+    const target = new URL(lead.url);
+    if (target.protocol !== "https:" || target.username || target.password) return [];
+    url = target.href.slice(0, 2048);
+  } catch {
+    return [];
+  }
+
+  const position = Number.isSafeInteger(index) && index >= 0 ? index + 1 : 1;
+  const channel = typeof lead.channel === "string" && /^[a-z0-9_-]{1,32}$/i.test(lead.channel)
+    ? lead.channel.toUpperCase()
+    : "LEAD";
+  const lines = [
+    position + ". " + lead.title.slice(0, 240) + " — UNVERIFIED " + channel,
+  ];
+  if (typeof lead.snippet === "string" && lead.snippet) {
+    lines.push(lead.snippet.slice(0, 420));
+  }
+  lines.push(url);
+  lines.push(...formatIncomeLeadOperatorAssessment(lead.operatorAssessment));
+  return lines;
+}
+
 function buildQuery(input: IncomeDiscoveryInput, capabilitySummary: IncomeOperatorCapabilitySummary): string {
   const channels = input.channels.map((channel) => CHANNEL_GUIDANCE[channel]).join("; ");
   const qualifiedEvidence = capabilitySummary.qualified.slice(0, 30).join("; ");
