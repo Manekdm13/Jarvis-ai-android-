@@ -238,11 +238,14 @@ export async function buildPinnedMissionAttemptSnapshot(input: AttemptSnapshotIn
     throw new MissionHostBridgeError("Owner-approved path scope exceeds the immutable canonical mission paths.");
   }
   const resourceLimits = validateLimits(ownerApproval?.resource_limits);
+  const leaseDurationMs = attempt.lease_expires_at_ms - now;
+  const maximumLeaseMs = Math.min(60 * 60 * 1000, missionBudgets.max_wall_seconds * 1000 + 60_000);
   if (ownerApproval?.network_policy !== "deny_all" ||
       resourceLimits.wall_clock_ms > missionBudgets.max_wall_seconds * 1000 ||
       resourceLimits.output_bytes > missionBudgets.max_output_bytes ||
-      attempt.lease_expires_at_ms > now + missionBudgets.max_wall_seconds * 1000) {
-    throw new MissionHostBridgeError("Owner-approved host limits exceed the canonical mission budgets or network policy.");
+      leaseDurationMs < resourceLimits.wall_clock_ms ||
+      leaseDurationMs > maximumLeaseMs) {
+    throw new MissionHostBridgeError("Owner-approved host limits or attempt lease exceed the canonical mission budgets.");
   }
 
   const approvalFields = [
