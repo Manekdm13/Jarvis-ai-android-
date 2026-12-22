@@ -1,7 +1,7 @@
 package com.manekdm13.jarvis
 
 import android.app.Activity
-import android.content.DialogInterface
+import android.app.KeyguardManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
@@ -63,19 +63,21 @@ internal class JarvisOwnerApprovalSigner {
         )
     }
 
-    /** Signs one exact registered Worker tool and input after a fresh biometric prompt. */
-    fun signToolActionWithBiometric(
+    /** Signs one exact registered Worker tool and input after a fresh Android device-credential prompt. */
+    fun signToolActionWithDevicePin(
         activity: Activity,
         toolName: String,
         input: JSONObject,
         onSigned: (JSONObject) -> Unit,
         onError: (String) -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            onError("Owner approval signing requires Android 9 or later biometric crypto support.")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onError("PIN-only owner approval signing requires Android 11 or later.")
             return
         }
         try {
+            val keyguardManager = activity.getSystemService(Activity.KEYGUARD_SERVICE) as KeyguardManager
+            check(keyguardManager.isDeviceSecure) { "Set a secure device PIN before enabling JARVIS owner approval." }
             val registration = registration()
             check(registration.hardwareBacked) {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
@@ -99,10 +101,8 @@ internal class JarvisOwnerApprovalSigner {
             val executor: Executor = activity.mainExecutor
             val prompt = BiometricPrompt.Builder(activity)
                 .setTitle("Approve JARVIS tool action")
-                .setSubtitle("Authenticate to approve this exact action: $toolName")
-                .setNegativeButton("Cancel", executor) { _: DialogInterface, _: Int ->
-                    onError("Owner approval signing was cancelled. No action was sent.")
-                }
+                .setSubtitle("Enter your device PIN to approve this exact action: $toolName")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                 .build()
             prompt.authenticate(
                 BiometricPrompt.CryptoObject(signature),
@@ -110,7 +110,7 @@ internal class JarvisOwnerApprovalSigner {
                 executor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        onError("Owner authentication failed: $errString")
+                        onError("Device PIN authentication failed: $errString")
                     }
 
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -132,22 +132,22 @@ internal class JarvisOwnerApprovalSigner {
                 }
             )
         } catch (error: Exception) {
-            onError("Owner action approval is unavailable: ${error.message ?: "unknown error"}")
+            onError("PIN-only owner action approval is unavailable: ${error.message ?: "unknown error"}")
         }
     }
 
     /**
-     * Starts a one-use biometric operation. The callback receives the complete
+     * Starts a one-use Android device-credential operation. The callback receives the complete
      * owner-signed approval object; callers must persist it before dispatch.
      */
-    fun signApprovalWithBiometric(
+    fun signApprovalWithDevicePin(
         activity: Activity,
         approvalWithoutSignature: JSONObject,
         onSigned: (JSONObject) -> Unit,
         onError: (String) -> Unit
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            onError("Owner approval signing requires Android 9 or later biometric crypto support.")
+            onError("PIN-only owner approval signing requires Android 11 or later.")
             return
         }
         try {
@@ -172,10 +172,8 @@ internal class JarvisOwnerApprovalSigner {
             val executor: Executor = activity.mainExecutor
             val prompt = BiometricPrompt.Builder(activity)
                 .setTitle("Sign JARVIS execution approval")
-                .setSubtitle("Authenticate to authorize this exact bounded mission and task.")
-                .setNegativeButton("Cancel", executor) { _: DialogInterface, _: Int ->
-                    onError("Owner approval signing was cancelled. No approval was created.")
-                }
+                .setSubtitle("Enter your device PIN to authorize this exact bounded mission and task.")
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                 .build()
             prompt.authenticate(
                 BiometricPrompt.CryptoObject(signature),
@@ -204,7 +202,7 @@ internal class JarvisOwnerApprovalSigner {
                 }
             )
         } catch (error: Exception) {
-            onError("Owner signing is unavailable: ${error.message ?: "unknown error"}")
+            onError("PIN-only owner signing is unavailable: ${error.message ?: "unknown error"}")
         }
     }
 
@@ -223,8 +221,7 @@ internal class JarvisOwnerApprovalSigner {
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                 .setDigests(KeyProperties.DIGEST_SHA256)
                 .setUserAuthenticationRequired(true)
-                .setUserAuthenticationValidityDurationSeconds(-1)
-                .setInvalidatedByBiometricEnrollment(true)
+                .setUserAuthenticationParameters(0, JarvisOwnerApprovalAuthPolicy.deviceCredentialAuthenticator(Build.VERSION.SDK_INT))
                 .build()
         )
         return generator.generateKeyPair()
@@ -252,7 +249,7 @@ internal class JarvisOwnerApprovalSigner {
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "jarvis_owner_approval_p256_v1"
+        const val KEY_ALIAS = "jarvis_owner_approval_p256_device_credential_v2"
         const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
         const val OWNER_ID = "jarvis-owner-primary"
         val REQUIRED_FIELDS = setOf(
