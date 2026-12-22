@@ -25,6 +25,9 @@ _RULES = (
         r"(?i)(?:\b(?:describe|it|test)\.(?:only|skip)\s*\(|\bpytest\.mark\.skip\b|"
         r"\bcontinue-on-error\s*:\s*true|\b@Disabled\b)"
     )),
+    ("unsafe_deserialization", re.compile(r"(?i)\b(?:pickle\.(?:loads?|Unpickler)|marshal\.loads|yaml\.load)\s*\(")),
+    ("weak_hash", re.compile(r"(?i)\bhashlib\.(?:md5|sha1)\s*\(")),
+    ("tls_verification_bypass", re.compile(r"(?i)(?:NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*0|_create_unverified_context\s*\()")),
 )
 
 
