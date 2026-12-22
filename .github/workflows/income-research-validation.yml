@@ -4,18 +4,21 @@ on:
   push:
     branches:
       - "main"
-      - "feat/jarvis-direct-provider-routing-20261219"
-      - "feat/jarvis-business-research-delivery-20261219"
-      - "feat/jarvis-business-research-delivery-rebased-20261219"
-      - "fix/income-stage-specific-qualification-20261221"
-      - "feat/income-writing-text-deliverables-validated-20261221"
+      - "integration/**"
+      - "feat/**"
+      - "fix/**"
+      - "docs/**"
+      - "test/**"
+      - "ci/**"
   pull_request:
     branches:
-      - "feat/income-operator-readiness-gates-20261219"
-      - "feat/fiverr-seller-mcp-readiness-20261219"
-      - "feat/jarvis-business-research-delivery-rebased-20261219"
-      - "fix/income-source-peopleperhour-domain-20261221"
-      - "fix/income-stage-specific-qualification-20261221"
+      - "main"
+      - "integration/**"
+      - "feat/**"
+      - "fix/**"
+      - "docs/**"
+      - "test/**"
+      - "ci/**"
 
 permissions:
   contents: read
