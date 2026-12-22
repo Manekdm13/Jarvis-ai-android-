@@ -213,7 +213,7 @@ internal class JarvisOwnerApprovalSigner {
 
     private fun getOrCreateKeyPair(): java.security.KeyPair {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            "PIN-only owner approval requires Android 11 or later; biometric fallback is disabled."
+            "Device-credential owner approval requires Android 11 or later; biometric fallback is disabled."
         }
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         store.getCertificate(KEY_ALIAS)?.let { certificate ->
@@ -242,8 +242,15 @@ internal class JarvisOwnerApprovalSigner {
         return factory.getKeySpec(privateKey, KeyInfo::class.java)
     }
 
-    private fun isHardwareBacked(privateKey: java.security.PrivateKey): Boolean =
-        keyInfo(privateKey).isInsideSecureHardware
+    private fun isHardwareBacked(privateKey: java.security.PrivateKey): Boolean {
+        val info = keyInfo(privateKey)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT ||
+                info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+        } else {
+            info.isInsideSecureHardware
+        }
+    }
 
     private fun isDeviceCredentialPerUseKey(privateKey: java.security.PrivateKey): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
