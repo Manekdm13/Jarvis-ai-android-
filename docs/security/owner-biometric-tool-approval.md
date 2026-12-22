@@ -1,4 +1,4 @@
-# JARVIS owner device-PIN tool approval operations
+# JARVIS owner device-credential tool approval operations
 
 ## Status and scope
 
@@ -13,7 +13,6 @@ The Android private key is generated and retained by Android Keystore. It must n
 - Owner signing is supported only on Android 11 (API 30) or later. Older Android versions fail closed; there is no biometric fallback.
 - The app requests `DEVICE_CREDENTIAL` only. Android defines this as the device's configured secure screen-lock credential; it can be a PIN, pattern, or password. The app cannot inspect or force a numeric PIN. To meet the owner's numeric-PIN requirement, configure a numeric PIN in Android Settings and verify it on the target device.
 - The Keystore key is auth-per-use and accepts only `AUTH_DEVICE_CREDENTIAL`; the system prompt is configured with only `DEVICE_CREDENTIAL`, never a biometric authenticator.
-- Android's device-credential API may accept the secure lock-screen credential configured on the phone (PIN, pattern, or password). It cannot force numeric PIN if the phone is configured with another credential type. Set a device PIN in Android Settings if numeric PIN entry is required.
 - A secure lock screen and hardware-backed Keystore key are mandatory. Cancellation, missing credentials, unsupported API level, or non-hardware-backed keys block signing.
 - The migration uses a new Keystore alias. The resulting public-key fingerprint changes and must be enrolled/pinned out of band; never reuse the old biometric key registration.
 - The legacy biometric alias is intentionally retained but is never loaded or used by this implementation. Do not delete it until the new public key is pinned and verified in the Worker; key retirement must be an explicit, separately reviewed step.
