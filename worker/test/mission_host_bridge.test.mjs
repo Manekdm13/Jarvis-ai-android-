@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   buildPinnedMissionAttemptSnapshot,
   verifyPinnedMissionHostResult,
+  persistMissionAttemptSnapshot,
+  loadPersistedMissionAttemptSnapshot,
+  recordVerifiedMissionHostResult,
   MissionHostBridgeError,
 } from "../src/mission_host_bridge.ts";
 
@@ -116,4 +119,131 @@ test("rejects snapshot tampering before receipt verification", async () => {
     response: {}, snapshot: { ...pinned.snapshot, task_id: "tampered" },
     snapshotSha256: pinned.snapshotSha256, verifyReceipt: async () => true,
   }), /exact pinned attempt snapshot/);
+});
+
+
+function bridgeDb({ snapshotRow = null, missionRow = { state: "running", revision: 8 }, batchChanges = [1, 1, 1, 1] } = {}) {
+  const batches = [];
+  return {
+    batches,
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async first() {
+          if (sql.includes("SELECT a.attempt_snapshot_json")) return snapshotRow;
+          if (sql.includes("SELECT state, revision FROM jarvis_missions")) return missionRow;
+          return null;
+        },
+        async run() { return { success: true, meta: { changes: 1 } }; },
+        sql,
+        values: () => values,
+      };
+    },
+    async batch(statements) {
+      batches.push(statements);
+      return batchChanges.map(changes => ({ success: true, meta: { changes } }));
+    },
+  };
+}
+
+async function verifiedFixture() {
+  const pinned = await snapshot();
+  const receipt = {
+    schema_version: 1, attempt_id: attempt.attempt_id, task_id: task.task_id,
+    approval_scope_digest: pinned.snapshot.owner_approval_sha256,
+    workspace_digest: attempt.workspace_sha256, fencing_token: attempt.fencing_token,
+    sandbox_id: "sandbox-001", exit_code: 0,
+    started_at_ms: now - 5000, finished_at_ms: now - 1000,
+    output_bytes: 12, output_digest: "f".repeat(64),
+    network_policy: "deny_all", secrets_exposed: false,
+    enforced_limits: pinned.snapshot.resource_limits,
+    resource_enforcement: { cpu: true, memory: true, disk: true, pids: true, wall_clock: true, output: true },
+    checks: { python_tests: "passed" },
+    teardown: { confirmed: true, vm_destroyed: true, cgroup_empty: true,
+      process_tree_empty: true, remaining_processes: 0, observer_id: "observer-01" },
+    signing_key_id: "host-receipt-key", signature: "signed",
+  };
+  const response = {
+    ok: true, status: "verified", request_id: attempt.dispatch_id,
+    attempt_id: attempt.attempt_id, mission_id: mission.mission_id,
+    host_id: attempt.host_identity, base_revision: attempt.base_revision,
+    revision: attempt.base_revision, workspace_digest: attempt.workspace_sha256,
+    checks: attempt.checks,
+    results: [{ profile: "python-tests", check: "python_tests", exit_code: 0, output: "all tests passed" }],
+    receipt,
+  };
+  const verified = await verifyPinnedMissionHostResult({
+    response, snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  });
+  return { pinned, response, verified };
+}
+
+test("persists and owner-scoped reads back the exact immutable attempt snapshot", async () => {
+  const pinned = await snapshot();
+  let persistedRow = null;
+  const db = {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async run() {
+          assert.match(sql, /attempt_snapshot_sha256/);
+          assert.equal(values[0], mission.owner_device_id);
+          assert.equal(values[10], pinned.snapshotSha256);
+          persistedRow = { attempt_snapshot_json: values[9], attempt_snapshot_sha256: values[10] };
+          return { success: true, meta: { changes: 1 } };
+        },
+        async first() { return persistedRow; },
+      };
+    },
+    async batch() { throw new Error("Snapshot persistence must use one conditional update."); },
+  };
+  await persistMissionAttemptSnapshot(db, {
+    missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
+    attemptId: attempt.attempt_id, ...pinned,
+  });
+  const loaded = await loadPersistedMissionAttemptSnapshot(db, mission.mission_id, mission.owner_device_id, attempt.attempt_id);
+  assert.equal(loaded.snapshotSha256, pinned.snapshotSha256);
+  assert.deepEqual(loaded.snapshot, pinned.snapshot);
+});
+
+test("rejects tampered or absent persisted snapshots before canonical result synchronization", async () => {
+  const { pinned, response, verified } = await verifiedFixture();
+  const badDb = bridgeDb({ snapshotRow: {
+    attempt_snapshot_json: JSON.stringify({ ...pinned.snapshot, task_id: "tampered" }),
+    attempt_snapshot_sha256: pinned.snapshotSha256,
+  } });
+  await assert.rejects(loadPersistedMissionAttemptSnapshot(badDb, mission.mission_id, mission.owner_device_id, attempt.attempt_id), /tampered/);
+  const missingDb = bridgeDb({ snapshotRow: null });
+  await assert.rejects(recordVerifiedMissionHostResult(missingDb, {
+    missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
+    attemptId: attempt.attempt_id, taskId: task.task_id,
+    snapshotSha256: pinned.snapshotSha256, response, verified,
+  }), /persisted attempt snapshot/);
+  assert.equal(missingDb.batches.length, 0);
+});
+
+test("synchronizes a verified result in one four-ledger D1 batch and rejects conflicts", async () => {
+  const { pinned, response, verified } = await verifiedFixture();
+  const snapshotRow = {
+    attempt_snapshot_json: pinned.snapshotJson,
+    attempt_snapshot_sha256: pinned.snapshotSha256,
+  };
+  const db = bridgeDb({ snapshotRow });
+  await recordVerifiedMissionHostResult(db, {
+    missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
+    attemptId: attempt.attempt_id, taskId: task.task_id,
+    snapshotSha256: pinned.snapshotSha256, response, verified,
+  });
+  assert.equal(db.batches.length, 1);
+  assert.equal(db.batches[0].length, 4);
+
+  const conflictDb = bridgeDb({ snapshotRow, batchChanges: [1, 0, 1, 0] });
+  await assert.rejects(recordVerifiedMissionHostResult(conflictDb, {
+    missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
+    attemptId: attempt.attempt_id, taskId: task.task_id,
+    snapshotSha256: pinned.snapshotSha256, response, verified,
+  }), /conflicted/);
 });
