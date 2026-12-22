@@ -16,7 +16,7 @@ function registerStubTool(registry, name) {
     name,
     version: "test",
     description: "Registered test capability",
-    requiredScopes: [],
+    requiredScopes: name.startsWith("marketplace.") ? ["owner:approval"] : [],
     timeoutMs: 500,
     idempotent: true,
     maxAttempts: 1,
