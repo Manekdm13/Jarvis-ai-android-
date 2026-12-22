@@ -384,6 +384,12 @@ export async function verifyPinnedMissionHostResult(input: HostResultVerificatio
       new TextEncoder().encode(response.results[0].output).byteLength > snapshot.resource_limits.output_bytes) {
     throw new MissionHostBridgeError("Host result payload does not match the fixed approved profile/check.");
   }
+  const verifiedOutput = response.results[0].output as string;
+  const verifiedOutputBytes = new TextEncoder().encode(verifiedOutput);
+  if (verifiedOutputBytes.byteLength !== receipt.output_bytes ||
+      await missionHostSha256(verifiedOutput) !== receipt.output_digest) {
+    throw new MissionHostBridgeError("Execution receipt output byte count or digest does not bind the returned result text.");
+  }
   const unsignedReceipt = { ...receipt } as Record<string, unknown>;
   delete unsignedReceipt.signature;
   const receiptPayload = canonicalMissionJson(unsignedReceipt);
