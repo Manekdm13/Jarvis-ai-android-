@@ -51,6 +51,9 @@ For every change that touches mission execution, capability growth, provider int
 
 Passing review and tests does not authorize merging, deploying, signing or installing an APK, contacting a client, submitting marketplace actions, or initiating a payout. Those actions remain separate and require the owner's explicit approval. No capability is considered production-qualified until independent evidence proves its real postconditions.
 
+- Signed APK publication is manual-only: a workflow dispatch from `main` must include `confirm_release=true` and an exact merged, CI-qualified tag. Creating or pushing a `v*` tag alone must never publish a release.
+- Planning-only and production Worker deployments are also manual dispatches from `main` with their respective explicit confirmation inputs. A commit-message marker must never trigger a production deployment.
+
 ## Required main-branch protection
 
 The static reviewer is not a trusted enforcement boundary if a pull request can replace the reviewer or alter its workflow. Repository administration must protect `main` with a ruleset that requires pull requests and the following GitHub Actions checks before merge:
