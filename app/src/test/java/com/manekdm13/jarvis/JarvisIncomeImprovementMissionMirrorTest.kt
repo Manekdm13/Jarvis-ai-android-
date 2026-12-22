@@ -96,6 +96,42 @@ class JarvisIncomeImprovementMissionMirrorTest {
         }
     }
 
+
+    @Test
+    fun rejectsWindowsCaseCollidingAndCredentialBearingPathsAndNonExactBudgets() {
+        val unsafePaths = listOf(
+            "C:/private",
+            "worker\\\\src",
+            "worker/src/credentials.json",
+            "worker/src/service-account.json",
+            "worker/src/firebase-adminsdk-prod.json",
+            "worker/src/gradle.properties",
+            "worker/src/signing.mobileprovision",
+            "worker/" + 1.toChar() + "hidden.py",
+            listOf("worker/src", "WORKER/SRC").joinToString("|"),
+        )
+        for (path in unsafePaths) {
+            val paths = if (path.contains("|")) path.split("|") else listOf(path)
+            assertThrows(IllegalArgumentException::class.java) {
+                JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                    response(overrides = mapOf("allowedPaths" to paths))
+                )
+            }
+        }
+        val extraBudget = mapOf(
+            "max_attempts" to 2,
+            "max_wall_seconds" to 1800,
+            "max_parallel_tasks" to 1,
+            "max_output_bytes" to 1_000_000,
+            "unexpected" to 1,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                response(overrides = mapOf("resourceLimits" to extraBudget))
+            )
+        }
+    }
+
     @Test
     fun rejectsFailedOrMalformedOwnerActionResponse() {
         assertThrows(IllegalArgumentException::class.java) {
