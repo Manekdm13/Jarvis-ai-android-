@@ -42,32 +42,39 @@ def _canonical_changed_path(path: str) -> bool:
     )
 
 
+def _git_tree_blob_sha(path: str, head_sha: str) -> str | None:
+    """Resolve one literal Git-tree path and reject symlinks, submodules, and non-files."""
+    records = git_bytes("--literal-pathspecs", "ls-tree", "-z", head_sha, "--", path).split(b"\0")
+    selected: bytes | None = None
+    for record in records:
+        if not record:
+            continue
+        metadata, separator, raw_path = record.partition(b"\t")
+        if not separator:
+            continue
+        try:
+            entry_path = raw_path.decode("utf-8", errors="strict")
+        except UnicodeError as exc:
+            raise ValueError("Git tree contains a non-UTF-8 path.") from exc
+        if entry_path == path:
+            selected = metadata
+            break
+    if selected is None:
+        return None
+    mode_fields = selected.split()
+    if len(mode_fields) != 3 or mode_fields[1] != b"blob":
+        raise ValueError("Changed path is not a regular Git file blob.")
+    if mode_fields[0] not in (b"100644", b"100755"):
+        raise ValueError("Changed path is a symlink or non-regular Git entry.")
+    return mode_fields[2].decode("ascii")
+
+
 def _read_python_source(path: str, *, head_sha: str | None = None) -> str | None:
     """Read exact regular Python source bytes; missing/deleted paths are ignored."""
     if head_sha:
-        records = git_bytes("--literal-pathspecs", "ls-tree", "-z", head_sha, "--", path).split(b"\0")
-        selected: bytes | None = None
-        for record in records:
-            if not record:
-                continue
-            metadata, separator, raw_path = record.partition(b"\t")
-            if not separator:
-                continue
-            try:
-                entry_path = raw_path.decode("utf-8", errors="strict")
-            except UnicodeError as exc:
-                raise ValueError("Git tree contains a non-UTF-8 path.") from exc
-            if entry_path == path:
-                selected = metadata
-                break
-        if selected is None:
+        blob_sha = _git_tree_blob_sha(path, head_sha)
+        if blob_sha is None:
             return None
-        mode_fields = selected.split()
-        if len(mode_fields) != 3 or mode_fields[1] != b"blob":
-            raise ValueError("Python source is not a regular Git blob.")
-        if mode_fields[0] not in (b"100644", b"100755"):
-            raise ValueError("Python source is a symlink or non-regular Git entry.")
-        blob_sha = mode_fields[2].decode("ascii")
         size_text = git("cat-file", "-s", blob_sha).strip()
         if not size_text.isdigit() or int(size_text) > _MAX_PYTHON_SOURCE_BYTES:
             raise ValueError("Python source exceeds the static-review size limit.")
@@ -85,7 +92,6 @@ def _read_python_source(path: str, *, head_sha: str | None = None) -> str | None
         raw = candidate.read_bytes()
     return raw.decode("utf-8", errors="strict")
 
-
 def review_change_set(
     paths: list[str], *, require_test_pairing: bool = True, head_sha: str | None = None
 ) -> list[dict[str, str]]:
@@ -97,6 +103,15 @@ def review_change_set(
                 "detail": "Changed path is not a canonical repository-relative POSIX path.",
             })
             continue
+        if head_sha:
+            try:
+                _git_tree_blob_sha(path, head_sha)
+            except ValueError as exc:
+                findings.append({
+                    "rule": "changed_path_not_regular", "path": path,
+                    "detail": str(exc)[:240],
+                })
+                continue
         if path.endswith(".py"):
             try:
                 source = _read_python_source(path, head_sha=head_sha)
