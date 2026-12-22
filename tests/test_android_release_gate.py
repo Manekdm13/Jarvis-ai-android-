@@ -32,6 +32,9 @@ class AndroidReleaseGateTests(unittest.TestCase):
         self.assertLess(gate, signing)
         self.assertLess(signing, publishing)
         for check in (
+            "strict-review",
+            "income-research-validation",
+            "live-browser-run",
             "worker-typecheck",
             "build",
             "emulator-smoke-test",
