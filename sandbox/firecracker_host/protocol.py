@@ -23,7 +23,9 @@ _FORBIDDEN_SEGMENTS = {
 _FORBIDDEN_NAMES = {
     ".env", ".env.local", ".npmrc", ".pypirc", ".netrc",
     "id_rsa", "id_ed25519", "authorized_keys",
-    "google-services.json", "local.properties",
+    "google-services.json", "local.properties", "gradle.properties",
+    "credentials.json", "service-account.json", "serviceaccount.json",
+    "secrets.json", "token.json", "oauth.json",
 }
 _MAX_FILES = 2_000
 _MAX_FILE_BYTES = 8 * 1024 * 1024
