@@ -15,8 +15,8 @@ const mission = {
   state: "dispatching", revision: 7, contract_sha256: "a".repeat(64),
   allowed_paths_json: JSON.stringify(["worker/src", "worker/test"]),
   resource_limits_json: JSON.stringify({
-    cpu_millis: 1000, memory_bytes: 512 * 1024 * 1024, disk_bytes: 1024 ** 3,
-    pids: 64, wall_clock_ms: 60_000, output_bytes: 1024 * 1024,
+    max_attempts: 2, max_wall_seconds: 60, max_parallel_tasks: 1,
+    max_output_bytes: 1024 * 1024,
   }),
 };
 const task = {
@@ -28,13 +28,18 @@ const approval = {
   schema_version: 1, mission_id: mission.mission_id, task_id: task.task_id,
   attempt_id: "attempt-bridge-001", owner_id: "faizan-owner",
   signing_key_id: "owner-key-01", issued_at_ms: now - 1000, expires_at_ms: now + 60_000,
-  base_revision: "b".repeat(40), workspace_digest: "c".repeat(64),
-  command_profile: "python-tests", fencing_token: "d".repeat(64), signature: "owner-signature",
+  workspace_digest: "c".repeat(64), command_profile: "python-tests",
+  allowed_paths: ["worker/src", "worker/test"],
+  resource_limits: {
+    cpu_millis: 1000, memory_bytes: 512 * 1024 * 1024, disk_bytes: 1024 ** 3,
+    pids: 64, wall_clock_ms: 60_000, output_bytes: 1024 * 1024,
+  },
+  network_policy: "deny_all", fencing_token: "d".repeat(64), signature: "owner-signature",
 };
 const attempt = {
   attempt_id: approval.attempt_id, dispatch_id: "dispatch-bridge-001",
   fencing_token: approval.fencing_token, lease_expires_at_ms: now + 30_000,
-  base_revision: approval.base_revision, workspace_sha256: approval.workspace_digest,
+  base_revision: "b".repeat(40), workspace_sha256: approval.workspace_digest,
   command_profile: "python-tests", checks: ["python_tests"],
   host_identity: "jarvis-host-01", guest_image_sha256: "e".repeat(64),
 };
@@ -51,9 +56,21 @@ test("builds a canonical snapshot only after exact owner approval verification",
   const result = await snapshot();
   assert.equal(result.snapshot.mission_revision, 7);
   assert.equal(result.snapshot.task_id, task.task_id);
-  assert.equal(result.snapshot.owner_approval_sha256.length, 64);
+  assert.equal(result.snapshot.owner_approval_sha256, "e5c0ff8060b91e1a19618e48fbce0789d5cd36b1db03015868c24d293cbb021b");
   assert.equal(result.snapshotSha256.length, 64);
   assert.equal(JSON.parse(result.snapshotJson).attempt_id, attempt.attempt_id);
+});
+
+test("rejects approval paths, network policy and OS limits outside the canonical mission", async () => {
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["../secrets"] } }), /unsafe path/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src", "WORKER/SRC"] } }), /case-colliding/);
+  await assert.rejects(snapshot({ approval: { network_policy: "allow_all" } }), /network policy/);
+  await assert.rejects(snapshot({ approval: { resource_limits: {
+    ...approval.resource_limits, wall_clock_ms: 60_001,
+  } } }), /mission budgets/);
+  await assert.rejects(snapshot({ approval: { resource_limits: {
+    ...approval.resource_limits, output_bytes: 1_000_001,
+  } } }), /mission budgets/);
 });
 
 test("rejects stale, mismatched, unsupported, and unverified owner approvals", async () => {
