@@ -66,13 +66,31 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Android signing identity paired with dedicated host $hostId. This does not qualify or enable the host."
     }
 
-    /** Queue only a persisted qualified mission carrying a host-verifiable owner approval. */
+    /**
+     * Queue an approved waiting mission only after the authenticated Worker
+     * readiness gate confirms the configured, enrolled, paired and recently
+     * healthy dedicated host. The root-owned host service still verifies its
+     * signed host qualification and exact owner approval for this attempt.
+     */
     fun dispatchDedicatedHost(baseUrl: String, missionId: String, payload: JSONObject,
         missionStore: JarvisSelfImprovementMissionStore, nowMillis: Long = System.currentTimeMillis()): String {
         val hostId = preferences.getString(KEY_HOST_DEVICE_ID, null)
             ?: throw IllegalStateException("No dedicated host is paired.")
-        val mission = missionStore.findDedicatedHostQualifiedMissions(nowMillis).firstOrNull { it.id == missionId }
-            ?: throw IllegalStateException("Mission is not persisted, approved, unexpired, and dedicated-host qualified.")
+        val mission = missionStore.findApprovedWaitingForDedicatedHostMissions(nowMillis)
+            .firstOrNull { it.id == missionId }
+            ?: throw IllegalStateException("Mission is not persisted, owner-approved, unexpired, and waiting for the dedicated-host gate.")
+        check(missionStore.loadError == null) {
+            missionStore.loadError ?: "The encrypted mission ledger is unavailable."
+        }
+        val readiness = dedicatedHostReadiness(baseUrl)
+        val host = readiness.optJSONObject("host")
+        check(readiness.optBoolean("ok", false) &&
+            host?.optBoolean("dispatchEligible", false) == true &&
+            host.optString("deviceId") == hostId) {
+            readiness.optString("reason").ifBlank {
+                "The paired dedicated host is not eligible for dispatch."
+            }
+        }
         val envelope = payload.optJSONObject("mission") ?: throw IllegalArgumentException("A signed mission envelope is required.")
         require(envelope.optString("id") == mission.id && envelope.opt("approved_by_user") == true) {
             "Host payload does not match the persisted approved mission."
