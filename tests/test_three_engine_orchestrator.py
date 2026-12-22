@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import tempfile
 import unittest
@@ -13,6 +14,14 @@ def load(name, path):
 growth = load("jarvis_capability_growth_orchestration_test", "scripts/jarvis_capability_growth.py")
 evaluator = load("jarvis_three_engine_evaluator_test", "scripts/jarvis_self_improvement_evaluator.py")
 orchestrator = load("jarvis_three_engine_orchestrator_test", "scripts/jarvis_three_engine_orchestrator.py")
+
+
+def _file_hashes(workspace, files):
+    return {
+        relative: hashlib.sha256((workspace / relative).read_bytes()).hexdigest()
+        for relative in files
+    }
+
 
 
 class ThreeEngineOrchestrationTests(unittest.TestCase):
