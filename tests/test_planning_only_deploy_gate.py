@@ -15,7 +15,8 @@ class PlanningOnlyWorkerDeployTests(unittest.TestCase):
         self.assertIn("default: false", self.source)
         self.assertIn("inputs.deploy_planning_only == true", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
-        self.assertNotIn("\n  push:", self.source)
+        self.assertIn("push:", self.source)
+        self.assertIn("paths:", self.source)
         self.assertNotIn("\n  pull_request:", self.source)
 
     def test_automatic_push_rollout_requires_explicit_merge_marker(self):
