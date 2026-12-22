@@ -1291,6 +1291,7 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
           state: String(mission.state),
           contractSha256: String(mission.contract_sha256),
           workflowId: input.mission_id,
+          createdAtMillis: Number(mission.created_at_ms),
         };
       },
     );
