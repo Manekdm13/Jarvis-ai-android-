@@ -97,8 +97,8 @@ test("income discovery output includes the actual per-lead capability assessment
     },
   }, 0);
 
-  assert.ok(lines.some(line => /1\\. Business research assistant — UNVERIFIED FREELANCE/.test(line)));
-  assert.ok(lines.some(line => /https:\\/\\/www\\.upwork\\.com\\/jobs\\/business-research/.test(line)));
+  assert.equal(lines[0], "1. Business research assistant — UNVERIFIED FREELANCE");
+  assert.ok(lines.includes("https://www.upwork.com/jobs/business-research"));
   assert.ok(lines.some(line => /JARVIS capability assessment: self_improvement_candidate/.test(line)));
   assert.ok(lines.some(line => /send_gap_to_three_engine_evaluator/.test(line)));
   assert.ok(lines.some(line => /wired_unqualified/.test(line)));
