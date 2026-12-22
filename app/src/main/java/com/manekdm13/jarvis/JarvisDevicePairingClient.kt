@@ -85,7 +85,8 @@ internal class JarvisDevicePairingClient(context: Context) {
         val readiness = dedicatedHostReadiness(baseUrl)
         val host = readiness.optJSONObject("host")
         check(readiness.optBoolean("ok", false) &&
-            host?.optBoolean("dispatchEligible", false) == true &&
+            host != null &&
+            host.optBoolean("dispatchEligible", false) &&
             host.optString("deviceId") == hostId) {
             readiness.optString("reason").ifBlank {
                 "The paired dedicated host is not eligible for dispatch."
