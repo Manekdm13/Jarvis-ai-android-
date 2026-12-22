@@ -2,14 +2,9 @@ name: Income research Worker validation
 
 on:
   push:
+    # Feature and fix branches are validated through pull_request after full-diff review.
     branches:
       - "main"
-      - "integration/**"
-      - "feat/**"
-      - "fix/**"
-      - "docs/**"
-      - "test/**"
-      - "ci/**"
   pull_request:
     branches:
       - "main"
@@ -44,7 +39,7 @@ jobs:
         env:
           JARVIS_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           JARVIS_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          JARVIS_REQUIRE_TEST_PAIRING: ${{ github.event_name == 'pull_request' }}
+          JARVIS_REQUIRE_TEST_PAIRING: ${{ github.event_name == 'pull_request' || github.ref_name == 'main' }}
         run: python3 scripts/jarvis_strict_review_ci.py
 
   income-research-validation:
