@@ -225,7 +225,7 @@ test("rejects tampered or absent persisted snapshots before canonical result syn
   assert.equal(missingDb.batches.length, 0);
 });
 
-test("synchronizes a verified result in one four-ledger D1 batch and rejects conflicts", async () => {
+test("synchronizes a verified result despite canonical JSON key ordering and rejects conflicts", async () => {
   const { pinned, response } = await verifiedFixture();
   const snapshotRow = {
     attempt_snapshot_json: pinned.snapshotJson,
