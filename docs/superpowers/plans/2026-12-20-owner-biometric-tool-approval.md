@@ -8,7 +8,7 @@
 
 **Tech Stack:** Kotlin, Android Keystore/Android BiometricPrompt device-credential mode, Cloudflare Workers TypeScript/WebCrypto, D1, Node test runner, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-owner-biometric-tool-approval-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-23-owner-device-pin-approval-design.md`
 
 ## Global Constraints
 - Never trust a public key, owner ID, scope, tool name, or verified flag supplied outside the signed envelope and pinned Worker configuration.
@@ -63,7 +63,7 @@
 - [ ] Run route, tool registry, chat routing, device pairing tests, full Worker suite, and TypeScript type-check.
 - [ ] Commit route and tests.
 
-### Task 3: Android biometric signing and explicit approval UI
+### Task 3: Android device-credential signing and explicit approval UI
 
 **Files:**
 - Modify: `app/src/main/java/com/manekdm13/jarvis/JarvisOwnerApprovalSigner.kt`
@@ -77,7 +77,7 @@
 
 - [ ] Write failing tests for exact envelope fields, generated approval ID, 2-minute expiry, canonical bytes, and invalid tool/input.
 - [ ] Run Android unit tests and confirm they fail because the exact-action API does not exist.
-- [ ] Replace biometric-only owner signing with Android 11+ device-credential-only Keystore authorization (`AUTH_DEVICE_CREDENTIAL`), with no biometric fallback; preserve Firecracker mission signer unchanged.
+- [ ] Replace biometric-only owner signing with Android 11+ device-credential-only Keystore authorization (`AUTH_DEVICE_CREDENTIAL`), with no biometric fallback; apply the same device-credential-only policy to the Firecracker mission signer.
 - [ ] Rotate to a new Keystore alias so an old biometric-authenticated key cannot be silently reused; require out-of-band re-pinning of the new public key.
 - [ ] Add an explicit confirmation dialog showing exact tool and canonical input before Android BiometricPrompt device-credential mode; cancel must create no request.
 - [ ] Post the signed envelope using existing paired-device signed headers; never put private key or bearer secrets in request body.
