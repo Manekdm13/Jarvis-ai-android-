@@ -384,6 +384,30 @@ export async function recordVerifiedMissionHostResult(
     verified: { accepted: true; attemptId: string; receiptSha256: string; resultSha256: string };
   },
 ): Promise<void> {
+  const persisted = await loadPersistedMissionAttemptSnapshot(
+    db, input.missionId, input.ownerDeviceId, input.attemptId,
+  );
+  if (!persisted || persisted.snapshotSha256 !== input.snapshotSha256 ||
+      persisted.snapshot.mission_id !== input.missionId ||
+      persisted.snapshot.owner_device_id !== input.ownerDeviceId ||
+      persisted.snapshot.attempt_id !== input.attemptId ||
+      persisted.snapshot.task_id !== input.taskId) {
+    throw new MissionHostBridgeError("Verified result has no matching owner-scoped persisted attempt snapshot.");
+  }
+  const pinned = persisted.snapshot;
+  if (input.response.request_id !== pinned.dispatch_id ||
+      input.response.host_id !== pinned.host_identity ||
+      input.response.base_revision !== pinned.base_revision ||
+      input.response.revision !== pinned.base_revision ||
+      input.response.workspace_digest !== pinned.workspace_sha256 ||
+      JSON.stringify(input.response.checks) !== JSON.stringify(pinned.checks) ||
+      !input.response.receipt || typeof input.response.receipt !== "object") {
+    throw new MissionHostBridgeError("Host response does not match the persisted attempt snapshot.");
+  }
+  const receiptSha256 = await missionHostSha256(canonicalMissionJson(input.response.receipt));
+  if (receiptSha256 !== input.verified.receiptSha256) {
+    throw new MissionHostBridgeError("Verified receipt digest does not match the returned signed receipt.");
+  }
   const mission = await db.prepare(
     "SELECT state, revision FROM jarvis_missions WHERE mission_id = ? AND owner_device_id = ?"
   ).bind(input.missionId, input.ownerDeviceId).first<Record<string, unknown>>();
