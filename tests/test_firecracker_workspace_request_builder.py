@@ -2,6 +2,7 @@ import hashlib
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from sandbox.firecracker_host.approval import approval_scope_digest
@@ -202,6 +203,23 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
                 base_revision="c" * 40,
             )
         self.assertEqual([], self.ledger.registrations)
+
+
+    def test_snapshot_bounds_file_count_before_reading_unbounded_workspace(self):
+        for index in range(3):
+            (self.root / "scripts" / f"extra_{index}.py").write_bytes(b"")
+        with patch("sandbox.firecracker_host.workspace_request_builder._MAX_SNAPSHOT_FILES", 2):
+            with patch.object(self.builder, "_read_regular_file", wraps=self.builder._read_regular_file) as reader:
+                with self.assertRaisesRegex(WorkspaceRequestBuilderError, "file-count"):
+                    self.builder._snapshot(str(self.root), ["scripts"], 1024 * 1024)
+                self.assertEqual(2, reader.call_count)
+
+    def test_snapshot_bounds_directory_traversal(self):
+        nested = self.root / "scripts" / "one" / "two"
+        nested.mkdir(parents=True)
+        with patch("sandbox.firecracker_host.workspace_request_builder._MAX_SNAPSHOT_DIRECTORIES", 1):
+            with self.assertRaisesRegex(WorkspaceRequestBuilderError, "directory-traversal"):
+                self.builder._snapshot(str(self.root), ["scripts"], 1024 * 1024)
 
 
 if __name__ == "__main__":
