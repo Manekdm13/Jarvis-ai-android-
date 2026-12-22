@@ -25,6 +25,10 @@ def passing_validation():
         "attempt_id": "attempt-test-supervisor",
         "receipt_sha256": "a" * 64,
         "workspace_digest": "b" * 64,
+        "workspace_file_sha256": {
+            "tests/test_specialist_acceptance.py": "1" * 64,
+            "worker/src/sample.ts": "2" * 64,
+        },
     }
 
 
