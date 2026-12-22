@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_planning_only == true && inputs.source_ref != ''
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'Manekdm13' && github.ref == 'refs/heads/main' && inputs.deploy_planning_only == true && inputs.source_ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
