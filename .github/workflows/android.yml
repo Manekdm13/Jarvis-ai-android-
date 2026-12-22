@@ -33,12 +33,12 @@ jobs:
       - name: Check out exact pull request or commit snapshot
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - name: Run fail-closed static review before any tests
         env:
-          JARVIS_REVIEW_BASE_SHA: \${{ github.event.pull_request.base.sha || github.event.before }}
-          JARVIS_REVIEW_HEAD_SHA: \${{ github.event.pull_request.head.sha || github.sha }}
+          JARVIS_REVIEW_BASE_SHA: ${{{ github.event.pull_request.base.sha || github.event.before }}
+          JARVIS_REVIEW_HEAD_SHA: ${{{ github.event.pull_request.head.sha || github.sha }}
         run: python3 scripts/jarvis_strict_review_ci.py
 
   worker-typecheck:
@@ -54,6 +54,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
       - name: Test autonomous pre-test patch review gate
         run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
+      - name: Test strict CI review policy
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_strict_review_ci.py' -v
       - name: Test self-improvement validation subprocess runner
         timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
