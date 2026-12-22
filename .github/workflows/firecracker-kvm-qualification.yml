@@ -1,11 +1,10 @@
 name: JARVIS Firecracker sandbox qualification
 
 on:
-  # Feature branches are qualified by pull_request; keep push qualification on main only.
+  # Feature branches are qualified by pull_request after full-diff review; push qualification is main-only.
   push:
     branches:
       - main
-      - feat/jarvis-direct-provider-routing-20261219
   pull_request:
     # Stacked fix PRs must run the same host qualification suite as feature branches.
     branches:
@@ -63,7 +62,7 @@ jobs:
         env:
           JARVIS_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           JARVIS_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          JARVIS_REQUIRE_TEST_PAIRING: ${{ github.event_name == 'pull_request' }}
+          JARVIS_REQUIRE_TEST_PAIRING: ${{ github.event_name == 'pull_request' || github.ref_name == 'main' }}
         run: python3 scripts/jarvis_strict_review_ci.py
 
   firecracker-unit-tests:
