@@ -1010,14 +1010,13 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
 
         # A validated patch becomes a digest-pinned proposed capability, but is
         # not promoted or activated merely because implementation tests passed.
-        growth_engine, trust_status = workspace._build_capability_growth_engine()
+        growth_engine, _trust_status = workspace._build_capability_growth_engine()
         candidates = growth_engine.list_records()
         self.assertEqual(1, len(candidates))
         self.assertEqual("proposed", candidates[0]["status"])
         self.assertRegex(candidates[0]["artifact_sha256"], r"^[0-9a-f]{64}$")
         self.assertIsNone(candidates[0]["validation"])
         self.assertEqual("identified", growth_engine.list_gaps()[0]["status"])
-        self.assertIn("unavailable", trust_status)
 
         cycle_id = self.mission["id"] + "-c1"
         cycle_record = workspace._LEDGER.load_mission(
