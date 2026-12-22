@@ -1,5 +1,7 @@
 package com.manekdm13.jarvis
 
+import java.util.Locale
+
 /**
  * Mirrors only a successfully created canonical income-improvement mission into
  * Android's encrypted ledger. The mirror always remains behind the host-qualification
@@ -76,20 +78,42 @@ internal object JarvisIncomeImprovementMissionMirror {
         require(allowedPathsRaw.size in 1..32) {
             "The canonical mission allowed-path scope is invalid."
         }
+        val forbiddenSegments = setOf(
+            ".git", ".ssh", ".aws", ".azure", ".config", ".npm", ".cache", ".env",
+            ".npmrc", ".pypirc", ".netrc", "secrets", "secret", "credentials", "credential",
+        )
+        val forbiddenNames = setOf(
+            ".env", ".env.local", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
+            "authorized_keys", "google-services.json", "local.properties", "gradle.properties",
+        )
+        val protectedSuffixes = listOf(".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".mobileprovision")
         val allowedPaths = allowedPathsRaw.map { item ->
             val path = item as? String
                 ?: throw IllegalArgumentException("The canonical mission path must be a string.")
+            val parts = path.split("/")
+            val loweredParts = parts.map { it.lowercase(Locale.ROOT) }
+            val fileName = loweredParts.lastOrNull().orEmpty()
             require(path.isNotBlank() && path.length <= 180 &&
-                !path.startsWith("/") &&
-                path.split("/").none { it.isBlank() || it == "." || it == ".." }
-            ) { "The canonical mission contains an unsafe repository path." }
+                !path.startsWith("/") && !path.contains('\\') && !path.contains('\\u0000') &&
+                !path.matches(Regex("^[A-Za-z]:.*")) &&
+                path.none { it.code < 32 || it.code == 127 } &&
+                parts.none { it.isBlank() || it == "." || it == ".." } &&
+                loweredParts.none { it in forbiddenSegments } &&
+                fileName !in forbiddenNames &&
+                !fileName.startsWith(".env.") &&
+                protectedSuffixes.none { fileName.endsWith(it) }
+            ) { "The canonical mission contains an unsafe or protected repository path." }
             path
         }.toSet()
-        require(allowedPaths.size == allowedPathsRaw.size) {
-            "The canonical mission contains duplicate allowed paths."
+        val caseFoldedPaths = allowedPaths.map { it.lowercase(Locale.ROOT) }.toSet()
+        require(allowedPaths.size == allowedPathsRaw.size && caseFoldedPaths.size == allowedPathsRaw.size) {
+            "The canonical mission contains duplicate or case-colliding allowed paths."
         }
 
         val limits = stringMap(data["resourceLimits"], "resource limits")
+        require(limits.keys == setOf(
+            "max_attempts", "max_wall_seconds", "max_parallel_tasks", "max_output_bytes"
+        )) { "The canonical mission resource limits have missing or unknown fields." }
         val wallSeconds = exactInt(limits["max_wall_seconds"])
             ?: throw IllegalArgumentException("The canonical mission wall-time budget is invalid.")
         val maxAttempts = exactInt(limits["max_attempts"])
