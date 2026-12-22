@@ -43,6 +43,19 @@ class StrictReviewCiTests(unittest.TestCase):
             with self.subTest(rule=expected):
                 self.assertIn(expected, {item["rule"] for item in review.review_diff(diff)})
 
+    def test_deleted_test_file_assertions_are_reviewed(self):
+        diff = (
+            "diff --git a/tests/test_removed.py b/tests/test_removed.py\\n"
+            "--- a/tests/test_removed.py\\n"
+            "+++ /dev/null\\n"
+            "@@ -1 +0,0 @@\\n"
+            "-assert result == expected\\n"
+        )
+        self.assertIn(
+            "test_assertion_regression",
+            {item["rule"] for item in review.review_diff(diff)},
+        )
+
     def test_empty_diff_fails_closed(self):
         self.assertIn("empty_review_diff", {item["rule"] for item in review.review_diff("")})
 
