@@ -210,7 +210,7 @@ test("persists and owner-scoped reads back the exact immutable attempt snapshot"
 });
 
 test("rejects tampered or absent persisted snapshots before canonical result synchronization", async () => {
-  const { pinned, response, verified } = await verifiedFixture();
+  const { pinned, response } = await verifiedFixture();
   const badDb = bridgeDb({ snapshotRow: {
     attempt_snapshot_json: JSON.stringify({ ...pinned.snapshot, task_id: "tampered" }),
     attempt_snapshot_sha256: pinned.snapshotSha256,
@@ -220,13 +220,13 @@ test("rejects tampered or absent persisted snapshots before canonical result syn
   await assert.rejects(recordVerifiedMissionHostResult(missingDb, {
     missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
     attemptId: attempt.attempt_id, taskId: task.task_id,
-    snapshotSha256: pinned.snapshotSha256, response, verified,
+    snapshotSha256: pinned.snapshotSha256, response, verifyReceipt: async () => true,
   }), /persisted attempt snapshot/);
   assert.equal(missingDb.batches.length, 0);
 });
 
 test("synchronizes a verified result in one four-ledger D1 batch and rejects conflicts", async () => {
-  const { pinned, response, verified } = await verifiedFixture();
+  const { pinned, response } = await verifiedFixture();
   const snapshotRow = {
     attempt_snapshot_json: pinned.snapshotJson,
     attempt_snapshot_sha256: pinned.snapshotSha256,
@@ -235,7 +235,7 @@ test("synchronizes a verified result in one four-ledger D1 batch and rejects con
   await recordVerifiedMissionHostResult(db, {
     missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
     attemptId: attempt.attempt_id, taskId: task.task_id,
-    snapshotSha256: pinned.snapshotSha256, response, verified,
+    snapshotSha256: pinned.snapshotSha256, response, verifyReceipt: async () => true,
   });
   assert.equal(db.batches.length, 1);
   assert.equal(db.batches[0].length, 4);
@@ -244,6 +244,23 @@ test("synchronizes a verified result in one four-ledger D1 batch and rejects con
   await assert.rejects(recordVerifiedMissionHostResult(conflictDb, {
     missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
     attemptId: attempt.attempt_id, taskId: task.task_id,
-    snapshotSha256: pinned.snapshotSha256, response, verified,
+    snapshotSha256: pinned.snapshotSha256, response, verifyReceipt: async () => true,
   }), /conflicted/);
+});
+
+
+test("re-verifies the signed receipt inside the persistence boundary instead of trusting caller flags", async () => {
+  const { pinned, response } = await verifiedFixture();
+  const snapshotRow = {
+    attempt_snapshot_json: pinned.snapshotJson,
+    attempt_snapshot_sha256: pinned.snapshotSha256,
+  };
+  const db = bridgeDb({ snapshotRow });
+  await assert.rejects(recordVerifiedMissionHostResult(db, {
+    missionId: mission.mission_id, ownerDeviceId: mission.owner_device_id,
+    attemptId: attempt.attempt_id, taskId: task.task_id,
+    snapshotSha256: pinned.snapshotSha256, response,
+    verifyReceipt: async () => false,
+  }), /signature is invalid or untrusted/);
+  assert.equal(db.batches.length, 0);
 });
