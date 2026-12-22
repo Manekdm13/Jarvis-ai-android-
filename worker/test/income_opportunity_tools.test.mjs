@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ToolRegistry } from "../src/tool_registry.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
-import { formatIncomeLeadOperatorAssessment, registerIncomeOpportunityTools } from "../src/income_opportunity_tools.ts";
+import { formatIncomeLeadOperatorAssessment, formatIncomeOpportunityLead, registerIncomeOpportunityTools } from "../src/income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "../src/income_source_verification_tool.ts";
 
 function createRouter(search) {
@@ -69,6 +69,54 @@ test("income result formatter refuses malformed operator assessments", () => {
     formatIncomeLeadOperatorAssessment(null),
     ["JARVIS capability assessment unavailable; do not infer fit from the search result."],
   );
+});
+
+
+test("income discovery output includes the actual per-lead capability assessment", () => {
+  const lines = formatIncomeOpportunityLead({
+    title: "Business research assistant",
+    url: "https://www.upwork.com/jobs/business-research",
+    snippet: "Create source-linked business research and contact lists.",
+    channel: "freelance",
+    operatorAssessment: {
+      status: "self_improvement_candidate",
+      capabilityMatches: [{
+        id: "business_research",
+        label: "Source-linked business research",
+        registeredTools: ["business.research.deliver"],
+        missingTools: [],
+        qualification: "wired_unqualified",
+        missingQualifications: ["Independent delivery qualification is absent."],
+      }],
+      capabilityGaps: ["The business research tool is wired but not independently qualified."],
+      ownerRequirements: [],
+      globalExecutionBlockers: ["Dedicated isolated host qualification is absent."],
+      selfImprovementPotential: true,
+      recommendedNextStep: "send_gap_to_three_engine_evaluator",
+      evidenceBasis: "title_and_search_snippet_only",
+    },
+  }, 0);
+
+  assert.ok(lines.some(line => /1\\. Business research assistant — UNVERIFIED FREELANCE/.test(line)));
+  assert.ok(lines.some(line => /https:\\/\\/www\\.upwork\\.com\\/jobs\\/business-research/.test(line)));
+  assert.ok(lines.some(line => /JARVIS capability assessment: self_improvement_candidate/.test(line)));
+  assert.ok(lines.some(line => /send_gap_to_three_engine_evaluator/.test(line)));
+  assert.ok(lines.some(line => /wired_unqualified/.test(line)));
+  assert.ok(lines.some(line => /Dedicated isolated host qualification is absent/.test(line)));
+});
+
+test("income discovery output fails closed when assessment is missing or URL is unsafe", () => {
+  const missingAssessment = formatIncomeOpportunityLead({
+    title: "Unassessed lead",
+    url: "https://example.com/job",
+    channel: "freelance",
+  }, 0);
+  assert.ok(missingAssessment.some(line => /assessment unavailable/.test(line)));
+  assert.deepEqual(formatIncomeOpportunityLead({
+    title: "Unsafe lead",
+    url: "http://example.com/job",
+    channel: "freelance",
+  }, 0), []);
 });
 
 test("Income Operator searches multiple earning channels and marks every lead unverified", async () => {
