@@ -179,6 +179,31 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         self.assertTrue(decoded_inputs[0]["output"]["quarantined"])
         self.assertEqual("Ran tests", decoded_inputs[0]["output"]["output_text"])
         self.assertEqual(self.request.workspace_digest, decoded_inputs[0]["output"]["workspace_digest"])
+        self.assertEqual(self.request.manifest, result["workspace_manifest"])
+
+    def test_noncanonical_request_manifest_is_rejected_before_supervisor_dispatch(self):
+        request = _request()
+        tampered_manifest = dict(request.manifest)
+        tampered_manifest["files"] = [
+            dict(request.manifest["files"][0], sha256="f" * 64),
+            request.manifest["files"][1],
+        ]
+        malformed_request = replace(request, manifest=tampered_manifest)
+        supervisor = _VerifiedSupervisor(_verified_result())
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: malformed_request,
+            output_decoder=lambda **kwargs: self.decoded,
+        )
+        with self.assertRaisesRegex(
+            WorkspaceAdapterError, "canonical owner-scope validation"
+        ):
+            adapter(
+                target="/workspace", mission=self.mission,
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+        self.assertEqual([], supervisor.requests)
 
     def test_receipt_for_a_different_workspace_snapshot_is_rejected(self):
         supervisor = _VerifiedSupervisor({
