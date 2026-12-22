@@ -207,9 +207,13 @@ internal class JarvisOwnerApprovalSigner {
     }
 
     private fun getOrCreateKeyPair(): java.security.KeyPair {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            "PIN-only owner approval requires Android 11 or later; biometric fallback is disabled."
+        }
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         store.getCertificate(KEY_ALIAS)?.let { certificate ->
             val privateKey = store.getKey(KEY_ALIAS, null) as java.security.PrivateKey
+            store.deleteEntry(LEGACY_BIOMETRIC_KEY_ALIAS)
             return java.security.KeyPair(certificate.publicKey, privateKey)
         }
         val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
@@ -224,7 +228,10 @@ internal class JarvisOwnerApprovalSigner {
                 .setUserAuthenticationParameters(0, JarvisOwnerApprovalAuthPolicy.deviceCredentialAuthenticator(Build.VERSION.SDK_INT))
                 .build()
         )
-        return generator.generateKeyPair()
+        val generated = generator.generateKeyPair()
+        // Revoke the old biometric-authenticated key once the PIN-only key exists.
+        store.deleteEntry(LEGACY_BIOMETRIC_KEY_ALIAS)
+        return generated
     }
 
     private fun isHardwareBacked(privateKey: java.security.PrivateKey): Boolean {
@@ -250,6 +257,7 @@ internal class JarvisOwnerApprovalSigner {
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "jarvis_owner_approval_p256_device_credential_v2"
+        const val LEGACY_BIOMETRIC_KEY_ALIAS = "jarvis_owner_approval_p256_v1"
         const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
         const val OWNER_ID = "jarvis-owner-primary"
         val REQUIRED_FIELDS = setOf(
