@@ -59,7 +59,20 @@ def review_diff(diff: str, whitespace_errors: str = "") -> list[dict[str, str]]:
                 ),
             })
 
+    previous_path = ""
     for line in diff.splitlines():
+        if line.startswith("--- a/"):
+            previous_path = line[6:]
+            continue
+        if line == "+++ /dev/null":
+            finish_test_file()
+            current_path = previous_path
+            test_path = bool(re.search(
+                r"(^|/)(test|tests|__tests__)(/|$)|\\.(test|spec)\\.[^.]+$", current_path
+            ))
+            added_assertions = 0
+            removed_assertions = 0
+            continue
         if line.startswith("+++ b/"):
             finish_test_file()
             current_path = line[6:]
@@ -87,6 +100,7 @@ def review_diff(diff: str, whitespace_errors: str = "") -> list[dict[str, str]]:
             if test_path and re.search(r"\b(?:assert|expect|should|verify)\b", content):
                 removed_assertions += 1
 
+    finish_test_file()
     finish_test_file()
     if not diff.strip():
         findings.append({
