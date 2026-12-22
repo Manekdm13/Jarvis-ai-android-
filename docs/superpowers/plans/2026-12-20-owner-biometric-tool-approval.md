@@ -8,7 +8,7 @@
 
 **Tech Stack:** Kotlin, Android Keystore/Android BiometricPrompt device-credential mode, Cloudflare Workers TypeScript/WebCrypto, D1, Node test runner, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-owner-device-pin-tool-approval-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-20-owner-biometric-tool-approval-design.md`
 
 ## Global Constraints
 - Never trust a public key, owner ID, scope, tool name, or verified flag supplied outside the signed envelope and pinned Worker configuration.
@@ -87,7 +87,7 @@
 ### Task 4: Operational pinning guide and end-to-end verification
 
 **Files:**
-- Create: `docs/security/owner-device-pin-tool-approval.md`
+- Modify: `docs/security/owner-biometric-tool-approval.md`
 - Modify: CI tests only if needed.
 
 **Interfaces:**
