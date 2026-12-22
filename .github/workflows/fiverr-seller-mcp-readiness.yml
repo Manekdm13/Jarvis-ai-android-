@@ -31,8 +31,10 @@ jobs:
       - name: Run fail-closed static review before any tests
         env:
           JARVIS_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          JARVIS_REVIEW_BASE_REF: ${{ format('refs/remotes/origin/{0}', github.event.repository.default_branch) }}
+          JARVIS_ALLOW_EMPTY_REVIEW: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           JARVIS_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          JARVIS_REQUIRE_TEST_PAIRING: ${{ github.event_name == 'pull_request' || github.ref_name == 'main' }}
+          JARVIS_REQUIRE_TEST_PAIRING: "true"
         run: python3 scripts/jarvis_strict_review_ci.py
 
   worker-validation:
