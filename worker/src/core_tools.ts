@@ -618,7 +618,7 @@ function assessCapabilityGoal(goal: string, tools: ReturnType<ToolRegistry["list
     }));
   return {
     goal: goal.trim(), assessedAt: new Date().toISOString(), availableTools, capabilityGaps,
-    boundary: "This inventory distinguishes missing integrations from partially wired and wired-but-unqualified tools. Registration is not execution, qualification or permission; missing capabilities must be researched, implemented, tested and authorized before external side effects.",
+    boundary: "This inventory is not execution or permission; it distinguishes missing integrations from partially wired and wired-but-unqualified tools. Registration is not qualification, and missing capabilities must be researched, implemented, tested and authorized before external side effects.",
   };
 }
 
