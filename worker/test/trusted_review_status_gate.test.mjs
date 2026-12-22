@@ -40,6 +40,15 @@ test("a newer pending or failed review overrides an older success", () => {
   }
 });
 
+test("trusted static review rejects malformed timestamps instead of trusting an older success", () => {
+  assert.throws(() => requireTrustedStaticReviewStatus({
+    statuses: [
+      status("success", "2026-12-21T10:00:00Z"),
+      status("success", "not-a-timestamp"),
+    ],
+  }), /timestamp is malformed/);
+});
+
 test("trusted static review rejects malformed status payloads", () => {
   assert.throws(() => requireTrustedStaticReviewStatus(null), /malformed/);
   assert.throws(() => requireTrustedStaticReviewStatus({ statuses: {} }), /malformed/);
