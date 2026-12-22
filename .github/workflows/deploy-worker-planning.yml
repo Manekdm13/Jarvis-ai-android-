@@ -46,7 +46,7 @@ jobs:
           fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
           gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/status" > status.json
-          node - checks.json status.json <<'NODE'
+          node - checks.json <<'NODE'
           const fs = require("node:fs");
           const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
@@ -70,14 +70,9 @@ jobs:
                 ", conclusion=" + (latest?.conclusion || "missing") + ").");
             }
           }
-          const status = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
-          const trustedReviews = (status.statuses || []).filter((item) => item.context === "jarvis/trusted-static-review")
-            .sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
-          if (!trustedReviews[0] || trustedReviews[0].state !== "success") {
-            throw new Error("Planning-only deployment blocked: trusted static review status is missing or not successful.");
-          }
           console.log("Exact merged source passed Worker, income, Android, and sandbox unit/image checks.");
           NODE
+          node scripts/jarvis_verify_trusted_review_status.mjs status.json
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
