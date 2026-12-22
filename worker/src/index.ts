@@ -9,7 +9,7 @@ import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.t
 import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
-import { formatIncomeLeadOperatorAssessment, registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
+import { formatIncomeOpportunityLead, registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
@@ -2138,7 +2138,6 @@ export default {
                   lines.push((index + 1) + ". " + item.title);
                   if (typeof item.snippet === "string" && item.snippet) lines.push(item.snippet.slice(0, 420));
                   lines.push(item.url);
-                  lines.push(...formatIncomeLeadOperatorAssessment(item.operatorAssessment));
                 });
               } else if (step.tool === "research.compare" && data !== null &&
                   typeof data === "object" && !Array.isArray(data)) {
@@ -2320,11 +2319,8 @@ export default {
                 lines.push("Income Operator public opportunity research — " + String(income.verification || "unverified"));
                 lines.push("Country: " + String(income.country || "unspecified") + " | Checked: " + String(income.checkedAt || "unknown"));
                 if (!candidates.length) lines.push("No matching public leads were returned by the configured search provider.");
-                candidates.slice(0, 8).forEach((item: any, index: number) => {
-                  if (!item || typeof item.title !== "string" || typeof item.url !== "string") return;
-                  lines.push((index + 1) + ". " + item.title + " — UNVERIFIED " + String(item.channel || "LEAD").toUpperCase());
-                  if (typeof item.snippet === "string" && item.snippet) lines.push(item.snippet.slice(0, 420));
-                  lines.push(item.url);
+                candidates.slice(0, 8).forEach((item: unknown, index: number) => {
+                  lines.push(...formatIncomeOpportunityLead(item, index));
                 });
                 if (Array.isArray(income.limitations)) income.limitations.forEach((item: unknown) => {
                   if (typeof item === "string") lines.push("- " + item);
