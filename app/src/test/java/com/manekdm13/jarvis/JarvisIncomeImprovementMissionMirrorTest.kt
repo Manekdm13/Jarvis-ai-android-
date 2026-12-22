@@ -1,12 +1,10 @@
 package com.manekdm13.jarvis
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JarvisIncomeImprovementMissionMirrorTest {
@@ -15,28 +13,32 @@ class JarvisIncomeImprovementMissionMirrorTest {
     private fun response(
         tool: String = "income.operator.improvement.create",
         provider: String = "jarvis-canonical-mission",
-    ): JSONObject {
-        val data = JSONObject()
-            .put("provider", provider)
-            .put("status", "created")
-            .put("missionId", "income-0123456789abcdef0123456789abcdef")
-            .put("objective", "Improve the missing Google Sheets delivery capability.")
-            .put("createdAtMillis", now)
-            .put("expiresAtMillis", now + JarvisSelfImprovementCommand.MAX_MISSION_LIFETIME_MILLIS)
-            .put("allowedPaths", JSONArray(listOf("worker/src", "worker/test", "scripts", "tests", "docs")))
-            .put("resourceLimits", JSONObject()
-                .put("max_attempts", 2)
-                .put("max_wall_seconds", 1800)
-                .put("max_parallel_tasks", 1)
-                .put("max_output_bytes", 1_000_000))
-            .put("externalActionPerformed", false)
-            .put("executionEnabled", false)
-            .put("marketplaceActionsEnabled", false)
-        val toolResult = JSONObject().put("ok", true).put("data", data)
-        return JSONObject()
-            .put("ok", true)
-            .put("tool", tool)
-            .put("result", toolResult)
+        overrides: Map<String, Any?> = emptyMap(),
+    ): Map<String, Any?> {
+        val data = mutableMapOf<String, Any?>(
+            "provider" to provider,
+            "status" to "created",
+            "missionId" to "income-0123456789abcdef0123456789abcdef",
+            "objective" to "Improve the missing Google Sheets delivery capability.",
+            "createdAtMillis" to now,
+            "expiresAtMillis" to now + JarvisSelfImprovementCommand.MAX_MISSION_LIFETIME_MILLIS,
+            "allowedPaths" to listOf("worker/src", "worker/test", "scripts", "tests", "docs"),
+            "resourceLimits" to mapOf(
+                "max_attempts" to 2,
+                "max_wall_seconds" to 1800,
+                "max_parallel_tasks" to 1,
+                "max_output_bytes" to 1_000_000,
+            ),
+            "externalActionPerformed" to false,
+            "executionEnabled" to false,
+            "marketplaceActionsEnabled" to false,
+        )
+        data.putAll(overrides)
+        return mapOf(
+            "ok" to true,
+            "tool" to tool,
+            "result" to mapOf("ok" to true, "data" to data),
+        )
     }
 
     @Test
@@ -67,25 +69,48 @@ class JarvisIncomeImprovementMissionMirrorTest {
             JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(response(provider = "other-provider"))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            val bad = response()
-            bad.getJSONObject("result").getJSONObject("data").put("executionEnabled", true)
-            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(bad)
+            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                response(overrides = mapOf("executionEnabled" to true))
+            )
         }
     }
 
     @Test
     fun rejectsUnsafePathsAndInvalidResourceBudgets() {
         assertThrows(IllegalArgumentException::class.java) {
-            val bad = response()
-            bad.getJSONObject("result").getJSONObject("data")
-                .put("allowedPaths", JSONArray(listOf("worker/src", "../secrets")))
-            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(bad)
+            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                response(overrides = mapOf("allowedPaths" to listOf("worker/src", "../secrets")))
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
-            val bad = response()
-            bad.getJSONObject("result").getJSONObject("data")
-                .getJSONObject("resourceLimits").put("max_wall_seconds", 999_999)
-            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(bad)
+            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                response(overrides = mapOf(
+                    "resourceLimits" to mapOf(
+                        "max_attempts" to 2,
+                        "max_wall_seconds" to 999_999,
+                        "max_parallel_tasks" to 1,
+                        "max_output_bytes" to 1_000_000,
+                    )
+                ))
+            )
+        }
+    }
+
+    @Test
+    fun rejectsFailedOrMalformedOwnerActionResponse() {
+        assertThrows(IllegalArgumentException::class.java) {
+            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                mapOf("ok" to false, "tool" to "income.operator.improvement.create")
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                mapOf(
+                    "ok" to true,
+                    "tool" to "income.operator.improvement.create",
+                    "result" to mapOf("ok" to false, "error" to "approval rejected"),
+                )
+            )
         }
     }
 }
