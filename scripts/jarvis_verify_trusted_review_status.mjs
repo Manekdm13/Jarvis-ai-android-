@@ -9,8 +9,11 @@ export function requireTrustedStaticReviewStatus(status) {
     throw new Error("Trusted static review status response is malformed.");
   }
   const matches = status.statuses
-    .filter((item) => item && typeof item === "object" && item.context === TRUSTED_REVIEW_CONTEXT)
-    .sort((a, b) => Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0));
+    .filter((item) => item && typeof item === "object" && item.context === TRUSTED_REVIEW_CONTEXT);
+  if (matches.some((item) => typeof item.updated_at !== "string" || !Number.isFinite(Date.parse(item.updated_at)))) {
+    throw new Error("Trusted static review status timestamp is malformed.");
+  }
+  matches.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
   const latest = matches[0];
   if (!latest || latest.state !== "success") {
     throw new Error("Trusted static review status is missing or not successful.");
