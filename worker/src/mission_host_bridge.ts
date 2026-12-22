@@ -238,10 +238,50 @@ export async function verifyPinnedMissionHostResult(input: HostResultVerificatio
   for (const [key, value] of Object.entries(receiptBindings)) {
     if (receipt[key] !== value) throw new MissionHostBridgeError("Execution receipt " + key + " mismatch.");
   }
-  if (receipt.approval_scope_digest !== snapshot.owner_approval_sha256 ||
+  const receiptFields = [
+    "schema_version", "attempt_id", "task_id", "approval_scope_digest", "workspace_digest",
+    "fencing_token", "sandbox_id", "exit_code", "started_at_ms", "finished_at_ms",
+    "output_bytes", "output_digest", "network_policy", "secrets_exposed", "enforced_limits",
+    "resource_enforcement", "checks", "teardown", "signing_key_id", "signature",
+  ].sort();
+  if (Object.keys(receipt).sort().join(",") !== receiptFields.join(",") ||
+      receipt.schema_version !== 1 ||
+      receipt.approval_scope_digest !== snapshot.owner_approval_sha256 ||
       receipt.network_policy !== "deny_all" || receipt.secrets_exposed !== false ||
-      receipt.exit_code !== 0 || receipt.teardown?.verified !== true) {
-    throw new MissionHostBridgeError("Execution receipt does not prove approved scope, no-egress, no-secret exposure, success, and teardown.");
+      receipt.exit_code !== 0 || typeof receipt.sandbox_id !== "string" || !receipt.sandbox_id) {
+    throw new MissionHostBridgeError("Execution receipt schema, approval scope, network policy, or result is invalid.");
+  }
+  const started = receipt.started_at_ms, finished = receipt.finished_at_ms;
+  if (!Number.isSafeInteger(started) || !Number.isSafeInteger(finished) ||
+      started < 0 || finished < started || finished - started > snapshot.resource_limits.wall_clock_ms ||
+      !Number.isSafeInteger(receipt.output_bytes) || receipt.output_bytes < 0 ||
+      receipt.output_bytes > snapshot.resource_limits.output_bytes ||
+      !SHA256.test(String(receipt.output_digest))) {
+    throw new MissionHostBridgeError("Execution receipt timing, output budget, or output digest is invalid.");
+  }
+  if (JSON.stringify(receipt.enforced_limits) !== JSON.stringify(snapshot.resource_limits) ||
+      !receipt.resource_enforcement || ["cpu", "memory", "disk", "pids", "wall_clock", "output"]
+        .some(key => receipt.resource_enforcement[key] !== true)) {
+    throw new MissionHostBridgeError("Host did not attest every exact approved OS-enforced resource limit.");
+  }
+  if (!receipt.checks || typeof receipt.checks !== "object" ||
+      snapshot.checks.some((check: string) => receipt.checks[check] !== "passed")) {
+    throw new MissionHostBridgeError("One or more required in-sandbox acceptance checks did not pass.");
+  }
+  const teardown = receipt.teardown;
+  if (!teardown || teardown.confirmed !== true || teardown.vm_destroyed !== true ||
+      teardown.cgroup_empty !== true || teardown.process_tree_empty !== true ||
+      teardown.remaining_processes !== 0 || typeof teardown.observer_id !== "string" ||
+      !teardown.observer_id) {
+    throw new MissionHostBridgeError("Independent observer did not confirm complete VM and process teardown.");
+  }
+  if (!Array.isArray(response.results) || response.results.length !== 1 ||
+      response.results[0]?.profile !== snapshot.command_profile ||
+      response.results[0]?.check !== snapshot.checks[0] ||
+      response.results[0]?.exit_code !== 0 ||
+      typeof response.results[0]?.output !== "string" ||
+      new TextEncoder().encode(response.results[0].output).byteLength > snapshot.resource_limits.output_bytes) {
+    throw new MissionHostBridgeError("Host result payload does not match the fixed approved profile/check.");
   }
   const unsignedReceipt = { ...receipt } as Record<string, unknown>;
   delete unsignedReceipt.signature;
