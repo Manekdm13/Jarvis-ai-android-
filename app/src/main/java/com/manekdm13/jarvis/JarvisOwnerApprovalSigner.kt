@@ -78,8 +78,6 @@ internal class JarvisOwnerApprovalSigner {
         try {
             val keyguardManager = activity.getSystemService(Activity.KEYGUARD_SERVICE) as KeyguardManager
             check(keyguardManager.isDeviceSecure) { "Set a secure device PIN before enabling JARVIS owner approval." }
-            val keyguardManager = activity.getSystemService(Activity.KEYGUARD_SERVICE) as KeyguardManager
-            check(keyguardManager.isDeviceSecure) { "Set a secure device PIN before enabling JARVIS owner approval." }
             val registration = registration()
             check(registration.hardwareBacked) {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
@@ -153,6 +151,8 @@ internal class JarvisOwnerApprovalSigner {
             return
         }
         try {
+            val keyguardManager = activity.getSystemService(Activity.KEYGUARD_SERVICE) as KeyguardManager
+            check(keyguardManager.isDeviceSecure) { "Set a secure device PIN before enabling JARVIS owner approval." }
             val registration = registration()
             check(registration.hardwareBacked) {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
