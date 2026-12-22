@@ -50,3 +50,22 @@ For every change that touches mission execution, capability growth, provider int
 ## Release and owner authority
 
 Passing review and tests does not authorize merging, deploying, signing or installing an APK, contacting a client, submitting marketplace actions, or initiating a payout. Those actions remain separate and require the owner's explicit approval. No capability is considered production-qualified until independent evidence proves its real postconditions.
+
+## Required main-branch protection
+
+The static reviewer is not a trusted enforcement boundary if a pull request can replace the reviewer or alter its workflow. Repository administration must protect `main` with a ruleset that requires pull requests and the following GitHub Actions checks before merge:
+
+- `strict-review`
+- `worker-typecheck`
+- `build`
+- `emulator-smoke-test`
+- `live-self-improvement-integration`
+- `live-browser-run`
+- `income-research-validation`
+- `firecracker-unit-tests`
+- `guest-image-build`
+- `firecracker-kvm-vsock-smoke`
+
+The ruleset must apply to administrators and automation identities, prevent bypass, dismiss stale approvals when new commits are pushed, and require the branch to be current with its base before merging. Bind required checks to GitHub Actions as their expected source where the ruleset interface permits it.
+
+The workflow-level release gates independently re-check exact-source CI evidence, but they do not replace protected-branch enforcement. A trusted strict-review implementation should ultimately be maintained on a protected base or supplied by an independently controlled reusable workflow/action; a reviewer executing only the pull request's own mutable code is not a sufficient trust anchor.
