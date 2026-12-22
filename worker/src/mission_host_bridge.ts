@@ -6,8 +6,6 @@
  * returned snapshot before dispatch and persist a verified receipt before state
  * transitions. Missing verifier/configuration always fails closed.
  */
-import type { MissionTaskInput } from "./mission_lifecycle.ts";
-
 const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{40}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
