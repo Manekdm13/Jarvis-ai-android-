@@ -2343,6 +2343,44 @@ export default {
                 if (Array.isArray(readiness.limitations)) readiness.limitations.forEach((item: unknown) => {
                   if (typeof item === "string") lines.push("Limitation: " + item);
                 });
+              } else if (step.tool === "income.operator.prepare_improvement_mission" &&
+                  data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const prepared = data as {
+                  status?: unknown;
+                  externalActionPerformed?: unknown;
+                  missionPreview?: any;
+                  assessment?: any;
+                  approvalCommand?: unknown;
+                  nextStep?: unknown;
+                };
+                lines.push("JARVIS income capability-improvement mission: " + String(prepared.status || "unknown") + ".");
+                lines.push("No mission was persisted and no external action was performed: " +
+                  String(prepared.externalActionPerformed === false) + ".");
+                if (prepared.assessment && typeof prepared.assessment === "object") {
+                  lines.push("Preliminary assessment (listing text remains unverified): " +
+                    String(prepared.assessment.status || "unknown"));
+                  if (typeof prepared.assessment.capability === "string") {
+                    lines.push("Capability target: " + prepared.assessment.capability.slice(0, 500));
+                  }
+                  if (Array.isArray(prepared.assessment.missing_tools) && prepared.assessment.missing_tools.length) {
+                    lines.push("Missing tool registrations: " + prepared.assessment.missing_tools
+                      .filter((item: unknown) => typeof item === "string").slice(0, 20).join(", "));
+                  }
+                  if (Array.isArray(prepared.assessment.blockers) && prepared.assessment.blockers.length) {
+                    prepared.assessment.blockers.slice(0, 8).forEach((item: unknown) => {
+                      if (typeof item === "string") lines.push("Blocker: " + item.slice(0, 300));
+                    });
+                  }
+                }
+                if (prepared.missionPreview) {
+                  lines.push("Canonical mission preview: " + JSON.stringify(prepared.missionPreview).slice(0, 2400));
+                }
+                if (typeof prepared.approvalCommand === "string") {
+                  lines.push("Exact owner-approval command (copy unchanged only after reviewing the listing and mission scope):");
+                  lines.push(prepared.approvalCommand);
+                  lines.push("Android requires fresh hardware-backed biometric approval. Canonical persistence does not enable execution.");
+                }
+                lines.push(String(prepared.nextStep || "No execution or marketplace action was performed."));
               } else if (step.tool === "income.opportunities.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const income = data as { country?: unknown; checkedAt?: unknown; verification?: unknown; results?: unknown; limitations?: unknown };
                 const candidates = Array.isArray(income.results) ? income.results : [];
