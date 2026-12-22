@@ -36,6 +36,7 @@ PROTECTED = re.compile(
     re.IGNORECASE,
 )
 BASE_VALIDATION_CHECKS = ["python_tests"]
+SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "python-compile"}
 WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
@@ -85,8 +86,9 @@ def android_sdk_configured():
 
 
 CHECKS = {
-    # Run the repository's Python regression suite in the same isolated worktree.
+    # Guest profiles are fixed inside the immutable image; no request-supplied argv.
     "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
+    "python_compile": [[sys.executable, "-m", "compileall", "-q", "-f", "."]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
     "worker_tests": [["npm", "--prefix", "worker", "test"],
@@ -1158,10 +1160,10 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
            or not isinstance(item.get("exit_code"), int)
            for item in results):
         raise WorkspaceError("Guest validation evidence contains a malformed result entry.")
-    expected_profiles = ["python-tests"]
+    expected_profiles = [SECURE_GUEST_PROFILES.get(checks[0])] if len(checks) == 1 else []
     actual_profiles = [item.get("profile") for item in results]
-    if (actual_profiles != expected_profiles
-            or any(item.get("check") != "python_tests" for item in results)):
+    if (not expected_profiles or actual_profiles != expected_profiles
+            or any(item.get("check") != checks[0] for item in results)):
         raise WorkspaceError("Guest evidence does not match the qualified fixed command profile and validation check.")
     if any(item.get("exit_code") != 0 for item in results):
         return {"ok": False, "operation": "validate", "mission_id": mission["id"],
@@ -1245,11 +1247,11 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                 ),
                 "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
             }
-        # The current guest daemon exposes only fixed Python profiles. Never
-        # translate npm/Gradle commands into arbitrary guest argv or pretend they
-        # ran: those profiles must be implemented and qualified separately.
-        unsupported = [check for check in checks if check != "python_tests"]
-        if unsupported:
+        # One owner-approved fixed profile is executed per attempt. Worker and
+        # Android checks remain blocked until their immutable guest runtimes and
+        # independent qualification suites exist.
+        unsupported = [check for check in checks if check not in SECURE_GUEST_PROFILES]
+        if len(checks) != 1 or unsupported:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": "Qualified guest profiles are not yet available for: " + ", ".join(unsupported),
                     "evidence": "No guest or local command was launched for unsupported validation profiles."}
@@ -1284,13 +1286,18 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                 "error": "The persisted owner approval does not target a task in this mission.",
                 "evidence": "Fail-closed: no supervisor request or local command was created for an unbound task grant.",
             }
+        expected_profile = SECURE_GUEST_PROFILES[checks[0]]
+        if execution_approval.get("command_profile") != expected_profile:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": "Owner approval command profile does not match the requested validation check.",
+                    "evidence": "Fail-closed: no guest request or local command was launched for a profile mismatch."}
         base_revision = git(target, "rev-parse", "HEAD")
         secure_mission = dict(mission)
         secure_mission["tasks"] = persisted_tasks
         secure_mission["execution_approval"] = execution_approval
         try:
             guest_result = executor(target=target, mission=secure_mission, checks=list(checks),
-                                    profiles=["python-tests"], base_revision=base_revision)
+                                    profiles=[expected_profile], base_revision=base_revision)
         except Exception as exc:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": "Secure Firecracker attempt failed: " + str(exc)[:500],
