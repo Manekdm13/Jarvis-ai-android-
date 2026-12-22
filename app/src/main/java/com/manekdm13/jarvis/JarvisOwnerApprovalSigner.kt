@@ -78,6 +78,8 @@ internal class JarvisOwnerApprovalSigner {
         try {
             val keyguardManager = activity.getSystemService(Activity.KEYGUARD_SERVICE) as KeyguardManager
             check(keyguardManager.isDeviceSecure) { "Set a secure device PIN before enabling JARVIS owner approval." }
+            val keyguardManager = activity.getSystemService(Activity.KEYGUARD_SERVICE) as KeyguardManager
+            check(keyguardManager.isDeviceSecure) { "Set a secure device PIN before enabling JARVIS owner approval." }
             val registration = registration()
             check(registration.hardwareBacked) {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
@@ -102,7 +104,7 @@ internal class JarvisOwnerApprovalSigner {
             val prompt = BiometricPrompt.Builder(activity)
                 .setTitle("Approve JARVIS tool action")
                 .setSubtitle("Enter your device PIN to approve this exact action: $toolName")
-                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .setAllowedAuthenticators(JarvisOwnerApprovalAuthPolicy.deviceCredentialAuthenticator(Build.VERSION.SDK_INT))
                 .build()
             prompt.authenticate(
                 BiometricPrompt.CryptoObject(signature),
@@ -146,7 +148,7 @@ internal class JarvisOwnerApprovalSigner {
         onSigned: (JSONObject) -> Unit,
         onError: (String) -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             onError("PIN-only owner approval signing requires Android 11 or later.")
             return
         }
