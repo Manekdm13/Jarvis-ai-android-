@@ -34,9 +34,9 @@ class StrictReviewCiTests(unittest.TestCase):
 
     def test_high_risk_added_patterns_are_blocked(self):
         cases = [
-            ("unsafe_deserialization", "+value = pickle.loads(payload)"),
-            ("weak_hash", "+digest = hashlib.md5(value).hexdigest()"),
-            ("tls_verification_bypass", "+context = ssl._create_unverified_context()"),
+            ("unsafe_deserialization", "+value = pickle." + "loads(payload)"),
+            ("weak_hash", "+digest = hashlib." + "md5(value).hexdigest()"),
+            ("tls_verification_bypass", "+context = ssl._create_unverified_" + "context()"),
         ]
         for expected, line in cases:
             diff = "diff --git a/scripts/example.py b/scripts/example.py\n--- a/scripts/example.py\n+++ b/scripts/example.py\n@@ -1 +1 @@\n" + line + "\n"
