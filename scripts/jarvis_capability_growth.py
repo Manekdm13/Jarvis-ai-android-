@@ -48,6 +48,66 @@ def _safe_store(root: Path) -> Path:
     return root
 
 
+def _read_regular_file_beneath(root: Path, relative: str, *, max_bytes: int) -> bytes:
+    """Read one regular file through pinned directory descriptors without following symlinks."""
+    if (not isinstance(relative, str) or not relative or relative.startswith("/")
+            or "\\" in relative or "\x00" in relative
+            or any(part in ("", ".", "..") for part in relative.split("/"))):
+        raise CapabilityGrowthError("Candidate file path is not a canonical relative POSIX path.")
+    if not all(hasattr(os, name) for name in ("O_NOFOLLOW", "O_DIRECTORY")):
+        raise CapabilityGrowthError("Safe descriptor-relative file access is unavailable on this host.")
+    base_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | os.O_NOFOLLOW
+    directory_flags = base_flags | os.O_DIRECTORY
+    root_fd = None
+    parent_fd = None
+    file_fd = None
+    try:
+        root_fd = os.open(str(root), directory_flags)
+        if not stat.S_ISDIR(os.fstat(root_fd).st_mode):
+            raise CapabilityGrowthError("Approved workspace root is not a directory.")
+        parent_fd = root_fd
+        parts = relative.split("/")
+        for component in parts[:-1]:
+            child_fd = os.open(component, directory_flags, dir_fd=parent_fd)
+            if parent_fd != root_fd:
+                os.close(parent_fd)
+            parent_fd = child_fd
+        file_fd = os.open(
+            parts[-1], base_flags | getattr(os, "O_NONBLOCK", 0), dir_fd=parent_fd
+        )
+        before = os.fstat(file_fd)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or before.st_size < 1 or before.st_size > max_bytes):
+            raise CapabilityGrowthError("Candidate entry must be a single-link regular file within its byte budget.")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(file_fd, min(65_536, max_bytes + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > max_bytes:
+                raise CapabilityGrowthError("Candidate file exceeds its byte budget.")
+        after = os.fstat(file_fd)
+        if ((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                or total != after.st_size):
+            raise CapabilityGrowthError("Candidate file changed while its validated bytes were being read.")
+        return b"".join(chunks)
+    except CapabilityGrowthError:
+        raise
+    except OSError as exc:
+        raise CapabilityGrowthError("Candidate path contains a symlink, changed during access, or is unavailable.") from exc
+    finally:
+        if file_fd is not None:
+            os.close(file_fd)
+        if parent_fd is not None and parent_fd != root_fd:
+            os.close(parent_fd)
+        if root_fd is not None:
+            os.close(root_fd)
+
+
 class CapabilityGrowthEngine:
     """Persistent propose -> research -> sandbox-validate -> promote -> rollback flow."""
 
@@ -363,25 +423,18 @@ class CapabilityGrowthEngine:
         total = 0
         has_source = False
         has_test = False
-        for relative in sorted(set(changed_files)):
+        if len(changed_files) != len(set(changed_files)):
+            raise CapabilityGrowthError("Candidate changed-file paths must be unique.")
+        for relative in sorted(changed_files):
             if not isinstance(relative, str) or not relative or "\\" in relative:
                 raise CapabilityGrowthError("Candidate file path is invalid.")
             rel = Path(relative)
-            if rel.is_absolute() or any(part in ("", ".", "..", ".git") for part in rel.parts):
+            if (rel.is_absolute() or any(part in ("", ".", "..", ".git") for part in relative.split("/"))
+                    or rel.as_posix() != relative):
                 raise CapabilityGrowthError("Candidate file path escapes the approved workspace.")
             if re.search(r"(^|/)(\.env([^/]*)?|secrets?([^/]*)?|credentials?([^/]*)?|local\.properties|gradle\.properties|google-services\.json|id_rsa|id_ed25519)(/|$)|\.(pem|key|p12|pfx|keystore|jks)$", relative, re.I):
                 raise CapabilityGrowthError("Candidate bundle cannot contain secrets or signing material.")
-            source = root / rel
-            if source.is_symlink():
-                raise CapabilityGrowthError("Candidate bundle cannot contain symbolic links.")
-            try:
-                resolved = source.resolve(strict=True)
-                resolved.relative_to(root)
-            except (OSError, ValueError) as exc:
-                raise CapabilityGrowthError("Candidate file is missing or outside the approved workspace.") from exc
-            if not resolved.is_file():
-                raise CapabilityGrowthError("Candidate entries must be regular files.")
-            data = resolved.read_bytes()
+            data = _read_regular_file_beneath(root, relative, max_bytes=2 * 1024 * 1024)
             actual_file_digest = hashlib.sha256(data).hexdigest()
             if actual_file_digest != expected_file_digests.get(rel.as_posix()):
                 raise CapabilityGrowthError(
@@ -419,7 +472,8 @@ class CapabilityGrowthEngine:
                 os.unlink(temporary)
             except FileNotFoundError:
                 pass
-        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        artifact_bytes = _read_regular_file_beneath(artifact_root, artifact.name, max_bytes=10 * 1024 * 1024)
+        digest = hashlib.sha256(artifact_bytes).hexdigest()
         complete_manifest = dict(manifest, artifact_sha256=digest)
         return self.bind_candidate(
             gap_id, manifest=complete_manifest, artifact_path=artifact, allowed_root=artifact_root
@@ -453,16 +507,12 @@ class CapabilityGrowthEngine:
 
         try:
             root = Path(allowed_root).resolve(strict=True)
-            candidate = Path(artifact_path)
-            if candidate.is_symlink():
-                raise CapabilityGrowthError("Capability artifact cannot be a symbolic link.")
-            resolved = candidate.resolve(strict=True)
-            resolved.relative_to(root)
+            candidate = Path(os.path.abspath(artifact_path))
+            relative = candidate.relative_to(root).as_posix()
+            artifact_bytes = _read_regular_file_beneath(root, relative, max_bytes=10 * 1024 * 1024)
         except (OSError, ValueError) as exc:
             raise CapabilityGrowthError("Capability artifact must exist inside the approved executor workspace.") from exc
-        if not resolved.is_file() or resolved.stat().st_size < 1 or resolved.stat().st_size > 10 * 1024 * 1024:
-            raise CapabilityGrowthError("Capability artifact must be a non-empty regular file within the 10 MiB limit.")
-        actual_digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        actual_digest = hashlib.sha256(artifact_bytes).hexdigest()
         if not isinstance(manifest, dict) or manifest.get("artifact_sha256") != actual_digest:
             raise CapabilityGrowthError("Capability manifest digest does not match the actual artifact bytes.")
         if gap.get("status") == "candidate_proposed":
