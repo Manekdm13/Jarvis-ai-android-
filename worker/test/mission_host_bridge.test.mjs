@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   buildPinnedMissionAttemptSnapshot,
   verifyPinnedMissionHostResult,
@@ -113,7 +114,7 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     workspace_digest: attempt.workspace_sha256, fencing_token: attempt.fencing_token,
     sandbox_id: "sandbox-001", exit_code: 0,
     started_at_ms: now - 5000, finished_at_ms: now - 1000,
-    output_bytes: 12, output_digest: "f".repeat(64),
+    output_bytes: Buffer.byteLength("all tests passed"), output_digest: createHash("sha256").update("all tests passed").digest("hex"),
     network_policy: "deny_all", secrets_exposed: false,
     enforced_limits: pinned.snapshot.resource_limits,
     resource_enforcement: { cpu: true, memory: true, disk: true, pids: true, wall_clock: true, output: true },
@@ -153,6 +154,17 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     response, snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
     verifyReceipt: async () => false,
   }), /signature is invalid/);
+
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response: { ...response, receipt: { ...receipt, output_bytes: receipt.output_bytes + 1 } },
+    snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  }), /output byte count or digest/);
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response: { ...response, receipt: { ...receipt, output_digest: "f".repeat(64) } },
+    snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  }), /output byte count or digest/);
 });
 
 test("rejects snapshot tampering before receipt verification", async () => {
@@ -197,7 +209,7 @@ async function verifiedFixture() {
     workspace_digest: attempt.workspace_sha256, fencing_token: attempt.fencing_token,
     sandbox_id: "sandbox-001", exit_code: 0,
     started_at_ms: now - 5000, finished_at_ms: now - 1000,
-    output_bytes: 12, output_digest: "f".repeat(64),
+    output_bytes: Buffer.byteLength("all tests passed"), output_digest: createHash("sha256").update("all tests passed").digest("hex"),
     network_policy: "deny_all", secrets_exposed: false,
     enforced_limits: pinned.snapshot.resource_limits,
     resource_enforcement: { cpu: true, memory: true, disk: true, pids: true, wall_clock: true, output: true },
