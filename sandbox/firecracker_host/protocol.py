@@ -59,10 +59,12 @@ def _require_id(value: Any, field: str) -> str:
 
 
 def _safe_relative_path(value: Any) -> str:
-    if not isinstance(value, str) or not value or len(value) > 240:
+    if not isinstance(value, str) or not value or len(value) > 180:
         raise ProtocolError("Manifest path is missing or too long.")
-    if value.startswith("/") or "\\" in value or "\x00" in value:
-        raise ProtocolError("Manifest paths must be relative POSIX paths.")
+    if (value.startswith("/") or "\\" in value or
+            re.match(r"^[A-Za-z]:", value) or
+            any(ord(char) < 32 or ord(char) == 127 for char in value)):
+        raise ProtocolError("Manifest paths must be canonical relative POSIX paths.")
     parts = value.split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise ProtocolError("Manifest path contains an empty, dot, or traversal segment.")
@@ -72,7 +74,8 @@ def _safe_relative_path(value: Any) -> str:
     name = lowered[-1]
     if name in _FORBIDDEN_NAMES or name.startswith(".env."):
         raise ProtocolError("Manifest path names a protected credential file.")
-    if name.endswith((".pem", ".key", ".p12", ".pfx", ".keystore", ".jks")):
+    if (name.startswith("firebase-adminsdk-") or
+            name.endswith((".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".mobileprovision"))):
         raise ProtocolError("Manifest path contains a private key or keystore.")
     return value
 
