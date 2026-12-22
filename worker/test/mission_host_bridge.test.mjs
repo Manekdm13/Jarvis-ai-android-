@@ -161,7 +161,10 @@ test("accepts a host result only when the receipt binds the exact pinned attempt
     verifyReceipt: async () => true,
   }), /output byte count or digest/);
   await assert.rejects(verifyPinnedMissionHostResult({
-    response: { ...response, receipt: { ...receipt, output_digest: "f".repeat(64) } },
+    response: {
+      ...response,
+      results: [{ ...response.results[0], output: "tampered output" }],
+    },
     snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
     verifyReceipt: async () => true,
   }), /output byte count or digest/);
