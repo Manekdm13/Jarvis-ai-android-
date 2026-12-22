@@ -38,7 +38,7 @@ const approval = {
 };
 const attempt = {
   attempt_id: approval.attempt_id, dispatch_id: "dispatch-bridge-001",
-  fencing_token: approval.fencing_token, lease_expires_at_ms: now + 30_000,
+  fencing_token: approval.fencing_token, lease_expires_at_ms: now + 120_000,
   base_revision: "b".repeat(40), workspace_sha256: approval.workspace_digest,
   command_profile: "python-tests", checks: ["python_tests"],
   host_identity: "jarvis-host-01", guest_image_sha256: "e".repeat(64),
@@ -59,6 +59,11 @@ test("builds a canonical snapshot only after exact owner approval verification",
   assert.equal(result.snapshot.owner_approval_sha256, "e5c0ff8060b91e1a19618e48fbce0789d5cd36b1db03015868c24d293cbb021b");
   assert.equal(result.snapshotSha256.length, 64);
   assert.equal(JSON.parse(result.snapshotJson).attempt_id, attempt.attempt_id);
+});
+
+test("rejects attempt leases shorter than the signed execution budget", async () => {
+  await assert.rejects(snapshot({ attempt: { lease_expires_at_ms: now + 59_999 } }), /attempt lease/);
+  await assert.rejects(snapshot({ attempt: { lease_expires_at_ms: now + 361_000 } }), /attempt lease/);
 });
 
 test("approval scope digest matches host canonicalization and excludes signature and workspace digest", async () => {
