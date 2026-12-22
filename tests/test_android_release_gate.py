@@ -10,13 +10,15 @@ class AndroidReleaseGateTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_release_is_only_tag_push_or_manual_dispatch_from_main(self):
-        self.assertIn("push:", self.source)
-        self.assertIn('tags:', self.source)
-        self.assertIn('"v*"', self.source)
+    def test_release_requires_explicit_manual_dispatch_from_main(self):
+        self.assertNotIn("\\n  push:", self.source)
         self.assertIn("workflow_dispatch:", self.source)
+        self.assertIn("confirm_release:", self.source)
+        self.assertIn("type: boolean", self.source)
+        self.assertIn("inputs.confirm_release == true", self.source)
+        self.assertIn("inputs.tag_name != ''", self.source)
         self.assertIn("github.ref == 'refs/heads/main'", self.source)
-        self.assertNotIn("\n  pull_request:", self.source)
+        self.assertNotIn("\\n  pull_request:", self.source)
 
     def test_release_source_must_be_a_tag_merged_into_main(self):
         self.assertIn("TAG_NAME", self.source)
