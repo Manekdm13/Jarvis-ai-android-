@@ -83,6 +83,12 @@ test("rejects approval paths, network policy and OS limits outside the canonical
   await assert.rejects(snapshot({ approval: { allowed_paths: ["../secrets"] } }), /unsafe path/);
   await assert.rejects(snapshot({ approval: { allowed_paths: ["docs"] } }), /exceeds the immutable canonical mission paths/);
   await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src", "WORKER/SRC"] } }), /case-colliding/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["C:/private"] } }), /unsafe path/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker\\\\src"] } }), /unsafe path/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/credentials.json"] } }), /protected credential/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/service-account.json"] } }), /protected credential/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/firebase-adminsdk-prod.json"] } }), /protected credential/);
+  await assert.rejects(snapshot({ approval: { allowed_paths: ["worker/src/gradle.properties"] } }), /protected credential/);
   await assert.rejects(snapshot({ approval: { network_policy: "allow_all" } }), /network policy/);
   await assert.rejects(snapshot({ approval: { resource_limits: {
     ...approval.resource_limits, wall_clock_ms: 60_001,
