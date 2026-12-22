@@ -1459,8 +1459,8 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
     # The private test-only local runner exposes hashes so orchestration fixtures
     # exercise the same exact-byte packaging contract as the qualified guest path.
     test_changed = sorted(set(
-        git(target, "diff", "--name-only", "HEAD", "--", *mission["allowed_paths"]).splitlines()
-        + git(target, "ls-files", "--others", "--exclude-standard", "--", *mission["allowed_paths"]).splitlines()
+        git(target, "diff", "--name-only", "HEAD").splitlines()
+        + git(target, "ls-files", "--others", "--exclude-standard").splitlines()
     ))
     test_file_sha256 = {}
     root = target.resolve(strict=True)
