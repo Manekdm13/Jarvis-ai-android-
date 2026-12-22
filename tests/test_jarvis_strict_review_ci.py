@@ -151,9 +151,18 @@ class StrictReviewCiTests(unittest.TestCase):
 
     def test_live_gateway_signing_secret_is_never_injected_into_pull_request_runs(self):
         workflow = (REVIEW.parents[1] / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
-        self.assertEqual(2, workflow.count("github.event_name == 'push' && github.ref == 'refs/heads/main'"))
-        self.assertEqual(2, workflow.count("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"))
-        self.assertNotIn("if: vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE", workflow)
+        step_names = (
+            "Install pinned signing dependency for optional live smoke",
+            "Exercise optional signed staging-gateway provider smoke",
+        )
+        for step_name in step_names:
+            start = workflow.index(f"- name: {step_name}")
+            end = workflow.find("\\n      - name:", start + 1)
+            block = workflow[start:] if end < 0 else workflow[start:end]
+            self.assertIn("if: >-", block)
+            self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", block)
+            self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", block)
+            self.assertIn("vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true'", block)
         self.assertEqual(1, workflow.count("JARVIS_CI_PRIVATE_KEY_PEM: ${{ secrets.JARVIS_CI_PRIVATE_KEY_PEM }}"))
 
 
