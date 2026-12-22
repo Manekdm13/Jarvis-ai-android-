@@ -1,0 +1,32 @@
+[Unit]
+Description=JARVIS outbound Firecracker host broker
+Requires=jarvis-firecracker-host.service
+After=network-online.target jarvis-firecracker-host.service
+Wants=network-online.target
+ConditionPathExists=/etc/jarvis-host/broker.json
+
+[Service]
+Type=simple
+User=jarvis-broker
+Group=jarvis-host
+UMask=0027
+ExecStart=/opt/jarvis-host/venv/bin/python -m sandbox.firecracker_host.host_broker --config /etc/jarvis-host/broker.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadOnlyPaths=/etc/jarvis-host/broker.json

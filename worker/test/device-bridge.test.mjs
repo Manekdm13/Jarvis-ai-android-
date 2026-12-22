@@ -43,6 +43,35 @@ function req(path, body, token = deviceToken) {
   });
 }
 
+test("device bridge rejects oversized bodies without unbounded buffering or D1 side effects", async () => {
+  const db = mockDb();
+  const payload = JSON.stringify({ device_id: "redmi-termux", padding: "x".repeat(132_000) });
+  const response = await worker.fetch(new Request("https://jarvis.example/v1/device/pairing/challenge", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + deviceToken,
+    },
+    body: payload,
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 413);
+  assert.equal(db.calls.some(call => call.sql.includes("INSERT INTO device_pairing_challenges")), false);
+});
+
+test("device bridge rejects malformed JSON with a client error and no D1 writes", async () => {
+  const db = mockDb();
+  const response = await worker.fetch(new Request("https://jarvis.example/v1/device/pairing/challenge", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + deviceToken,
+    },
+    body: "{",
+  }), env({ DEVICE_DB: db }));
+  assert.equal(response.status, 400);
+  assert.equal(db.calls.some(call => call.sql.includes("INSERT INTO device_pairing_challenges")), false);
+});
+
 test("device heartbeat rejects missing or incorrect credentials", async () => {
   const db = mockDb();
   const res = await worker.fetch(req("/v1/device/heartbeat", { device_id: "redmi-termux" }, "wrong"), env({ DEVICE_DB: db }));
@@ -340,6 +369,7 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
     "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux"
   ), env({ DEVICE_DB: db }));
   assert.equal(unauthorized.status, 401);
+  assert.equal(db.calls.some((call) => call.sql.includes("UPDATE devices SET last_seen_at")), false);
 
   const bootstrapCannotImpersonateADevice = await worker.fetch(new Request(
     "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
@@ -361,6 +391,10 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.ok(claimCall.sql.includes("status = 'claimed' AND claimed_at <= ?"));
   assert.equal(claimCall.values[1].length, 36);
   assert.ok(claimCall.sql.includes("claim_token = ?"));
+  const heartbeat = db.calls.find((call) => call.sql.includes("UPDATE devices SET last_seen_at"));
+  assert.ok(heartbeat, "an authenticated idle poll must refresh the broker heartbeat");
+  assert.equal(heartbeat.values[1], "redmi-termux");
+  assert.ok(Date.parse(heartbeat.values[0]) > Date.now() - 5_000);
 });
 
 

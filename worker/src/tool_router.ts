@@ -5,13 +5,15 @@
  * registered tool and provide its input. It cannot grant scopes, register code,
  * choose retry policy, or supply trusted request/idempotency metadata.
  */
-import type { ExecuteToolOptions, ToolRegistry, ToolResult } from "./tool_registry.ts";
+import type { ExecuteToolOptions, OwnerActionApproval, ToolRegistry, ToolResult } from "./tool_registry.ts";
 
 export type TrustedBrainToolContext = {
   grantedScopes: Iterable<string>;
   requestId?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** Trusted server-verified approval; never sourced from model proposal JSON. */
+  ownerApproval?: OwnerActionApproval;
 };
 
 export type BrainToolRouteResult =
@@ -43,8 +45,9 @@ function parseJsonObject(value: unknown, maxLength = 12_000): Record<string, unk
 
 function parseProposal(value: unknown): ModelToolProposal | null {
   const record = parseJsonObject(value, 8_000);
-  if (!record || typeof record.tool !== "string" ||
-      !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(record.tool) ||
+  if (!record || Object.keys(record).some((key) => key !== "tool" && key !== "input") ||
+      typeof record.tool !== "string" ||
+      !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,4}$/.test(record.tool) ||
       !Object.hasOwn(record, "input")) return null;
   return { tool: record.tool, input: record.input };
 }
@@ -65,7 +68,7 @@ function parseMissionProposal(value: unknown): ModelMissionProposal | null {
     const step = raw as Record<string, unknown>;
     if (Object.keys(step).some((key) => key !== "tool" && key !== "input") ||
         typeof step.tool !== "string" ||
-        !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,3}$/.test(step.tool) ||
+        !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,4}$/.test(step.tool) ||
         !Object.hasOwn(step, "input")) return null;
     steps.push({ tool: step.tool, input: step.input });
   }
@@ -230,6 +233,7 @@ export class BrainToolRouter {
       ...(context.requestId ? { requestId: context.requestId } : {}),
       ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
       ...(context.signal ? { signal: context.signal } : {}),
+      ...(context.ownerApproval ? { ownerApproval: context.ownerApproval } : {}),
     };
   }
 }

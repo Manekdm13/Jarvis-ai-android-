@@ -17,7 +17,9 @@ data class JarvisSelfImprovementMission(
     val maxBuildMinutes: Int = DEFAULT_MAX_BUILD_MINUTES,
     val maxNetworkMegabytes: Int = DEFAULT_MAX_NETWORK_MEGABYTES,
     val allowedDomains: Set<JarvisSelfImprovementDomain> = JarvisSelfImprovementDomain.entries.toSet(),
-    val allowedPaths: Set<String> = DEFAULT_ALLOWED_PATHS
+    val allowedPaths: Set<String> = DEFAULT_ALLOWED_PATHS,
+    val executionState: JarvisSelfImprovementExecutionState =
+        JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST
 ) {
     init {
         require(id.isNotBlank()) { "Mission ID cannot be blank." }
@@ -60,6 +62,17 @@ data class JarvisSelfImprovementMission(
             "docs"
         )
     }
+}
+
+/**
+ * Runtime routing state is persisted with the approval envelope.
+ * New missions wait for a separately qualified host; the legacy state exists
+ * only so pre-gate missions can still receive an explicit Termux pause request.
+ */
+enum class JarvisSelfImprovementExecutionState {
+    WAITING_FOR_DEDICATED_HOST,
+    DEDICATED_HOST_QUALIFIED,
+    LEGACY_TERMUX_DISPATCHED
 }
 
 enum class JarvisSelfImprovementDomain {

@@ -7,6 +7,7 @@ Requests are JSON objects supplied by the authenticated Termux task bridge.
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import hashlib
 import importlib.util
@@ -36,6 +37,7 @@ PROTECTED = re.compile(
     re.IGNORECASE,
 )
 BASE_VALIDATION_CHECKS = ["python_tests"]
+SECURE_GUEST_PROFILES = {"python_tests": "python-tests", "python_compile": "python-compile", "worker_specialist_tests": "worker-specialists"}
 WORKER_VALIDATION_CHECKS = ["worker_tests"]
 ANDROID_VALIDATION_CHECKS = ["android_unit", "android_build"]
 
@@ -85,8 +87,12 @@ def android_sdk_configured():
 
 
 CHECKS = {
-    # Run the repository's Python regression suite in the same isolated worktree.
+    # Guest profiles are fixed inside the immutable image; no request-supplied argv.
     "python_tests": [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"]],
+    "python_compile": [[sys.executable, "-m", "compileall", "-q", "-f", "."]],
+    # Dependency-free specialist acceptance runs inside the pinned Node 24 guest.
+    "worker_specialist_tests": [["/usr/bin/node", "--jitless", "--no-expose-wasm", "--test",
+                                 "worker/test/specialist_execution.integration.test.mjs"]],
     # The isolated worktree root is the Android repository; the Node project lives in worker/.
     # npm --prefix ensures validation executes the actual Worker package scripts.
     "worker_tests": [["npm", "--prefix", "worker", "test"],
@@ -485,6 +491,8 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
         "ok": bool(result.get("ok")),
         "status": result.get("status", "failed"),
         "revision": result.get("revision"),
+        # Bind candidate packaging to the exact isolated workspace used for validation.
+        "workspace": str(workspace_for(cycle_mission)),
         "changed_files": changed_files,
         "capability_candidate": capability_candidate,
         "attempts": result.get("attempts", []),
@@ -617,6 +625,10 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         state.pop("current_cycle_evaluation", None)
         state.pop("current_cycle_evaluation_id", None)
         state["last_cycle_completed_at_ms"] = int(time.time() * 1000)
+        # Preserve the three-engine hand-off as durable mission evidence instead
+        # of dropping it when the executor result is converted into API output.
+        state["last_engine_handoffs"] = result.get("engine_handoffs")
+        state["last_capability_trust_provider_status"] = capability_trust_status
         _save_continuous_state(mission["id"], state)
         return {
             "ok": True, "operation": "start_or_resume_mission", "mission_id": mission["id"],
@@ -628,6 +640,8 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
                           "title": "Evaluate and improve the next weakest JARVIS capability."},
             "continuous_cycle": state["cycle_count"],
             "verified_improvement_count": state["improvement_count"],
+            "engine_handoffs": result.get("engine_handoffs"),
+            "capability_trust_provider_status": capability_trust_status,
             "evaluation": {
                 "id": decision["evaluation_id"],
                 "decision_type": decision["decision_type"],
@@ -675,12 +689,16 @@ def _run_continuous_improvement_cycle(request: dict, mission: dict) -> dict:
         })
     state["cycle_history"] = history[-50:]
     state["last_cycle_failure_at_ms"] = int(time.time() * 1000)
+    state["last_engine_handoffs"] = result.get("engine_handoffs")
+    state["last_capability_trust_provider_status"] = capability_trust_status
     _save_continuous_state(mission["id"], state)
     return {
         "ok": False, "operation": "start_or_resume_mission", "mission_id": mission["id"],
         "status": result.get("status", "failed"),
         "error": result.get("error", "Continuous-improvement cycle did not pass validation."),
         "next_task": {"id": "continuous_improvement_cycle", "title": "Diagnose the failed maintenance cycle before continuing."},
+        "engine_handoffs": result.get("engine_handoffs"),
+        "capability_trust_provider_status": capability_trust_status,
         "evidence": result.get("evidence", ""),
     }
 
@@ -975,15 +993,8 @@ def normalize_model_patch_headers(target: Path, patch: str, mission: dict) -> st
     return chr(10).join(output) + (chr(10) if patch.endswith(chr(10)) else "")
 
 
-def apply_patch(request: dict, mission: dict) -> dict:
-    target = workspace_for(mission)
-    if not target.is_dir():
-        raise WorkspaceError("Mission workspace does not exist; inspect must run first.")
-    patch = request.get("patch")
-    if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
-        raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
-    # Normalize escaped patch-line separators, including multiply escaped newlines,
-    # but preserve backslash-n sequences inside source-code content.
+def normalize_proposed_patch(target: Path, patch: str, mission: dict) -> str:
+    """Apply the exact deterministic diff normalization used by review and apply."""
     newline = chr(10)
     escaped_newline = chr(92) + "n"
     if escaped_newline in patch:
@@ -1010,6 +1021,63 @@ def apply_patch(request: dict, mission: dict) -> dict:
         patch = "".join(normalized)
     patch = normalize_new_file_modes(target, patch, mission)
     patch = normalize_model_patch_headers(target, patch, mission)
+    return normalize_patch_file_separators(patch)
+
+
+def review_patch_before_apply(patch: str, mission: dict) -> dict:
+    """Review a proposed patch before it can modify even the isolated worktree.
+
+    This is a deterministic first gate. The post-apply diff review remains in
+    place as a second independent check before any validation command runs.
+    """
+    if not isinstance(patch, str) or not patch.strip():
+        raise WorkspaceError("Pre-implementation review requires a non-empty patch.")
+    target = workspace_for(mission)
+    if not target.is_dir():
+        raise WorkspaceError("Pre-implementation review requires the isolated mission worktree.")
+    patch = normalize_proposed_patch(target, patch, mission)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
+        handle.write(patch)
+        patch_path = Path(handle.name)
+    try:
+        parsed = run(["git", "apply", "--numstat", "--recount", str(patch_path)], target, 30)
+        if parsed.returncode:
+            raise WorkspaceError("Pre-implementation review could not parse the proposed patch: " + parsed.stdout[-1200:])
+        paths = []
+        for line in parsed.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3:
+                paths.append(parts[2])
+    finally:
+        patch_path.unlink(missing_ok=True)
+    if not paths or len(set(paths)) != len(paths):
+        raise WorkspaceError("Pre-implementation review rejected an empty or ambiguous file list.")
+    if len(paths) > mission["max_changed_files"]:
+        raise WorkspaceError("Pre-implementation review rejected a patch over the changed-file budget.")
+    if any(not allowed_path(path, mission["allowed_paths"]) or PROTECTED.search(path) for path in paths):
+        raise WorkspaceError("Pre-implementation review rejected a path outside the approved mission scope.")
+    if not _specialist_patch_has_source_and_test(paths):
+        raise WorkspaceError("Pre-implementation review requires both production source and automated regression-test changes.")
+    findings = _PATCH_REVIEW.review_diff(patch)
+    if findings:
+        raise WorkspaceError("Pre-implementation review found blocking issues: " +
+                             json.dumps(findings, ensure_ascii=False)[:2500])
+    return {
+        "ok": True,
+        "changed_files": sorted(paths),
+        "findings": [],
+        "evidence": "Proposed diff passed deterministic safety, test-regression, file-scope and source-plus-test checks before application.",
+    }
+
+
+def apply_patch(request: dict, mission: dict) -> dict:
+    target = workspace_for(mission)
+    if not target.is_dir():
+        raise WorkspaceError("Mission workspace does not exist; inspect must run first.")
+    patch = request.get("patch")
+    if not isinstance(patch, str) or not patch.strip() or len(patch.encode()) > 6_000:
+        raise WorkspaceError("A non-empty patch up to 6 KiB is required by the authenticated device-queue payload limit.")
+    patch = normalize_proposed_patch(target, patch, mission)
     # Parse the patch before applying it; the temporary file is outside the checkout.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".patch", delete=False) as handle:
         handle.write(patch)
@@ -1158,10 +1226,10 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
            or not isinstance(item.get("exit_code"), int)
            for item in results):
         raise WorkspaceError("Guest validation evidence contains a malformed result entry.")
-    expected_profiles = ["python-tests"]
+    expected_profiles = [SECURE_GUEST_PROFILES.get(checks[0])] if len(checks) == 1 else []
     actual_profiles = [item.get("profile") for item in results]
-    if (actual_profiles != expected_profiles
-            or any(item.get("check") != "python_tests" for item in results)):
+    if (not expected_profiles or actual_profiles != expected_profiles
+            or any(item.get("check") != checks[0] for item in results)):
         raise WorkspaceError("Guest evidence does not match the qualified fixed command profile and validation check.")
     if any(item.get("exit_code") != 0 for item in results):
         return {"ok": False, "operation": "validate", "mission_id": mission["id"],
@@ -1245,11 +1313,11 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                 ),
                 "evidence": "Fail-closed: no local command was launched; secure guest execution remains unavailable.",
             }
-        # The current guest daemon exposes only fixed Python profiles. Never
-        # translate npm/Gradle commands into arbitrary guest argv or pretend they
-        # ran: those profiles must be implemented and qualified separately.
-        unsupported = [check for check in checks if check != "python_tests"]
-        if unsupported:
+        # One owner-approved fixed profile is executed per attempt. Worker and
+        # Android checks remain blocked until their immutable guest runtimes and
+        # independent qualification suites exist.
+        unsupported = [check for check in checks if check not in SECURE_GUEST_PROFILES]
+        if len(checks) != 1 or unsupported:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": "Qualified guest profiles are not yet available for: " + ", ".join(unsupported),
                     "evidence": "No guest or local command was launched for unsupported validation profiles."}
@@ -1284,13 +1352,18 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                 "error": "The persisted owner approval does not target a task in this mission.",
                 "evidence": "Fail-closed: no supervisor request or local command was created for an unbound task grant.",
             }
+        expected_profile = SECURE_GUEST_PROFILES[checks[0]]
+        if execution_approval.get("command_profile") != expected_profile:
+            return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
+                    "results": [], "error": "Owner approval command profile does not match the requested validation check.",
+                    "evidence": "Fail-closed: no guest request or local command was launched for a profile mismatch."}
         base_revision = git(target, "rev-parse", "HEAD")
         secure_mission = dict(mission)
         secure_mission["tasks"] = persisted_tasks
         secure_mission["execution_approval"] = execution_approval
         try:
             guest_result = executor(target=target, mission=secure_mission, checks=list(checks),
-                                    profiles=["python-tests"], base_revision=base_revision)
+                                    profiles=[expected_profile], base_revision=base_revision)
         except Exception as exc:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": "Secure Firecracker attempt failed: " + str(exc)[:500],
@@ -1439,26 +1512,56 @@ def model_context(target, mission, extra=""):
 
 
 def ask_model(prompt, context):
-    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "https://jarvis-ai-gateway.juttfaizan794.workers.dev").strip().rstrip("/")
-    if not base.startswith("https://"): raise WorkspaceError("AI gateway must use HTTPS.")
+    base = os.environ.get("JARVIS_AI_GATEWAY_URL", "").strip().rstrip("/")
+    if not base.startswith("https://"): raise WorkspaceError("A configured HTTPS staging AI gateway is required.")
+    device_id = os.environ.get("JARVIS_CI_DEVICE_ID", "").strip()
+    private_pem = os.environ.get("JARVIS_CI_PRIVATE_KEY_PEM", "")
+    if not device_id or not private_pem:
+        raise WorkspaceError("A paired CI device ID and P-256 private key are required for signed gateway access.")
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        private_key = serialization.load_pem_private_key(private_pem.encode("utf-8"), password=None)
+        if not isinstance(private_key, ec.EllipticCurvePrivateKey) or private_key.curve.name != "secp256r1":
+            raise ValueError("CI gateway key must be a P-256 EC private key")
+    except Exception as exc:
+        raise WorkspaceError("CI gateway signing key is invalid: " + str(exc)[:200]) from exc
     endpoint = base if base.endswith("/v1/chat") else base + "/v1/chat"
-    body = json.dumps({"message": prompt[:5800], "history": context[:11800]}).encode()
-    req = urllib.request.Request(
-        endpoint, data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            # Use an explicit product client identifier rather than urllib's
-            # default Python-urllib signature, which edge bot rules may reject.
-            "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
-        },
-        method="POST",
-    )
+    path = "/v1/chat"
+    body = json.dumps({
+        "message": prompt[:5800],
+        "history": context[:11800],
+        "outputFormat": "jarvis_patch_v1",
+    }, separators=(",", ":")).encode()
+    body_hash = hashlib.sha256(body).hexdigest()
     data = None
     for attempt in range(5):
+        # Every attempt gets a fresh nonce and signature. A previous request may
+        # have reached the Worker even when its response was lost; replaying the
+        # same signed nonce would then be correctly rejected by the gateway.
+        timestamp = str(int(time.time() * 1000))
+        nonce = base64.urlsafe_b64encode(os.urandom(24)).rstrip(b"=").decode("ascii")
+        canonical = ".".join((timestamp, nonce, "POST", path, body_hash)).encode("utf-8")
+        signature = private_key.sign(canonical, ec.ECDSA(hashes.SHA256()))
+        req = urllib.request.Request(
+            endpoint, data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "JARVIS-Android/3.0 (+https://github.com/Manekdm13/Jarvis-ai-android-)",
+                "X-Jarvis-Device-Id": device_id,
+                "X-Jarvis-Timestamp": timestamp,
+                "X-Jarvis-Nonce": nonce,
+                "X-Jarvis-Signature": base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii"),
+            },
+            method="POST",
+        )
         try:
             with urllib.request.urlopen(req, timeout=150) as response:
-                data = json.loads(response.read(24000).decode("utf-8", errors="replace"))
+                raw_response = response.read(24_001)
+                if len(raw_response) > 24_000:
+                    raise WorkspaceError("AI gateway response exceeds the 24 KiB response limit.")
+                data = json.loads(raw_response.decode("utf-8", errors="replace"))
             break
         except urllib.error.HTTPError as exc:
             if exc.code not in (408, 425, 429, 500, 502, 503, 504) or attempt == 4:
@@ -1490,11 +1593,61 @@ def ask_model(prompt, context):
     return reply.strip()
 
 
-def parse_ai_patch(reply):
+def _extract_ai_json_object(reply):
+    """Accept strict JSON or one JSON object wrapped in a model markdown fence."""
+    if not isinstance(reply, str):
+        raise WorkspaceError("AI response must be text containing a JSON object.")
     try:
-        data = json.loads(reply)
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.") from exc
+        response_size = len(reply.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise WorkspaceError("AI response is not valid UTF-8 text.") from exc
+    if response_size > 24_000:
+        raise WorkspaceError("AI response exceeds the 24 KiB response limit.")
+    candidate = reply.strip()
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^\`\`\`(?:json)?\s*", "", candidate, count=1, flags=re.IGNORECASE)
+        candidate = re.sub(r"\s*\`\`\`$", "", candidate, count=1)
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        # Some providers prepend a short sentence despite the JSON-only contract.
+        # Extract exactly one balanced object; json.loads still validates all syntax.
+        start = candidate.find("{")
+        if start < 0:
+            raise WorkspaceError("AI response was not valid JSON containing summary and patch fields.")
+        depth, quoted, escaped = 0, False, False
+        for index in range(start, len(candidate)):
+            char = candidate[index]
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+                continue
+            if char == '"':
+                quoted = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(candidate[start:index + 1])
+                    except json.JSONDecodeError as exc:
+                        raise WorkspaceError("AI response contained a malformed JSON object: " + str(exc)) from exc
+        raise WorkspaceError("AI response did not contain a complete JSON object.")
+
+
+def parse_ai_patch(reply):
+    if not isinstance(reply, str):
+        raise WorkspaceError("AI response must be text.")
+    # Bound the complete provider response before scanning or extracting JSON;
+    # checking only the extracted patch would allow oversized wrapper/preamble data.
+    if len(reply.encode("utf-8")) > 24 * 1024:
+        raise WorkspaceError("AI response exceeded the 24 KiB response limit.")
+    data = _extract_ai_json_object(reply)
     if not isinstance(data, dict):
         raise WorkspaceError("AI response must be a JSON object containing summary and patch fields.")
     summary_value = data.get("summary")
@@ -1620,9 +1773,39 @@ def autonomous_improve(request, mission):
                     "changed_files": [], "attempts": attempts,
                     "evidence": "The AI found no safe, evidence-backed change for this mission. No files were modified."}
         try:
+            pre_implementation_review = review_patch_before_apply(patch, mission)
+        except WorkspaceError as exc:
+            failure = (
+                "Pre-implementation review rejected patch: " + str(exc)
+                + "\\nRejected patch excerpt (repair this exact diff; do not repeat it):\\n"
+                + patch[:2200]
+            )
+            attempts.append({"attempt": number, "summary": summary,
+                             "changed_files": [], "validation_ok": False,
+                             "pre_implementation_review": {"ok": False, "error": str(exc)},
+                             "validation": []})
+            ledger_checkpoint(
+                mission["id"],
+                {"phase": "pre_implementation_review_rejected", "attempt": number,
+                 "workspace_revision": git(target, "rev-parse", "HEAD")},
+                {"passed": False, "pre_implementation_review_error": str(exc)},
+            )
+            continue
+        ledger_checkpoint(
+            mission["id"],
+            {"phase": "pre_implementation_review_passed", "attempt": number,
+             "changed_files": pre_implementation_review["changed_files"],
+             "review": pre_implementation_review,
+             "workspace_revision": git(target, "rev-parse", "HEAD")},
+        )
+        try:
             applied = apply_patch({"patch": patch}, mission)
         except WorkspaceError as exc:
-            failure = "Patch application failed: " + str(exc)
+            failure = (
+                "Patch application failed: " + str(exc)
+                + "\\nRejected patch excerpt (repair this exact diff; do not repeat it):\\n"
+                + patch[:2200]
+            )
             attempts.append({"attempt": number, "summary": summary,
                              "changed_files": [], "validation_ok": False,
                              "validation": [], "patch_error": str(exc)})
@@ -1979,7 +2162,6 @@ def execute_next_task(request, mission):
                 "attempt_id": result.get("attempt_id"),
                 "workspace_digest": result.get("workspace_digest"),
                 "receipt_sha256": result.get("receipt_sha256"),
-                "workspace_digest": result.get("workspace_digest"),
             }
             record_validation_evidence(
                 target, mission, summary, checks, result["results"], revision, base,
@@ -2084,20 +2266,65 @@ def validation_report_path(mission):
 
 def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision,
                                *, supervisor_evidence=None):
+    if (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision)
+            or not isinstance(base_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", base_revision)):
+        raise WorkspaceError("Validation evidence must be bound to full immutable source revisions.")
+    if (not isinstance(summary, str) or not isinstance(checks, list) or not checks
+            or len(set(checks)) != len(checks)
+            or any(not isinstance(item, str) or item not in CHECKS for item in checks)
+            or not isinstance(results, list) or not results
+            or any(not isinstance(item, dict)
+                   or isinstance(item.get("exit_code"), bool)
+                   or not isinstance(item.get("exit_code"), int)
+                   or item.get("exit_code") != 0
+                   or (item.get("check") not in checks and item.get("check") != "worker_install")
+                   for item in results)):
+        raise WorkspaceError("Validation evidence must contain only passing results for the requested checks.")
+    if not isinstance(supervisor_evidence, dict):
+        raise WorkspaceError("A verified supervisor receipt is required before validation evidence can be persisted.")
+    attempt_id = supervisor_evidence.get("attempt_id")
+    workspace_digest = supervisor_evidence.get("workspace_digest")
+    receipt_sha256 = supervisor_evidence.get("receipt_sha256")
+    if (not isinstance(attempt_id, str) or not MISSION_ID.fullmatch(attempt_id)
+            or not isinstance(workspace_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
+            or not isinstance(receipt_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", receipt_sha256)):
+        raise WorkspaceError("Supervisor evidence must include a valid attempt ID, workspace digest, and signed receipt digest.")
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
         "checks": checks,
         "results": results,
-        "workspace_digest": (supervisor_evidence or {}).get("workspace_digest"),
-        "supervisor_evidence": supervisor_evidence or {},
+        "workspace_digest": workspace_digest,
+        "supervisor_evidence": {
+            "attempt_id": attempt_id,
+            "workspace_digest": workspace_digest,
+            "receipt_sha256": receipt_sha256,
+        },
         "validated_at_ms": int(time.time() * 1000),
     }
     path = validation_report_path(mission)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(report, separators=(",", ":")), encoding="utf-8")
-    temporary.replace(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise WorkspaceError("Validation evidence path cannot contain symbolic links.")
+    try:
+        path.parent.chmod(0o700)
+    except OSError as exc:
+        raise WorkspaceError("Validation evidence directory permissions could not be secured.") from exc
+    encoded = json.dumps(report, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+    fd, temporary = tempfile.mkstemp(prefix=".validation-", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
     return path
 
 

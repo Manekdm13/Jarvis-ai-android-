@@ -1,0 +1,33 @@
+[Unit]
+Description=JARVIS dedicated Firecracker host control service
+Requires=jarvis-firecracker-observer.service
+After=local-fs.target jarvis-firecracker-observer.service
+ConditionPathExists=/etc/jarvis-host/service.json
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStart=/opt/jarvis-host/venv/bin/python -m sandbox.firecracker_host.host_service --config /etc/jarvis-host/service.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=no
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=no
+ProtectControlGroups=no
+ProtectHostname=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_VSOCK
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+DeviceAllow=/dev/net/tun rw
+ReadWritePaths=/run/jarvis-host /run/netns /sys/fs/cgroup/jarvis.slice /srv/jarvis-host /var/lib/jarvis-host
+
+[Install]
+WantedBy=multi-user.target

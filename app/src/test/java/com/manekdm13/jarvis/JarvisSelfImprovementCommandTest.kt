@@ -66,6 +66,15 @@ class JarvisSelfImprovementCommandTest {
     }
 
     @Test
+    fun newlyApprovedMissionWaitsForDedicatedHostInsteadOfAssumingTermuxExecution() {
+        val mission = JarvisSelfImprovementCommand.createApprovedMission("Jarvis, improve yourself")
+        assertEquals(
+            JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST,
+            mission.executionState
+        )
+    }
+
+    @Test
     fun topicDirectedMissionUsesTheRequestedCapabilityAsItsGoal() {
         val mission = JarvisSelfImprovementCommand.createApprovedMission("Jarvis, improve on food science")
         assertEquals("Improve this JARVIS capability immediately: food science", mission.goal)

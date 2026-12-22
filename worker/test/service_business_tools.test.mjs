@@ -8,7 +8,8 @@ function registerCapability(registry, name) {
     name,
     version: "1.0.0",
     description: "Acceptance fixture for an implemented capability.",
-    requiredScopes: [],
+    requiredScopes: /^(?:google|marketplace)\./.test(name) && /\.(?:create|write|share|submit)$/.test(name)
+      ? ["owner:approval"] : [],
     timeoutMs: 500,
     idempotent: true,
     validate: (input) => input !== null && typeof input === "object" && !Array.isArray(input),
@@ -21,6 +22,15 @@ test("business service discovery drafts only offers backed by registered special
   registerCapability(registry, "research.run");
   registerCapability(registry, "research.compare");
   registerCapability(registry, "food.calculate");
+  registerCapability(registry, "business.research.deliver");
+  registerCapability(registry, "google.sheets.create");
+  registerCapability(registry, "google.sheets.write");
+  registerCapability(registry, "google.sheets.share");
+  registerCapability(registry, "owner.session.verify");
+  registerCapability(registry, "income.delegation.policy.read");
+  registerCapability(registry, "artifacts.create");
+  registerCapability(registry, "artifacts.validate");
+  registerCapability(registry, "marketplace.deliverables.submit");
   registerCapability(registry, "freelance.evaluate");
   registerCapability(registry, "freelance.proposal.draft");
   registerServiceBusinessTools(registry);
@@ -33,7 +43,10 @@ test("business service discovery drafts only offers backed by registered special
   assert.equal(result.ok, true);
   assert.equal(registry.list().find((tool) => tool.name === "business.services.discover").hasPostconditionVerifier, true);
   assert.equal(result.data.owner, "Faizan");
-  assert.equal(result.data.offers.length, 4);
+  assert.equal(result.data.executionOperator, "JARVIS");
+  assert.equal(result.data.capabilityAssessmentBasis, "verified_registered_jarvis_tools_not_owner_qualifications");
+  assert.equal(result.data.platformDisclosurePolicy, "follow_platform_identity_and_ai_assistance_rules");
+  assert.equal(result.data.offers.length, 5);
   assert.ok(result.data.offers.every((offer) => offer.listingStatus === "draft_for_owner_review"));
   assert.ok(result.data.offers.every((offer) => offer.capabilityTools.length > 0));
   assert.ok(result.data.offers.every((offer) => offer.ownerApprovalRequired.length > 0));
@@ -54,6 +67,36 @@ test("business service discovery never advertises a capability whose specialist 
   assert.equal(result.ok, true);
   assert.deepEqual(result.data.offers.map((offer) => offer.id), ["research-briefs"]);
   assert.ok(result.data.notYetSellable.length >= 3);
+});
+
+
+test("lead-generation service is not advertised until Google Sheets delivery is connected", async () => {
+  const registry = new ToolRegistry();
+  registerCapability(registry, "business.research.deliver");
+  registerServiceBusinessTools(registry);
+  const result = await registry.execute("business.services.discover", {
+    ownerName: "Faizan",
+    targetMarket: "international freelance marketplaces",
+  }, { grantedScopes: [], requestId: "business-service-sheets-gap" });
+  assert.equal(result.ok, true);
+  assert.ok(!result.data.offers.some((offer) => offer.id === "business-lead-generation"));
+});
+
+test("lead-generation service is not advertised with Sheets alone when owner auth and delivery are missing", async () => {
+  const registry = new ToolRegistry();
+  for (const name of [
+    "business.research.deliver",
+    "google.sheets.create",
+    "google.sheets.write",
+    "google.sheets.share",
+  ]) registerCapability(registry, name);
+  registerServiceBusinessTools(registry);
+  const result = await registry.execute("business.services.discover", {
+    ownerName: "Faizan",
+    targetMarket: "international freelance marketplaces",
+  }, { grantedScopes: [], requestId: "business-service-owner-auth-gap" });
+  assert.equal(result.ok, true);
+  assert.ok(!result.data.offers.some((offer) => offer.id === "business-lead-generation"));
 });
 
 test("business service discovery rejects malformed owner and market inputs", async () => {

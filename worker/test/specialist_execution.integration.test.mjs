@@ -96,7 +96,7 @@ test("specialist mission preflights a protected later action before research can
     name: "account.update",
     version: "1.0.0",
     description: "A protected account action used to verify fail-closed preflight.",
-    requiredScopes: ["account:write"],
+    requiredScopes: ["account:write", "owner:approval"],
     timeoutMs: 500,
     idempotent: false,
     validate: (input) => input !== null && typeof input === "object" && !Array.isArray(input),

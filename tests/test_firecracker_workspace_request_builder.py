@@ -50,7 +50,7 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def _make_approval(self):
+    def _make_approval(self, command_profile="python-tests"):
         approval = {
             "schema_version": 1,
             "owner_id": "owner-1",
@@ -59,7 +59,7 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
             "task_id": "specialist-voice",
             "workspace_digest": "0" * 64,
             "fencing_token": "b" * 64,
-            "command_profile": "python-tests",
+            "command_profile": command_profile,
             "allowed_paths": ["scripts", "tests"],
             "resource_limits": {
                 "cpu_millis": 1000,
@@ -102,8 +102,8 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
                 "tasks": [{"id": "specialist-voice"}],
                 "execution_approval": approval or self.approval,
             },
-            checks=["python_tests"],
-            profiles=["python-tests"],
+            checks=[{"python-tests": "python_tests", "python-compile": "python_compile", "worker-specialists": "worker_specialist_tests"}[(approval or self.approval)["command_profile"]]],
+            profiles=[(approval or self.approval)["command_profile"]],
             base_revision="c" * 40,
         )
 
@@ -117,6 +117,18 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
         self.assertEqual(set(self.files), set(request.payloads))
         self.assertEqual(1, len(self.ledger.registrations))
         self.assertEqual("attempt-001", self.ledger.registrations[0]["attempt_id"])
+
+    def test_owner_approved_python_compile_profile_is_accepted(self):
+        approval = self._make_approval(command_profile="python-compile")
+        request = self._build(approval)
+        self.assertEqual("python-compile", request.command_profile)
+        self.assertEqual(1, len(self.ledger.registrations))
+
+    def test_owner_approved_worker_specialist_profile_is_accepted(self):
+        approval = self._make_approval(command_profile="worker-specialists")
+        request = self._build(approval)
+        self.assertEqual("worker-specialists", request.command_profile)
+        self.assertEqual(1, len(self.ledger.registrations))
 
     def test_changed_workspace_cannot_reuse_owner_approval(self):
         (self.root / "scripts" / "voice.py").write_bytes(b"changed after approval\n")

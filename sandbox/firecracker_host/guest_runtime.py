@@ -30,6 +30,13 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "import compileall; raise SystemExit("
         "not compileall.compile_dir('/workspace', quiet=1, force=True))",
     ),
+    # The host precompiles the TypeScript-backed integration suite into a
+    # standalone ESM bundle. The guest runs JavaScript only: no guest-side
+    # TypeScript/WASM compiler is needed under MemoryDenyWriteExecute.
+    "worker-specialists": (
+        "/usr/bin/node", "--jitless", "--test",
+        "worker/test/specialist_execution.integration.test.mjs",
+    ),
 }
 
 
@@ -176,7 +183,12 @@ class FixedProfileExecutor:
                         raise GuestInitError("Guest command exceeded its output budget.")
                 if process.poll() is not None and not selector.get_map():
                     break
-            return int(process.returncode), bytes(output)
+            # subprocess uses negative return codes for signal termination.
+            # Normalize them so the guest protocol can report failure safely.
+            returncode = int(process.returncode)
+            if returncode < 0:
+                returncode = min(255, 128 + (-returncode))
+            return returncode, bytes(output)
         finally:
             selector.close()
             if process.poll() is None:

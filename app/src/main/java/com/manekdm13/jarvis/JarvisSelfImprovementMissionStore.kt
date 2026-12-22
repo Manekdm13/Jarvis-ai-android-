@@ -19,7 +19,12 @@ import javax.crypto.spec.GCMParameterSpec
  * A mission is runnable only when its explicit user approval is persisted and its
  * expiry is still in the future. Corrupt data is preserved and mutations fail closed.
  */
-internal class JarvisSelfImprovementMissionStore(context: Context) {
+internal interface JarvisSelfImprovementMissionAuthorizationRepository {
+    fun findDedicatedHostQualifiedMissions(nowMillis: Long): List<JarvisSelfImprovementMission>
+}
+
+internal class JarvisSelfImprovementMissionStore(context: Context) :
+    JarvisSelfImprovementMissionAuthorizationRepository {
     private val preferences = context.applicationContext
         .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
@@ -37,14 +42,49 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         }
     }
 
-    fun findRunnable(nowMillis: Long): List<JarvisSelfImprovementMission> =
-        loadAll().filter { it.approvedByUser && it.expiresAtMillis > nowMillis }
+    /** Only missions whose persisted state was advanced after dedicated-host qualification may execute. */
+    override fun findDedicatedHostQualifiedMissions(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED
+        }
+
+    /**
+     * Return owner-approved missions that are still waiting for the external
+     * dedicated-host gate. This never changes their execution state; a caller
+     * must independently query the Worker readiness gate and supply a fresh,
+     * host-verifiable per-attempt owner approval before dispatch.
+     */
+    fun findApprovedWaitingForDedicatedHostMissions(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST
+        }
+
+    /** Only explicitly recorded pre-gate Termux missions may use its pause queue. */
+    fun findLegacyTermuxMissionsToPause(nowMillis: Long): List<JarvisSelfImprovementMission> =
+        loadAll().filter {
+            it.approvedByUser &&
+                it.expiresAtMillis > nowMillis &&
+                it.executionState == JarvisSelfImprovementExecutionState.LEGACY_TERMUX_DISPATCHED
+        }
 
     fun save(mission: JarvisSelfImprovementMission) = synchronized(LOCK) {
+        JarvisSelfImprovementMissionPersistencePolicy.requireLocalSaveAllowed(mission)
         val existing = loadForMutation()
-        val updated = existing.filterNot { it.id == mission.id } + mission
-        require(updated.size <= MAX_MISSIONS) { "The mission ledger is full; archive an old mission first." }
-        write(updated)
+        val previous = existing.firstOrNull { it.id == mission.id }
+        if (previous != null) {
+            require(previous == mission) {
+                "Mission IDs are immutable. Replacing an authorization envelope requires a new mission ID."
+            }
+            // Re-saving an identical envelope is retry-safe; it never changes the
+            // approved goal, lifetime, limits, paths, or domains under the same ID.
+            return@synchronized
+        }
+        require(existing.size < MAX_MISSIONS) { "The mission ledger is full; archive an old mission first." }
+        write(existing + mission)
     }
 
     /** Revocation is durable and does not erase the mission's audit record. */
@@ -85,7 +125,25 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 allowedDomains = parsedDomains,
                 allowedPaths = item.optJSONArray("allowedPaths")?.let { paths ->
                     (0 until paths.length()).map { paths.getString(it) }.toSet()
-                } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS
+                } ?: JarvisSelfImprovementMission.DEFAULT_ALLOWED_PATHS,
+                // Previous versions persisted the approval before attempting
+                // Termux dispatch, so a missing state is not proof that a task
+                // reached Termux. Migrate unknown records to the safe waiting state.
+                executionState = JarvisSelfImprovementExecutionState.valueOf(
+                    item.optString(
+                        "executionState",
+                        JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST.name
+                    )
+                ).let { persistedState ->
+                    // A locally persisted enum is not host attestation. Older app
+                    // versions could store this flag without a signed qualification
+                    // receipt, so never trust it during recovery.
+                    if (persistedState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED) {
+                        JarvisSelfImprovementExecutionState.WAITING_FOR_DEDICATED_HOST
+                    } else {
+                        persistedState
+                    }
+                }
             )
         }
         require(missions.map { it.id }.distinct().size == missions.size) { "Mission ledger contains duplicate IDs." }
@@ -110,6 +168,7 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
                 put("allowedPaths", JSONArray().apply {
                     mission.allowedPaths.sorted().forEach { put(it) }
                 })
+                put("executionState", mission.executionState.name)
             })
         }
         val encrypted = encrypt(array.toString())
@@ -163,5 +222,15 @@ internal class JarvisSelfImprovementMissionStore(context: Context) {
         const val IV_LENGTH = 12
         const val TAG_LENGTH_BITS = 128
         const val MAX_MISSIONS = 25
+    }
+}
+
+
+/** Local persistence cannot assert that an external dedicated host has been qualified. */
+internal object JarvisSelfImprovementMissionPersistencePolicy {
+    fun requireLocalSaveAllowed(mission: JarvisSelfImprovementMission) {
+        require(mission.executionState != JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED) {
+            "Dedicated-host qualification requires a verified host attestation; local mission saves cannot promote execution state."
+        }
     }
 }

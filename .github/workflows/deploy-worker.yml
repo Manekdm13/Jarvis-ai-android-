@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: "Exact CI-verified source commit to deploy"
+        description: "Exact 40-character source commit already merged into main and fully CI-verified"
         required: true
-        default: "ac5b26a549827972815e385601258947263b9941"
         type: string
       deploy_production:
         description: "Confirm production D1 migrations and Cloudflare Worker deployment"
@@ -16,10 +15,11 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.source_ref == 'ac5b26a549827972815e385601258947263b9941'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.source_ref != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -27,6 +27,52 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - name: Verify exact source is on main and every production gate passed
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_ref must be an exact 40-character lowercase commit SHA."
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$SOURCE_REF" origin/main; then
+            echo "::error::The selected source commit is not merged into main."
+            exit 1
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF/check-runs?per_page=100" > checks.json
+          node - checks.json <<'NODE'
+          const fs = require("node:fs");
+          const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
+          const required = [
+            "worker-validation",
+            "income-research-validation",
+            "worker-typecheck",
+            "build",
+            "emulator-smoke-test",
+            "live-self-improvement-integration",
+            "live-browser-run",
+            "firecracker-unit-tests",
+            "guest-image-build",
+            "firecracker-kvm-vsock-smoke"
+          ];
+          for (const name of required) {
+            const runs = checks.filter((check) => check.name === name)
+              .sort((a, b) => Date.parse(b.completed_at || b.started_at || 0) - Date.parse(a.completed_at || a.started_at || 0));
+            const latest = runs[0];
+            if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+              throw new Error("Production deployment blocked: latest required check '" + name +
+                "' is missing or not successful (status=" + (latest?.status || "missing") +
+                ", conclusion=" + (latest?.conclusion || "missing") + ").");
+            }
+          }
+          console.log("Exact merged source commit passed all required Android, Worker, live gateway and Firecracker checks.");
+          NODE
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -43,6 +89,126 @@ jobs:
           npm test
           npm run typecheck
 
+      - name: Verify production Firecracker host identity is qualified and paired
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          HOST_DEVICE_ID: ${{ vars.JARVIS_FIRECRACKER_HOST_DEVICE_ID }}
+          HOST_QUALIFIED: ${{ vars.JARVIS_FIRECRACKER_HOST_QUALIFIED }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          if [[ "$HOST_QUALIFIED" != "true" ]]; then
+            echo "::error::Production deploy blocked: JARVIS_FIRECRACKER_HOST_QUALIFIED must be true only after independent host qualification."
+            exit 1
+          fi
+          if [[ ! "$HOST_DEVICE_ID" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::Production deploy blocked: set JARVIS_FIRECRACKER_HOST_DEVICE_ID to the dedicated host's enrolled device ID."
+            exit 1
+          fi
+          export SQL="SELECT COUNT(*) AS host_ready FROM devices d JOIN device_app_keys k ON k.device_id = d.device_id WHERE d.device_id = '$HOST_DEVICE_ID' AND d.revoked_at IS NULL AND k.revoked_at IS NULL AND length(d.token_hash) > 0 AND length(k.public_key_jwk) > 0 AND d.last_seen_at IS NOT NULL AND datetime(d.last_seen_at) >= datetime('now', '-5 minutes')"
+          BODY="$(node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))' )"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/63240602-5f29-49a0-be97-c210ff4c6275/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const data = JSON.parse(process.env.RESPONSE || "{}");
+          const count = data.result?.[0]?.results?.[0]?.host_ready;
+          if (data.success !== true || count !== 1) {
+            throw new Error("Production deploy blocked: dedicated host device must have one active device record and paired P-256 app key.");
+          }
+          console.log("Dedicated host device record and paired P-256 key are active.");
+          NODE
+
+      - name: Verify owner approval, income qualification and PPH bindings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          CLOUDFLARE_SCRIPT_NAME: jarvis-ai-gateway
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          BASE="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$CLOUDFLARE_SCRIPT_NAME"
+          SETTINGS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/settings")"
+          SECRETS_JSON="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$BASE/secrets")"
+          BINDINGS_META="$(printf '%s' "$SETTINGS_JSON" | jq -ce '{success, bindings: [.result.bindings[]? | {name, type}]}')"
+          SECRET_META="$(printf '%s' "$SECRETS_JSON" | jq -ce '{success, secrets: [.result[]? | {name, type}]}')"
+          export BINDINGS_META SECRET_META
+          node <<'NODE'
+          const settings = JSON.parse(process.env.BINDINGS_META || "{}");
+          const secretResponse = JSON.parse(process.env.SECRET_META || "{}");
+          if (settings.success !== true || secretResponse.success !== true) {
+            throw new Error("Could not verify the deployed Worker binding names. No migrations were applied.");
+          }
+          const bindings = settings.bindings || [];
+          const bindingByName = new Map(bindings.map(binding => [binding.name, binding]));
+          const requiredBindings = [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "JARVIS_OWNER_APPROVAL_OWNER_ID",
+            "JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_OWNER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_ISSUER_ID",
+            "INCOME_OPERATOR_QUALIFICATION_SIGNING_KEY_ID",
+            "PPH_API_KEY"
+          ];
+          for (const name of requiredBindings) {
+            if (!bindingByName.has(name)) {
+              throw new Error("Production deployment blocked: required Worker binding '" + name + "' is not configured.");
+            }
+          }
+          const secretNames = new Set((secretResponse.secrets || []).map(secret => secret.name));
+          const requiredSecretNames = [
+            "JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK",
+            "INCOME_OPERATOR_QUALIFICATION_ATTESTATION",
+            "INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK",
+            "PPH_API_KEY"
+          ];
+          for (const name of requiredSecretNames) {
+            if (!secretNames.has(name) || bindingByName.get(name)?.type !== "secret_text") {
+              throw new Error("Production deployment blocked: sensitive Worker binding '" + name + "' must be configured as a secret_text binding.");
+            }
+          }
+          console.log("Required owner-approval, independent income-qualification, and PPH binding names/types are present. Secret values were not read.");
+          NODE
+
+      - name: Capture pre-migration D1 Time Travel bookmark
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          NO_COLOR: "1"
+          CI: "true"
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "::error::Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
+          INFO="$(npx wrangler d1 time-travel info jarvis-device-bridge 2>&1)" || {
+            printf '%s\n' "$INFO"
+            echo "::error::Production migration blocked: could not obtain a D1 Time Travel recovery bookmark."
+            exit 1
+          }
+          printf '%s\n' "$INFO"
+          BOOKMARK="$(printf '%s\n' "$INFO" | sed -n "s/.*current bookmark is '\([^']*\)'.*/\1/p" | tail -n 1)"
+          if [[ ! "$BOOKMARK" =~ ^[A-Za-z0-9-]{20,100}$ ]]; then
+            echo "::error::Production migration blocked: the current D1 Time Travel bookmark could not be parsed."
+            exit 1
+          fi
+          {
+            echo "### Pre-migration D1 recovery point"
+            echo "Database: `jarvis-device-bridge`"
+            echo "Time Travel bookmark: `$BOOKMARK`"
+            echo "Captured immediately before migrations. A restore is destructive and must be separately approved."
+            echo "Manual recovery command (do not run without incident approval): `npx wrangler d1 time-travel restore jarvis-device-bridge --bookmark=$BOOKMARK`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Apply pending additive D1 migrations
         working-directory: worker
         env:
@@ -54,11 +220,57 @@ jobs:
           npx wrangler d1 migrations apply jarvis-device-bridge --remote
           npx wrangler d1 migrations list jarvis-device-bridge --remote
 
-      - name: Deploy gateway with existing production bindings and secrets
+      - name: Verify migrated D1 schema before deploying gateway
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          D1_DATABASE_ID: 63240602-5f29-49a0-be97-c210ff4c6275
+        run: |
+          set -euo pipefail
+          SQL="SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('income_artifacts','jarvis_missions','jarvis_mission_tasks','jarvis_mission_events','jarvis_mission_attempts','jarvis_capabilities','jarvis_mission_handoffs','jarvis_mission_capability_evidence','owner_action_approvals')"
+          BODY="$(SQL="$SQL" node -e 'process.stdout.write(JSON.stringify({sql: process.env.SQL}))')"
+          RESPONSE="$(curl --fail --silent --show-error \
+            -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/query" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$BODY")"
+          export RESPONSE
+          node <<'NODE'
+          const response = JSON.parse(process.env.RESPONSE || "{}");
+          if (response.success !== true) {
+            throw new Error("Production deployment blocked: D1 schema verification query failed.");
+          }
+          const rows = response.result?.[0]?.results || [];
+          const existing = new Set(rows.map(row => row.name));
+          const required = [
+            "income_artifacts",
+            "jarvis_missions",
+            "jarvis_mission_tasks",
+            "jarvis_mission_events",
+            "jarvis_mission_attempts",
+            "jarvis_capabilities",
+            "jarvis_mission_handoffs",
+            "jarvis_mission_capability_evidence",
+            "owner_action_approvals"
+          ];
+          const missing = required.filter(name => !existing.has(name));
+          if (missing.length) {
+            throw new Error("Production deployment blocked: expected migrated D1 tables are missing: " + missing.join(", "));
+          }
+          console.log("All income-artifact, canonical-mission and one-time owner-approval tables exist.");
+          NODE
+
+      - name: Deploy gateway with existing production bindings, secrets, and host readiness variables
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 062179a4bcf7eb2f04f18a486eae2994
+          HOST_DEVICE_ID: ${{ vars.JARVIS_FIRECRACKER_HOST_DEVICE_ID }}
+          HOST_QUALIFIED: ${{ vars.JARVIS_FIRECRACKER_HOST_QUALIFIED }}
         run: |
+          set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing repository secret CLOUDFLARE_API_TOKEN" && exit 1)
-          npx wrangler deploy
+          # These are the same GitHub repository variables checked against D1
+          # immediately before deployment. Pass them into the Worker runtime;
+          # GitHub Actions variables are not automatically Worker bindings.
+          npx wrangler deploy --var "JARVIS_FIRECRACKER_HOST_DEVICE_ID:'$HOST_DEVICE_ID'" "JARVIS_FIRECRACKER_HOST_QUALIFIED:'$HOST_QUALIFIED'"

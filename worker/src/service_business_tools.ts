@@ -13,6 +13,9 @@ type ServiceOffer = {
 };
 type ServiceDiscoveryOutput = {
   owner: string;
+  executionOperator: "JARVIS";
+  capabilityAssessmentBasis: "verified_registered_jarvis_tools_not_owner_qualifications";
+  platformDisclosurePolicy: "follow_platform_identity_and_ai_assistance_rules";
   market: string;
   assessedAt: string;
   offers: ServiceOffer[];
@@ -43,6 +46,19 @@ const SERVICE_BLUEPRINTS: Array<{
     approvals: ["Approve comparison criteria and sources.", "Review claims before delivery."],
   },
   {
+    id: "business-lead-generation",
+    title: "Source-linked business lead research",
+    description: "Research target companies and publicly listed business contacts, capture explicitly published decision-maker names and roles, and produce a source-linked Google Sheet with a CSV export.",
+    requiredTools: [
+      "business.research.deliver", "google.sheets.create", "google.sheets.write", "google.sheets.share",
+      "owner.session.verify", "income.delegation.policy.read",
+      "artifacts.create", "artifacts.validate", "marketplace.deliverables.submit",
+    ],
+    keywords: ["lead generation", "business research", "prospecting", "companies", "contacts"],
+    boundary: "JARVIS gathers public-source candidates and can create a short-lived downloadable CSV. Relevance scores are term-overlap indicators, not proof of fit; all contacts and company identities remain unverified until reviewed. No outreach, scraping behind login, or personal contact inference.",
+    approvals: ["Confirm the client's exact lead criteria, permitted contact fields and deadline.", "Review the completed source-linked file and approve external delivery."],
+  },
+  {
     id: "food-calculation",
     title: "Food formulation and process calculations",
     description: "Perform supported food-science calculations with explicit inputs, units and checked results.",
@@ -54,10 +70,10 @@ const SERVICE_BLUEPRINTS: Array<{
   {
     id: "freelance-proposals",
     title: "Truthful freelance proposal preparation",
-    description: "Screen a supplied project listing and prepare a tailored proposal using only owner-provided experience facts.",
+    description: "Prepare truthful proposals for work JARVIS can demonstrably perform, using the owner-owned profile for account identity and only verified owner facts for personal credentials.",
     requiredTools: ["freelance.evaluate", "freelance.proposal.draft"],
     keywords: ["freelance", "proposal", "upwork", "client", "application"],
-    boundary: "This prepares drafts only; it does not prove qualifications, contact clients, submit proposals or accept contracts.",
+    boundary: "This prepares drafts only. JARVIS capability is assessed from tested tools and execution evidence, not inferred from the owner’s qualifications. The owner profile remains the account identity; platform identity and AI-assistance disclosure rules must be followed. No client contact, submission or contract acceptance occurs here.",
     approvals: ["Verify the listing and every profile claim.", "Approve any external submission explicitly."],
   },
 ];
@@ -88,6 +104,7 @@ export function discoverSellableServiceDrafts(
     ownerApprovalRequired: [...blueprint.approvals],
   }));
   const notYetSellable = [
+    "Business lead-generation jobs requiring a Google Sheet are not yet sellable: Google Sheets OAuth, an authenticated owner session and safe client-sharing approval are not connected.",
     "Website and app development: no complete build, deployment and client-delivery toolchain is registered yet.",
     "Automated marketplace publishing, client messaging, contract acceptance and paid-order management are not implemented.",
     "Payment collection, payout reconciliation and withdrawals are not implemented.",
@@ -95,6 +112,9 @@ export function discoverSellableServiceDrafts(
   ];
   return {
     owner: input.ownerName.trim(),
+    executionOperator: "JARVIS",
+    capabilityAssessmentBasis: "verified_registered_jarvis_tools_not_owner_qualifications",
+    platformDisclosurePolicy: "follow_platform_identity_and_ai_assistance_rules",
     market: input.targetMarket.trim(),
     assessedAt: new Date().toISOString(),
     offers,
@@ -117,6 +137,9 @@ export function registerServiceBusinessTools(registry: ToolRegistry): void {
     verify: (input, output) => {
       const expected = discoverSellableServiceDrafts(input, registry.list());
       return output.owner === expected.owner &&
+        output.executionOperator === "JARVIS" &&
+        output.capabilityAssessmentBasis === "verified_registered_jarvis_tools_not_owner_qualifications" &&
+        output.platformDisclosurePolicy === "follow_platform_identity_and_ai_assistance_rules" &&
         output.market === expected.market &&
         Number.isFinite(Date.parse(output.assessedAt)) &&
         JSON.stringify(output.offers) === JSON.stringify(expected.offers) &&

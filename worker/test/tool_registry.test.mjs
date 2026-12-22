@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ToolRegistry, MemoryIdempotencyStore, ToolExecutionError } from "../src/tool_registry.ts";
+import { ToolRegistry, MemoryIdempotencyStore, MemoryOwnerApprovalConsumptionStore, ToolExecutionError } from "../src/tool_registry.ts";
 
 const numberInput = (value) => value && typeof value === "object" &&
   !Array.isArray(value) && typeof value.value === "number" && Number.isFinite(value.value);
@@ -155,4 +155,199 @@ test("registry rejects duplicate and unsafe tool definitions", () => {
   assert.throws(() => registry.register(definition()), /already registered/);
   assert.throws(() => new ToolRegistry().register(definition({ name: "math;delete" })), /dotted identifier/);
   assert.throws(() => new ToolRegistry().register(definition({ timeoutMs: 1 })), /timeout/);
+});
+
+test("consequential marketplace and payment tools cannot register without owner approval scope", () => {
+  const sensitiveNames = [
+    "marketplace.upwork.proposals.submit",
+    "marketplace.fiverr.inbox.message.send",
+    "google.sheets.share",
+    "google.sheets.write",
+    "payout.destination.update",
+    "payout.adapter.withdrawal.submit",
+    "payment.transfer",
+    "device.apps.install",
+  ];
+  for (const name of sensitiveNames) {
+    assert.throws(
+      () => new ToolRegistry().register(definition({ name, requiredScopes: ["marketplace:write"] })),
+      /owner:approval scope/
+    );
+  }
+});
+
+test("consequential tools with owner approval scope still fail closed for public chat's empty scope set", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    name: "marketplace.upwork.proposals.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const publicChatAttempt = await registry.execute(
+    "marketplace.upwork.proposals.submit", { value: 1 }, { grantedScopes: [] }
+  );
+  assert.equal(publicChatAttempt.ok, false);
+  assert.match(publicChatAttempt.error, /authorization denied/);
+  assert.equal(calls, 0);
+
+  const partialAttempt = await registry.execute(
+    "marketplace.upwork.proposals.submit", { value: 1 },
+    { grantedScopes: ["marketplace:write"] }
+  );
+  assert.equal(partialAttempt.ok, false);
+  assert.equal(calls, 0);
+});
+
+test("private research preparation remains available without an owner approval scope", () => {
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    name: "business.research.deliver",
+    requiredScopes: [],
+  }));
+  assert.equal(registry.list()[0].name, "business.research.deliver");
+});
+
+test("owner approval must match the exact consequential tool and canonical input", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry(new MemoryIdempotencyStore(), new MemoryOwnerApprovalConsumptionStore());
+  registry.register(definition({
+    name: "marketplace.upwork.proposal.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const approval = {
+    approvalId: "approval-123456",
+    toolName: "marketplace.upwork.proposal.submit",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 120_000,
+  };
+  const missing = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"] }
+  );
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /exact tool and input/);
+
+  const wrongInput = await registry.execute(
+    approval.toolName, { value: 2 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: approval }
+  );
+  assert.equal(wrongInput.ok, false);
+  assert.equal(calls, 0);
+
+  const wrongTool = await registry.execute(
+    "marketplace.upwork.proposal.submit", { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: { ...approval, toolName: "marketplace.upwork.proposal.cancel" } }
+  );
+  assert.equal(wrongTool.ok, false);
+  assert.equal(calls, 0);
+
+  const expired = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: { ...approval, expiresAt: Date.now() - 1 } }
+  );
+  assert.equal(expired.ok, false);
+  assert.equal(calls, 0);
+
+  const approved = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: approval }
+  );
+  assert.equal(approved.ok, true);
+  assert.equal(calls, 1);
+
+  const replay = await registry.execute(
+    approval.toolName, { value: 1 },
+    { grantedScopes: ["owner:approval", "marketplace:write"], ownerApproval: approval }
+  );
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/);
+  assert.equal(calls, 1);
+});
+
+test("an explicitly declared owner:approval scope enforces exact approval and durable one-time consumption even for non-heuristic names", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry(new MemoryIdempotencyStore(), new MemoryOwnerApprovalConsumptionStore());
+  registry.register(definition({
+    name: "business.research.deliver",
+    requiredScopes: ["owner:approval"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const approval = {
+    approvalId: "approval-explicit-scope-123",
+    toolName: "business.research.deliver",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 60_000,
+  };
+  const options = { grantedScopes: ["owner:approval"], ownerApproval: approval };
+
+  const missing = await registry.execute(approval.toolName, { value: 1 }, {
+    grantedScopes: ["owner:approval"],
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /exact tool and input/);
+  assert.equal(calls, 0);
+
+  const approved = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(approved.ok, true);
+  assert.equal(calls, 1);
+
+  const replay = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/);
+  assert.equal(calls, 1);
+});
+
+test("consequential execution fails closed without durable approval consumption storage", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry();
+  registry.register(definition({
+    name: "marketplace.upwork.proposal.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => { calls += 1; return { result: 1 }; },
+  }));
+  const approval = {
+    approvalId: "approval-no-store-123",
+    toolName: "marketplace.upwork.proposal.submit",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 60_000,
+  };
+  const result = await registry.execute(approval.toolName, { value: 1 }, {
+    grantedScopes: ["owner:approval", "marketplace:write"],
+    ownerApproval: approval,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /storage is unavailable/);
+  assert.equal(calls, 0);
+});
+
+test("failed consequential action consumes its owner approval and requires a fresh one", async () => {
+  let calls = 0;
+  const registry = new ToolRegistry(new MemoryIdempotencyStore(), new MemoryOwnerApprovalConsumptionStore());
+  registry.register(definition({
+    name: "marketplace.upwork.proposal.submit",
+    requiredScopes: ["owner:approval", "marketplace:write"],
+    execute: async () => {
+      calls += 1;
+      throw new ToolExecutionError("Marketplace temporarily unavailable.");
+    },
+  }));
+  const approval = {
+    approvalId: "approval-failed-action-123",
+    toolName: "marketplace.upwork.proposal.submit",
+    inputCanonical: '{"value":1}',
+    expiresAt: Date.now() + 60_000,
+  };
+  const options = {
+    grantedScopes: ["owner:approval", "marketplace:write"],
+    ownerApproval: approval,
+  };
+  const first = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(first.ok, false);
+  assert.match(first.error, /temporarily unavailable/);
+  const replay = await registry.execute(approval.toolName, { value: 1 }, options);
+  assert.equal(replay.ok, false);
+  assert.match(replay.error, /already consumed/);
+  assert.equal(calls, 1);
 });

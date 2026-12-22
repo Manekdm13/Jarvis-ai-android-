@@ -74,7 +74,7 @@ data class JarvisSelfImprovementExecutionResult(
  * the persisted mission envelope. Consequential actions are intentionally absent.
  */
 internal class JarvisSelfImprovementExecutionBridge(
-    private val missions: JarvisSelfImprovementMissionStore,
+    private val missions: JarvisSelfImprovementMissionAuthorizationRepository,
     private val coordinator: JarvisSelfImprovementCoordinator
 ) {
     fun execute(
@@ -91,6 +91,9 @@ internal class JarvisSelfImprovementExecutionBridge(
         require(maxIterations in 1..MAX_ITERATIONS_LIMIT)
         require(steps.isNotEmpty())
         require(mission.approvedByUser) { "An explicitly approved mission is required." }
+        check(mission.executionState == JarvisSelfImprovementExecutionState.DEDICATED_HOST_QUALIFIED) {
+            "Self-improvement execution is blocked until the dedicated host is independently qualified."
+        }
         require(mission.createdAtMillis <= currentTimeMillis() && mission.expiresAtMillis > currentTimeMillis()) {
             "The self-improvement mission is not currently valid."
         }
@@ -98,7 +101,7 @@ internal class JarvisSelfImprovementExecutionBridge(
         // Approval is a trust boundary: execution may consume only a mission that was
         // persisted by the explicit approval flow before this worker was started.
         // Never turn a caller-supplied approvedByUser flag into a new authorization grant.
-        val persisted = missions.findRunnable(currentTimeMillis()).firstOrNull { it.id == mission.id }
+        val persisted = missions.findDedicatedHostQualifiedMissions(currentTimeMillis()).firstOrNull { it.id == mission.id }
             ?: error("An explicitly approved, persisted mission is required before execution.")
         require(persisted == mission) {
             "The requested mission does not exactly match its persisted approved authorization envelope."
@@ -183,9 +186,9 @@ internal class JarvisSelfImprovementExecutionBridge(
         approvals: JarvisActionApprovalLedger,
         nowMillis: Long
     ) {
-        val stillRunnable = missions.findRunnable(nowMillis).firstOrNull { it.id == mission.id }
-            ?: error("The self-improvement mission approval was revoked or expired during execution.")
-        require(stillRunnable == mission) {
+        val stillQualified = missions.findDedicatedHostQualifiedMissions(nowMillis).firstOrNull { it.id == mission.id }
+            ?: error("The self-improvement mission approval was revoked, expired, or its dedicated-host qualification was withdrawn during execution.")
+        require(stillQualified == mission) {
             "The persisted self-improvement authorization changed during execution."
         }
         val action = JarvisAgentAction(
