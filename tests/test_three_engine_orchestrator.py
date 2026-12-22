@@ -52,6 +52,7 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                     "validation_attempt_id": "attempt-orchestrator-001",
                     "validation_receipt_sha256": "f" * 64,
                     "validation_workspace_digest": "c" * 64,
+                    "validation_file_sha256": {"app/src/main/Foo.kt": "1" * 64},
                     "evidence": "Tests passed."}
         result = orchestrator.execute_evaluated_cycle(self.decision, self.engine, execute)
         self.assertEqual([1], observed)
@@ -80,6 +81,10 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "validation_attempt_id": "attempt-e2e-001",
                 "validation_receipt_sha256": "f" * 64,
                 "validation_workspace_digest": "c" * 64,
+                "validation_file_sha256": {
+                    "app/src/main/Voice.kt": "1" * 64,
+                    "app/src/test/VoiceTest.kt": "2" * 64,
+                },
             }
 
         result = orchestrator.execute_evaluated_cycle(decision, self.engine, execute)
@@ -99,6 +104,10 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "validation_attempt_id": "attempt-voice-001",
                 "validation_receipt_sha256": "e" * 64,
                 "validation_workspace_digest": "a" * 64,
+                "validation_file_sha256": {
+                    "scripts/voice.py": "1" * 64,
+                    "tests/test_voice.py": "2" * 64,
+                },
             },
         )
         handoff = result["engine_handoffs"]["self_improvement"]
@@ -170,6 +179,9 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "validation_attempt_id": "attempt-candidate-001",
                 "validation_receipt_sha256": "a" * 64,
                 "validation_workspace_digest": "b" * 64,
+                "validation_file_sha256": _file_hashes(
+                    workspace, ["scripts/voice.py", "tests/test_voice.py"]
+                ),
                 "capability_candidate": {
                     "manifest": {
                         "name": "voice-capability-v1", "version": "1.0.0",
@@ -204,6 +216,9 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "validation_attempt_id": "attempt-candidate-mismatch",
                 "validation_receipt_sha256": "a" * 64,
                 "validation_workspace_digest": "b" * 64,
+                "validation_file_sha256": _file_hashes(
+                    workspace, ["scripts/voice.py", "tests/test_voice.py"]
+                ),
                 "capability_candidate": {
                     "manifest": {
                         "name": "voice-unbound", "version": "1.0.0",
@@ -239,6 +254,9 @@ class ThreeEngineOrchestrationTests(unittest.TestCase):
                 "validation_attempt_id": "attempt-candidate-workspace",
                 "validation_receipt_sha256": "e" * 64,
                 "validation_workspace_digest": "f" * 64,
+                "validation_file_sha256": _file_hashes(
+                    workspace, ["scripts/voice.py", "tests/test_voice.py"]
+                ),
                 "capability_candidate": {
                     "manifest": {
                         "name": "voice-other-workspace", "version": "1.0.0",
