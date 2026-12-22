@@ -187,6 +187,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         source = android.read_text(encoding="utf-8")
         self.assertIn(
             "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || "
+            "(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') || "
             "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')",
             source,
         )
