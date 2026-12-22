@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildPinnedMissionAttemptSnapshot,
+  verifyPinnedMissionHostResult,
+  MissionHostBridgeError,
+} from "../src/mission_host_bridge.ts";
+
+const now = 1_800_000_000_000;
+const mission = {
+  mission_id: "mission-bridge-001", owner_device_id: "redmi-owner",
+  state: "dispatching", revision: 7, contract_sha256: "a".repeat(64),
+  allowed_paths_json: JSON.stringify(["worker/src", "worker/test"]),
+  resource_limits_json: JSON.stringify({
+    cpu_millis: 1000, memory_bytes: 512 * 1024 * 1024, disk_bytes: 1024 ** 3,
+    pids: 64, wall_clock_ms: 60_000, output_bytes: 1024 * 1024,
+  }),
+};
+const task = {
+  task_id: "task-bridge-001", specialist_id: "coding.specialist",
+  postcondition: "The targeted tests pass and the patch is reviewed.",
+  risk: "medium", state: "assigned",
+};
+const approval = {
+  schema_version: 1, mission_id: mission.mission_id, task_id: task.task_id,
+  attempt_id: "attempt-bridge-001", owner_id: "faizan-owner",
+  signing_key_id: "owner-key-01", issued_at_ms: now - 1000, expires_at_ms: now + 60_000,
+  base_revision: "b".repeat(40), workspace_digest: "c".repeat(64),
+  command_profile: "python-tests", fencing_token: "d".repeat(64), signature: "owner-signature",
+};
+const attempt = {
+  attempt_id: approval.attempt_id, dispatch_id: "dispatch-bridge-001",
+  fencing_token: approval.fencing_token, lease_expires_at_ms: now + 30_000,
+  base_revision: approval.base_revision, workspace_sha256: approval.workspace_digest,
+  command_profile: "python-tests", checks: ["python_tests"],
+  host_identity: "jarvis-host-01", guest_image_sha256: "e".repeat(64),
+};
+async function snapshot(overrides = {}) {
+  return buildPinnedMissionAttemptSnapshot({
+    mission, task, attempt: { ...attempt, ...(overrides.attempt || {}) },
+    ownerApproval: { ...approval, ...(overrides.approval || {}) },
+    verifyOwnerApproval: async () => overrides.ownerVerified !== false,
+    nowMs: now,
+  });
+}
+
+test("builds a canonical snapshot only after exact owner approval verification", async () => {
+  const result = await snapshot();
+  assert.equal(result.snapshot.mission_revision, 7);
+  assert.equal(result.snapshot.task_id, task.task_id);
+  assert.equal(result.snapshot.owner_approval_sha256.length, 64);
+  assert.equal(result.snapshotSha256.length, 64);
+  assert.equal(JSON.parse(result.snapshotJson).attempt_id, attempt.attempt_id);
+});
+
+test("rejects stale, mismatched, unsupported, and unverified owner approvals", async () => {
+  await assert.rejects(snapshot({ ownerVerified: false }), MissionHostBridgeError);
+  await assert.rejects(snapshot({ approval: { task_id: "another-task" } }), /does not bind/);
+  await assert.rejects(snapshot({ approval: { expires_at_ms: now } }), /expired/);
+  await assert.rejects(snapshot({ attempt: { command_profile: "shell" } }), /fixed allowlisted check/);
+});
+
+test("accepts a host result only when the receipt binds the exact pinned attempt", async () => {
+  const pinned = await snapshot();
+  const receipt = {
+    schema_version: 1, attempt_id: attempt.attempt_id, task_id: task.task_id,
+    approval_scope_digest: pinned.snapshot.owner_approval_sha256,
+    workspace_digest: attempt.workspace_sha256, fencing_token: attempt.fencing_token,
+    network_policy: "deny_all", secrets_exposed: false, exit_code: 0,
+    teardown: { verified: true }, signing_key_id: "host-receipt-key", signature: "signed",
+  };
+  const response = {
+    ok: true, status: "verified", request_id: attempt.dispatch_id,
+    attempt_id: attempt.attempt_id, mission_id: mission.mission_id,
+    host_id: attempt.host_identity, base_revision: attempt.base_revision,
+    revision: attempt.base_revision, workspace_digest: attempt.workspace_sha256,
+    checks: attempt.checks, results: [{ check: "python_tests", exit_code: 0 }],
+    receipt,
+  };
+  const verified = await verifyPinnedMissionHostResult({
+    response, snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  });
+  assert.equal(verified.accepted, true);
+  assert.equal(verified.attemptId, attempt.attempt_id);
+  assert.equal(verified.receiptSha256.length, 64);
+  assert.equal(verified.resultSha256.length, 64);
+
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response: { ...response, host_id: "attacker-host" },
+    snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  }), /exact pinned attempt snapshot/);
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response: { ...response, receipt: { ...receipt, teardown: { verified: false } } },
+    snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => true,
+  }), /does not prove/);
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response, snapshot: pinned.snapshot, snapshotSha256: pinned.snapshotSha256,
+    verifyReceipt: async () => false,
+  }), /signature is invalid/);
+});
+
+test("rejects snapshot tampering before receipt verification", async () => {
+  const pinned = await snapshot();
+  await assert.rejects(verifyPinnedMissionHostResult({
+    response: {}, snapshot: { ...pinned.snapshot, task_id: "tampered" },
+    snapshotSha256: pinned.snapshotSha256, verifyReceipt: async () => true,
+  }), /exact pinned attempt snapshot/);
+});
