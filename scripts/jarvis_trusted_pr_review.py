@@ -142,7 +142,7 @@ def review_changed_files(files: Any, python_sources: dict[str, Any]) -> list[dic
         patch = item.get("patch")
         if isinstance(patch, str) and patch:
             diff_parts.append(f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{patch}\n")
-        elif status != "removed":
+        else:
             findings.append({"rule":"review_patch_unavailable","path":path,"detail":"GitHub did not return a text patch; trusted review fails closed."})
         if path.endswith(".py") and status != "removed":
             if path not in python_sources:
