@@ -159,6 +159,8 @@ function validatePathList(value: unknown, field: string): string[] {
   const forbiddenNames = new Set([
     ".env", ".env.local", ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519",
     "authorized_keys", "google-services.json", "local.properties", "gradle.properties",
+    "credentials.json", "service-account.json", "serviceaccount.json",
+    "secrets.json", "token.json", "oauth.json",
   ]);
   const paths = decoded.map((path) => {
     if (typeof path !== "string" || !path || path.length > 180 || path.startsWith("/") ||
@@ -171,7 +173,7 @@ function validatePathList(value: unknown, field: string): string[] {
     const lowered = path.split("/").map(part => part.toLowerCase());
     const name = lowered[lowered.length - 1];
     if (lowered.some(part => forbiddenSegments.has(part)) || forbiddenNames.has(name) ||
-        name.startsWith(".env.") ||
+        name.startsWith(".env.") || name.startsWith("firebase-adminsdk-") ||
         [".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".mobileprovision"].some(suffix => name.endsWith(suffix))) {
       throw new MissionHostBridgeError(field + " contains a protected credential or signing path.");
     }
