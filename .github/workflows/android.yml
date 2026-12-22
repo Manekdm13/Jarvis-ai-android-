@@ -60,6 +60,8 @@ jobs:
         run: python3 -m py_compile scripts/jarvis_hf_model_lab.py
       - name: Test production Worker deployment gates
         run: python3 -m unittest discover -s tests -p 'test_deploy_worker_gate.py' -v
+      - name: Test planning-only Worker deployment gates
+        run: python3 -m unittest discover -s tests -p 'test_planning_only_deploy_gate.py' -v
       - name: Test Android release source and signing gates
         run: python3 -m unittest discover -s tests -p 'test_android_release_gate.py' -v
       - name: Set up Node.js
