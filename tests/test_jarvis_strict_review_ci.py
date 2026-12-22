@@ -73,6 +73,34 @@ class StrictReviewCiTests(unittest.TestCase):
                 outside.unlink(missing_ok=True)
         self.assertIn("python_source_not_regular", {item["rule"] for item in findings})
 
+    def test_python_git_tree_lookup_treats_pathspec_magic_as_literal(self):
+        calls = []
+        original_bytes = review.git_bytes
+        original_git = review.git
+
+        def fake_git_bytes(*args):
+            calls.append(args)
+            if args[:2] == ("--literal-pathspecs", "ls-tree"):
+                return b"100644 blob " + b"a" * 40 + b"\t:(glob)source.py\0"
+            if args == ("cat-file", "blob", "a" * 40):
+                return b"VALUE = 1\n"
+            raise AssertionError("Unexpected git byte command: " + repr(args))
+
+        def fake_git(*args):
+            if args == ("cat-file", "-s", "a" * 40):
+                return "10\n"
+            raise AssertionError("Unexpected git text command: " + repr(args))
+
+        review.git_bytes = fake_git_bytes
+        review.git = fake_git
+        try:
+            source = review._read_python_source(":(glob)source.py", head_sha="b" * 40)
+        finally:
+            review.git_bytes = original_bytes
+            review.git = original_git
+        self.assertEqual("VALUE = 1\n", source)
+        self.assertIn(("--literal-pathspecs", "ls-tree", "-z", "b" * 40, "--", ":(glob)source.py"), calls)
+
     def test_noncanonical_git_paths_are_rejected(self):
         findings = review.review_change_set([
             "worker\\..\\secrets.py", "scripts/bad\nname.py",
