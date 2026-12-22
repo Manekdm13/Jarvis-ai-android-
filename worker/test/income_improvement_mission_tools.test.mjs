@@ -64,6 +64,7 @@ function setup(options = {}) {
         contractSha256: "b".repeat(64),
         workflowId: input.mission_id,
         createdAtMillis: 1_800_000_000_000,
+        ...(options.persistedOverride || {}),
       };
     },
   );
@@ -222,7 +223,7 @@ test("canonical mission creation is impossible without fresh owner approval scop
   assert.equal(persisted.length, 0);
 });
 
-test("exact biometric approval persists one canonical mission but keeps source execution disabled", async () => {
+test("exact device-credential approval persists one canonical mission but keeps source execution disabled", async () => {
   const { router, persisted } = setup();
   const prepared = await prepare(router);
   const input = JSON.parse(prepared.approvalCommand.slice(
@@ -252,6 +253,42 @@ test("exact biometric approval persists one canonical mission but keeps source e
   assert.equal(persisted.length, 1);
   assert.equal(persisted[0].ownerDeviceId, "redmi-owner");
   assert.equal(persisted[0].input.mission_id, input.mission_id);
+});
+
+test("mission creation fails closed when D1 or Workflow read-back identity is inconsistent", async () => {
+  const invalidReadbacks = [
+    { missionId: "different-mission" },
+    { workflowId: "different-workflow" },
+    { state: "dispatching" },
+    { contractSha256: "not-a-digest" },
+    { createdAtMillis: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  for (const [index, persistedOverride] of invalidReadbacks.entries()) {
+    const { router, persisted } = setup({ persistedOverride });
+    const prepared = await prepare(router);
+    const input = JSON.parse(prepared.approvalCommand.slice(
+      "approve tool income.operator.improvement.create ".length,
+    ));
+    const toolName = "income.operator.improvement.create";
+    const result = await router.route({
+      tool: toolName,
+      input,
+    }, {
+      grantedScopes: ["owner:approval"],
+      requestId: "income-create-bad-readback-" + index,
+      ownerApproval: {
+        approvalId: "owner-approval-income-bad-readback-" + index,
+        toolName,
+        inputCanonical: canonical(input),
+        expiresAt: Date.now() + 60_000,
+      },
+    });
+
+    assert.equal(result.routed, true);
+    assert.equal(result.result.ok, false);
+    assert.match(result.result.error, /Reconcile mission/);
+    assert.equal(persisted.length, 1);
+  }
 });
 
 test("changed JARVIS capability inventory invalidates the prepared mission approval", async () => {
