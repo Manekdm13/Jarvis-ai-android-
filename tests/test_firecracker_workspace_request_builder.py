@@ -222,5 +222,25 @@ class OwnerApprovedWorkspaceRequestBuilderTests(unittest.TestCase):
                 self.builder._snapshot(str(self.root), ["scripts"], 1024 * 1024)
 
 
+    def test_approval_scope_rejects_windows_control_and_credential_paths(self):
+        unsafe_paths = [
+            "C:/private/source",
+            "scripts/\\\\private.py",
+            "scripts/\\x01hidden.py",
+            "scripts/credentials.json",
+            "scripts/service-account.json",
+            "scripts/firebase-adminsdk-prod.json",
+            "scripts/gradle.properties",
+            "scripts/signing.mobileprovision",
+            "scripts/" + ("a" * 181),
+        ]
+        for path in unsafe_paths:
+            with self.subTest(path=path):
+                approval = self._make_approval()
+                approval["allowed_paths"] = [path]
+                with self.assertRaises(WorkspaceRequestBuilderError):
+                    self._build(approval)
+
+
 if __name__ == "__main__":
     unittest.main()
