@@ -35,7 +35,7 @@ Enable JARVIS to read public HTTPS source pages without allowing a hostile or re
 - The service resolves A and AAAA records, requires at least one answer, and rejects the entire RRset if any answer is non-global or malformed.
 - For each connection, a custom Node lookup callback returns only a previously validated IP. The HTTPS request retains the original URL hostname, explicit SNI, and default certificate/hostname verification. Keep-alive is disabled so a later request cannot reuse a connection established under stale DNS.
 - Redirects are processed manually with a fresh DNS validation and new pinned connection at every hop.
-- The host firewall allows the proxy process outbound DNS only to configured recursive resolvers and TCP 443 only; all other outbound traffic is denied. Ingress is private via Cloudflare Tunnel/Access and authenticated again with HMAC.
+- The host firewall matches the dedicated `jarvis-egress` Unix user, allows DNS only to 1.1.1.1 and 1.0.0.1, allows TCP 443 only to public destinations, explicitly denies special-purpose ranges, and drops all other egress. Ingress is private via Cloudflare Tunnel/Access and authenticated again with HMAC.
 - Responses are identity-encoded, restricted to HTML/XHTML/plain text, capped at 1 MiB, and time-bounded. No cookies, authorization headers, or arbitrary request headers are forwarded.
 - The Worker extracts readable title/body text from the bounded response and returns the same response shape as the existing reader.
 
@@ -50,7 +50,7 @@ Enable JARVIS to read public HTTPS source pages without allowing a hostile or re
 
 ## Deployment and qualification gates
 
-- Provide a Docker image and Linux firewall/tunnel deployment guide.
+- Provide systemd units, a per-UID IPv4/IPv6 firewall installer, and a Cloudflare Tunnel/Access deployment guide.
 - Add deterministic unit/integration tests for mixed DNS, empty RRsets, IPv4/IPv6 special ranges, rebinding between redirects, pinned lookup behavior, TLS hostname verification, replayed HMAC, invalid signatures, oversized bodies/headers, timeout, redirect loops, cross-host redirects, and concurrency caps.
 - Add a live qualification script that exercises a controlled public test origin and negative destinations through the deployed endpoint.
 - Keep `OFFICIAL_PAGE_READER_EGRESS_QUALIFIED` false until the service is deployed behind the private ingress, the firewall is verified, and live negative tests pass.

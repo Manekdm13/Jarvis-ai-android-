@@ -69,8 +69,8 @@
 
 **Files:**
 - Create: `worker/official-page-egress/src/server.mjs`
-- Create: `worker/official-page-egress/Dockerfile`
 - Create: `worker/official-page-egress/package.json`
+- Create: `worker/official-page-egress/deploy/jarvis-official-page-egress.service`
 - Test: `worker/test/official_page_egress_server.test.mjs`
 
 **Interfaces:**
@@ -81,7 +81,7 @@
 
 - [ ] Write tests for valid/invalid HMAC, stale timestamps, nonce replay, oversized request, malformed JSON, method/path rejection, concurrency cap, and redacted errors.
 - [ ] Verify tests fail before implementation.
-- [ ] Implement the API and non-root minimal image.
+- [ ] Implement the API and non-root systemd service.
 - [ ] Run all egress service tests.
 
 ### Task 4: Worker integration and fail-closed behavior
@@ -107,14 +107,14 @@
 ### Task 5: Host hardening, deployment guide, and live qualification
 
 **Files:**
-- Create: `worker/official-page-egress/deploy/compose.yaml`
-- Create: `worker/official-page-egress/deploy/nftables.conf`
+- Create: `worker/official-page-egress/deploy/jarvis-official-page-egress-firewall.service`
+- Create: `worker/official-page-egress/deploy/install-firewall.sh`
 - Create: `worker/official-page-egress/deploy/README.md`
 - Create: `worker/official-page-egress/scripts/live-qualification.mjs`
 - Modify: `.github/workflows/worker-validation.yml` (exact workflow path to be confirmed from repository tree)
 
-- [ ] Add a private tunnel ingress example; no published container port.
-- [ ] Add host firewall rules allowing DNS only to configured resolvers and TCP 443 only; default-deny all other egress.
+- [ ] Bind the service to loopback only and add a Cloudflare Tunnel/Access private ingress guide.
+- [ ] Add per-UID host firewall rules allowing DNS only to configured resolvers and TCP 443 only to public destinations; default-deny all other egress.
 - [ ] Add live positive/negative qualification steps for deployed infrastructure.
 - [ ] Add CI for service tests, Docker build, and static config checks.
 - [ ] Run full relevant CI and inspect every failure before claiming readiness.
