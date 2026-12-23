@@ -31,6 +31,7 @@ type DnsJsonAnswer = {
 
 type DnsJsonResponse = {
   Status?: number;
+  TC?: boolean;
   Answer?: DnsJsonAnswer[];
 };
 
@@ -112,11 +113,26 @@ async function queryCloudflareDns(
     if (data.Status !== 0) {
       throw new Error("Cloudflare DNS-over-HTTPS returned a DNS error.");
     }
+    if (data.TC === true) {
+      throw new Error("Cloudflare DNS-over-HTTPS returned a truncated DNS answer set.");
+    }
+    if (data.TC !== undefined && typeof data.TC !== "boolean") {
+      throw new Error("Cloudflare DNS-over-HTTPS returned malformed truncation metadata.");
+    }
+    if (data.Answer === undefined) return [];
+    if (!Array.isArray(data.Answer)) {
+      throw new Error("Cloudflare DNS-over-HTTPS returned a malformed answer set.");
+    }
     const expectedType = recordType === "A" ? 1 : 28;
-    const answers = Array.isArray(data.Answer) ? data.Answer : [];
-    return answers
-      .filter((answer) => answer.type === expectedType && typeof answer.data === "string")
-      .map((answer) => answer.data as string);
+    const addresses: string[] = [];
+    for (const answer of data.Answer) {
+      if (!answer || typeof answer !== "object" || !Number.isInteger(answer.type) ||
+          typeof answer.data !== "string") {
+        throw new Error("Cloudflare DNS-over-HTTPS returned a malformed answer record.");
+      }
+      if (answer.type === expectedType) addresses.push(answer.data);
+    }
+    return addresses;
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", abortFromParent);
