@@ -80,7 +80,8 @@ async function queryCloudflareDns(
   endpoint.searchParams.set("type", recordType);
   const response = await fetcher(endpoint.href, {
     method: "GET",
-    redirect: "error",
+    // Manual mode is supported on the gateway's current compatibility date; redirects are rejected below.
+    redirect: "manual",
     cache: "no-store",
     signal,
     headers: { "Accept": "application/dns-json" },
