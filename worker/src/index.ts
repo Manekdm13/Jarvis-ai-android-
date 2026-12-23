@@ -13,6 +13,7 @@ import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails, OFFICIAL_PAGE_READER_EGRESS_QUALIFIED } from "./official_page_network_policy.ts";
 import { readOfficialPageViaEgress } from "./official_page_egress_client.ts";
+import { readOfficialPageWithWorkerEgress } from "./official_page_worker_egress.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
@@ -143,7 +144,10 @@ async function readPublicOfficialPage(
   if (!OFFICIAL_PAGE_READER_EGRESS_QUALIFIED) {
     throw new Error("Official page reading remains disabled until the pinned egress service is deployed and live-qualified.");
   }
-  return readOfficialPageViaEgress(env, sourceUrl, signal);
+  if (env.OFFICIAL_PAGE_EGRESS_URL) {
+    return readOfficialPageViaEgress(env, sourceUrl, signal);
+  }
+  return readOfficialPageWithWorkerEgress(sourceUrl, signal);
 }
 
 
