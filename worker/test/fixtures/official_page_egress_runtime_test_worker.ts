@@ -11,7 +11,7 @@ export default {
     try {
       const result = await readOfficialPageWithWorkerEgress(
         target,
-        new AbortController().signal,
+        request.signal,
       );
       return Response.json(result, {
         headers: { "cache-control": "no-store" },
