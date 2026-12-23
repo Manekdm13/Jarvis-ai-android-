@@ -109,7 +109,7 @@ test("public egress address policy rejects non-global and special-purpose IPv6",
   for (const address of [
     "::", "::1", "::ffff:192.0.2.1", "fc00::1", "fd12:3456::1",
     "fe80::1", "ff02::1", "64:ff9b::808:808", "2001::1", "2001:db8::1",
-    "2002:0808:0808::1", "3fff::1", "2001:4860::1%eth0",
+    "2002:0808:0808::1", "3fff::1", "5f00::1", "2001:4860::1%eth0",
     "not-an-ip", "2001:4860:4860::gggg", "2001:4860:4860::1::2",
   ]) {
     assert.equal(isPublicEgressAddress(address), false, address);
