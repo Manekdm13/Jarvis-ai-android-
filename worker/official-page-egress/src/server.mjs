@@ -1,0 +1,189 @@
+import http from "node:http";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { fetchPinnedHttps } from "./pinned-fetch.mjs";
+
+const MAX_REQUEST_BYTES = 8 * 1024;
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+const MAX_CLOCK_SKEW_MS = 30_000;
+const MAX_NONCES = 10_000;
+const NONCE_RETENTION_MS = 60_000;
+
+class RequestBodyError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+
+async function readBody(request) {
+  const declared = request.headers["content-length"];
+  if (declared !== undefined && (!/^\d+$/.test(String(declared)) || Number(declared) > MAX_REQUEST_BYTES)) {
+    throw new RequestBodyError("Request body too large", 413);
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_REQUEST_BYTES) throw new RequestBodyError("Request body too large", 413);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function safeEqualHex(provided, expected) {
+  if (typeof provided !== "string" || !/^[a-f0-9]{64}$/.test(provided)) return false;
+  return timingSafeEqual(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"));
+}
+
+function verifyRequest(headers, body, { secret, clock, startedAt, nonces }) {
+  const timestampText = headers["x-jarvis-timestamp"];
+  const nonce = headers["x-jarvis-nonce"];
+  const bodyHash = headers["x-jarvis-body-sha256"];
+  const signature = headers["x-jarvis-signature"];
+  if (typeof timestampText !== "string" || !/^\d{13}$/.test(timestampText) ||
+      typeof nonce !== "string" || !/^[a-f0-9]{32,128}$/.test(nonce) ||
+      typeof bodyHash !== "string" || !/^[a-f0-9]{64}$/.test(bodyHash)) return "invalid";
+  const timestamp = Number(timestampText);
+  const now = clock();
+  if (!Number.isSafeInteger(timestamp) || timestamp < now - MAX_CLOCK_SKEW_MS ||
+      timestamp > now + MAX_CLOCK_SKEW_MS || timestamp < startedAt - 1000) return "stale";
+  const actualBodyHash = createHash("sha256").update(body).digest("hex");
+  if (!safeEqualHex(bodyHash, actualBodyHash)) return "invalid";
+  const canonical = [timestampText, nonce, actualBodyHash].join("\n");
+  const expected = createHmac("sha256", secret).update(canonical).digest("hex");
+  if (!safeEqualHex(signature, expected)) return "invalid";
+  for (const [key, expiry] of nonces) if (expiry <= now) nonces.delete(key);
+  if (nonces.has(nonce)) return "replay";
+  if (nonces.size >= MAX_NONCES) return "capacity";
+  nonces.set(nonce, now + NONCE_RETENTION_MS);
+  return "valid";
+}
+
+function sendJson(response, status, value) {
+  const body = Buffer.from(JSON.stringify(value));
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": String(body.length),
+    "cache-control": "no-store",
+    "connection": "close",
+    "x-content-type-options": "nosniff",
+  });
+  response.end(body);
+}
+
+export function createEgressServer({
+  secret = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET,
+  fetchPage = fetchPinnedHttps,
+  clock = Date.now,
+  concurrencyLimit = 8,
+} = {}) {
+  if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) {
+    throw new Error("OFFICIAL_PAGE_EGRESS_HMAC_SECRET must contain at least 32 UTF-8 bytes");
+  }
+  if (!Number.isInteger(concurrencyLimit) || concurrencyLimit < 1 || concurrencyLimit > 32) {
+    throw new Error("Invalid egress concurrency limit");
+  }
+  const startedAt = clock();
+  const nonces = new Map();
+  let active = 0;
+
+  const server = http.createServer({ maxHeaderSize: 16 * 1024 }, async (request, response) => {
+    const requestId = randomUUID();
+    const started = clock();
+    let hostname = null;
+    if (request.method === "GET" && request.url === "/healthz") {
+      sendJson(response, 200, { status: "ok" });
+      return;
+    }
+    if (request.url !== "/v1/read") {
+      sendJson(response, 404, { error: "Not found", requestId });
+      return;
+    }
+    if (request.method !== "POST") {
+      sendJson(response, 405, { error: "Method not allowed", requestId });
+      return;
+    }
+    if (String(request.headers["content-type"] || "").split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+      sendJson(response, 415, { error: "Unsupported media type", requestId });
+      return;
+    }
+
+    let body;
+    try { body = await readBody(request); }
+    catch (error) {
+      const status = error instanceof RequestBodyError ? error.status : 400;
+      sendJson(response, status, { error: status === 413 ? "Request too large" : "Invalid request body", requestId });
+      return;
+    }
+    const auth = verifyRequest(request.headers, body, { secret, clock, startedAt, nonces });
+    if (auth !== "valid") {
+      const status = auth === "replay" ? 409 : auth === "capacity" ? 429 : 401;
+      sendJson(response, status, { error: auth === "replay" ? "Request replay rejected" : "Unauthorized", requestId });
+      return;
+    }
+
+    let payload;
+    try { payload = JSON.parse(body.toString("utf8")); }
+    catch {
+      sendJson(response, 400, { error: "Invalid JSON", requestId });
+      return;
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+        Object.keys(payload).length !== 1 || Object.keys(payload)[0] !== "url" ||
+        typeof payload.url !== "string" || payload.url.length < 1 || payload.url.length > 2048) {
+      sendJson(response, 400, { error: "Invalid request schema", requestId });
+      return;
+    }
+    try { hostname = new URL(payload.url).hostname.toLowerCase(); }
+    catch {
+      sendJson(response, 400, { error: "Invalid source URL", requestId });
+      return;
+    }
+    if (active >= concurrencyLimit) {
+      sendJson(response, 429, { error: "Egress capacity is busy", requestId });
+      return;
+    }
+
+    active++;
+    try {
+      const result = await fetchPage(payload.url, { maxBytes: MAX_RESPONSE_BYTES, timeoutMs: 12_000, maxRedirects: 3 });
+      if (!result || !Buffer.isBuffer(result.body) || result.body.length > MAX_RESPONSE_BYTES ||
+          !["text/html", "application/xhtml+xml", "text/plain"].includes(result.contentType) ||
+          typeof result.finalUrl !== "string" || result.statusCode !== 200) {
+        throw new Error("Upstream response violated the egress contract");
+      }
+      response.writeHead(200, {
+        "content-type": result.contentType + "; charset=utf-8",
+        "content-length": String(result.body.length),
+        "cache-control": "no-store",
+        "connection": "close",
+        "x-content-type-options": "nosniff",
+        "x-jarvis-final-url": result.finalUrl,
+        "x-jarvis-http-status": String(result.statusCode),
+        "x-jarvis-request-id": requestId,
+      });
+      response.end(result.body);
+      console.log(JSON.stringify({ event: "official_page_egress", requestId, hostname, outcome: "ok", bytes: result.body.length, durationMs: Math.max(0, clock() - started) }));
+    } catch (error) {
+      const timeout = /timed out/i.test(error?.message || "");
+      const status = timeout ? 504 : 502;
+      sendJson(response, status, { error: timeout ? "Source request timed out" : "Source request failed closed", requestId });
+      console.log(JSON.stringify({ event: "official_page_egress", requestId, hostname, outcome: timeout ? "timeout" : "upstream_error", durationMs: Math.max(0, clock() - started) }));
+    } finally {
+      active--;
+    }
+  });
+  server.requestTimeout = 5_000;
+  server.headersTimeout = 5_000;
+  server.keepAliveTimeout = 1_000;
+  server.maxRequestsPerSocket = 1;
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  const server = createEgressServer();
+  const port = Number(process.env.PORT || 8787);
+  server.listen(port, "0.0.0.0", () => {
+    console.log(JSON.stringify({ event: "official_page_egress", outcome: "ready", port }));
+  });
+  const shutdown = () => server.close(() => process.exit(0));
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}

@@ -27,7 +27,7 @@ test("accepts a valid signed request and returns only bounded page content", asy
     const body = JSON.stringify({ url: "https://docs.example.com/terms" });
     const response = await post(base, body);
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get("content-type"), "text/html");
+    assert.equal(response.headers.get("content-type"), "text/html; charset=utf-8");
     assert.equal(response.headers.get("x-jarvis-final-url"), "https://docs.example.com/terms");
     assert.equal(await response.text(), "<title>Terms</title>");
     assert.equal(calls, 1);
