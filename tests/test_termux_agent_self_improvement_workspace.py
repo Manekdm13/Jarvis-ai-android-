@@ -879,7 +879,33 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(["python_tests", "worker_tests"], report["checks"])
         self.assertEqual(0o600, workspace.validation_report_path(mission).stat().st_mode & 0o777)
         self.assertEqual("attempt-validation-001", report["supervisor_evidence"]["attempt_id"])
+        self.assertTrue(report["validated_file_sha256"])
+        self.assertEqual(
+            result["validation_file_sha256"],
+            {path: report["validated_file_sha256"][path] for path in result["changed_files"]},
+        )
 
+
+    def test_validation_report_rejects_invalid_or_out_of_scope_file_hashes(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        supervisor = {
+            "attempt_id": "attempt-validation-unsafe-manifest",
+            "workspace_digest": "b" * 64,
+            "receipt_sha256": "a" * 64,
+        }
+        for manifest in (
+            {"../outside.py": "c" * 64},
+            {"worker/src/sample.ts": "not-a-sha256"},
+            {"worker/src/../outside.py": "c" * 64},
+        ):
+            with self.subTest(manifest=manifest):
+                with self.assertRaises(workspace.WorkspaceError):
+                    workspace.record_validation_evidence(
+                        self.root, mission, "Unsafe manifest",
+                        ["python_tests"], [{"check": "python_tests", "exit_code": 0}],
+                        self.base, self.base, supervisor_evidence=supervisor,
+                        workspace_file_sha256=manifest,
+                    )
 
     def test_validation_report_refuses_to_persist_without_supervisor_receipt(self):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
