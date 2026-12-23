@@ -56,11 +56,15 @@ const KNOWN_PROVIDER_DOMAINS = [
   "ko-fi.com", "peopleperhour.com",
 ];
 
-function isKnownProviderDomain(value: string): boolean {
+function knownProviderRootDomain(value: string): string | null {
   try {
     const host = normalizedHost(new URL(value).hostname);
-    return KNOWN_PROVIDER_DOMAINS.some((domain) => host === domain || host.endsWith("." + domain));
-  } catch { return false; }
+    return KNOWN_PROVIDER_DOMAINS.find((domain) => host === domain || host.endsWith("." + domain)) || null;
+  } catch { return null; }
+}
+
+function isKnownProviderDomain(value: string): boolean {
+  return knownProviderRootDomain(value) !== null;
 }
 
 function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
@@ -91,11 +95,14 @@ export function isAllowedOfficialSourceRequest(sourceUrl: string, requestUrl: st
     const isIpLiteral = isIpv4Literal || host.includes(":");
     const isLocalHost = host === "localhost" || host.endsWith(".localhost") ||
       host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test");
+    const sourceRoot = knownProviderRootDomain(source.href);
+    const requestRoot = knownProviderRootDomain(request.href);
+    const allowedHosts = sourceRoot ? [sourceHost, sourceRoot, "www." + sourceRoot] : [];
     return source.protocol === "https:" && !source.username && !source.password &&
-      !source.port && sourceHost.includes(".") &&
+      !source.port && sourceRoot !== null &&
       request.protocol === "https:" && !request.username && !request.password &&
       !request.port && host.includes(".") && !isIpLiteral && !isLocalHost &&
-      sameProviderDomain(source.href, request.href);
+      requestRoot === sourceRoot && allowedHosts.includes(host);
   } catch {
     return false;
   }
