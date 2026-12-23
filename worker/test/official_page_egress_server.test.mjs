@@ -100,3 +100,13 @@ test("enforces concurrency limit and releases capacity after completion", async 
     assert.equal((await first).status, 200);
   });
 });
+
+
+test("rejects a valid signature created before this service process started", async () => {
+  const fixedNow = 1_800_000_000_000;
+  await withServer({ clock: () => fixedNow, fetchPage: async () => { throw new Error("must not run"); } }, async (base) => {
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    const oldButWithinClockWindow = signedHeaders(body, { timestamp: fixedNow - 1500 });
+    assert.equal((await post(base, body, oldButWithinClockWindow)).status, 401);
+  });
+});

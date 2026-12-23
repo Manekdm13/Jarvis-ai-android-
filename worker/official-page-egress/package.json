@@ -5,6 +5,6 @@
   "engines": { "node": ">=22 <23" },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test ../test/official_page_egress_*.test.mjs ../test/official_page_pinned_fetch.test.mjs"
+    "test": "node --experimental-strip-types --test ../test/official_page_egress_*.test.mjs ../test/official_page_pinned_fetch.test.mjs"
   }
 }

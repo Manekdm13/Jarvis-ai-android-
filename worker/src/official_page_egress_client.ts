@@ -4,7 +4,8 @@ const MAX_EGRESS_RESPONSE_BYTES = 1024 * 1024;
 const encoder = new TextEncoder();
 
 function toHex(bytes: ArrayBuffer | Uint8Array): string {
-  return Array.from(new Uint8Array(bytes instanceof Uint8Array ? bytes : bytes), (value) =>
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return Array.from(view, (value) =>
     value.toString(16).padStart(2, "0")).join("");
 }
 
@@ -47,7 +48,7 @@ function validateSourceUrl(value: string): URL {
   const isIpLiteral = unbracketed.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(unbracketed);
   const reserved = [".localhost", ".local", ".internal", ".test", ".invalid", ".example", ".onion", ".home.arpa"];
   if (!isAllowedOfficialPageRequestUrl(target.href, hostname) ||
-      !hostname.includes(".") || isIpLiteral ||
+      !hostname.includes(".") || hostname.endsWith(".") || isIpLiteral ||
       reserved.some((suffix) => hostname === suffix.slice(1) || hostname.endsWith(suffix))) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
@@ -57,10 +58,13 @@ function validateSourceUrl(value: string): URL {
 
 function validateEgressEndpoint(value: string): URL {
   const endpoint = new URL(value);
+  const endpointHost = endpoint.hostname.toLowerCase();
+  const endpointIpHost = endpointHost.replace(/^\\[|\\]$/g, "");
+  const endpointIsIp = endpointIpHost.includes(":") || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(endpointIpHost);
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
       (endpoint.port !== "" && endpoint.port !== "443") ||
       endpoint.pathname !== "/v1/read" || endpoint.search || endpoint.hash ||
-      !endpoint.hostname.includes(".")) {
+      !endpointHost.includes(".") || endpointHost.endsWith(".") || endpointIsIp) {
     throw new Error("Official-page egress endpoint must be an HTTPS /v1/read URL.");
   }
   return endpoint;

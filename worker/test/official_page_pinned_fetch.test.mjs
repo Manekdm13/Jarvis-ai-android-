@@ -47,3 +47,19 @@ test("aborting during DNS resolution stops the request promptly", async () => {
   setTimeout(() => controller.abort(), 20);
   await assert.rejects(pending, /aborted during DNS/i);
 });
+
+
+test("DNS rebinding to a private address on a later redirect hop is rejected before a second connection", async () => {
+  let lookups = 0;
+  const resolver = {
+    resolve4: async () => { lookups++; return [lookups === 1 ? "93.184.216.34" : "127.0.0.1"]; },
+    resolve6: async () => { const error = new Error(); error.code = "ENODATA"; throw error; },
+  };
+  const captured = [];
+  await assert.rejects(fetchPinnedHttps("https://docs.example.com/start", {
+    resolver,
+    requestImpl: fakeRequestFactory([{ statusCode: 302, headers: { location: "/again" } }], captured),
+  }), /unsafe|non-public/i);
+  assert.equal(lookups, 2);
+  assert.equal(captured.length, 1);
+});

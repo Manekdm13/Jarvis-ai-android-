@@ -76,3 +76,40 @@ test("Worker client rejects missing secrets, invalid endpoints and oversized res
   });
   await assert.rejects(readOfficialPageViaEgress(env, "https://docs.example.com/", new AbortController().signal, huge), /byte limit/i);
 });
+
+
+test("Worker client extracts title and body text through the HTMLRewriter path", async () => {
+  const original = globalThis.HTMLRewriter;
+  const selectors = [];
+  globalThis.HTMLRewriter = class {
+    handlers = new Map();
+    on(selector, handler) { selectors.push(selector); this.handlers.set(selector, handler); return this; }
+    transform(response) {
+      return new Response((async () => {
+        const html = await response.text();
+        const title = html.match(/<title>([\\s\\S]*?)<\\/title>/i)?.[1] || "";
+        const body = html.match(/<body>([\\s\\S]*?)<\\/body>/i)?.[1] || "";
+        this.handlers.get("title")?.text?.({ text: title });
+        this.handlers.get("body")?.text?.({ text: body.replace(/<[^>]*>/g, " ") });
+        return "";
+      })());
+    }
+  };
+  try {
+    const fetcher = async () => new Response("<html><head><title>Terms</title></head><body><p>Public policy text</p></body></html>", {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "x-jarvis-final-url": "https://docs.example.com/terms",
+        "x-jarvis-http-status": "200",
+      },
+    });
+    const result = await readOfficialPageViaEgress(env, "https://docs.example.com/terms", new AbortController().signal, fetcher);
+    assert.equal(result.title, "Terms");
+    assert.equal(result.text, "Public policy text");
+    assert.deepEqual(selectors, ["script,style,noscript,svg,template", "title", "body"]);
+  } finally {
+    if (original === undefined) delete globalThis.HTMLRewriter;
+    else globalThis.HTMLRewriter = original;
+  }
+});
