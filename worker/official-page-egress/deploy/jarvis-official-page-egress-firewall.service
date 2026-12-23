@@ -1,0 +1,15 @@
+[Unit]
+Description=JARVIS official-page egress firewall
+DefaultDependencies=no
+After=local-fs.target
+Before=jarvis-official-page-egress.service
+Wants=network-pre.target
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jarvis-official-page-egress-firewall
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

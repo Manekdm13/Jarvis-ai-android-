@@ -1,55 +1,67 @@
 # Official-page egress service deployment
 
-This service is a security boundary, not a general-purpose proxy. Do not expose port 8787 publicly.
+This is a dedicated, non-root Node.js service, not a general-purpose proxy. It must not be exposed directly to the public internet.
 
 ## Requirements
 
-- A dedicated Linux VM with Docker Engine and Docker Compose v2.
-- A host firewall with iptables/ip6tables and Docker's `DOCKER-USER` chain.
+- A dedicated Linux VM with Node.js 22 LTS, systemd, iptables, and ip6tables.
 - A Cloudflare Tunnel hostname protected by a Cloudflare Access **Service Auth** application.
-- Node 22 image reviewed and preferably digest-pinned. Set `NODE_IMAGE` to the exact image reference.
-- One service instance only. The nonce replay cache is process-local and the service rejects requests signed before process startup; do not run multiple replicas behind a load balancer without a shared replay store.
+- A dedicated Unix account named `jarvis-egress`.
+- One service instance only. The nonce replay cache is process-local; startup-time validation rejects pre-start signed requests. Do not run multiple replicas behind a load balancer without a shared replay store.
 
-## 1. Prepare secrets
+## 1. Install the service account and files
 
-From this directory:
-
-```sh
-mkdir -p secrets
-umask 077
-openssl rand -hex 32 > secrets/egress_hmac_secret
-chmod 600 secrets/egress_hmac_secret
-```
-
-Use the exact same 64-character secret as the Cloudflare Worker secret `OFFICIAL_PAGE_EGRESS_HMAC_SECRET`. Do not commit the secret file.
-
-## 2. Create the network before starting the service
-
-Set `NODE_IMAGE` to a reviewed Node 22 image reference (preferably `node:22-alpine@sha256:<verified-digest>`).
+Copy this directory's `src/` to `/opt/jarvis/official-page-egress/src/`, owned by root and not writable by the service account:
 
 ```sh
-export NODE_IMAGE='node:22-alpine@sha256:<verified-digest>'
-docker compose -f deploy/compose.yaml create
-sudo install -m 0750 deploy/install-firewall.sh /usr/local/sbin/jarvis-egress-firewall
-sudo /usr/local/sbin/jarvis-egress-firewall
-docker compose -f deploy/compose.yaml up -d
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin jarvis-egress
+sudo install -d -o root -g root -m 0755 /opt/jarvis/official-page-egress
+sudo cp -a src /opt/jarvis/official-page-egress/
+sudo chown -R root:root /opt/jarvis/official-page-egress
+sudo chmod -R a-w /opt/jarvis/official-page-egress
+node --version  # must be Node.js 22.x
 ```
 
-The container publishes port 8787 on loopback only. The firewall script must succeed before the service is started. It restricts this Docker bridge to DNS on UDP/TCP 53 to 1.1.1.1 and 1.0.0.1, and HTTPS on TCP 443 to public destinations; all other egress is denied. IPv6 egress is limited to global-unicast TCP 443 after special-purpose ranges are dropped.
+Generate a 32-byte HMAC secret and install it as a root-only credential:
 
-Review the script against the VM's actual Docker bridge and firewall before running it. Install equivalent persistent rules with the host's firewall persistence mechanism before enabling automatic container restarts. Do not start the container if the firewall is absent.
-
-## 3. Configure Cloudflare Tunnel and Access
-
-Create a Cloudflare Tunnel on the VM and route a dedicated hostname (for example `egress.example.com`) to:
-
-```
-http://127.0.0.1:8787
+```sh
+sudo install -d -o root -g root -m 0700 /etc/jarvis
+openssl rand -hex 32 | sudo tee /etc/jarvis/egress_hmac_secret >/dev/null
+sudo chown root:root /etc/jarvis/egress_hmac_secret
+sudo chmod 0600 /etc/jarvis/egress_hmac_secret
 ```
 
-Create a Cloudflare Access application for that hostname and require a **Service Auth** policy. Create a service token for the JARVIS Worker only. Do not expose a public bypass policy. The tunnel should be the only ingress route; the VM firewall must not publish 8787 to the public interface.
+Use the exact same 64-character value for the Worker secret `OFFICIAL_PAGE_EGRESS_HMAC_SECRET`. Do not commit the secret or place it in an environment variable.
 
-Set these Worker secrets:
+## 2. Install the per-UID firewall before starting the service
+
+The firewall matches only the `jarvis-egress` Unix UID. It permits DNS only to 1.1.1.1 and 1.0.0.1, permits outbound TCP 443 only to public destinations, drops listed special-purpose IPv4/IPv6 ranges, and drops all other outbound traffic for that UID.
+
+```sh
+sudo install -m 0750 deploy/install-firewall.sh /usr/local/sbin/jarvis-official-page-egress-firewall
+sudo install -m 0644 deploy/jarvis-official-page-egress-firewall.service /etc/systemd/system/
+sudo install -m 0644 deploy/jarvis-official-page-egress.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now jarvis-official-page-egress-firewall.service
+```
+
+Review the script against the host's actual iptables/ip6tables backend before enabling it. Stop the egress service before changing firewall rules. Confirm the owner rules match the numeric UID from `id -u jarvis-egress`.
+
+## 3. Start the loopback-only service
+
+```sh
+sudo systemctl enable --now jarvis-official-page-egress.service
+sudo systemctl status jarvis-official-page-egress.service
+curl --fail http://127.0.0.1:8787/healthz
+```
+
+The service binds to `127.0.0.1:8787` only. Do not change `HOST` to `0.0.0.0` or create a public firewall opening for port 8787.
+
+## 4. Configure Cloudflare Tunnel and Access
+
+Configure a Cloudflare Tunnel hostname (for example `egress.example.com`) to route to `http://127.0.0.1:8787`. Create a Cloudflare Access application for that hostname and require a **Service Auth** policy. Create a service token exclusively for the JARVIS Worker. The tunnel is the only ingress path; the service has no public listener.
+
+Set Worker variable `OFFICIAL_PAGE_EGRESS_URL` to the full HTTPS URL ending in `/v1/read`, and set these Worker secrets:
 
 ```sh
 npx wrangler secret put OFFICIAL_PAGE_EGRESS_HMAC_SECRET
@@ -57,21 +69,17 @@ npx wrangler secret put OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID
 npx wrangler secret put OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET
 ```
 
-Set the Worker variable `OFFICIAL_PAGE_EGRESS_URL` to the full HTTPS URL ending in `/v1/read`. The Access service token and HMAC secret must be stored as secrets, never vars or committed files.
+The HMAC secret must match `/etc/jarvis/egress_hmac_secret`. Access token ID and secret are separate credentials. Store all three as Worker secrets, never vars.
 
-## 4. Verify before qualification
+## 5. Qualification
 
-```sh
-curl --fail https://egress.example.com/healthz
-```
-
-This health response only confirms process readiness; it does not qualify the egress boundary. Run the live qualification script from an authorized environment with positive and negative test fixtures configured. Inspect the VM firewall rules and confirm that no other container or host process shares the egress bridge.
+A successful `/healthz` response confirms only process readiness. It does not qualify the security boundary. Run the live qualification script from an authorized environment with controlled public and negative test fixtures configured. Independently inspect the per-UID OUTPUT firewall rules and Access Service Auth policy.
 
 ## Operational controls
 
 - Keep one replica until replay protection is moved to a shared durable store.
-- Rotate the HMAC and Access service token together; update the Worker and host secret atomically, then restart the service.
-- Keep the VM patched and the Node image digest pinned. Rebuild and requalify after base-image updates.
-- Monitor structured logs. They contain request ID, hostname, outcome, byte count, and duration only; they must not contain URLs, query strings, bodies, or secrets.
-- Back up deployment configuration, not secrets. Store secrets in the host's secret-management mechanism with root-only access.
-- The official-page reader remains disabled until firewall inspection, Access policy verification, and live negative tests pass. Do not set `OFFICIAL_PAGE_READER_EGRESS_QUALIFIED` true based only on unit tests.
+- Rotate HMAC and Access service tokens together; update host and Worker secrets atomically, then restart the service.
+- Keep Node 22.x patched and re-run tests/live qualification after runtime or firewall changes.
+- Logs contain request ID, hostname, outcome, byte count, and duration only; never log full URLs, query strings, bodies, or secrets.
+- The firewall applies only to the dedicated service UID; never run unrelated programs as `jarvis-egress`.
+- The official-page reader remains disabled until host firewall inspection, Access policy verification, and live negative tests pass.
