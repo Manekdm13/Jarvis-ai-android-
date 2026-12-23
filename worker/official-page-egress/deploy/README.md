@@ -7,7 +7,7 @@ This is a dedicated, non-root Node.js service, not a general-purpose proxy. It m
 - A dedicated Linux VM with Node.js 22 LTS, systemd, iptables, and ip6tables.
 - A Cloudflare Tunnel hostname protected by a Cloudflare Access **Service Auth** application.
 - A dedicated Unix account named `jarvis-egress`.
-- One service instance only. The nonce replay cache is process-local; startup-time validation rejects pre-start signed requests. Do not run multiple replicas behind a load balancer without a shared replay store.
+- One service instance only. Nonce replay state is persisted in the systemd-managed `/var/lib/jarvis-egress` state directory and fsynced before a request is executed. Do not run multiple replicas behind a load balancer without a shared transactional replay store.
 
 ## 1. Install the service account and files
 
@@ -69,7 +69,7 @@ npx wrangler secret put OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID
 npx wrangler secret put OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET
 ```
 
-The HMAC secret must match `/etc/jarvis/egress_hmac_secret`. Access token ID and secret are separate credentials. Store all three as Worker secrets, never vars.
+The HMAC secret must match `/etc/jarvis/egress_hmac_secret`. Access token ID and secret are separate credentials. Store all three as Worker secrets, never vars. The replay nonce journal is stored in `/var/lib/jarvis-egress/nonces.jsonl` and is writable only by the service account.
 
 ## 5. Qualification
 
@@ -77,7 +77,7 @@ A successful `/healthz` response confirms only process readiness. It does not qu
 
 ## Operational controls
 
-- Keep one replica until replay protection is moved to a shared durable store.
+- Keep one replica until replay protection is moved to a shared transactional store; the current durable nonce journal is local to this VM.
 - Rotate HMAC and Access service tokens together; update host and Worker secrets atomically, then restart the service.
 - Keep Node 22.x patched and re-run tests/live qualification after runtime or firewall changes.
 - Logs contain request ID, hostname, outcome, byte count, and duration only; never log full URLs, query strings, bodies, or secrets.

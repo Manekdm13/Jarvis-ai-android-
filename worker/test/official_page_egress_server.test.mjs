@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createEgressServer } from "../official-page-egress/src/server.mjs";
 
 const secret = "0123456789abcdef0123456789abcdef";
@@ -102,11 +105,32 @@ test("enforces concurrency limit and releases capacity after completion", async 
 });
 
 
-test("rejects a valid signature created before this service process started", async () => {
-  const fixedNow = 1_800_000_000_000;
-  await withServer({ clock: () => fixedNow, fetchPage: async () => { throw new Error("must not run"); } }, async (base) => {
-    const body = JSON.stringify({ url: "https://docs.example.com/" });
-    const oldButWithinClockWindow = signedHeaders(body, { timestamp: fixedNow - 1500 });
-    assert.equal((await post(base, body, oldButWithinClockWindow)).status, 401);
-  });
+test("nonce replay protection survives service restart with a durable store", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-nonce-"));
+  const nonceStoreFile = join(directory, "nonces.jsonl");
+  const body = JSON.stringify({ url: "https://docs.example.com/" });
+  const headers = signedHeaders(body);
+  try {
+    await withServer({ nonceStoreFile, fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }) }, async (base) => {
+      assert.equal((await post(base, body, headers)).status, 200);
+    });
+    await withServer({ nonceStoreFile, fetchPage: async () => { throw new Error("replayed request must not execute"); } }, async (base) => {
+      assert.equal((await post(base, body, headers)).status, 409);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("fails health closed if the durable nonce store is corrupt", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-corrupt-"));
+  const nonceStoreFile = join(directory, "nonces.jsonl");
+  await writeFile(nonceStoreFile, "not-json\\n", { mode: 0o600 });
+  try {
+    await withServer({ nonceStoreFile, fetchPage: async () => { throw new Error("must not run"); } }, async (base) => {
+      assert.equal((await fetch(base + "/healthz")).status, 503);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

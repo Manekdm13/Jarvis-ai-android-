@@ -4,12 +4,11 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { fetchPinnedHttps } from "./pinned-fetch.mjs";
+import { createNonceStore } from "./nonce-store.mjs";
 
 const MAX_REQUEST_BYTES = 8 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_CLOCK_SKEW_MS = 30_000;
-const MAX_NONCES = 10_000;
-const NONCE_RETENTION_MS = 60_000;
 
 class RequestBodyError extends Error {
   constructor(message, status) { super(message); this.status = status; }
@@ -35,7 +34,7 @@ function safeEqualHex(provided, expected) {
   return timingSafeEqual(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"));
 }
 
-function verifyRequest(headers, body, { secret, clock, startedAt, nonces }) {
+function verifyRequest(headers, body, { secret, clock }) {
   const timestampText = headers["x-jarvis-timestamp"];
   const nonce = headers["x-jarvis-nonce"];
   const bodyHash = headers["x-jarvis-body-sha256"];
@@ -46,16 +45,12 @@ function verifyRequest(headers, body, { secret, clock, startedAt, nonces }) {
   const timestamp = Number(timestampText);
   const now = clock();
   if (!Number.isSafeInteger(timestamp) || timestamp < now - MAX_CLOCK_SKEW_MS ||
-      timestamp > now + MAX_CLOCK_SKEW_MS || timestamp < startedAt - 1000) return "stale";
+      timestamp > now + MAX_CLOCK_SKEW_MS) return "stale";
   const actualBodyHash = createHash("sha256").update(body).digest("hex");
   if (!safeEqualHex(bodyHash, actualBodyHash)) return "invalid";
   const canonical = [timestampText, nonce, actualBodyHash].join("\n");
   const expected = createHmac("sha256", secret).update(canonical).digest("hex");
   if (!safeEqualHex(signature, expected)) return "invalid";
-  for (const [key, expiry] of nonces) if (expiry <= now) nonces.delete(key);
-  if (nonces.has(nonce)) return "replay";
-  if (nonces.size >= MAX_NONCES) return "capacity";
-  nonces.set(nonce, now + NONCE_RETENTION_MS);
   return "valid";
 }
 
@@ -76,6 +71,7 @@ export function createEgressServer({
   fetchPage = fetchPinnedHttps,
   clock = Date.now,
   concurrencyLimit = 8,
+  nonceStoreFile = process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE,
 } = {}) {
   const secretFile = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET_FILE;
   const secret = providedSecret ?? (secretFile
@@ -87,8 +83,7 @@ export function createEgressServer({
   if (!Number.isInteger(concurrencyLimit) || concurrencyLimit < 1 || concurrencyLimit > 32) {
     throw new Error("Invalid egress concurrency limit");
   }
-  const startedAt = clock();
-  const nonces = new Map();
+  const nonceStorePromise = createNonceStore(nonceStoreFile, clock);
   let active = 0;
 
   const server = http.createServer({ maxHeaderSize: 16 * 1024 }, async (request, response) => {
@@ -96,7 +91,8 @@ export function createEgressServer({
     const started = clock();
     let hostname = null;
     if (request.method === "GET" && request.url === "/healthz") {
-      sendJson(response, 200, { status: "ok" });
+      try { await nonceStorePromise; sendJson(response, 200, { status: "ok" }); }
+      catch { sendJson(response, 503, { status: "unavailable" }); }
       return;
     }
     if (request.url !== "/v1/read") {
@@ -119,10 +115,22 @@ export function createEgressServer({
       sendJson(response, status, { error: status === 413 ? "Request too large" : "Invalid request body", requestId });
       return;
     }
-    const auth = verifyRequest(request.headers, body, { secret, clock, startedAt, nonces });
+    const auth = verifyRequest(request.headers, body, { secret, clock });
     if (auth !== "valid") {
-      const status = auth === "replay" ? 409 : auth === "capacity" ? 429 : 401;
-      sendJson(response, status, { error: auth === "replay" ? "Request replay rejected" : "Unauthorized", requestId });
+      sendJson(response, 401, { error: "Unauthorized", requestId });
+      return;
+    }
+    let nonceResult;
+    try {
+      const store = await nonceStorePromise;
+      nonceResult = await store.consume(request.headers["x-jarvis-nonce"], clock());
+    } catch {
+      sendJson(response, 503, { error: "Replay protection unavailable", requestId });
+      return;
+    }
+    if (nonceResult !== "valid") {
+      const status = nonceResult === "replay" ? 409 : nonceResult === "capacity" ? 429 : 503;
+      sendJson(response, status, { error: nonceResult === "replay" ? "Request replay rejected" : "Replay protection unavailable", requestId });
       return;
     }
 
@@ -181,6 +189,8 @@ export function createEgressServer({
   server.headersTimeout = 5_000;
   server.keepAliveTimeout = 1_000;
   server.maxRequestsPerSocket = 1;
+  server.nonceStoreReady = nonceStorePromise;
+  server.on("close", () => { void nonceStorePromise.then((store) => store.close()).catch(() => {}); });
   return server;
 }
 
@@ -188,6 +198,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const server = createEgressServer();
   const port = Number(process.env.PORT || 8787);
   const host = process.env.HOST || "127.0.0.1";
+  await server.nonceStoreReady;
   server.listen(port, host, () => {
     console.log(JSON.stringify({ event: "official_page_egress", outcome: "ready", port }));
   });
