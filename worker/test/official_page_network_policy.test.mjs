@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   installOfficialPageRequestPolicy,
   isAllowedOfficialPageRequestUrl,
+  isPublicEgressAddress,
   officialPageBrowserGuardrails,
   OFFICIAL_PAGE_READER_EGRESS_QUALIFIED,
 } from "../src/official_page_network_policy.ts";
@@ -63,7 +64,6 @@ test("request interception continues same-host HTTPS and aborts redirects and th
   assert.ok(calls.some((call) => call[0] === "abort" && call[2] === "http://support.upwork.com/redirect"));
 });
 
-
 test("official page reader remains fail-closed until resolver-aware egress is qualified", () => {
   assert.equal(OFFICIAL_PAGE_READER_EGRESS_QUALIFIED, false);
 });
@@ -77,4 +77,33 @@ test("multi-host search policy permits only the explicitly listed Google origins
   assert.deepEqual(officialPageBrowserGuardrails(allowed), {
     allowedDomains: ["google.com", "www.google.com"],
   });
+});
+
+test("public egress address policy accepts ordinary global IPv4 and IPv6", () => {
+  for (const address of ["8.8.8.8", "1.1.1.1", "93.184.216.34", "2001:4860:4860::8888", "2606:4700:4700::1111"]) {
+    assert.equal(isPublicEgressAddress(address), true, address);
+  }
+});
+
+test("public egress address policy rejects private, local, shared, reserved and documentation IPv4", () => {
+  for (const address of [
+    "0.0.0.0", "10.0.0.1", "100.64.0.1", "100.127.255.254", "127.0.0.1",
+    "169.254.1.1", "172.16.0.1", "172.31.255.254", "192.0.0.1", "192.0.2.1",
+    "192.88.99.1", "192.168.1.1", "198.18.0.1", "198.19.255.254",
+    "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
+    "01.2.3.4", "256.1.1.1", "1.2.3",
+  ]) {
+    assert.equal(isPublicEgressAddress(address), false, address);
+  }
+});
+
+test("public egress address policy rejects non-global and special-purpose IPv6", () => {
+  for (const address of [
+    "::", "::1", "::ffff:192.0.2.1", "fc00::1", "fd12:3456::1",
+    "fe80::1", "ff02::1", "64:ff9b::808:808", "2001::1", "2001:db8::1",
+    "2002:0808:0808::1", "3fff::1", "2001:4860::1%eth0",
+    "not-an-ip", "2001:4860:4860::gggg", "2001:4860:4860::1::2",
+  ]) {
+    assert.equal(isPublicEgressAddress(address), false, address);
+  }
 });
