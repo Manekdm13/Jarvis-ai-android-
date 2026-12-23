@@ -316,12 +316,20 @@ export async function readOfficialPageWithWorkerEgress(
       };
     }
 
-    let title = "";
-    let text = "";
-    const transformed = new HTMLRewriter()
-      .on("script,style,noscript,svg,template", {
+    // First produce sanitized HTML. A body-level text handler can observe text
+    // from descendants during the same streaming pass, even when a descendant
+    // element is removed; a second pass guarantees removed content is not extracted.
+    const sanitized = new HTMLRewriter()
+      .on("script,style,noscript,svg,template,iframe,object,embed", {
         element(element) { element.remove(); },
       })
+      .transform(new Response(raw, {
+        headers: { "content-type": contentType },
+      }));
+
+    let title = "";
+    let text = "";
+    const extracted = new HTMLRewriter()
       .on("title", {
         text(chunk) {
           if (title.length < MAX_TITLE_LENGTH) title += chunk.text;
@@ -332,10 +340,8 @@ export async function readOfficialPageWithWorkerEgress(
           if (text.length < MAX_TEXT_LENGTH) text += chunk.text;
         },
       })
-      .transform(new Response(raw, {
-        headers: { "content-type": contentType },
-      }));
-    await transformed.text();
+      .transform(sanitized);
+    await extracted.text();
 
     return {
       finalUrl: current.href,
