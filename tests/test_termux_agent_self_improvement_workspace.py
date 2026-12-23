@@ -531,6 +531,59 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertNotEqual(self.base, revision)
         self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=target, text=True))
 
+    def test_commit_rejects_workspace_bytes_changed_after_guest_validation(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        relative = "worker/src/validated-source.ts"
+        source = target / relative
+        source.write_text("export const approved = true;\\n", encoding="utf-8")
+        expected = {relative: hashlib.sha256(source.read_bytes()).hexdigest()}
+        source.write_text("export const approved = false;\\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(workspace.WorkspaceError, "differs from the guest-validated file hash"):
+            workspace.commit_isolated_changes(
+                target, self.mission, "Must not commit mutated validation output", expected
+            )
+
+        self.assertEqual(
+            self.base,
+            subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=target, text=True).strip(),
+        )
+        self.assertIn("approved = false", source.read_text(encoding="utf-8"))
+
+    def test_commit_uses_immutable_validated_tree_if_worktree_changes_after_snapshot(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        relative = "worker/src/validated-source.ts"
+        source = target / relative
+        approved_content = "export const approved = true;\\n"
+        source.write_text(approved_content, encoding="utf-8")
+        expected = {relative: hashlib.sha256(source.read_bytes()).hexdigest()}
+
+        original_run = subprocess.run
+        mutated = {"value": False}
+
+        def mutate_after_tree(args, *positional, **kwargs):
+            result = original_run(args, *positional, **kwargs)
+            if (not mutated["value"] and isinstance(args, (list, tuple))
+                    and list(args)[:2] == ["git", "write-tree"] and result.returncode == 0):
+                source.write_text("export const approved = false;\\n", encoding="utf-8")
+                mutated["value"] = True
+            return result
+
+        with patch.object(workspace.subprocess, "run", side_effect=mutate_after_tree):
+            with self.assertRaisesRegex(workspace.WorkspaceError, "Workspace changed after the validated commit snapshot"):
+                workspace.commit_isolated_changes(
+                    target, self.mission, "Commit only the validated tree", expected
+                )
+
+        committed = subprocess.check_output(
+            ["git", "show", "HEAD:" + relative], cwd=target, text=True
+        )
+        self.assertEqual(approved_content, committed)
+        self.assertIn("approved = false", source.read_text(encoding="utf-8"))
+        self.assertTrue(subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=target, text=True
+        ))
+
     def test_local_commit_uses_restricted_environment_and_disables_git_hooks(self):
         target, _branch = workspace.ensure_worktree(self.mission, self.base)
         new_file = target / "worker" / "src" / "generated-improvement.ts"
