@@ -56,7 +56,26 @@ function validateSourceUrl(value: string): URL {
   return target;
 }
 
-function validateEgressEndpoint(value: string): URL {
+function validateEgressEndpoint(value: string, allowedHostname: string): URL {
+  const expectedHost = typeof allowedHostname === "string"
+    ? allowedHostname.trim().toLowerCase()
+    : "";
+  let expectedUrl: URL;
+  try {
+    expectedUrl = new URL("https://" + expectedHost);
+  } catch {
+    throw new Error("Official-page egress allowed hostname is invalid.");
+  }
+  const labels = expectedHost.split(".");
+  if (!expectedHost || expectedUrl.hostname !== expectedHost ||
+      expectedUrl.pathname !== "/" || expectedUrl.search || expectedUrl.hash ||
+      expectedUrl.username || expectedUrl.password || expectedUrl.port ||
+      !expectedHost.includes(".") || expectedHost.endsWith(".") ||
+      labels.some((label) => label.length < 1 || label.length > 63 ||
+        !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))) {
+    throw new Error("Official-page egress allowed hostname must be a canonical DNS hostname without a port or path.");
+  }
+
   const endpoint = new URL(value);
   const endpointHost = endpoint.hostname.toLowerCase();
   const endpointIsIp = endpointHost.includes(":") || /^[0-9.]+$/.test(endpointHost);
@@ -65,8 +84,8 @@ function validateEgressEndpoint(value: string): URL {
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
       (endpoint.port !== "" && endpoint.port !== "443") ||
       endpoint.pathname !== "/v1/read" || endpoint.search || endpoint.hash ||
-      !endpointHost.includes(".") || endpointHost.endsWith(".") || endpointIsIp || endpointIsReserved) {
-    throw new Error("Official-page egress endpoint must be an HTTPS /v1/read URL.");
+      endpointHost !== expectedHost || endpointIsIp || endpointIsReserved) {
+    throw new Error("Official-page egress endpoint must use the configured HTTPS host and /v1/read path.");
   }
   return endpoint;
 }
@@ -114,6 +133,7 @@ function normalizeExtractedText(value: string, maxLength: number): string {
 export async function readOfficialPageViaEgress(
   env: {
     OFFICIAL_PAGE_EGRESS_URL?: string;
+    OFFICIAL_PAGE_EGRESS_ALLOWED_HOST?: string;
     OFFICIAL_PAGE_EGRESS_HMAC_SECRET?: string;
     OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID?: string;
     OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET?: string;
@@ -123,11 +143,18 @@ export async function readOfficialPageViaEgress(
   fetcher: typeof fetch = fetch,
 ): Promise<{ finalUrl: string; httpStatus: number; title: string; text: string }> {
   const target = validateSourceUrl(sourceUrl);
-  if (!env.OFFICIAL_PAGE_EGRESS_URL || !env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET ||
-      !env.OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID || !env.OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET) {
+  if (!env.OFFICIAL_PAGE_EGRESS_URL || !env.OFFICIAL_PAGE_EGRESS_ALLOWED_HOST ||
+      !env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET || !env.OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID ||
+      !env.OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET) {
     throw new Error("Resolver-pinned official-page egress is not configured.");
   }
-  const endpoint = validateEgressEndpoint(env.OFFICIAL_PAGE_EGRESS_URL);
+  // Pin the credential-bearing request to a separately configured hostname.
+  // A URL edit alone must never redirect Cloudflare Access credentials to
+  // another HTTPS host.
+  const endpoint = validateEgressEndpoint(
+    env.OFFICIAL_PAGE_EGRESS_URL,
+    env.OFFICIAL_PAGE_EGRESS_ALLOWED_HOST,
+  );
   const body = JSON.stringify({ url: target.href });
   const auth = await createOfficialPageEgressAuthHeaders(body, env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET);
   const response = await fetcher(endpoint.href, {
