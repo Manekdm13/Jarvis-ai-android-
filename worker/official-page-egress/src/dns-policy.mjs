@@ -11,7 +11,11 @@ export function createEgressResolver() {
   return resolver;
 }
 
-const defaultResolver = createEgressResolver();
+let defaultResolver;
+function getDefaultResolver() {
+  if (!defaultResolver) defaultResolver = createEgressResolver();
+  return defaultResolver;
+}
 
 async function resolveFamily(resolver, hostname, family) {
   const method = family === 4 ? "resolve4" : "resolve6";
@@ -29,14 +33,15 @@ async function resolveFamily(resolver, hostname, family) {
  * Resolve both address families and reject the whole RRset if any answer is
  * malformed or non-global. Only ENODATA for one family is treated as absence.
  */
-export async function resolveValidatedAddresses(hostname, resolver = defaultResolver) {
+export async function resolveValidatedAddresses(hostname, resolver) {
+  const activeResolver = resolver || getDefaultResolver();
   if (typeof hostname !== "string" || hostname.length < 1 || hostname.length > 253 ||
       hostname !== hostname.toLowerCase() || hostname.endsWith(".")) {
     throw new Error("Invalid canonical hostname");
   }
   const [v4, v6] = await Promise.all([
-    resolveFamily(resolver, hostname, 4),
-    resolveFamily(resolver, hostname, 6),
+    resolveFamily(activeResolver, hostname, 4),
+    resolveFamily(activeResolver, hostname, 6),
   ]);
   const answers = [...v4, ...v6];
   if (answers.length === 0) throw new Error("DNS returned an empty public address set");
