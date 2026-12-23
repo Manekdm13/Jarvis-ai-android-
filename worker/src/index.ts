@@ -11,7 +11,7 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
-import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails } from "./official_page_network_policy.ts";
+import { installOfficialPageRequestPolicy, isAllowedOfficialPageRequestUrl, officialPageBrowserGuardrails, OFFICIAL_PAGE_READER_EGRESS_QUALIFIED } from "./official_page_network_policy.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
@@ -74,12 +74,15 @@ async function searchPublicWeb(
   signal: AbortSignal,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
   if (!env.BROWSER) throw new Error("No web research provider is configured.");
-  const browser: any = await puppeteer.launch(env.BROWSER);
+  const browser: any = await puppeteer.launch(env.BROWSER, {
+    guardrails: officialPageBrowserGuardrails(["google.com", "www.google.com"]),
+  });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(18_000);
+    await installOfficialPageRequestPolicy(page, ["google.com", "www.google.com"]);
     const searchUrl = "https://www.google.com/search?q=" + encodeURIComponent(query);
     await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 18_000 });
     const extracted = await page.evaluate(() => {
@@ -132,6 +135,9 @@ async function readPublicOfficialPage(
   sourceUrl: string,
   signal: AbortSignal,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
+  if (!OFFICIAL_PAGE_READER_EGRESS_QUALIFIED) {
+    throw new Error("Official page reading is disabled until resolver-aware egress is implemented and live-qualified.");
+  }
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
   const host = target.hostname.toLowerCase().replace(/^www\./, "");
@@ -162,9 +168,8 @@ async function readPublicOfficialPage(
       return { title, text };
     });
     const finalUrl = page.url();
-    const final = new URL(finalUrl);
-    if (final.protocol !== "https:" || final.username || final.password) {
-      throw new Error("Official source redirected to an unsafe URL.");
+    if (!isAllowedOfficialPageRequestUrl(finalUrl, target.hostname)) {
+      throw new Error("Official source redirected outside the approved HTTPS host.");
     }
     return {
       finalUrl,
