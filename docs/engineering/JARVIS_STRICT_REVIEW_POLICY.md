@@ -37,7 +37,10 @@ The repository already has an active ruleset named `JARVIS main protection` (ID 
 
 After the trusted-review bootstrap has received separate human/admin review and is merged, repository administration must update this existing ruleset to require PRs, the following checks, and an appropriate approval policy:
 
-- `strict-review`
+- `JARVIS Android strict-review`
+- `JARVIS Income strict-review`
+- `JARVIS Provider strict-review`
+- `JARVIS Firecracker strict-review`
 - `worker-typecheck`
 - `build`
 - `emulator-smoke-test`
