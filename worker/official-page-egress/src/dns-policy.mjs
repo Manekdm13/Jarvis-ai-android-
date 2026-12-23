@@ -1,4 +1,6 @@
-import { Resolver } from "node:dns/promises";
+import dns from "node:dns";
+
+const Resolver = dns.promises.Resolver;
 import { isIP } from "node:net";
 import { areAllPublicAddresses } from "./ip-policy.mjs";
 
