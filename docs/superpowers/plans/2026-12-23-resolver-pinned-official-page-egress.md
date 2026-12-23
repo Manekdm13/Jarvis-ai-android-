@@ -94,7 +94,8 @@
 - Modify: `worker/package.json`
 
 **Interfaces:**
-- Add Worker secret `OFFICIAL_PAGE_EGRESS_HMAC_SECRET` and URL variable `OFFICIAL_PAGE_EGRESS_URL`.
+- Add Worker variables `OFFICIAL_PAGE_EGRESS_URL` and `OFFICIAL_PAGE_EGRESS_ALLOWED_HOST`; require the endpoint URL hostname to match the separately configured canonical allow-host before sending credentials.
+- Add Worker secrets `OFFICIAL_PAGE_EGRESS_HMAC_SECRET`, `OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID`, and `OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET`.
 - Sign requests using Web Crypto HMAC-SHA256 and call the configured private service with `redirect: "error"`.
 - Parse only bounded HTML; strip script/style/noscript/svg content and return existing `{finalUrl,httpStatus,title,text}` shape.
 - Keep `OFFICIAL_PAGE_READER_EGRESS_QUALIFIED = false`.
