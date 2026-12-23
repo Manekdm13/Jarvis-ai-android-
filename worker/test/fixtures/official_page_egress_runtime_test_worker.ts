@@ -3,6 +3,7 @@ import { readOfficialPageWithWorkerEgress } from "../../src/official_page_worker
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/ready") return Response.json({ status: "ready" });
     if (url.pathname !== "/smoke") {
       return new Response("not found", { status: 404 });
     }
