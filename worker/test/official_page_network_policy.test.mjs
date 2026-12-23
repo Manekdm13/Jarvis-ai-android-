@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   installOfficialPageRequestPolicy,
   isAllowedOfficialPageRequestUrl,
+  areAllPublicEgressAddresses,
   isPublicEgressAddress,
   officialPageBrowserGuardrails,
   OFFICIAL_PAGE_READER_EGRESS_QUALIFIED,
@@ -95,6 +96,13 @@ test("public egress address policy rejects private, local, shared, reserved and 
   ]) {
     assert.equal(isPublicEgressAddress(address), false, address);
   }
+});
+
+test("DNS answer sets fail closed when empty or when any A/AAAA answer is unsafe", () => {
+  assert.equal(areAllPublicEgressAddresses([]), false);
+  assert.equal(areAllPublicEgressAddresses(["8.8.8.8", "2001:4860:4860::8888"]), true);
+  assert.equal(areAllPublicEgressAddresses(["8.8.8.8", "127.0.0.1"]), false);
+  assert.equal(areAllPublicEgressAddresses(["2001:4860:4860::8888", "fe80::1"]), false);
 });
 
 test("public egress address policy rejects non-global and special-purpose IPv6", () => {
