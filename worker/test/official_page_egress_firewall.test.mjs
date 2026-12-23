@@ -9,6 +9,7 @@ test("IPv4 egress chain has no broad established-connection bypass", () => {
   assert.match(script, /iptables -A "\$CHAIN4" -d "\$resolver" -p udp --dport 53 -j ACCEPT/);
   assert.match(script, /iptables -A "\$CHAIN4" -d "\$resolver" -p tcp --dport 53 -j ACCEPT/);
   assert.match(script, /iptables -A "\$CHAIN4" -p tcp --dport 443 -j ACCEPT/);
+  assert.match(script, /\(\(10#\$octet <= 255\)\)/, "DNS resolver octets must be in the IPv4 range");
 
   const guard = script.indexOf('iptables -I OUTPUT 1 -m owner --uid-owner "$SERVICE_UID" -j DROP');
   const flush = script.indexOf('iptables -F "$CHAIN4"');
