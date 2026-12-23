@@ -6,6 +6,7 @@ import { createOfficialPageEgressAuthHeaders, readOfficialPageViaEgress } from "
 const secret = "0123456789abcdef0123456789abcdef";
 const env = {
   OFFICIAL_PAGE_EGRESS_URL: "https://egress.example.net/v1/read",
+  OFFICIAL_PAGE_EGRESS_ALLOWED_HOST: "egress.example.net",
   OFFICIAL_PAGE_EGRESS_HMAC_SECRET: secret,
   OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID: "service-token-id",
   OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET: "service-token-secret",
@@ -45,6 +46,43 @@ test("Worker client sends signed requests through Access and returns bounded pla
   assert.equal(result.finalUrl, "https://docs.example.com/terms");
   assert.equal(result.title, "");
   assert.equal(result.text, "Official terms content");
+});
+
+test("Worker client sends Access credentials only to the separately pinned egress hostname", async () => {
+  let fetchCalls = 0;
+  const fetcher = async () => {
+    fetchCalls++;
+    return new Response("must not run", { status: 502 });
+  };
+
+  await assert.rejects(
+    readOfficialPageViaEgress(
+      { ...env, OFFICIAL_PAGE_EGRESS_URL: "https://attacker.example.org/v1/read" },
+      "https://docs.example.com/",
+      new AbortController().signal,
+      fetcher,
+    ),
+    /configured HTTPS host/i,
+  );
+  await assert.rejects(
+    readOfficialPageViaEgress(
+      { ...env, OFFICIAL_PAGE_EGRESS_ALLOWED_HOST: "egress.example.net:8443" },
+      "https://docs.example.com/",
+      new AbortController().signal,
+      fetcher,
+    ),
+    /allowed hostname/i,
+  );
+  await assert.rejects(
+    readOfficialPageViaEgress(
+      { ...env, OFFICIAL_PAGE_EGRESS_ALLOWED_HOST: "127.0.0.1" },
+      "https://docs.example.com/",
+      new AbortController().signal,
+      fetcher,
+    ),
+    /configured HTTPS host|allowed hostname/i,
+  );
+  assert.equal(fetchCalls, 0, "no credential-bearing request may leave for an unapproved host");
 });
 
 test("Worker client rejects cross-host final URLs and non-success egress responses", async () => {
