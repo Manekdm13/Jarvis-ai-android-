@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 
 const required = [
   "OFFICIAL_PAGE_EGRESS_URL",
+  "OFFICIAL_PAGE_EGRESS_ALLOWED_HOST",
   "OFFICIAL_PAGE_EGRESS_HMAC_SECRET",
   "OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID",
   "OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET",
@@ -18,8 +19,12 @@ for (const key of required) {
   }
 }
 const endpoint = new URL(process.env.OFFICIAL_PAGE_EGRESS_URL);
-if (endpoint.protocol !== "https:" || endpoint.pathname !== "/v1/read" || endpoint.search || endpoint.hash) {
-  throw new Error("OFFICIAL_PAGE_EGRESS_URL must be an HTTPS /v1/read URL");
+const allowedHost = process.env.OFFICIAL_PAGE_EGRESS_ALLOWED_HOST.trim().toLowerCase();
+if (!allowedHost || endpoint.hostname.toLowerCase() !== allowedHost ||
+    new URL("https://" + allowedHost).hostname !== allowedHost ||
+    endpoint.protocol !== "https:" || endpoint.pathname !== "/v1/read" ||
+    endpoint.username || endpoint.password || endpoint.port || endpoint.search || endpoint.hash) {
+  throw new Error("OFFICIAL_PAGE_EGRESS_URL must be an HTTPS /v1/read URL on OFFICIAL_PAGE_EGRESS_ALLOWED_HOST");
 }
 const secret = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET;
 if (Buffer.byteLength(secret, "utf8") < 32) throw new Error("HMAC secret must be at least 32 bytes");
