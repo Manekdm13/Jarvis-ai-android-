@@ -90,6 +90,7 @@ Run the script only after the service is deployed behind the private tunnel and 
 
 ```sh
 export OFFICIAL_PAGE_EGRESS_URL='https://egress.example.com/v1/read'
+export OFFICIAL_PAGE_EGRESS_ALLOWED_HOST='egress.example.com'
 export OFFICIAL_PAGE_EGRESS_HMAC_SECRET='[same 64-character host secret]'
 export OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID='[service token ID]'
 export OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET='[service token secret]'
