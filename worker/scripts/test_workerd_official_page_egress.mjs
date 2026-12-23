@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 const host = "127.0.0.1";
 const port = 8799;
 const origin = `http://${host}:${port}`;
-const command = process.platform === "win32" ? "npx.cmd" : "npx";
+const isWindows = process.platform === "win32";
+const command = isWindows ? "npx.cmd" : "npx";
 const child = spawn(command, [
   "wrangler", "dev",
   "--local",
@@ -12,13 +13,22 @@ const child = spawn(command, [
   "--port", String(port),
   "--log-level", "error",
 ], {
+  // Keep Wrangler and Workerd in one POSIX process group so teardown can stop
+  // the entire local runtime instead of only terminating the Wrangler wrapper.
+  detached: !isWindows,
   stdio: ["ignore", "pipe", "pipe"],
   env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
 });
 
 let logs = "";
-child.stdout.on("data", (chunk) => { logs += chunk.toString(); });
-child.stderr.on("data", (chunk) => { logs += chunk.toString(); });
+let spawnError = null;
+const MAX_LOG_CHARS = 32 * 1024;
+function captureLog(chunk) {
+  logs = (logs + chunk.toString()).slice(-MAX_LOG_CHARS);
+}
+child.once("error", (error) => { spawnError = error; });
+child.stdout.on("data", captureLog);
+child.stderr.on("data", captureLog);
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -27,8 +37,11 @@ function delay(ms) {
 async function waitForRuntime() {
   const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`Wrangler exited before startup (code ${child.exitCode}).\n${logs}`);
+    if (spawnError) {
+      throw new Error(`Wrangler could not start: ${spawnError.message}.\n${logs}`);
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Wrangler exited before startup (code ${child.exitCode}, signal ${child.signalCode}).\n${logs}`);
     }
     try {
       const response = await fetch(origin + "/ready", {
@@ -62,9 +75,27 @@ try {
   }
   process.stdout.write("Workerd egress helper + DoH parsing + HTML extraction runtime smoke passed.\\n");
 } finally {
-  child.kill("SIGTERM");
-  await Promise.race([
-    new Promise((resolve) => child.once("exit", resolve)),
-    delay(5_000),
-  ]);
+  const hasExited = () => child.exitCode !== null || child.signalCode !== null;
+  const waitForExit = () => hasExited()
+    ? Promise.resolve()
+    : new Promise((resolve) => child.once("exit", resolve));
+
+  if (child.pid !== undefined) {
+    if (isWindows) {
+      child.kill("SIGTERM");
+    } else {
+      try { process.kill(-child.pid, "SIGTERM"); } catch { /* Process group may already be gone. */ }
+    }
+    await Promise.race([waitForExit(), delay(3_000)]);
+
+    // Also kill descendants if Wrangler exits before its Workerd child.
+    if (isWindows) {
+      if (!hasExited()) child.kill("SIGKILL");
+    } else {
+      try { process.kill(-child.pid, "SIGKILL"); } catch { /* Process group may already be gone. */ }
+    }
+    await Promise.race([waitForExit(), delay(2_000)]);
+  }
+  child.stdout?.destroy();
+  child.stderr?.destroy();
 }
