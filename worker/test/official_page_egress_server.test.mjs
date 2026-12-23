@@ -18,7 +18,7 @@ async function withServer(options, run) {
   const server = createEgressServer({ secret, ...options });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
-  try { await run("http://127.0.0.1:" + address.port); }
+  try { await run("http://127.0.0.1:" + address.port, server); }
   finally { await new Promise((resolve) => server.close(resolve)); }
 }
 async function post(base, body, headers = signedHeaders(body)) {
@@ -86,6 +86,17 @@ test("health endpoint reveals readiness only and does not require request signin
     const response = await fetch(base + "/healthz");
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { status: "ok" });
+  });
+});
+
+test("bounds accepted TCP connections independently of outbound fetch concurrency", async () => {
+  await withServer({
+    concurrencyLimit: 1,
+    fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }),
+  }, async (_base, server) => {
+    assert.equal(server.maxConnections, 32);
+    assert.equal(server.requestTimeout, 5_000);
+    assert.equal(server.headersTimeout, 5_000);
   });
 });
 
