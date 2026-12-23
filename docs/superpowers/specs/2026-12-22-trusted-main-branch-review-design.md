@@ -22,9 +22,13 @@ Use a default-branch `workflow_run` workflow instead of a PR-controlled reviewer
 
 ## Constraints
 
-The trusted status is not active until the new workflow is merged to the default branch, and it is not enforced until a repository ruleset requires the exact status context from GitHub Actions. The initial bootstrap PR therefore needs independent human/admin review.
+The trusted status is not active until the new workflow is merged to the default branch, and it is not enforced until the existing repository ruleset requires the exact status context from GitHub Actions.
 
-This change does not enable branch protection, merge PRs, deploy Workers, sign or install APKs, qualify the Firecracker host, or authorize income actions.
+The repository already has an active ruleset named `JARVIS main protection` (ID `30252754`) targeting `refs/heads/main`. Live inspection confirmed that it currently enforces pull requests, deletion protection, and non-fast-forward protection, but requires zero approving reviews and no CI/status checks. After this bootstrap PR is separately reviewed and merged, repository administration must update that existing ruleset rather than create a duplicate.
+
+The initial bootstrap PR therefore needs independent human/admin review because the trusted workflow does not exist on the default branch until merge. The trusted status remains unenforced until the ruleset is updated to require `jarvis/trusted-static-review` from GitHub Actions and the existing required CI checks.
+
+This change does not merge PRs, deploy Workers, sign or install APKs, qualify the Firecracker host, or authorize income actions.
 
 ## References
 
