@@ -18,7 +18,7 @@ For mission execution, capability growth, provider integrations, and Android own
 
 ## Test policy
 
-The Android workflow enforces a separate `strict-review` job before its validation jobs. The job reviews exact base/head snapshots without running project code. It fails closed on malformed or unavailable commits, empty diffs, more than 300 changed files, diffs above 4 MiB, symlinks/submodules, executable-mode changes, binary/LFS changes, unsafe added lines, and whitespace errors. It is a preliminary deterministic gate, not a replacement for the default-branch trusted reviewer or human/admin review.
+The Android, Income, direct-provider, and Firecracker workflows each enforce a separate `strict-review` job before their validation jobs; downstream jobs declare it as a dependency. The job reviews exact base/head snapshots without running project code. It fails closed on malformed or unavailable commits, empty diffs, more than 300 changed files, diffs above 4 MiB, symlinks/submodules, executable-mode changes, binary/LFS changes, unsafe added lines, and whitespace errors. It is a preliminary deterministic gate, not a replacement for the default-branch trusted reviewer or human/admin review. The optional credentialed staging-gateway smoke is restricted to pushes on `main`; it is not exposed to pull-request or feature-branch workflows.
 
 - Static review must not execute application code or project tests.
 - Test jobs must depend on strict review.
@@ -44,6 +44,7 @@ After the trusted-review bootstrap has received separate human/admin review and 
 - `live-self-improvement-integration`
 - `live-browser-run`
 - `income-research-validation`
+- `worker-validation` (direct-provider routing)
 - `firecracker-unit-tests`
 - `guest-image-build`
 - `firecracker-kvm-vsock-smoke`
