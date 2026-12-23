@@ -96,12 +96,12 @@ test("Worker client sanitizes active and hidden elements before extracting text"
           let html = await response.text();
           if (handlers.has("script,style,noscript,svg,template,iframe,object,embed")) {
             html = html.replace(
-              /<(script|style|noscript|svg|template|iframe|object|embed)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi,
+              /<(script|style|noscript|svg|template|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
               "",
             );
           } else {
-            const title = html.match(/<title>([\\s\\S]*?)<\\/title>/i)?.[1] || "";
-            const body = html.match(/<body>([\\s\\S]*?)<\\/body>/i)?.[1] || "";
+            const title = html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "";
+            const body = html.match(/<body>([\s\S]*?)<\/body>/i)?.[1] || "";
             handlers.get("title")?.text?.({ text: title });
             handlers.get("body")?.text?.({ text: body.replace(/<[^>]*>/g, " ") });
             html = "";
