@@ -122,9 +122,21 @@ async function validateCompleteDnsAnswerSet(
   hostname: string,
   resolver: WorkerDnsResolver,
 ): Promise<void> {
+  const resolveFamily = async (resolve: () => Promise<string[]>): Promise<string[]> => {
+    try {
+      return await resolve();
+    } catch (error) {
+      // A valid hostname may have no records in one address family.
+      // NXDOMAIN, resolver failures, malformed responses and other errors remain fatal.
+      if (error && typeof error === "object" && "code" in error && error.code === "ENODATA") {
+        return [];
+      }
+      throw error;
+    }
+  };
   const [ipv4, ipv6] = await Promise.all([
-    resolver.resolve4(hostname),
-    resolver.resolve6(hostname),
+    resolveFamily(() => resolver.resolve4(hostname)),
+    resolveFamily(() => resolver.resolve6(hostname)),
   ]);
   const answers = [...ipv4, ...ipv6];
   if (answers.length === 0) {
