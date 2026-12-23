@@ -1,5 +1,7 @@
 [Unit]
 Description=JARVIS resolver-pinned official-page egress service
+StartLimitIntervalSec=60
+StartLimitBurst=5
 Wants=network-online.target
 After=network-online.target jarvis-official-page-egress-firewall.service
 Requires=jarvis-official-page-egress-firewall.service
@@ -21,6 +23,7 @@ StateDirectoryMode=0700
 ExecStart=/usr/bin/node /opt/jarvis/official-page-egress/src/server.mjs
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=20s
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
