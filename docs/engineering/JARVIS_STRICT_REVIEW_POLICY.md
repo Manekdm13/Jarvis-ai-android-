@@ -31,7 +31,9 @@ Passing review and tests does not authorize merging, deploying, signing/installi
 
 ## Required main-branch protection
 
-The `main` ruleset must require PRs and these checks before merge:
+The repository already has an active ruleset named `JARVIS main protection` (ID `30252754`) targeting `refs/heads/main`. Its currently verified rules enforce pull requests, deletion protection, and non-fast-forward protection. It currently requires zero approving reviews and has no required CI/status checks. Do not create a duplicate ruleset.
+
+After the trusted-review bootstrap has received separate human/admin review and is merged, repository administration must update this existing ruleset to require PRs, the following checks, and an appropriate approval policy:
 
 - `strict-review`
 - `worker-typecheck`
@@ -49,4 +51,4 @@ Apply the ruleset to admins and automation identities, prevent bypass, dismiss s
 
 The independent reviewer runs only from the default-branch workflow revision. It reads canonical GitHub metadata, patches, and exact Python Git blobs via API. It never checks out, downloads, imports, or executes PR code or artifacts. Fork PRs are intentionally not status-eligible until a separately safe cross-repository status contract is designed. Changes to any workflow or trusted reviewer code fail the status and require separate human/admin control.
 
-The bootstrap PR cannot attest to itself because the workflow does not exist on the default branch until merged. It requires separate human/admin review. The trusted status remains unenforced until repository administration adds `jarvis/trusted-static-review` to the `main` ruleset with GitHub Actions as expected source.
+The bootstrap PR cannot attest to itself because the workflow does not exist on the default branch until merged. It requires separate human/admin review. The trusted status remains unenforced until repository administration updates the existing `main` ruleset to require `jarvis/trusted-static-review` from GitHub Actions.
