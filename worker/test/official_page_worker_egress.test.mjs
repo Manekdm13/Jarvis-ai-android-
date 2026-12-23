@@ -1,33 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { Readable } from "node:stream";
-import {
-  createCloudflarePinnedRequestImpl,
-  readOfficialPageWithWorkerEgress,
-} from "../src/official_page_worker_egress.ts";
+import { readOfficialPageWithWorkerEgress } from "../src/official_page_worker_egress.ts";
 
-function requestFactory(response, captured = []) {
-  return (url, options, callback) => {
-    captured.push({ url: new URL(url), options });
-    const request = new EventEmitter();
-    request.end = () => {
-      const stream = Readable.from([Buffer.from(response.body)]);
-      stream.statusCode = response.statusCode ?? 200;
-      stream.headers = response.headers ?? { "content-type": response.contentType ?? "text/plain" };
-      callback(stream);
-    };
-    request.destroy = (error) => {
-      if (error) request.emit("error", error);
-    };
-    return request;
-  };
-}
-
-function publicResolver() {
+function resolver({ a = ["93.184.216.34"], aaaa = null } = {}) {
   return {
-    resolve4: async () => ["93.184.216.34"],
+    resolve4: async () => a,
     resolve6: async () => {
+      if (aaaa !== null) return aaaa;
       const error = new Error("no AAAA record");
       error.code = "ENODATA";
       throw error;
@@ -35,14 +14,33 @@ function publicResolver() {
   };
 }
 
-test("Worker egress extracts bounded text over a DNS-pinned HTTPS request", async () => {
-  const captured = [];
+function textResponse(value, status = 200, headers = {}) {
+  return new Response(value, {
+    status,
+    headers: { "content-type": "text/plain", ...headers },
+  });
+}
+
+test("Worker egress validates A and AAAA and returns bounded public text through Cloudflare fetch", async () => {
+  let aCalls = 0;
+  let aaaaCalls = 0;
+  let fetchCalls = 0;
   const result = await readOfficialPageWithWorkerEgress(
-    "https://docs.example.com/terms",
+    "https://docs.example.com/terms#section",
     new AbortController().signal,
     {
-      resolver: publicResolver(),
-      requestImpl: requestFactory({ body: "  Terms\n  and conditions  " }, captured),
+      resolver: {
+        resolve4: async () => { aCalls++; return ["93.184.216.34"]; },
+        resolve6: async () => { aaaaCalls++; const error = new Error("no AAAA"); error.code = "ENODATA"; throw error; },
+      },
+      fetcher: async (input, init) => {
+        fetchCalls++;
+        assert.equal(String(input), "https://docs.example.com/terms");
+        assert.equal(init.redirect, "manual");
+        assert.equal(init.method, "GET");
+        assert.equal(init.headers["Accept-Encoding"], "identity");
+        return textResponse("  Terms\n  and conditions  ");
+      },
     },
   );
   assert.deepEqual(result, {
@@ -51,64 +49,140 @@ test("Worker egress extracts bounded text over a DNS-pinned HTTPS request", asyn
     title: "",
     text: "Terms and conditions",
   });
-  assert.equal(captured.length, 1);
-  assert.equal(captured[0].options.servername, "docs.example.com");
-  assert.equal(captured[0].options.rejectUnauthorized, true);
-  const pinned = await new Promise((resolve, reject) => {
-    captured[0].options.lookup("docs.example.com", {}, (error, address, family) => {
-      if (error) reject(error);
-      else resolve({ address, family });
-    });
-  });
-  assert.deepEqual(pinned, { address: "93.184.216.34", family: 4 });
+  assert.equal(aCalls, 1);
+  assert.equal(aaaaCalls, 1);
+  assert.equal(fetchCalls, 1);
 });
 
-test("Worker egress rejects a mixed public/private DNS answer set before opening a socket", async () => {
-  let requests = 0;
+test("Worker egress rejects a mixed public/private DNS answer set before fetching", async () => {
+  let fetchCalls = 0;
   await assert.rejects(
     readOfficialPageWithWorkerEgress(
       "https://docs.example.com/terms",
       new AbortController().signal,
       {
-        resolver: {
-          resolve4: async () => ["93.184.216.34"],
-          resolve6: async () => ["fd00::1"],
-        },
-        requestImpl: (...args) => {
-          requests++;
-          return requestFactory({ body: "must not run" })(...args);
-        },
+        resolver: resolver({ a: ["93.184.216.34"], aaaa: ["fd00::1"] }),
+        fetcher: async () => { fetchCalls++; return textResponse("must not run"); },
       },
     ),
     /unsafe|non-public/i,
   );
-  assert.equal(requests, 0);
+  assert.equal(fetchCalls, 0);
 });
 
-test("Cloudflare TLS adapter omits unsupported rejectUnauthorized while preserving SNI and pinned lookup", () => {
-  let captured;
-  const lookup = () => {};
-  const adapter = createCloudflarePinnedRequestImpl((_url, options) => {
-    captured = options;
-    return { request: "accepted" };
-  });
-  const result = adapter(
-    new URL("https://docs.example.com/"),
+test("same-host redirects are manually followed and DNS is revalidated for each hop", async () => {
+  let dnsCalls = 0;
+  let fetchCalls = 0;
+  const result = await readOfficialPageWithWorkerEgress(
+    "https://docs.example.com/start",
+    new AbortController().signal,
     {
-      lookup,
-      servername: "docs.example.com",
-      rejectUnauthorized: true,
-      maxHeaderSize: 16 * 1024,
-      minVersion: "TLSv1.2",
-      agent: false,
+      resolver: {
+        resolve4: async () => { dnsCalls++; return dnsCalls === 1 ? ["93.184.216.34"] : ["1.1.1.1"]; },
+        resolve6: async () => { const error = new Error("no AAAA"); error.code = "ENODATA"; throw error; },
+      },
+      fetcher: async (input) => {
+        fetchCalls++;
+        if (fetchCalls === 1) {
+          assert.equal(String(input), "https://docs.example.com/start");
+          return new Response(null, { status: 302, headers: { location: "/final" } });
+        }
+        assert.equal(String(input), "https://docs.example.com/final");
+        return textResponse("final page");
+      },
     },
-    () => {},
   );
-  assert.deepEqual(result, { request: "accepted" });
-  assert.equal(captured.rejectUnauthorized, undefined);
-  assert.equal(captured.maxHeaderSize, undefined);
-  assert.equal(captured.lookup, lookup);
-  assert.equal(captured.servername, "docs.example.com");
-  assert.equal(captured.minVersion, "TLSv1.2");
-  assert.equal(captured.agent, false);
+  assert.equal(result.finalUrl, "https://docs.example.com/final");
+  assert.equal(result.text, "final page");
+  assert.equal(dnsCalls, 2);
+  assert.equal(fetchCalls, 2);
+});
+
+test("cross-host, HTTP and non-default-port redirects fail before a second fetch", async () => {
+  for (const location of [
+    "https://evil.example.net/steal",
+    "http://docs.example.com/insecure",
+    "https://docs.example.com:8443/alternate",
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      readOfficialPageWithWorkerEgress(
+        "https://docs.example.com/start",
+        new AbortController().signal,
+        {
+          resolver: resolver(),
+          fetcher: async () => {
+            calls++;
+            return new Response(null, { status: 302, headers: { location } });
+          },
+        },
+      ),
+      /same-host public HTTPS/i,
+    );
+    assert.equal(calls, 1);
+  }
+});
+
+test("Worker egress rejects unsafe URL forms before DNS or fetch", async () => {
+  let resolverCalls = 0;
+  let fetchCalls = 0;
+  for (const source of [
+    "http://docs.example.com/",
+    "https://127.0.0.1/",
+    "https://[::1]/",
+    "https://user:pass@docs.example.com/",
+    "https://docs.example.com:8443/",
+    "https://metadata.arpa/",
+  ]) {
+    await assert.rejects(
+      readOfficialPageWithWorkerEgress(source, new AbortController().signal, {
+        resolver: {
+          resolve4: async () => { resolverCalls++; return ["93.184.216.34"]; },
+          resolve6: async () => { const error = new Error("no AAAA"); error.code = "ENODATA"; throw error; },
+        },
+        fetcher: async () => { fetchCalls++; return textResponse("must not run"); },
+      }),
+    );
+  }
+  assert.equal(resolverCalls, 0);
+  assert.equal(fetchCalls, 0);
+});
+
+test("Worker egress enforces the response byte limit while streaming", async () => {
+  await assert.rejects(
+    readOfficialPageWithWorkerEgress(
+      "https://docs.example.com/large",
+      new AbortController().signal,
+      {
+        resolver: resolver(),
+        fetcher: async () => textResponse("x".repeat(1024 * 1024 + 1)),
+      },
+    ),
+    /exceeds the byte limit/i,
+  );
+});
+
+test("Worker egress rejects unsupported content types and non-success origin responses", async () => {
+  await assert.rejects(
+    readOfficialPageWithWorkerEgress(
+      "https://docs.example.com/image",
+      new AbortController().signal,
+      {
+        resolver: resolver(),
+        fetcher: async () => new Response("png", { status: 200, headers: { "content-type": "image/png" } }),
+      },
+    ),
+    /unsupported content type/i,
+  );
+  await assert.rejects(
+    readOfficialPageWithWorkerEgress(
+      "https://docs.example.com/failure",
+      new AbortController().signal,
+      {
+        resolver: resolver(),
+        fetcher: async () => textResponse("unavailable", 503),
+      },
+    ),
+    /non-success status/i,
+  );
 });
