@@ -22,7 +22,7 @@ test("rejects non-global IPv6, mapped, transition, documentation and malformed a
   for (const ip of [
     "::", "::1", "::ffff:8.8.8.8", "fc00::1", "fd12::1", "fe80::1", "ff02::1",
     "64:ff9b::808:808", "2001::1", "2001:db8::1", "2002:0808:0808::1",
-    "3fff::1", "2001:4860::1%eth0", "2001:4860:4860::gggg", "2001::1::2", "not-an-ip",
+    "3fff::1", "5f00::1", "2001:4860::1%eth0", "2001:4860:4860::gggg", "2001::1::2", "not-an-ip",
   ]) assert.equal(isPublicAddress(ip), false, ip);
 });
 
