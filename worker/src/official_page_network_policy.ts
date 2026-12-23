@@ -19,8 +19,10 @@ export const OFFICIAL_PAGE_READER_EGRESS_QUALIFIED = false;
 type AllowedHostnames = string | readonly string[];
 
 /**
- * Conservative public-address gate for DNS answers. Unknown, malformed,
- * transition, special-purpose, and non-global ranges are rejected.
+ * Conservative public-address gate for DNS answers. Malformed, non-global,
+ * and explicitly enumerated special-purpose ranges are rejected. This is not
+ * a complete IANA registry implementation; keep the egress feature disabled
+ * until the resolver and transport are independently qualified.
  *
  * This is only the address-classification layer: it does not resolve names,
  * pin sockets, or qualify an egress transport.
@@ -59,6 +61,11 @@ export function isPublicEgressAddress(value: string): boolean {
   if (first === 0x2002) return false;
   if (first === 0x3fff && second <= 0x0fff) return false;
   return true;
+}
+
+/** A DNS RRset is safe only when it is non-empty and every answer is public. */
+export function areAllPublicEgressAddresses(addresses: readonly string[]): boolean {
+  return addresses.length > 0 && addresses.every(isPublicEgressAddress);
 }
 
 function parseIpv4(value: string): [number, number, number, number] | null {
