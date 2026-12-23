@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from jarvis_trusted_pr_review import (
     ReviewError, canonical_changed_path, current_main_pr_numbers,
     decode_python_content, github_api_content_path, parse_workflow_run_event, review_changed_files,
-    validate_canonical_pull_request, validate_regular_git_blob_entry,
+    validate_canonical_pull_request, validate_regular_git_blob_entry, validate_patch_completeness,
 )
 
 SHA = "a" * 40
@@ -172,7 +172,7 @@ class TrustedReviewTests(unittest.TestCase):
             "filename": "worker/src/example.ts",
             "additions": 2,
             "deletions": 1,
-            "patch": "@@ -1 +1,2 @@\\n-old\\n+new\\n+second",
+            "patch": "@@ -1 +1,2 @@\n-old\n+new\n+second",
         }])
 
     def test_truncated_patch_is_rejected_when_hunk_counts_do_not_match(self):
@@ -181,14 +181,14 @@ class TrustedReviewTests(unittest.TestCase):
                 "filename": "worker/src/example.ts",
                 "additions": 2,
                 "deletions": 1,
-                "patch": "@@ -1 +1 @@\\n-old\\n+new",
+                "patch": "@@ -1 +1 @@\n-old\n+new",
             }])
 
     def test_patch_metadata_must_be_present_and_well_typed(self):
         invalid = (
-            {"filename": "worker/src/example.ts", "deletions": 0, "patch": "@@ -0,0 +1 @@\\n+x"},
-            {"filename": "worker/src/example.ts", "additions": True, "deletions": 0, "patch": "@@ -0,0 +1 @@\\n+x"},
-            {"filename": "../escape.ts", "additions": 1, "deletions": 0, "patch": "@@ -0,0 +1 @@\\n+x"},
+            {"filename": "worker/src/example.ts", "deletions": 0, "patch": "@@ -0,0 +1 @@\n+x"},
+            {"filename": "worker/src/example.ts", "additions": True, "deletions": 0, "patch": "@@ -0,0 +1 @@\n+x"},
+            {"filename": "../escape.ts", "additions": 1, "deletions": 0, "patch": "@@ -0,0 +1 @@\n+x"},
         )
         for item in invalid:
             with self.subTest(item=item), self.assertRaises(ReviewError):
