@@ -18,7 +18,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  strict-review:
+    name: strict-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out exact event snapshot and required commit history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review exact base-to-head diff before project tests
+        run: python3 scripts/jarvis_ci_strict_review.py
   worker-validation:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
