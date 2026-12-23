@@ -26,6 +26,10 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
 
     def test_all_production_checks_are_required_to_succeed(self):
         for check in (
+            "JARVIS Android strict-review",
+            "JARVIS Income strict-review",
+            "JARVIS Provider strict-review",
+            "JARVIS Firecracker strict-review",
             "worker-validation",
             "income-research-validation",
             "worker-typecheck",
@@ -107,6 +111,16 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(secret=secret):
                 self.assertIn('"' + secret + '"', self.source)
         self.assertIn('secret_text', self.source)
+
+    def test_deployment_actions_are_pinned_to_verified_immutable_commits(self):
+        self.assertIn(
+            "uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            self.source,
+        )
+        self.assertIn(
+            "uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+            self.source,
+        )
 
     def test_cloudflare_token_is_only_read_from_actions_secret(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)
