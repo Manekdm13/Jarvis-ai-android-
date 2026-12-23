@@ -35,7 +35,7 @@ Use the exact same 64-character value for the Worker secret `OFFICIAL_PAGE_EGRES
 
 ## 2. Install the per-UID firewall before starting the service
 
-The firewall matches only the `jarvis-egress` Unix UID. It permits DNS only to 1.1.1.1 and 1.0.0.1, permits outbound TCP 443 only to public destinations, drops listed special-purpose IPv4/IPv6 ranges, and drops all other outbound traffic for that UID. It deliberately has **no broad ESTABLISHED/RELATED accept rule**: every outbound packet must continue to match the explicit DNS or HTTPS allow rules, including packets belonging to an already-established connection.
+The firewall matches only the `jarvis-egress` Unix UID. It permits DNS only to 1.1.1.1 and 1.0.0.1, permits outbound TCP 443 only to public destinations, drops listed special-purpose IPv4/IPv6 ranges, and drops all other outbound traffic for that UID. It deliberately has **no broad ESTABLISHED/RELATED accept rule**: every outbound packet must continue to match the explicit DNS or HTTPS allow rules, including packets belonging to an already-established connection. Before flushing either live chain, the installer inserts temporary per-UID DROP guards at the top of both OUTPUT chains. It removes each guard only after that address-family policy is complete; any failed command leaves that family blocked. Existing JARVIS jump rules must already be the first OUTPUT rule, otherwise the installer refuses to modify the host firewall.
 
 ```sh
 sudo install -m 0750 deploy/install-firewall.sh /usr/local/sbin/jarvis-official-page-egress-firewall
