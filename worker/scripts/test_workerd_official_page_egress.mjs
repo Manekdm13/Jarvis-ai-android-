@@ -54,11 +54,13 @@ try {
   }
   if (body.finalUrl !== "https://example.com/" ||
       body.httpStatus !== 200 ||
+      body.title !== "Controlled JARVIS page" ||
       typeof body.text !== "string" ||
-      body.text.length === 0) {
-    throw new Error(`Workerd returned an unexpected pinned HTTPS result: ${JSON.stringify(body)}`);
+      !body.text.includes("Workerd fixture page") ||
+      body.text.includes("must not leak")) {
+    throw new Error(`Workerd returned an unexpected egress-helper result: ${JSON.stringify(body)}`);
   }
-  process.stdout.write("Workerd DNS-over-HTTPS + Cloudflare guarded HTTPS fetch smoke passed.\n");
+  process.stdout.write("Workerd egress helper + DoH parsing + HTML extraction runtime smoke passed.\\n");
 } finally {
   child.kill("SIGTERM");
   await Promise.race([
