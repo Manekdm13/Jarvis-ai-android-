@@ -60,7 +60,7 @@ function validateSourceUrl(value) {
   const hostname = target.hostname.toLowerCase();
   const ipv4Parts = hostname.split(".");
   const isIpv4Literal = ipv4Parts.length === 4 && ipv4Parts.every((part) => /^[0-9]{1,3}$/.test(part));
-  const reserved = ["localhost", "local", "internal", "test", "invalid", "example", "onion", "home.arpa"];
+  const reserved = ["localhost", "local", "localdomain", "internal", "intranet", "test", "invalid", "example", "onion", "home.arpa", "arpa", "alt", "corp", "lan", "home", "private"];
   if (target.protocol !== "https:" || target.username || target.password ||
       (target.port !== "" && target.port !== "443") || !hostname.includes(".") ||
       hostname.endsWith(".") || hostname.length > 253 ||

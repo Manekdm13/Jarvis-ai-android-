@@ -46,7 +46,7 @@ function validateSourceUrl(value: string): URL {
   const hostname = target.hostname.toLowerCase();
   const unbracketed = hostname.replace(/^\[|\]$/g, "");
   const isIpLiteral = unbracketed.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(unbracketed);
-  const reserved = [".localhost", ".local", ".internal", ".test", ".invalid", ".example", ".onion", ".home.arpa"];
+  const reserved = [".localhost", ".local", ".localdomain", ".internal", ".intranet", ".test", ".invalid", ".example", ".onion", ".home.arpa", ".arpa", ".alt", ".corp", ".lan", ".home", ".private"];
   if (!isAllowedOfficialPageRequestUrl(target.href, hostname) ||
       !hostname.includes(".") || hostname.endsWith(".") || isIpLiteral ||
       reserved.some((suffix) => hostname === suffix.slice(1) || hostname.endsWith(suffix))) {
@@ -60,10 +60,12 @@ function validateEgressEndpoint(value: string): URL {
   const endpoint = new URL(value);
   const endpointHost = endpoint.hostname.toLowerCase();
   const endpointIsIp = endpointHost.includes(":") || /^[0-9.]+$/.test(endpointHost);
+  const endpointReserved = [".localhost", ".local", ".internal", ".test", ".invalid", ".example", ".onion", ".arpa", ".alt", ".corp", ".lan", ".home", ".private"];
+  const endpointIsReserved = endpointReserved.some((suffix) => endpointHost === suffix.slice(1) || endpointHost.endsWith(suffix));
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
       (endpoint.port !== "" && endpoint.port !== "443") ||
       endpoint.pathname !== "/v1/read" || endpoint.search || endpoint.hash ||
-      !endpointHost.includes(".") || endpointHost.endsWith(".") || endpointIsIp) {
+      !endpointHost.includes(".") || endpointHost.endsWith(".") || endpointIsIp || endpointIsReserved) {
     throw new Error("Official-page egress endpoint must be an HTTPS /v1/read URL.");
   }
   return endpoint;

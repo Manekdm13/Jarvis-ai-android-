@@ -8,6 +8,7 @@ Before=network-pre.target
 
 [Service]
 Type=oneshot
+Environment=JARVIS_EGRESS_DNS_SERVERS=1.1.1.1,1.0.0.1
 ExecStart=/usr/local/sbin/jarvis-official-page-egress-firewall
 RemainAfterExit=yes
 

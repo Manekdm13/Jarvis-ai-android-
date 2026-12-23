@@ -1,6 +1,7 @@
 import https from "node:https";
 import { isIP } from "node:net";
 import { randomInt } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { resolveValidatedAddresses } from "./dns-policy.mjs";
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -18,7 +19,7 @@ function validatePublicHttpsUrl(value, expectedHostname) {
   }
   const ipHost = hostname.replace(/^\[|\]$/g, "");
   const labels = hostname.split(".");
-  const reservedSuffixes = ["localhost", "local", "internal", "test", "invalid", "example", "onion", "home.arpa"];
+  const reservedSuffixes = ["localhost", "local", "localdomain", "internal", "intranet", "test", "invalid", "example", "onion", "home.arpa", "arpa", "alt", "corp", "lan", "home", "private"];
   if (url.protocol !== "https:" || url.username || url.password ||
       (url.port !== "" && url.port !== "443") || !hostname.includes(".") ||
       hostname.endsWith(".") || hostname.length > 253 || isIP(ipHost) !== 0 ||
@@ -142,8 +143,14 @@ function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes }) 
         response.on("error", (error) => finish(error));
       });
       request.on("error", (error) => {
-        if (!responseStarted) error.retryable = true;
-        finish(error);
+        if (!responseStarted) {
+          const retryable = new Error(error?.message || "HTTPS connection failed", { cause: error });
+          retryable.retryable = true;
+          retryable.code = error?.code;
+          finish(retryable);
+        } else {
+          finish(error);
+        }
       });
       request.end();
     } catch (error) {
@@ -165,12 +172,12 @@ export async function fetchPinnedHttps(value, options = {}) {
   const originalHostname = initial.hostname;
   const resolver = options.resolver;
   const requestImpl = options.requestImpl || https.request;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   let current = initial;
 
   for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount++) {
     if (options.signal?.aborted) throw new Error("Official page read aborted");
-    const dnsRemaining = deadline - Date.now();
+    const dnsRemaining = deadline - performance.now();
     if (dnsRemaining <= 0) throw new Error("Official page request timed out during DNS resolution");
     let dnsTimer;
     let abortHandler;
@@ -198,7 +205,7 @@ export async function fetchPinnedHttps(value, options = {}) {
     let response;
     let lastError;
     for (const candidate of candidates) {
-      const remaining = deadline - Date.now();
+      const remaining = deadline - performance.now();
       if (remaining <= 0) throw lastError || new Error("Official page request timed out");
       try {
         response = await requestOnce(current, candidate, {
@@ -210,7 +217,7 @@ export async function fetchPinnedHttps(value, options = {}) {
         break;
       } catch (error) {
         lastError = error;
-        if (!error?.retryable || options.signal?.aborted || Date.now() >= deadline || /timed out/i.test(error?.message || "")) throw error;
+        if (!error?.retryable || options.signal?.aborted || performance.now() >= deadline || /timed out/i.test(error?.message || "")) throw error;
       }
     }
     if (!response) throw lastError || new Error("No validated DNS address could be reached");
