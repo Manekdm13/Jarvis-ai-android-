@@ -78,8 +78,8 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
 }
 
 /**
- * Allow only HTTPS browser requests inside the provider domain family of the
- * exact official source being read. This is used before Chromium issues each
+ * Allow only HTTPS requests to the exact official source host, its provider
+ * root, or that root's www host. This is checked before Chromium issues each
  * navigation, redirect, or subresource request; post-navigation URL checks
  * remain as a separate verification layer.
  */
@@ -111,7 +111,7 @@ export function isAllowedOfficialSourceRequest(sourceUrl: string, requestUrl: st
 /**
  * Install a fail-closed Puppeteer network boundary before page.goto(). Every
  * browser request is explicitly continued only when it stays within the
- * source provider's HTTPS domain family; all other requests are aborted.
+ * approved provider host set; all other requests are aborted.
  */
 export async function installTrustedOfficialPageRequestGuard(page: any, sourceUrl: string): Promise<void> {
   if (!isAllowedOfficialSourceRequest(sourceUrl, sourceUrl)) {
