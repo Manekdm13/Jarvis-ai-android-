@@ -210,6 +210,8 @@ test("official source request policy blocks cross-provider, insecure, local and 
     "https://169.254.169.254/latest/meta-data",
     "https://[::1]/admin",
     "https://support.peopleperhour.com:8443/admin",
+    "https://static.peopleperhour.com/assets/help.js",
+    "https://tenant.peopleperhour.com/private",
     "file:///etc/passwd",
     "data:text/html,unsafe",
   ]) {
