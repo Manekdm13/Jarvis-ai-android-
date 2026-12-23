@@ -4,7 +4,7 @@ set -euo pipefail
 SERVICE_USER="${JARVIS_EGRESS_USER:-jarvis-egress}"
 DNS_SERVERS="${JARVIS_EGRESS_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
 IFS=',' read -r -a DNS_RESOLVERS <<< "$DNS_SERVERS"
-if (("${#DNS_RESOLVERS[@]} < 1 || ${#DNS_RESOLVERS[@]} > 4)); then
+if ((${#DNS_RESOLVERS[@]} < 1 || ${#DNS_RESOLVERS[@]} > 4)); then
   echo "Configure one to four trusted IPv4 DNS resolvers." >&2
   exit 1
 fi
