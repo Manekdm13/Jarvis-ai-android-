@@ -45,5 +45,6 @@
 ### Task 3: Integrate tests and document repository administration
 - [x] Add trusted-review tests and compile check to existing CI.
 - [x] Document required status context and expected source.
+- [x] Verify the live `JARVIS main protection` ruleset (ID `30252754`); it currently has no required status checks or approving-review requirement.
 - [ ] Review actual PR diff and verify current PR CI.
-- [ ] After human review and merge, create a main ruleset requiring `jarvis/trusted-static-review` from GitHub Actions.
+- [ ] After separate human/admin review and merge of this bootstrap PR, update the existing `main` ruleset to require `jarvis/trusted-static-review` from GitHub Actions alongside the existing CI checks and an appropriate approval policy.
