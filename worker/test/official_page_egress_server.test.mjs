@@ -5,9 +5,16 @@ import http from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createEgressServer } from "../official-page-egress/src/server.mjs";
+import { assertSupportedNodeRuntime, createEgressServer } from "../official-page-egress/src/server.mjs";
 
 const secret = "0123456789abcdef0123456789abcdef";
+
+test("standalone egress service refuses unsupported Node.js runtimes", () => {
+  assert.doesNotThrow(() => assertSupportedNodeRuntime("26.0.0"));
+  assert.doesNotThrow(() => assertSupportedNodeRuntime("26.4.1"));
+  assert.throws(() => assertSupportedNodeRuntime("22.20.0"), /requires Node\.js 26/i);
+  assert.throws(() => assertSupportedNodeRuntime("27.0.0"), /requires Node\.js 26/i);
+});
 function signedHeaders(body, { timestamp = Date.now(), nonce = randomBytes(16).toString("hex"), key = secret } = {}) {
   const bodyHash = createHash("sha256").update(body).digest("hex");
   const canonical = [String(timestamp), nonce, bodyHash].join("\n");
