@@ -235,6 +235,7 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
           "A human/account owner must confirm country eligibility, age requirements, supported payout methods, fees and current terms before external commitments.",
           "A provider domain match does not prove that a specific listing, client, recruiter or earning claim is genuine.",
           "No account was created, application submitted, customer contacted, advertisement published, contract accepted or money moved.",
+          "Browser interception restricts hostnames but does not pin DNS or prove private-address isolation; deployment must retain network egress controls that block private, loopback and link-local destinations.",
         ],
       };
     },
@@ -270,6 +271,6 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
             } catch { return false; }
           });
       }) &&
-      output.limitations.length === 5,
+      output.limitations.length === 6,
   });
 }
