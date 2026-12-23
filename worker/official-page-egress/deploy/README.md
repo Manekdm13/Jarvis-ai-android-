@@ -61,7 +61,7 @@ The service binds to `127.0.0.1:8787` only. Do not change `HOST` to `0.0.0.0` or
 
 Configure a Cloudflare Tunnel hostname (for example `egress.example.com`) to route to `http://127.0.0.1:8787`. Create a Cloudflare Access application for that hostname and require a **Service Auth** policy. Create a service token exclusively for the JARVIS Worker. The tunnel is the only ingress path; the service has no public listener.
 
-Set Worker variable `OFFICIAL_PAGE_EGRESS_URL` to the full HTTPS URL ending in `/v1/read`, and set these Worker secrets:
+Set Worker variable `OFFICIAL_PAGE_EGRESS_URL` to the full HTTPS URL ending in `/v1/read`, and set `OFFICIAL_PAGE_EGRESS_ALLOWED_HOST` to the exact hostname only (for example `egress.example.com`). The Worker validates the endpoint URL against this independently configured hostname before it creates or sends HMAC and Cloudflare Access headers; changing only the URL cannot redirect those credentials to another host. Set these Worker secrets:
 
 ```sh
 npx wrangler secret put OFFICIAL_PAGE_EGRESS_HMAC_SECRET
