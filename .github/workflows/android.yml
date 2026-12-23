@@ -66,9 +66,19 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Worker dependencies
+      - name: Resolve Worker dependencies and generate reproducible lockfile
         working-directory: worker
-        run: npm install --no-package-lock
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund --lockfile-version=3
+      - name: Install exact Worker dependencies from generated lockfile
+        working-directory: worker
+        run: npm ci --no-audit --no-fund
+      - name: Upload generated Worker dependency lockfile for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jarvis-worker-package-lock-${{ github.sha }}
+          path: worker/package-lock.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Test Cloudflare Worker authentication, provider fallback, and canonical missions
         working-directory: worker
         run: npm test
