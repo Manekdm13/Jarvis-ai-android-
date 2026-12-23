@@ -11,6 +11,7 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
+import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails } from "./official_page_network_policy.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
@@ -141,12 +142,15 @@ async function readPublicOfficialPage(
       isIpLiteral) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
-  const browser: any = await puppeteer.launch(env.BROWSER);
+  const browser: any = await puppeteer.launch(env.BROWSER, {
+    guardrails: officialPageBrowserGuardrails(target.hostname),
+  });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(18_000);
+    await installOfficialPageRequestPolicy(page, target.hostname);
     const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
     if (signal.aborted) throw new Error("Official source read was cancelled.");
     const extracted = await page.evaluate(() => {
