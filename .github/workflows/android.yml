@@ -72,6 +72,8 @@ jobs:
       - name: Install exact Worker dependencies from committed lockfile
         working-directory: worker
         run: npm ci --no-audit --no-fund
+      - name: Test hash-pinned Worker lockfile restoration
+        run: python3 -m unittest discover -s tests -p 'test_restore_worker_package_lock.py' -v
       - name: Test Cloudflare Worker authentication, provider fallback, and canonical missions
         working-directory: worker
         run: npm test
