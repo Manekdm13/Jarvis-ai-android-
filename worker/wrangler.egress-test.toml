@@ -1,0 +1,4 @@
+name = "jarvis-egress-runtime-smoke"
+main = "test/fixtures/official_page_egress_runtime_test_worker.ts"
+compatibility_date = "2026-12-23"
+workers_dev = false

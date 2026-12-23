@@ -11,7 +11,9 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
-import { installOfficialPageRequestPolicy, isAllowedOfficialPageRequestUrl, officialPageBrowserGuardrails, OFFICIAL_PAGE_READER_EGRESS_QUALIFIED } from "./official_page_network_policy.ts";
+import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails, OFFICIAL_PAGE_READER_EGRESS_QUALIFIED } from "./official_page_network_policy.ts";
+import { readOfficialPageViaEgress } from "./official_page_egress_client.ts";
+import { readOfficialPageWithWorkerEgress } from "./official_page_worker_egress.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
@@ -42,6 +44,11 @@ export interface Env {
   JARVIS_OWNER_APPROVAL_OWNER_ID?: string;
   JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
   BROWSER?: any;
+  OFFICIAL_PAGE_EGRESS_URL?: string;
+  OFFICIAL_PAGE_EGRESS_ALLOWED_HOST?: string;
+  OFFICIAL_PAGE_EGRESS_HMAC_SECRET?: string;
+  OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID?: string;
+  OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET?: string;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
@@ -136,51 +143,12 @@ async function readPublicOfficialPage(
   signal: AbortSignal,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
   if (!OFFICIAL_PAGE_READER_EGRESS_QUALIFIED) {
-    throw new Error("Official page reading is disabled until resolver-aware egress is implemented and live-qualified.");
+    throw new Error("Official page reading remains disabled until the pinned egress service is deployed and live-qualified.");
   }
-  if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
-  const target = new URL(sourceUrl);
-  const host = target.hostname.toLowerCase().replace(/^www\./, "");
-  const isIpLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":");
-  if (target.protocol !== "https:" || target.username || target.password ||
-      !host.includes(".") || host === "localhost" || host.endsWith(".localhost") ||
-      host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test") ||
-      isIpLiteral) {
-    throw new Error("Only public HTTPS source pages can be read.");
+  if (env.OFFICIAL_PAGE_EGRESS_URL) {
+    return readOfficialPageViaEgress(env, sourceUrl, signal);
   }
-  const browser: any = await puppeteer.launch(env.BROWSER, {
-    guardrails: officialPageBrowserGuardrails(target.hostname),
-  });
-  const closeOnAbort = () => { void browser.close(); };
-  signal.addEventListener("abort", closeOnAbort, { once: true });
-  try {
-    const page = await browser.newPage();
-    page.setDefaultNavigationTimeout(18_000);
-    await installOfficialPageRequestPolicy(page, target.hostname);
-    const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
-    if (signal.aborted) throw new Error("Official source read was cancelled.");
-    const extracted = await page.evaluate(() => {
-      const doc = (globalThis as any).document;
-      const body = doc?.body;
-      const title = String(doc?.title || "").trim();
-      const text = String(body?.innerText || body?.textContent || "")
-        .replace(/\s+/g, " ").trim();
-      return { title, text };
-    });
-    const finalUrl = page.url();
-    if (!isAllowedOfficialPageRequestUrl(finalUrl, target.hostname)) {
-      throw new Error("Official source redirected outside the approved HTTPS host.");
-    }
-    return {
-      finalUrl,
-      httpStatus: typeof response?.status === "function" ? response.status() : null,
-      title: String(extracted.title || "").slice(0, 240),
-      text: String(extracted.text || "").slice(0, 1800),
-    };
-  } finally {
-    signal.removeEventListener("abort", closeOnAbort);
-    try { await browser.close(); } catch { /* Best-effort browser cleanup. */ }
-  }
+  return readOfficialPageWithWorkerEgress(sourceUrl, signal);
 }
 
 

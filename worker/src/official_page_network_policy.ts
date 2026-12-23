@@ -10,9 +10,9 @@ export type OfficialPagePage = {
 };
 
 /**
- * Arbitrary official-page browsing stays disabled until a resolver-aware egress
- * proxy can pin public DNS answers and reject private/reserved address ranges.
- * Browser Run hostname guardrails alone do not establish that guarantee.
+ * Official-page reading stays disabled until the resolver-aware egress service is
+ * deployed behind Access, its per-UID host firewall is inspected, and live negative
+ * qualification passes. Browser Run hostname guardrails alone do not establish IP safety.
  */
 export const OFFICIAL_PAGE_READER_EGRESS_QUALIFIED = false;
 
@@ -20,9 +20,10 @@ type AllowedHostnames = string | readonly string[];
 
 /**
  * Conservative public-address gate for DNS answers. Malformed, non-global,
- * and explicitly enumerated special-purpose ranges are rejected. This is not
- * a complete IANA registry implementation; keep the egress feature disabled
- * until the resolver and transport are independently qualified.
+ * and explicitly enumerated special-purpose ranges are rejected. This is a
+ * conservative mirror of the resolver service's address policy, not an
+ * independent network boundary; the reader remains disabled until live
+ * resolver, transport, firewall, and ingress qualification is complete.
  *
  * This is only the address-classification layer: it does not resolve names,
  * pin sockets, or qualify an egress transport.
@@ -60,6 +61,8 @@ export function isPublicEgressAddress(value: string): boolean {
   if (first === 0x2001 && second === 0x0db8) return false;
   if (first === 0x2002) return false;
   if (first === 0x3fff && second <= 0x0fff) return false;
+  // SRv6 SIDs (5f00::/16) are outside the eligible 2000::/3 global-unicast block.
+  if (first === 0x5f00) return false;
   return true;
 }
 

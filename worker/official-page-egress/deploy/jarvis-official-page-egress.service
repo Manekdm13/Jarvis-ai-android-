@@ -1,0 +1,47 @@
+[Unit]
+Description=JARVIS resolver-pinned official-page egress service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+Wants=network-online.target
+After=network-online.target jarvis-official-page-egress-firewall.service
+Requires=jarvis-official-page-egress-firewall.service
+
+[Service]
+Type=simple
+User=jarvis-egress
+Group=jarvis-egress
+WorkingDirectory=/opt/jarvis/official-page-egress
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=OFFICIAL_PAGE_EGRESS_DNS_SERVERS=1.1.1.1,1.0.0.1
+Environment=OFFICIAL_PAGE_EGRESS_HMAC_SECRET_FILE=%d/egress_hmac_secret
+Environment=OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE=/var/lib/jarvis-egress/nonces.jsonl
+LoadCredential=egress_hmac_secret:/etc/jarvis/egress_hmac_secret
+StateDirectory=jarvis-egress
+StateDirectoryMode=0700
+ExecStart=/usr/bin/node /opt/jarvis/official-page-egress/src/server.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
