@@ -63,3 +63,26 @@ test("DNS rebinding to a private address on a later redirect hop is rejected bef
   assert.equal(lookups, 2);
   assert.equal(captured.length, 1);
 });
+
+
+test("does not retry another DNS address after an HTTP response violates content policy", async () => {
+  let attempts = 0;
+  const resolver = {
+    resolve4: async () => ["93.184.216.34", "1.1.1.1"],
+    resolve6: async () => { const error = new Error(); error.code = "ENODATA"; throw error; },
+  };
+  const requestImpl = (url, options, callback) => {
+    attempts++;
+    const req = new EventEmitter();
+    req.end = () => {
+      const res = Readable.from([Buffer.from("image")]);
+      res.statusCode = 200;
+      res.headers = { "content-type": "image/png" };
+      callback(res);
+    };
+    req.destroy = (error) => { if (error) req.emit("error", error); };
+    return req;
+  };
+  await assert.rejects(fetchPinnedHttps("https://docs.example.com/", { resolver, requestImpl }), /unsupported content type/i);
+  assert.equal(attempts, 1);
+});

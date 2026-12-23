@@ -134,3 +134,22 @@ test("fails health closed if the durable nonce store is corrupt", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("rejects private or non-HTTPS source URLs before invoking the fetcher", async () => {
+  let calls = 0;
+  await withServer({ fetchPage: async () => { calls++; throw new Error("must not run"); } }, async (base) => {
+    for (const url of ["http://example.com/", "https://127.0.0.1/", "https://localhost/", "https://docs.example.com:8443/"]) {
+      const body = JSON.stringify({ url });
+      assert.equal((await post(base, body)).status, 400);
+    }
+    assert.equal(calls, 0);
+  });
+});
+
+test("rejects a fetcher response whose final host differs from the requested host", async () => {
+  await withServer({ fetchPage: async () => ({ finalUrl: "https://attacker.example.net/", statusCode: 200, contentType: "text/html", body: Buffer.from("no") }) }, async (base) => {
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    assert.equal((await post(base, body)).status, 502);
+  });
+});

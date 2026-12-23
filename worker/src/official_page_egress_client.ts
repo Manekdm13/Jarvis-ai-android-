@@ -59,8 +59,7 @@ function validateSourceUrl(value: string): URL {
 function validateEgressEndpoint(value: string): URL {
   const endpoint = new URL(value);
   const endpointHost = endpoint.hostname.toLowerCase();
-  const endpointIpHost = endpointHost.replace(/^\\[|\\]$/g, "");
-  const endpointIsIp = endpointIpHost.includes(":") || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(endpointIpHost);
+  const endpointIsIp = endpointHost.includes(":") || /^[0-9.]+$/.test(endpointHost);
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
       (endpoint.port !== "" && endpoint.port !== "443") ||
       endpoint.pathname !== "/v1/read" || endpoint.search || endpoint.hash ||

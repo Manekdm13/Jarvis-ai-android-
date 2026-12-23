@@ -52,7 +52,8 @@ function inRanges(value, ranges) {
 /**
  * Conservative global-unicast gate. This intentionally rejects whole special-
  * purpose blocks, including a few anycast exceptions, rather than risk allowing
- * an address whose global reachability is ambiguous.
+ * an address whose global reachability is ambiguous. This is not a complete
+ * live IANA registry implementation; keep the conservative ranges current.
  */
 export function isPublicAddress(address) {
   const family = isIP(address);

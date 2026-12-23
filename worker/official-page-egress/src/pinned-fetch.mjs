@@ -51,6 +51,7 @@ export function createPinnedLookup(expectedHostname, answer) {
 function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes }) {
   return new Promise((resolve, reject) => {
     let request;
+    let responseStarted = false;
     let settled = false;
     const finish = (error, value) => {
       if (settled) return;
@@ -91,11 +92,12 @@ function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes }) 
         },
       };
       request = requestImpl(url, options, (response) => {
+        responseStarted = true;
         const statusCode = Number(response.statusCode || 0);
         const headers = response.headers || {};
         if (REDIRECT_STATUSES.has(statusCode)) {
           const location = headers.location;
-          response.resume();
+          response.destroy();
           finish(null, { statusCode, headers, body: Buffer.alloc(0), location });
           return;
         }
@@ -139,7 +141,10 @@ function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes }) 
         }));
         response.on("error", (error) => finish(error));
       });
-      request.on("error", (error) => finish(error));
+      request.on("error", (error) => {
+        if (!responseStarted) error.retryable = true;
+        finish(error);
+      });
       request.end();
     } catch (error) {
       finish(error);
@@ -205,7 +210,7 @@ export async function fetchPinnedHttps(value, options = {}) {
         break;
       } catch (error) {
         lastError = error;
-        if (options.signal?.aborted || Date.now() >= deadline || /timed out/i.test(error?.message || "")) throw error;
+        if (!error?.retryable || options.signal?.aborted || Date.now() >= deadline || /timed out/i.test(error?.message || "")) throw error;
       }
     }
     if (!response) throw lastError || new Error("No validated DNS address could be reached");

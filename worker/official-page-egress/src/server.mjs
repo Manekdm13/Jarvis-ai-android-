@@ -54,6 +54,23 @@ function verifyRequest(headers, body, { secret, clock }) {
   return "valid";
 }
 
+function validateSourceUrl(value) {
+  let target;
+  try { target = new URL(value); } catch { throw new Error("Invalid source URL"); }
+  const hostname = target.hostname.toLowerCase();
+  const ipv4Parts = hostname.split(".");
+  const isIpv4Literal = ipv4Parts.length === 4 && ipv4Parts.every((part) => /^[0-9]{1,3}$/.test(part));
+  const reserved = ["localhost", "local", "internal", "test", "invalid", "example", "onion", "home.arpa"];
+  if (target.protocol !== "https:" || target.username || target.password ||
+      (target.port !== "" && target.port !== "443") || !hostname.includes(".") ||
+      hostname.endsWith(".") || hostname.length > 253 ||
+      hostname.includes(":") || isIpv4Literal ||
+      reserved.some((suffix) => hostname === suffix || hostname.endsWith("." + suffix))) {
+    throw new Error("Only public HTTPS hostnames on port 443 can be read");
+  }
+  return target;
+}
+
 function sendJson(response, status, value) {
   const body = Buffer.from(JSON.stringify(value));
   response.writeHead(status, {
@@ -149,8 +166,11 @@ export function createEgressServer({
       sendJson(response, 400, { error: "Invalid request schema", requestId });
       return;
     }
-    try { hostname = new URL(payload.url).hostname.toLowerCase(); }
-    catch {
+    let source;
+    try {
+      source = validateSourceUrl(payload.url);
+      hostname = source.hostname;
+    } catch {
       sendJson(response, 400, { error: "Invalid source URL", requestId });
       return;
     }
@@ -161,10 +181,14 @@ export function createEgressServer({
 
     active++;
     try {
-      const result = await fetchPage(payload.url, { maxBytes: MAX_RESPONSE_BYTES, timeoutMs: 12_000, maxRedirects: 3 });
+      const result = await fetchPage(source.href, { maxBytes: MAX_RESPONSE_BYTES, timeoutMs: 12_000, maxRedirects: 3 });
+      let finalUrl;
+      try { finalUrl = new URL(result?.finalUrl || ""); } catch { throw new Error("Upstream final URL is invalid"); }
       if (!result || !Buffer.isBuffer(result.body) || result.body.length > MAX_RESPONSE_BYTES ||
           !["text/html", "application/xhtml+xml", "text/plain"].includes(result.contentType) ||
-          typeof result.finalUrl !== "string" || result.statusCode !== 200) {
+          finalUrl.protocol !== "https:" || finalUrl.hostname !== source.hostname ||
+          finalUrl.username || finalUrl.password || (finalUrl.port !== "" && finalUrl.port !== "443") ||
+          result.statusCode !== 200) {
         throw new Error("Upstream response violated the egress contract");
       }
       response.writeHead(200, {
@@ -173,7 +197,7 @@ export function createEgressServer({
         "cache-control": "no-store",
         "connection": "close",
         "x-content-type-options": "nosniff",
-        "x-jarvis-final-url": result.finalUrl,
+        "x-jarvis-final-url": finalUrl.href,
         "x-jarvis-http-status": String(result.statusCode),
         "x-jarvis-request-id": requestId,
       });
