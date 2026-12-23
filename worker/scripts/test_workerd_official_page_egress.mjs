@@ -50,7 +50,7 @@ try {
   });
   const body = await response.json();
   if (!response.ok) {
-    throw new Error(`Workerd pinned HTTPS smoke failed (${response.status}): ${JSON.stringify(body)}\n${logs}`);
+    throw new Error(`Workerd fixture runtime smoke failed (${response.status}): ${JSON.stringify(body)}\n${logs}`);
   }
   if (body.finalUrl !== "https://example.com/" ||
       body.httpStatus !== 200 ||
