@@ -4,7 +4,7 @@ This is a dedicated, non-root Node.js service, not a general-purpose proxy. It m
 
 ## Requirements
 
-- A dedicated Linux VM with Node.js 22 LTS, systemd, iptables, and ip6tables.
+- A dedicated Linux VM with Node.js 26 Active LTS, systemd, iptables, and ip6tables.
 - A Cloudflare Tunnel hostname protected by a Cloudflare Access **Service Auth** application.
 - A dedicated Unix account named `jarvis-egress`.
 - One service instance only. Nonce replay state is persisted in the systemd-managed `/var/lib/jarvis-egress` state directory and fsynced before a request is executed. Do not run multiple replicas behind a load balancer without a shared transactional replay store.
@@ -19,7 +19,7 @@ sudo install -d -o root -g root -m 0755 /opt/jarvis/official-page-egress
 sudo cp -a src /opt/jarvis/official-page-egress/
 sudo chown -R root:root /opt/jarvis/official-page-egress
 sudo chmod -R a-w /opt/jarvis/official-page-egress
-node --version  # must be Node.js 22.x
+node --version  # must be Node.js 26.x
 ```
 
 Generate a 32-byte HMAC secret and install it as a root-only credential:
@@ -79,7 +79,7 @@ A successful `/healthz` response confirms only process readiness. It does not qu
 
 - Keep one replica until replay protection is moved to a shared transactional store; the current durable nonce journal is local to this VM.
 - Rotate HMAC and Access service tokens together; update host and Worker secrets atomically, then restart the service.
-- Keep Node 22.x patched and re-run tests/live qualification after runtime or firewall changes.
+- Keep Node 26.x patched and re-run tests/live qualification after runtime or firewall changes.
 - Logs contain request ID, hostname, outcome, byte count, and duration only; never log full URLs, query strings, bodies, or secrets.
 - The firewall applies only to the dedicated service UID; never run unrelated programs as `jarvis-egress`.
 - The official-page reader remains disabled until host firewall inspection, Access policy verification, and live negative tests pass.
