@@ -1,8 +1,7 @@
-import dns from "node:dns";
-import { isIP } from "node:net";
-import { resolveValidatedAddresses, type WorkerDnsResolver } from "../official-page-egress/src/dns-policy.mjs";
+import { isPublicAddress } from "../official-page-egress/src/ip-policy.mjs";
 
 const MAX_SOURCE_BYTES = 1024 * 1024;
+const MAX_DNS_RESPONSE_BYTES = 32 * 1024;
 const MAX_TITLE_LENGTH = 240;
 const MAX_TEXT_LENGTH = 1800;
 const MAX_REDIRECTS = 3;
@@ -14,18 +13,127 @@ const RESERVED_SUFFIXES = [
   "lan", "home", "private",
 ];
 
+type WorkerDnsResolver = {
+  resolve4(hostname: string): Promise<string[]>;
+  resolve6(hostname: string): Promise<string[]>;
+};
+
 type FetchDependencies = {
   resolver?: WorkerDnsResolver;
   fetcher?: typeof fetch;
+  dnsFetcher?: typeof fetch;
 };
 
-function createCloudflareDnsResolver(): WorkerDnsResolver {
-  // Cloudflare Workers' node:dns resolver uses Cloudflare DNS over HTTPS.
-  // Resolve both complete address families before each outbound request.
+type DnsJsonAnswer = {
+  type?: number;
+  data?: string;
+};
+
+type DnsJsonResponse = {
+  Status?: number;
+  Answer?: DnsJsonAnswer[];
+};
+
+async function readLimitedText(response: Response, maxBytes: number): Promise<string> {
+  const declared = response.headers.get("content-length");
+  if (declared !== null) {
+    const size = Number(declared);
+    if (!Number.isSafeInteger(size) || size < 0 || size > maxBytes) {
+      throw new Error("DNS response exceeded its byte limit.");
+    }
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("DNS response exceeded its byte limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+async function queryCloudflareDns(
+  hostname: string,
+  recordType: "A" | "AAAA",
+  signal: AbortSignal,
+  fetcher: typeof fetch,
+): Promise<string[]> {
+  const endpoint = new URL("https://cloudflare-dns.com/dns-query");
+  endpoint.searchParams.set("name", hostname);
+  endpoint.searchParams.set("type", recordType);
+  const response = await fetcher(endpoint.href, {
+    method: "GET",
+    redirect: "error",
+    cache: "no-store",
+    signal,
+    headers: { "Accept": "application/dns-json" },
+  });
+  if (!response.ok ||
+      !String(response.headers.get("content-type") || "").toLowerCase().includes("application/dns-json")) {
+    await response.body?.cancel();
+    throw new Error("Cloudflare DNS-over-HTTPS lookup failed.");
+  }
+  const raw = await readLimitedText(response, MAX_DNS_RESPONSE_BYTES);
+  let data: DnsJsonResponse;
+  try {
+    data = JSON.parse(raw) as DnsJsonResponse;
+  } catch {
+    throw new Error("Cloudflare DNS-over-HTTPS returned malformed JSON.");
+  }
+  if (data.Status !== 0) {
+    throw new Error("Cloudflare DNS-over-HTTPS returned a DNS error.");
+  }
+  const expectedType = recordType === "A" ? 1 : 28;
+  const answers = Array.isArray(data.Answer) ? data.Answer : [];
+  return answers
+    .filter((answer) => answer.type === expectedType && typeof answer.data === "string")
+    .map((answer) => answer.data as string);
+}
+
+function createCloudflareDnsResolver(
+  signal: AbortSignal,
+  fetcher: typeof fetch,
+): WorkerDnsResolver {
   return {
-    resolve4: (hostname) => dns.promises.resolve4(hostname),
-    resolve6: (hostname) => dns.promises.resolve6(hostname),
+    resolve4: (hostname) => queryCloudflareDns(hostname, "A", signal, fetcher),
+    resolve6: (hostname) => queryCloudflareDns(hostname, "AAAA", signal, fetcher),
   };
+}
+
+async function validateCompleteDnsAnswerSet(
+  hostname: string,
+  resolver: WorkerDnsResolver,
+): Promise<void> {
+  const [ipv4, ipv6] = await Promise.all([
+    resolver.resolve4(hostname),
+    resolver.resolve6(hostname),
+  ]);
+  const answers = [...ipv4, ...ipv6];
+  if (answers.length === 0) {
+    throw new Error("DNS returned an empty public address set.");
+  }
+  for (const address of answers) {
+    if (typeof address !== "string" || !isPublicAddress(address)) {
+      throw new Error("DNS returned an unsafe or non-public address.");
+    }
+  }
 }
 
 function validatePublicHttpsUrl(value: string, expectedHostname?: string): URL {
@@ -36,7 +144,8 @@ function validatePublicHttpsUrl(value: string, expectedHostname?: string): URL {
     throw new Error("Only public HTTPS source pages can be read.");
   }
   const hostname = url.hostname.toLowerCase();
-  const ipLiteral = isIP(hostname.replace(/^\[|\]$/g, "")) !== 0;
+  const ipLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) ||
+    hostname.includes(":") || hostname.startsWith("[");
   const labels = hostname.split(".");
   if (url.protocol !== "https:" || url.username || url.password ||
       (url.port !== "" && url.port !== "443") ||
@@ -98,12 +207,14 @@ function normalizeExtractedText(value: string, maxLength: number): string {
 
 /**
  * Free-first Cloudflare edge egress:
- * 1. Validate every A and AAAA answer before each hop.
- * 2. Fetch through the Workers global Fetch API with redirects disabled.
- * 3. Cloudflare's deployed Worker egress layer independently blocks private,
- *    loopback, link-local, broadcast and internal Cloudflare destinations.
- * The platform network filter protects the resolution-to-connect interval;
- * this code does not claim that global fetch provides a caller-pinned socket.
+ * 1. Fetch complete A and AAAA answer sets over DNS-over-HTTPS and reject the
+ *    entire RRset if any returned address is special-purpose or non-global.
+ * 2. Fetch through Cloudflare's global Fetch API with redirects disabled.
+ * 3. Cloudflare's deployed edge independently blocks private, loopback,
+ *    link-local, broadcast and internal Cloudflare destinations at connect time.
+ * That edge network filter protects the DNS-validation-to-connect interval.
+ * This path is platform-guarded rather than caller-pinned; the standalone
+ * resolver-pinned service remains available for a future dedicated host.
  */
 export async function readOfficialPageWithWorkerEgress(
   sourceUrl: string,
@@ -112,15 +223,16 @@ export async function readOfficialPageWithWorkerEgress(
 ): Promise<{ finalUrl: string; httpStatus: number; title: string; text: string }> {
   const initial = validatePublicHttpsUrl(sourceUrl);
   const originalHostname = initial.hostname;
-  const resolver = dependencies.resolver || createCloudflareDnsResolver();
   const fetcher = dependencies.fetcher || fetch;
+  const resolver = dependencies.resolver ||
+    createCloudflareDnsResolver(signal, dependencies.dnsFetcher || fetch);
   let current = initial;
 
   for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount++) {
     if (signal.aborted) throw new Error("Official page read was cancelled.");
 
-    // Reject the entire A/AAAA RRset if any answer is unsafe or malformed.
-    await resolveValidatedAddresses(current.hostname, resolver);
+    // Check every address in both DNS families before each request hop.
+    await validateCompleteDnsAnswerSet(current.hostname, resolver);
 
     let response: Response;
     try {
@@ -135,8 +247,7 @@ export async function readOfficialPageWithWorkerEgress(
         },
       });
     } catch {
-      // Cloudflare's deployed global fetch applies network-level private/internal
-      // destination protections in addition to the preflight DNS policy.
+      // The deployed Worker egress layer independently rejects private/internal destinations.
       throw new Error("Cloudflare public-network egress rejected the source request.");
     }
 
