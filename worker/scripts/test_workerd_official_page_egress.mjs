@@ -58,7 +58,7 @@ try {
       body.text.length === 0) {
     throw new Error(`Workerd returned an unexpected pinned HTTPS result: ${JSON.stringify(body)}`);
   }
-  process.stdout.write("Workerd pinned DNS + HTTPS + SNI smoke passed.\n");
+  process.stdout.write("Workerd DNS-over-HTTPS + Cloudflare guarded HTTPS fetch smoke passed.\n");
 } finally {
   child.kill("SIGTERM");
   await Promise.race([
