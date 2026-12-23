@@ -35,7 +35,10 @@ export function createCloudflarePinnedRequestImpl(
     // The explicit servername remains the original hostname while lookup returns only the
     // already-validated address, preserving SNI and certificate identity without a second DNS lookup.
     const workerOptions = { ...options };
+    // Workerd enforces its own bounded HTTP parser and rejects Node's maxHeaderSize option.
+    // Certificate-chain and hostname validation remain mandatory in the Workers TLS runtime.
     delete workerOptions.rejectUnauthorized;
+    delete workerOptions.maxHeaderSize;
     return requester(url, workerOptions, callback);
   };
 }
