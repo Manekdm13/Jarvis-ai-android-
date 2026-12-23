@@ -63,26 +63,26 @@ async function runFirewallInstaller({ failOn = "" } = {}) {
   const log = join(directory, "commands.log");
   await mkdir(bin);
   const idScript = `#!/bin/sh
-if [ "${1:-}" = "-u" ]; then
+if [ "\${1:-}" = "-u" ]; then
   printf '4242\\n'
 fi
 exit 0
 `;
   const commandScript = `#!/bin/sh
 set -eu
-name="${0##*/}"
+name="\${0##*/}"
 printf '%s %s\\n' "$name" "$*" >> "$JARVIS_TEST_LOG"
-if [ "${1:-}" = "-S" ] && [ "${2:-}" = "OUTPUT" ]; then
+if [ "\${1:-}" = "-S" ] && [ "\${2:-}" = "OUTPUT" ]; then
   case "$name" in
-    iptables) printf '%s\\n' "${JARVIS_TEST_IPV4_RULES:-}" ;;
-    ip6tables) printf '%s\\n' "${JARVIS_TEST_IPV6_RULES:-}" ;;
+    iptables) printf '%s\\n' "\${JARVIS_TEST_IPV4_RULES:-}" ;;
+    ip6tables) printf '%s\\n' "\${JARVIS_TEST_IPV6_RULES:-}" ;;
   esac
   exit 0
 fi
-if [ "${1:-}" = "-C" ] && [ "${2:-}" = "OUTPUT" ]; then
+if [ "\${1:-}" = "-C" ] && [ "\${2:-}" = "OUTPUT" ]; then
   exit 1
 fi
-if [ -n "${JARVIS_TEST_FAIL_ON:-}" ] && [ "$*" = "$JARVIS_TEST_FAIL_ON" ]; then
+if [ -n "\${JARVIS_TEST_FAIL_ON:-}" ] && [ "$*" = "$JARVIS_TEST_FAIL_ON" ]; then
   exit 42
 fi
 exit 0
