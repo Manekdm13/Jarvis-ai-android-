@@ -124,6 +124,44 @@ def decode_python_content(item: Any, expected_path: str) -> str:
         raise ReviewError("Changed Python source is not valid base64 UTF-8.") from exc
 
 
+def validate_patch_completeness(files: Any) -> None:
+    """Require GitHub patch hunks to account for every API-reported line change."""
+    if not isinstance(files, list) or len(files) > _MAX_FILES:
+        raise ReviewError("Changed-file list is malformed or exceeds the trusted review limit.")
+    for item in files:
+        if not isinstance(item, dict):
+            raise ReviewError("Changed-file metadata is malformed.")
+        path = item.get("filename")
+        additions, deletions = item.get("additions"), item.get("deletions")
+        if (
+            not canonical_changed_path(path)
+            or isinstance(additions, bool) or not isinstance(additions, int) or additions < 0
+            or isinstance(deletions, bool) or not isinstance(deletions, int) or deletions < 0
+        ):
+            raise ReviewError("Changed-file path or line-count metadata is invalid.")
+        patch = item.get("patch")
+        if not isinstance(patch, str) or not patch:
+            # review_changed_files separately blocks missing/non-text patches.
+            continue
+        observed_additions = 0
+        observed_deletions = 0
+        for line in patch.splitlines():
+            if line.startswith(("@@", "\\ No newline at end of file")):
+                continue
+            if line.startswith(("+++ b/", "--- a/")):
+                continue
+            if line.startswith("+"):
+                observed_additions += 1
+            elif line.startswith("-"):
+                observed_deletions += 1
+        if observed_additions != additions or observed_deletions != deletions:
+            raise ReviewError(
+                f"Patch for {path} is incomplete or inconsistent with GitHub metadata "
+                f"(expected +{additions}/-{deletions}, received "
+                f"+{observed_additions}/-{observed_deletions})."
+            )
+
+
 def review_changed_files(files: Any, python_sources: dict[str, Any]) -> list[dict[str, str]]:
     if not isinstance(files, list) or len(files) > _MAX_FILES:
         return [{"rule":"changed_file_list_invalid","path":"","detail":"Changed files must be a list of at most 300 entries."}]
@@ -280,6 +318,7 @@ def fetch_and_review_pr(api: GitHubApi, number: int, head_sha: str) -> list[dict
     files = api.get_changed_files(number)
     if len(files) != count:
         raise ReviewError("GitHub returned an incomplete changed-file list; trusted review fails closed.")
+    validate_patch_completeness(files)
     sources = {}
     for item in files:
         if isinstance(item, dict) and isinstance(item.get("filename"), str) and item["filename"].endswith(".py") and item.get("status") != "removed":

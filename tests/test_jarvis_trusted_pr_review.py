@@ -167,6 +167,33 @@ class TrustedReviewTests(unittest.TestCase):
         ], {})
         self.assertIn("review_patch_unavailable", {f["rule"] for f in findings})
 
+    def test_patch_completeness_matches_github_addition_and_deletion_counts(self):
+        validate_patch_completeness([{
+            "filename": "worker/src/example.ts",
+            "additions": 2,
+            "deletions": 1,
+            "patch": "@@ -1 +1,2 @@\\n-old\\n+new\\n+second",
+        }])
+
+    def test_truncated_patch_is_rejected_when_hunk_counts_do_not_match(self):
+        with self.assertRaisesRegex(ReviewError, "incomplete or inconsistent"):
+            validate_patch_completeness([{
+                "filename": "worker/src/example.ts",
+                "additions": 2,
+                "deletions": 1,
+                "patch": "@@ -1 +1 @@\\n-old\\n+new",
+            }])
+
+    def test_patch_metadata_must_be_present_and_well_typed(self):
+        invalid = (
+            {"filename": "worker/src/example.ts", "deletions": 0, "patch": "@@ -0,0 +1 @@\\n+x"},
+            {"filename": "worker/src/example.ts", "additions": True, "deletions": 0, "patch": "@@ -0,0 +1 @@\\n+x"},
+            {"filename": "../escape.ts", "additions": 1, "deletions": 0, "patch": "@@ -0,0 +1 @@\\n+x"},
+        )
+        for item in invalid:
+            with self.subTest(item=item), self.assertRaises(ReviewError):
+                validate_patch_completeness([item])
+
     def test_refuses_more_than_300_changed_files(self):
         findings = review_changed_files([{}] * 301, {})
         self.assertIn("changed_file_list_invalid", {f["rule"] for f in findings})
