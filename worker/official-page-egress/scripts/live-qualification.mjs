@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { isIP } from "node:net";
 
 const required = [
   "OFFICIAL_PAGE_EGRESS_URL",
@@ -20,11 +21,27 @@ for (const key of required) {
 }
 const endpoint = new URL(process.env.OFFICIAL_PAGE_EGRESS_URL);
 const allowedHost = process.env.OFFICIAL_PAGE_EGRESS_ALLOWED_HOST.trim().toLowerCase();
-if (!allowedHost || endpoint.hostname.toLowerCase() !== allowedHost ||
-    new URL("https://" + allowedHost).hostname !== allowedHost ||
+let canonicalAllowedHost;
+try {
+  canonicalAllowedHost = new URL("https://" + allowedHost).hostname;
+} catch {
+  throw new Error("OFFICIAL_PAGE_EGRESS_ALLOWED_HOST must be a canonical public DNS hostname");
+}
+const allowedHostLabels = allowedHost.split(".");
+const reservedHostSuffixes = [
+  "localhost", "local", "localdomain", "internal", "intranet", "test",
+  "invalid", "example", "onion", "home.arpa", "arpa", "alt", "corp",
+  "lan", "home", "private",
+];
+if (!allowedHost || canonicalAllowedHost !== allowedHost || isIP(allowedHost) !== 0 ||
+    !allowedHost.includes(".") || allowedHost.endsWith(".") ||
+    allowedHostLabels.some((label) => label.length < 1 || label.length > 63 ||
+      !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) ||
+    reservedHostSuffixes.some((suffix) => allowedHost === suffix || allowedHost.endsWith("." + suffix)) ||
+    endpoint.hostname.toLowerCase() !== allowedHost ||
     endpoint.protocol !== "https:" || endpoint.pathname !== "/v1/read" ||
     endpoint.username || endpoint.password || endpoint.port || endpoint.search || endpoint.hash) {
-  throw new Error("OFFICIAL_PAGE_EGRESS_URL must be an HTTPS /v1/read URL on OFFICIAL_PAGE_EGRESS_ALLOWED_HOST");
+  throw new Error("OFFICIAL_PAGE_EGRESS_URL must be an HTTPS /v1/read URL on a canonical public OFFICIAL_PAGE_EGRESS_ALLOWED_HOST");
 }
 const secret = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET;
 if (Buffer.byteLength(secret, "utf8") < 32) throw new Error("HMAC secret must be at least 32 bytes");
