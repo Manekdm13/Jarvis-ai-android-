@@ -85,7 +85,10 @@ export function isAllowedOfficialSourceRequest(sourceUrl: string, requestUrl: st
     const request = new URL(requestUrl);
     const host = normalizedHost(request.hostname);
     const sourceHost = normalizedHost(source.hostname);
-    const isIpLiteral = /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || host.includes(":");
+    const ipv4Parts = host.split(".");
+    const isIpv4Literal = ipv4Parts.length === 4 &&
+      ipv4Parts.every((part) => /^[0-9]{1,3}$/.test(part) && Number(part) <= 255);
+    const isIpLiteral = isIpv4Literal || host.includes(":");
     const isLocalHost = host === "localhost" || host.endsWith(".localhost") ||
       host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test");
     return source.protocol === "https:" && !source.username && !source.password &&
