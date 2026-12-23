@@ -162,9 +162,8 @@ async function readPublicOfficialPage(
       return { title, text };
     });
     const finalUrl = page.url();
-    const final = new URL(finalUrl);
-    if (final.protocol !== "https:" || final.username || final.password) {
-      throw new Error("Official source redirected to an unsafe URL.");
+    if (!isAllowedOfficialPageRequestUrl(finalUrl, target.hostname)) {
+      throw new Error("Official source redirected outside the approved HTTPS host.");
     }
     return {
       finalUrl,
