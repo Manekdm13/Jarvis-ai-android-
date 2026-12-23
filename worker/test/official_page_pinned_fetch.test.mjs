@@ -40,12 +40,23 @@ test("connection failure retries only another address from the validated RRset",
   assert.equal(attempts, 2);
 });
 
-test("aborting during DNS resolution stops the request promptly", async () => {
+test("aborting during DNS resolution cancels the request-owned resolver promptly", async () => {
   const controller = new AbortController();
-  const resolver = { resolve4: () => new Promise(() => {}), resolve6: () => new Promise(() => {}) };
-  const pending = fetchPinnedHttps("https://docs.example.com/", { resolver, signal: controller.signal, timeoutMs: 2000, requestImpl: fakeRequestFactory([]) });
+  let cancelled = false;
+  const resolver = {
+    resolve4: () => new Promise(() => {}),
+    resolve6: () => new Promise(() => {}),
+    cancel: () => { cancelled = true; },
+  };
+  const pending = fetchPinnedHttps("https://docs.example.com/", {
+    resolverFactory: () => resolver,
+    signal: controller.signal,
+    timeoutMs: 2000,
+    requestImpl: fakeRequestFactory([]),
+  });
   setTimeout(() => controller.abort(), 20);
   await assert.rejects(pending, /aborted during DNS/i);
+  assert.equal(cancelled, true);
 });
 
 
