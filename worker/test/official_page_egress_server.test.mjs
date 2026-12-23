@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import http from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -151,5 +152,38 @@ test("rejects a fetcher response whose final host differs from the requested hos
   await withServer({ fetchPage: async () => ({ finalUrl: "https://attacker.example.net/", statusCode: 200, contentType: "text/html", body: Buffer.from("no") }) }, async (base) => {
     const body = JSON.stringify({ url: "https://docs.example.com/" });
     assert.equal((await post(base, body)).status, 502);
+  });
+});
+
+
+test("aborts the upstream fetch when the Worker client disconnects", async () => {
+  let upstreamSignal;
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  await withServer({
+    fetchPage: async (_url, options) => {
+      upstreamSignal = options.signal;
+      startedResolve();
+      return new Promise((resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+      });
+    },
+  }, async (base) => {
+    const target = new URL(base);
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    const request = http.request({
+      host: target.hostname,
+      port: Number(target.port),
+      path: "/v1/read",
+      method: "POST",
+      headers: signedHeaders(body),
+    });
+    request.on("error", () => {});
+    request.end(body);
+    await started;
+    const aborted = new Promise((resolve) => upstreamSignal.addEventListener("abort", resolve, { once: true }));
+    request.destroy();
+    await aborted;
+    assert.equal(upstreamSignal.aborted, true);
   });
 });

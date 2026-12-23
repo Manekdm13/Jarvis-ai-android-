@@ -72,15 +72,20 @@ function validateSourceUrl(value) {
 }
 
 function sendJson(response, status, value) {
+  if (response.destroyed || response.writableEnded) return;
   const body = Buffer.from(JSON.stringify(value));
-  response.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": String(body.length),
-    "cache-control": "no-store",
-    "connection": "close",
-    "x-content-type-options": "nosniff",
-  });
-  response.end(body);
+  try {
+    response.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": String(body.length),
+      "cache-control": "no-store",
+      "connection": "close",
+      "x-content-type-options": "nosniff",
+    });
+    response.end(body);
+  } catch {
+    try { response.destroy(); } catch { /* Client already disconnected. */ }
+  }
 }
 
 export function createEgressServer({
@@ -191,17 +196,23 @@ export function createEgressServer({
           result.statusCode !== 200) {
         throw new Error("Upstream response violated the egress contract");
       }
-      response.writeHead(200, {
-        "content-type": result.contentType + "; charset=utf-8",
-        "content-length": String(result.body.length),
-        "cache-control": "no-store",
-        "connection": "close",
-        "x-content-type-options": "nosniff",
-        "x-jarvis-final-url": finalUrl.href,
-        "x-jarvis-http-status": String(result.statusCode),
-        "x-jarvis-request-id": requestId,
-      });
-      response.end(result.body);
+      if (response.destroyed || response.writableEnded) return;
+      try {
+        response.writeHead(200, {
+          "content-type": result.contentType + "; charset=utf-8",
+          "content-length": String(result.body.length),
+          "cache-control": "no-store",
+          "connection": "close",
+          "x-content-type-options": "nosniff",
+          "x-jarvis-final-url": finalUrl.href,
+          "x-jarvis-http-status": String(result.statusCode),
+          "x-jarvis-request-id": requestId,
+        });
+        response.end(result.body);
+      } catch {
+        try { response.destroy(); } catch { /* Client already disconnected. */ }
+        return;
+      }
       console.log(JSON.stringify({ event: "official_page_egress", requestId, hostname, outcome: "ok", bytes: result.body.length, durationMs: Math.max(0, clock() - started) }));
     } catch (error) {
       const timeout = /timed out/i.test(error?.message || "");
