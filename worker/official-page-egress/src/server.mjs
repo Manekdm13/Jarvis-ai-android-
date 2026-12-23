@@ -242,6 +242,10 @@ export function createEgressServer({
       response.removeListener("close", onResponseClose);
     }
   });
+  // Bound accepted sockets independently of the outbound fetch concurrency.
+  // Keep a small allowance for health checks and tunnel retries without
+  // permitting an unbounded number of idle/slow loopback connections.
+  server.maxConnections = Math.max(concurrencyLimit * 4, 32);
   server.requestTimeout = 5_000;
   server.headersTimeout = 5_000;
   server.keepAliveTimeout = 1_000;
