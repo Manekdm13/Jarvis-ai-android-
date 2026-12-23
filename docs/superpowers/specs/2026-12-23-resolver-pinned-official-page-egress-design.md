@@ -13,6 +13,7 @@ Enable JARVIS to read public HTTPS source pages without allowing a hostile or re
 - Re-resolve and revalidate each redirect hop; keep redirects on the exact original hostname and HTTPS port 443.
 - Bound request size, response size, headers, redirect count, concurrency, connection time, and total time.
 - Authenticate Worker-to-egress requests with a rotating secret, timestamp, body digest, nonce, and HMAC; reject replay.
+- Pin the credential-bearing Worker egress endpoint to a separately configured canonical hostname before sending HMAC or Cloudflare Access headers; reject URL/host mismatches.
 - Expose the service only through a private Cloudflare Tunnel/Access path; no public unauthenticated proxy endpoint.
 - Keep official-page reading disabled until a deployed service passes live negative qualification.
 
