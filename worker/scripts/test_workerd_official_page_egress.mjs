@@ -31,7 +31,7 @@ async function waitForRuntime() {
       throw new Error(`Wrangler exited before startup (code ${child.exitCode}).\n${logs}`);
     }
     try {
-      const response = await fetch(origin + "/smoke?target=https%3A%2F%2Fexample.com%2F", {
+      const response = await fetch(origin + "/ready", {
         signal: AbortSignal.timeout(2_000),
       });
       return response;
@@ -43,7 +43,11 @@ async function waitForRuntime() {
 }
 
 try {
-  const response = await waitForRuntime();
+  const ready = await waitForRuntime();
+  if (!ready.ok) throw new Error(`Workerd readiness endpoint returned ${ready.status}.`);
+  const response = await fetch(origin + "/smoke?target=https%3A%2F%2Fexample.com%2F", {
+    signal: AbortSignal.timeout(20_000),
+  });
   const body = await response.json();
   if (!response.ok) {
     throw new Error(`Workerd pinned HTTPS smoke failed (${response.status}): ${JSON.stringify(body)}\n${logs}`);
