@@ -54,6 +54,64 @@ test("Worker egress validates A and AAAA and returns bounded public text through
   assert.equal(fetchCalls, 1);
 });
 
+test("Worker DoH rejects truncated answer sets before fetching the source", async () => {
+  let dnsCalls = 0;
+  let fetchCalls = 0;
+  const dnsFetcher = async (input) => {
+    dnsCalls++;
+    const type = new URL(String(input)).searchParams.get("type");
+    return new Response(JSON.stringify({
+      Status: 0,
+      TC: true,
+      Answer: type === "A" ? [{ type: 1, data: "93.184.216.34" }] : [],
+    }), {
+      status: 200,
+      headers: { "content-type": "application/dns-json" },
+    });
+  };
+
+  await assert.rejects(
+    readOfficialPageWithWorkerEgress(
+      "https://docs.example.com/terms",
+      new AbortController().signal,
+      {
+        dnsFetcher,
+        fetcher: async () => { fetchCalls++; return textResponse("must not run"); },
+      },
+    ),
+    /truncated DNS answer set/i,
+  );
+  assert.equal(dnsCalls, 2);
+  assert.equal(fetchCalls, 0);
+});
+
+test("Worker DoH rejects malformed address records instead of silently omitting them", async () => {
+  let fetchCalls = 0;
+  const dnsFetcher = async (input) => {
+    const type = new URL(String(input)).searchParams.get("type");
+    const payload = type === "A"
+      ? { Status: 0, Answer: [{ type: 1, data: null }, { type: 1, data: "93.184.216.34" }] }
+      : { Status: 0 };
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/dns-json" },
+    });
+  };
+
+  await assert.rejects(
+    readOfficialPageWithWorkerEgress(
+      "https://docs.example.com/terms",
+      new AbortController().signal,
+      {
+        dnsFetcher,
+        fetcher: async () => { fetchCalls++; return textResponse("must not run"); },
+      },
+    ),
+    /malformed answer record/i,
+  );
+  assert.equal(fetchCalls, 0);
+});
+
 test("Worker egress rejects a mixed public/private DNS answer set before fetching", async () => {
   let fetchCalls = 0;
   await assert.rejects(
