@@ -158,14 +158,19 @@ export async function readOfficialPageViaEgress(
     return { finalUrl, httpStatus, title: "", text: normalizeExtractedText(raw, 1800) };
   }
 
+  const sanitized = new HTMLRewriter()
+    .on("script,style,noscript,svg,template,iframe,object,embed", {
+      element(element) { element.remove(); },
+    })
+    .transform(new Response(raw, { headers: { "content-type": contentType } }));
+
   let title = "";
   let text = "";
-  const transformed = new HTMLRewriter()
-    .on("script,style,noscript,svg,template", { element(element) { element.remove(); } })
+  const extracted = new HTMLRewriter()
     .on("title", { text(chunk) { if (title.length < 240) title += chunk.text; } })
     .on("body", { text(chunk) { if (text.length < 1800) text += chunk.text; } })
-    .transform(new Response(raw, { headers: { "content-type": contentType } }));
-  await transformed.text();
+    .transform(sanitized);
+  await extracted.text();
   return {
     finalUrl,
     httpStatus,
