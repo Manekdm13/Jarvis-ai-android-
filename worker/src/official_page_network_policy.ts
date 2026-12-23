@@ -9,12 +9,22 @@ export type OfficialPagePage = {
   on(event: "request", listener: (request: OfficialPageRequest) => void): void;
 };
 
-/** Allow only HTTPS requests to the exact source hostname on the default TLS port. */
-export function isAllowedOfficialPageRequestUrl(value: string, allowedHostname: string): boolean {
+/**
+ * Arbitrary official-page browsing stays disabled until a resolver-aware egress
+ * proxy can pin public DNS answers and reject private/reserved address ranges.
+ * Browser Run hostname guardrails alone do not establish that guarantee.
+ */
+export const OFFICIAL_PAGE_READER_EGRESS_QUALIFIED = false;
+
+type AllowedHostnames = string | readonly string[];
+
+/** Allow only HTTPS requests to an explicitly enumerated hostname on default TLS port. */
+export function isAllowedOfficialPageRequestUrl(value: string, allowedHostnames: AllowedHostnames): boolean {
   try {
     const url = new URL(value);
+    const allowed = typeof allowedHostnames === "string" ? [allowedHostnames] : [...allowedHostnames];
     return url.protocol === "https:" &&
-      url.hostname.toLowerCase() === allowedHostname.toLowerCase() &&
+      allowed.some((hostname) => url.hostname.toLowerCase() === hostname.toLowerCase()) &&
       !url.username && !url.password &&
       (url.port === "" || url.port === "443");
   } catch {
@@ -25,11 +35,11 @@ export function isAllowedOfficialPageRequestUrl(value: string, allowedHostname: 
 /** Install request filtering before the first navigation; failures never widen access. */
 export async function installOfficialPageRequestPolicy(
   page: OfficialPagePage,
-  allowedHostname: string,
+  allowedHostnames: AllowedHostnames,
 ): Promise<void> {
   await page.setRequestInterception(true);
   page.on("request", (request) => {
-    const action = isAllowedOfficialPageRequestUrl(request.url(), allowedHostname)
+    const action = isAllowedOfficialPageRequestUrl(request.url(), allowedHostnames)
       ? request.continue()
       : request.abort("blockedbyclient");
     void action.catch(() => {
@@ -38,7 +48,8 @@ export async function installOfficialPageRequestPolicy(
   });
 }
 
-/** Cloudflare Browser Run enforces this hostname allowlist at the session boundary. */
-export function officialPageBrowserGuardrails(allowedHostname: string): { allowedDomains: string[] } {
-  return { allowedDomains: [allowedHostname.toLowerCase()] };
+/** Browser Run hostname allowlist; this is not an IP-resolution security boundary. */
+export function officialPageBrowserGuardrails(allowedHostnames: AllowedHostnames): { allowedDomains: string[] } {
+  const allowed = typeof allowedHostnames === "string" ? [allowedHostnames] : [...allowedHostnames];
+  return { allowedDomains: allowed.map((hostname) => hostname.toLowerCase()) };
 }
