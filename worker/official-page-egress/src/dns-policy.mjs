@@ -5,8 +5,13 @@ import { areAllPublicAddresses } from "./ip-policy.mjs";
 const NO_RECORD_CODES = new Set(["ENODATA"]);
 const configuredServers = (process.env.OFFICIAL_PAGE_EGRESS_DNS_SERVERS || "1.1.1.1,1.0.0.1")
   .split(",").map((value) => value.trim()).filter(Boolean);
-const defaultResolver = new Resolver();
-defaultResolver.setServers(configuredServers);
+export function createEgressResolver() {
+  const resolver = new Resolver();
+  resolver.setServers(configuredServers);
+  return resolver;
+}
+
+const defaultResolver = createEgressResolver();
 
 async function resolveFamily(resolver, hostname, family) {
   const method = family === 4 ? "resolve4" : "resolve6";
