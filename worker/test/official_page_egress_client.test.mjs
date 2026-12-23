@@ -79,41 +79,72 @@ test("Worker client rejects missing secrets, invalid endpoints and oversized res
 });
 
 
-test("Worker client extracts title and body text through the HTMLRewriter path", async () => {
+test("Worker client sanitizes active and hidden elements before extracting text", async () => {
   const original = globalThis.HTMLRewriter;
   const selectors = [];
   globalThis.HTMLRewriter = class {
     handlers = new Map();
-    on(selector, handler) { selectors.push(selector); this.handlers.set(selector, handler); return this; }
+    on(selector, handler) {
+      selectors.push(selector);
+      this.handlers.set(selector, handler);
+      return this;
+    }
     transform(response) {
-      return new Response((async () => {
-        const html = await response.text();
-        const title = html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "";
-        const body = html.match(/<body>([\s\S]*?)<\/body>/i)?.[1] || "";
-        this.handlers.get("title")?.text?.({ text: title });
-        this.handlers.get("body")?.text?.({ text: body.replace(/<[^>]*>/g, " ") });
-        return "";
-      })());
+      const handlers = this.handlers;
+      return new Response(new ReadableStream({
+        async start(controller) {
+          let html = await response.text();
+          if (handlers.has("script,style,noscript,svg,template,iframe,object,embed")) {
+            html = html.replace(
+              /<(script|style|noscript|svg|template|iframe|object|embed)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi,
+              "",
+            );
+          } else {
+            const title = html.match(/<title>([\\s\\S]*?)<\\/title>/i)?.[1] || "";
+            const body = html.match(/<body>([\\s\\S]*?)<\\/body>/i)?.[1] || "";
+            handlers.get("title")?.text?.({ text: title });
+            handlers.get("body")?.text?.({ text: body.replace(/<[^>]*>/g, " ") });
+            html = "";
+          }
+          controller.enqueue(new TextEncoder().encode(html));
+          controller.close();
+        },
+      }));
     }
   };
   try {
-    const fetcher = async () => new Response("<html><head><title>Terms</title></head><body><p>Public policy text</p></body></html>", {
-      status: 200,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "x-jarvis-final-url": "https://docs.example.com/terms",
-        "x-jarvis-http-status": "200",
+    const fetcher = async () => new Response(
+      "<html><head><title>Terms</title><script>hidden title payload</script></head><body><p>Public policy text</p><script>must not leak</script><style>also hidden</style></body></html>",
+      {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "x-jarvis-final-url": "https://docs.example.com/terms",
+          "x-jarvis-http-status": "200",
+        },
       },
-    });
-    const result = await readOfficialPageViaEgress(env, "https://docs.example.com/terms", new AbortController().signal, fetcher);
+    );
+    const result = await readOfficialPageViaEgress(
+      env,
+      "https://docs.example.com/terms",
+      new AbortController().signal,
+      fetcher,
+    );
     assert.equal(result.title, "Terms");
     assert.equal(result.text, "Public policy text");
-    assert.deepEqual(selectors, ["script,style,noscript,svg,template", "title", "body"]);
+    assert.equal(result.text.includes("must not leak"), false);
+    assert.equal(result.text.includes("also hidden"), false);
+    assert.deepEqual(selectors, [
+      "script,style,noscript,svg,template,iframe,object,embed",
+      "title",
+      "body",
+    ]);
   } finally {
     if (original === undefined) delete globalThis.HTMLRewriter;
     else globalThis.HTMLRewriter = original;
   }
 });
+
 
 
 test("Worker client rejects internal DNS suffixes for both source and egress endpoint", async () => {
