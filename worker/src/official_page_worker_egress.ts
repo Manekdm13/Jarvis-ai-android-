@@ -78,34 +78,49 @@ async function queryCloudflareDns(
   const endpoint = new URL("https://cloudflare-dns.com/dns-query");
   endpoint.searchParams.set("name", hostname);
   endpoint.searchParams.set("type", recordType);
-  const response = await fetcher(endpoint.href, {
-    method: "GET",
-    // Manual mode is supported on the gateway's current compatibility date; redirects are rejected below.
-    redirect: "manual",
-    cache: "no-store",
-    signal,
-    headers: { "Accept": "application/dns-json" },
-  });
-  if (!response.ok ||
-      !String(response.headers.get("content-type") || "").toLowerCase().includes("application/dns-json")) {
-    await response.body?.cancel();
-    throw new Error("Cloudflare DNS-over-HTTPS lookup failed.");
-  }
-  const raw = await readLimitedText(response, MAX_DNS_RESPONSE_BYTES);
-  let data: DnsJsonResponse;
+  const timeoutController = new AbortController();
+  const abortFromParent = () => timeoutController.abort(
+    signal.reason || new Error("Official-page DNS lookup was cancelled."),
+  );
+  if (signal.aborted) abortFromParent();
+  else signal.addEventListener("abort", abortFromParent, { once: true });
+  const timeout = setTimeout(
+    () => timeoutController.abort(new Error("Official-page DNS lookup timed out.")),
+    4_000,
+  );
   try {
-    data = JSON.parse(raw) as DnsJsonResponse;
-  } catch {
-    throw new Error("Cloudflare DNS-over-HTTPS returned malformed JSON.");
+    const response = await fetcher(endpoint.href, {
+      method: "GET",
+      // Manual mode is supported on the gateway's current compatibility date; redirects are rejected below.
+      redirect: "manual",
+      cache: "no-store",
+      signal: timeoutController.signal,
+      headers: { "Accept": "application/dns-json" },
+    });
+    if (!response.ok ||
+        !String(response.headers.get("content-type") || "").toLowerCase().includes("application/dns-json")) {
+      await response.body?.cancel();
+      throw new Error("Cloudflare DNS-over-HTTPS lookup failed.");
+    }
+    const raw = await readLimitedText(response, MAX_DNS_RESPONSE_BYTES);
+    let data: DnsJsonResponse;
+    try {
+      data = JSON.parse(raw) as DnsJsonResponse;
+    } catch {
+      throw new Error("Cloudflare DNS-over-HTTPS returned malformed JSON.");
+    }
+    if (data.Status !== 0) {
+      throw new Error("Cloudflare DNS-over-HTTPS returned a DNS error.");
+    }
+    const expectedType = recordType === "A" ? 1 : 28;
+    const answers = Array.isArray(data.Answer) ? data.Answer : [];
+    return answers
+      .filter((answer) => answer.type === expectedType && typeof answer.data === "string")
+      .map((answer) => answer.data as string);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", abortFromParent);
   }
-  if (data.Status !== 0) {
-    throw new Error("Cloudflare DNS-over-HTTPS returned a DNS error.");
-  }
-  const expectedType = recordType === "A" ? 1 : 28;
-  const answers = Array.isArray(data.Answer) ? data.Answer : [];
-  return answers
-    .filter((answer) => answer.type === expectedType && typeof answer.data === "string")
-    .map((answer) => answer.data as string);
 }
 
 function createCloudflareDnsResolver(
