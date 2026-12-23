@@ -31,8 +31,13 @@ existing_jump_state() {
   local chain="$2"
   local rules first_rule expected
   rules="$("$binary" -S OUTPUT)"
+  first_rule="$(awk '$1 == "-A" && $2 == "OUTPUT" { print; exit }' <<< "$rules")"
+  guard="-A OUTPUT -m owner --uid-owner $SERVICE_UID -j DROP"
+  if [[ "$first_rule" == "$guard" ]]; then
+    echo "An existing fail-closed DROP guard is present; inspect the firewall before retrying." >&2
+    return 1
+  fi
   if "$binary" -C OUTPUT -m owner --uid-owner "$SERVICE_UID" -j "$chain" 2>/dev/null; then
-    first_rule="$(awk '$1 == "-A" && $2 == "OUTPUT" { print; exit }' <<< "$rules")"
     expected="-A OUTPUT -m owner --uid-owner $SERVICE_UID -j $chain"
     [[ "$first_rule" == "$expected" ]] || {
       echo "Existing $chain owner jump is not the first OUTPUT rule; refusing an unsafe in-place update." >&2
