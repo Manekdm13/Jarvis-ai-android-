@@ -255,7 +255,15 @@ export function createEgressServer({
   return server;
 }
 
+export function assertSupportedNodeRuntime(version = process.versions.node) {
+  const major = Number(String(version).split(".", 1)[0]);
+  if (major !== 26) {
+    throw new Error("Official-page egress service requires Node.js 26 Active LTS.");
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  assertSupportedNodeRuntime();
   if (!process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE) {
     throw new Error("OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE is required in production");
   }
