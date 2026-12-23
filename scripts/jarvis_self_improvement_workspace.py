@@ -1714,35 +1714,122 @@ def parse_ai_patch(reply):
     return summary, patch
 
 
-def commit_isolated_changes(target, mission, summary):
-    tracked_changes = git(target, "diff", "--name-only").splitlines()
-    untracked_changes = git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+def commit_isolated_changes(target, mission, summary, expected_file_sha256):
+    """Commit only the immutable Git tree whose blobs match the verified guest manifest."""
+    if not isinstance(expected_file_sha256, dict) or not expected_file_sha256:
+        raise WorkspaceError("Verified workspace file hashes are required before committing.")
+
+    env = _safe_subprocess_environment()
+
+    def raw_git(*args, input_bytes=None, timeout=30):
+        try:
+            completed = subprocess.run(
+                ["git", *args], cwd=target, env=env, input=input_bytes,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                timeout=timeout, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise WorkspaceError("Could not inspect the exact validated Git tree.") from exc
+        if completed.returncode:
+            output = completed.stdout.decode("utf-8", errors="replace") if completed.stdout else ""
+            raise WorkspaceError("Git snapshot operation failed: " + output[-1200:])
+        return completed.stdout
+
+    def nul_paths(raw):
+        try:
+            return [item.decode("utf-8", errors="strict")
+                    for item in raw.split(bytes([0])) if item]
+        except UnicodeError as exc:
+            raise WorkspaceError("Changed workspace paths are not valid UTF-8.") from exc
+
+    # Include staged, unstaged and untracked paths. Never stage the entire
+    # allowlist: only the files validated for this exact attempt may enter.
+    tracked_changes = nul_paths(raw_git("diff", "--name-only", "-z", "HEAD"))
+    untracked_changes = nul_paths(raw_git("ls-files", "--others", "--exclude-standard", "-z"))
     changed = sorted(set(tracked_changes + untracked_changes))
     if not changed:
         raise WorkspaceError("No isolated changes exist to commit.")
+    if len(changed) > mission.get("max_changed_files", 500):
+        raise WorkspaceError("Validated changes exceed the approved mission file budget.")
+
     for relative in changed:
-        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
-            raise WorkspaceError("Refusing to commit a path outside the approved self-improvement scope.")
-    git(target, "add", "--", *mission["allowed_paths"])
-    # Keep the commit subprocess under the same credential-minimizing policy as
-    # validation commands. Disable repository-configured hooks and signing too:
-    # a worktree shares Git configuration, and hooks are executable code.
-    env = _safe_subprocess_environment()
-    env["GIT_AUTHOR_NAME"] = "JARVIS Self-Improvement"
+        if (not relative or relative.startswith("/") or chr(92) in relative
+                or any(part in ("", ".", "..") for part in relative.split("/"))
+                or Path(relative).as_posix() != relative
+                or not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)):
+            raise WorkspaceError("Refusing to commit a non-canonical or out-of-scope workspace path.")
+        digest = expected_file_sha256.get(relative)
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise WorkspaceError("Verified workspace manifest omitted a valid hash for " + relative + ".")
+
+    parent = git(target, "rev-parse", "HEAD")
+    branch_ref = git(target, "symbolic-ref", "--quiet", "HEAD")
+    expected_ref = "refs/heads/jarvis/self-improve/" + mission["id"]
+    if branch_ref != expected_ref:
+        raise WorkspaceError("Isolated worktree is not on the expected mission branch.")
+
+    git(target, "add", "--", *changed)
+    tree_sha = git(target, "write-tree")
+    if not re.fullmatch(r"[0-9a-f]{40}", tree_sha):
+        raise WorkspaceError("Git did not return a valid immutable tree identity.")
+
+    # Validate the staged tree objects, not the mutable working-tree paths.
+    tree_entries = {}
+    for entry in raw_git("ls-tree", "-r", "-z", tree_sha).split(bytes([0])):
+        if not entry:
+            continue
+        try:
+            metadata, raw_path = entry.split(bytes([9]), 1)
+            mode, object_type, object_id = metadata.decode("ascii").split(" ", 2)
+            relative = raw_path.decode("utf-8", errors="strict")
+        except (ValueError, UnicodeError) as exc:
+            raise WorkspaceError("Staged Git tree contains a malformed entry.") from exc
+        tree_entries[relative] = (mode, object_type, object_id)
+
+    for relative in changed:
+        entry = tree_entries.get(relative)
+        if entry is None:
+            raise WorkspaceError("Validated manifest does not authorize deleting " + relative + ".")
+        mode, object_type, object_id = entry
+        if mode not in ("100644", "100755") or object_type != "blob":
+            raise WorkspaceError("Refusing to commit a non-regular staged file: " + relative + ".")
+        actual_digest = hashlib.sha256(raw_git("cat-file", "blob", object_id, timeout=60)).hexdigest()
+        if actual_digest != expected_file_sha256[relative]:
+            raise WorkspaceError(
+                "Staged Git blob differs from the guest-validated file hash: " + relative + "."
+            )
+
+    # Commit the verified tree object directly. A subsequent worktree/index race
+    # cannot change this immutable tree; update-ref's old-value check prevents a
+    # concurrent branch advance from being overwritten.
+    author_name = "JARVIS Self-Improvement"
+    env["GIT_AUTHOR_NAME"] = author_name
     env["GIT_AUTHOR_EMAIL"] = "jarvis-self-improvement@local.invalid"
-    env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
+    env["GIT_COMMITTER_NAME"] = author_name
     env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
     message = "JARVIS self-improvement: " + re.sub(r"\s+", " ", summary).strip()[:100]
-    result = subprocess.run(
-        ["git", "-c", "core.hooksPath=" + os.devnull,
-         "-c", "commit.gpgsign=false", "commit", "-m", message],
-        cwd=target, env=env, text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, timeout=120, check=False
+    commit_output = raw_git(
+        "-c", "core.hooksPath=" + os.devnull,
+        "-c", "commit.gpgsign=false",
+        "commit-tree", tree_sha, "-p", parent, "-m", message, timeout=30,
     )
-    if result.returncode:
-        raise WorkspaceError("Could not create the local isolated improvement commit: " + result.stdout[-1800:])
-    return changed, git(target, "rev-parse", "HEAD")
+    try:
+        revision = commit_output.decode("ascii", errors="strict").strip()
+    except UnicodeError as exc:
+        raise WorkspaceError("Git returned an invalid commit identity.") from exc
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise WorkspaceError("Git did not return a valid commit identity.")
 
+    # Compare-and-swap: do not overwrite a concurrent update to the mission ref.
+    git(target, "update-ref", branch_ref, revision, parent)
+    if git(target, "rev-parse", "HEAD") != revision:
+        raise WorkspaceError("Mission branch did not advance to the validated commit.")
+    if raw_git("status", "--porcelain", "--untracked-files=all"):
+        raise WorkspaceError(
+            "Workspace changed after the validated commit snapshot; mission remains blocked."
+        )
+    return changed, revision
 
 def autonomous_improve(request, mission):
     base = request.get("base_revision")
@@ -1926,7 +2013,9 @@ def autonomous_improve(request, mission):
                            "workspace_revision": git(target, "rev-parse", "HEAD")},
                           {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
-            changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
+            changed_files, commit_revision = commit_isolated_changes(
+                target, mission, summary, result.get("workspace_file_sha256")
+            )
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
                 "receipt_sha256": result.get("receipt_sha256"),
@@ -2227,7 +2316,9 @@ def execute_next_task(request, mission):
                     "error": "Verified workspace manifest omitted one or more changed-file hashes.",
                     "next_task": _LEDGER.next_ready_task(record),
                 }
-            changed, revision = commit_isolated_changes(target, mission, summary)
+            changed, revision = commit_isolated_changes(
+                target, mission, summary, validated_hashes
+            )
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
                 "workspace_digest": result.get("workspace_digest"),
