@@ -1,4 +1,4 @@
-import { isPublicAddress } from "../official-page-egress/src/ip-policy.mjs";
+import { isPublicEgressAddress } from "./official_page_network_policy.ts";
 
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const MAX_DNS_RESPONSE_BYTES = 32 * 1024;
@@ -130,7 +130,7 @@ async function validateCompleteDnsAnswerSet(
     throw new Error("DNS returned an empty public address set.");
   }
   for (const address of answers) {
-    if (typeof address !== "string" || !isPublicAddress(address)) {
+    if (typeof address !== "string" || !isPublicEgressAddress(address)) {
       throw new Error("DNS returned an unsafe or non-public address.");
     }
   }
