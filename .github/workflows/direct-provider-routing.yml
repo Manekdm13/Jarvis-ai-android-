@@ -4,10 +4,21 @@ on:
   push:
     branches:
       - "main"
-      - "feat/jarvis-direct-provider-routing-20261219"
+      - "integration/**"
+      - "feat/**"
+      - "fix/**"
+      - "docs/**"
+      - "test/**"
+      - "ci/**"
   pull_request:
     branches:
-      - "feat/fiverr-seller-mcp-readiness-20261219"
+      - "main"
+      - "integration/**"
+      - "feat/**"
+      - "fix/**"
+      - "docs/**"
+      - "test/**"
+      - "ci/**"
 
 permissions:
   contents: read
