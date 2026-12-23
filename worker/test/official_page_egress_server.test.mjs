@@ -50,7 +50,7 @@ test("rejects invalid HMAC and altered body before invoking the fetcher", async 
   });
 });
 
-test("rejects stale and pre-start signed requests", async () => {
+test("rejects stale signed requests", async () => {
   await withServer({ fetchPage: async () => { throw new Error("must not run"); } }, async (base) => {
     const body = JSON.stringify({ url: "https://docs.example.com/" });
     const stale = signedHeaders(body, { timestamp: Date.now() - 60_000 });

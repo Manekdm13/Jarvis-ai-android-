@@ -198,6 +198,9 @@ export function createEgressServer({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  if (!process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE) {
+    throw new Error("OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE is required in production");
+  }
   const server = createEgressServer();
   const port = Number(process.env.PORT || 8787);
   const host = process.env.HOST || "127.0.0.1";
@@ -205,7 +208,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   server.listen(port, host, () => {
     console.log(JSON.stringify({ event: "official_page_egress", outcome: "ready", port }));
   });
-  const shutdown = () => server.close(() => process.exit(0));
+  const shutdown = () => server.close(async () => {
+    try { const store = await server.nonceStoreReady; await store.close(); } catch { /* Shutdown remains best-effort after a store fault. */ }
+    process.exit(0);
+  });
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 }

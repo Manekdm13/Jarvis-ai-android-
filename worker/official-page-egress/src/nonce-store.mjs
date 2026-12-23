@@ -30,6 +30,7 @@ export async function createNonceStore(filePath, clock = Date.now) {
   let writes = 0;
   if (filePath) {
     await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+    await chmod(dirname(filePath), 0o700);
     try {
       const raw = await readFile(filePath, "utf8");
       for (const line of raw.split("\n")) {
@@ -51,6 +52,7 @@ export async function createNonceStore(filePath, clock = Date.now) {
   }
 
   let queue = Promise.resolve();
+  let closePromise;
   const consume = (nonce, now = clock()) => {
     const operation = queue.then(async () => {
       if (faulted) return "storage_error";
@@ -84,9 +86,13 @@ export async function createNonceStore(filePath, clock = Date.now) {
     queue = operation.catch(() => {});
     return operation;
   };
+  const close = () => {
+    if (!closePromise) closePromise = (async () => { await queue; const current = handle; handle = null; await current?.close(); })();
+    return closePromise;
+  };
   return {
     consume,
     get healthy() { return !faulted; },
-    close: async () => { await queue; await handle?.close(); handle = null; },
+    close,
   };
 }
