@@ -9,12 +9,13 @@ on:
   pull_request:
     # Stacked fix PRs must run the same host qualification suite as feature branches.
     branches:
-      - main
-      - feat/**
-      - fix/**
-      - feat/fiverr-seller-mcp-readiness-20261219
-      - feat/three-engine-integrated-acceptance-20261217
-      - feat/firecracker-fixed-python-compile-profile-20261218
+      - "main"
+      - "integration/**"
+      - "feat/**"
+      - "fix/**"
+      - "docs/**"
+      - "test/**"
+      - "ci/**"
     paths:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
