@@ -130,10 +130,10 @@ jobs:
       - name: Exercise deterministic patch planning and fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
       - name: Install pinned signing dependency for optional live smoke
-        if: vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
         run: python3 -m pip install --user cryptography==45.0.7
       - name: Exercise optional signed staging-gateway provider smoke
-        if: vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.JARVIS_RUN_LIVE_GATEWAY_SMOKE == 'true' && vars.JARVIS_STAGING_GATEWAY_URL != '' && vars.JARVIS_CI_DEVICE_ID != ''
         env:
           JARVIS_AI_GATEWAY_URL: ${{ vars.JARVIS_STAGING_GATEWAY_URL }}
           JARVIS_CI_DEVICE_ID: ${{ vars.JARVIS_CI_DEVICE_ID }}
