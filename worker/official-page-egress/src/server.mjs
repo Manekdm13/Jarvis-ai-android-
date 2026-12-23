@@ -120,8 +120,6 @@ export function createEgressServer({
     const onResponseClose = () => {
       if (!response.writableEnded) abortForClientDisconnect();
     };
-    request.once("aborted", abortForClientDisconnect);
-    response.once("close", onResponseClose);
     let hostname = null;
     if (request.method === "GET" && request.url === "/healthz") {
       try {
@@ -195,7 +193,9 @@ export function createEgressServer({
       return;
     }
 
-    if (upstreamController.signal.aborted || request.aborted || response.destroyed) return;
+    if (request.aborted || response.destroyed) return;
+    request.once("aborted", abortForClientDisconnect);
+    response.once("close", onResponseClose);
     active++;
     try {
       const result = await fetchPage(source.href, {
