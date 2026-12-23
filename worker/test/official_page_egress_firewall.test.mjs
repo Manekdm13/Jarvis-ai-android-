@@ -26,13 +26,15 @@ test("IPv4 egress chain has no broad established-connection bypass", () => {
 
 test("IPv4 firewall permits only loopback replies from the local egress listener", () => {
   const flush = script.indexOf('iptables -F "$CHAIN4"');
-  const loopback = script.indexOf('iptables -A "$CHAIN4" -o lo -s 127.0.0.1/32 -d 127.0.0.1/32 -p tcp --sport 8787 -j ACCEPT');
+  const loopback = script.indexOf('iptables -A "$CHAIN4" -o lo -s 127.0.0.1/32 -d 127.0.0.1/32 -p tcp --sport 8787 --tcp-flags ACK ACK -j ACCEPT');
   const privateDrop = script.indexOf('iptables -A "$CHAIN4" -d "$cidr" -j DROP');
 
   assert.ok(flush >= 0 && flush < loopback, "listener reply rule must be installed in the dedicated chain");
   assert.ok(loopback >= 0 && loopback < privateDrop, "narrow loopback reply must precede the 127/8 deny rule");
   assert.doesNotMatch(script, /iptables -A "\$CHAIN4" -o lo -j ACCEPT/,
     "a blanket loopback allowance would bypass the destination policy");
+  assert.match(script, /--tcp-flags ACK ACK/,
+    "the loopback exception must reject new outbound SYN packets");
   assert.match(script, /iptables -A "\$CHAIN4" -j DROP/,
     "all traffic not explicitly permitted must still reach the default DROP");
 });
