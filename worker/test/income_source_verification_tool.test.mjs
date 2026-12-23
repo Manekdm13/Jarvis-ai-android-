@@ -62,7 +62,8 @@ test("income source verification finds same-provider eligibility sources but nev
   assert.equal(result.result.data.candidates[1].sources.length, 0);
   assert.equal(queries.length, 2);
   assert.ok(queries.every((query) => /Pakistan/.test(query) && /eligibility payout payment methods fees/.test(query)));
-  assert.equal(result.result.data.limitations.length, 5);
+  assert.equal(result.result.data.limitations.length, 6);
+  assert.match(result.result.data.limitations.join(" "), /does not pin DNS/i);
 });
 
 test("income source verification accepts official PeoplePerHour help and payout pages", async () => {
