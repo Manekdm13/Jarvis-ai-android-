@@ -195,6 +195,8 @@ test("official source request policy allows HTTPS requests within the same provi
 
 test("official source request policy blocks cross-provider, insecure, local and unusual-port destinations", () => {
   const source = "https://support.peopleperhour.com/hc/en-us/articles/payment-methods";
+  assert.equal(isAllowedOfficialSourceRequest("https://127.0.0.1/", "https://127.0.0.1/"), false);
+  assert.equal(isAllowedOfficialSourceRequest("https://[::1]/", "https://[::1]/"), false);
   for (const request of [
     "https://attacker.example/steal",
     "https://peopleperhour.com.attacker.example/redirect",
