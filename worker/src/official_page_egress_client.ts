@@ -79,7 +79,7 @@ function validateEgressEndpoint(value: string, allowedHostname: string): URL {
   const endpoint = new URL(value);
   const endpointHost = endpoint.hostname.toLowerCase();
   const endpointIsIp = endpointHost.includes(":") || /^[0-9.]+$/.test(endpointHost);
-  const endpointReserved = [".localhost", ".local", ".internal", ".test", ".invalid", ".example", ".onion", ".arpa", ".alt", ".corp", ".lan", ".home", ".private"];
+  const endpointReserved = [".localhost", ".local", ".localdomain", ".internal", ".intranet", ".test", ".invalid", ".example", ".onion", ".arpa", ".alt", ".corp", ".lan", ".home", ".private"];
   const endpointIsReserved = endpointReserved.some((suffix) => endpointHost === suffix.slice(1) || endpointHost.endsWith(suffix));
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
       (endpoint.port !== "" && endpoint.port !== "443") ||
