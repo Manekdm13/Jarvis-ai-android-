@@ -415,13 +415,31 @@ class CapabilityGrowthEngine:
                     info.external_attr = (stat.S_IFREG | 0o600) << 16
                     archive.writestr(info, data)
             os.chmod(temporary, 0o600)
-            os.replace(temporary, artifact)
+            candidate_digest = hashlib.sha256(Path(temporary).read_bytes()).hexdigest()
+            try:
+                # Create-only publication prevents a retry from replacing an
+                # already-bound candidate before bind_candidate checks its digest.
+                # The temporary file and artifact share a directory/filesystem,
+                # so the hard link publishes atomically without clobbering.
+                os.link(temporary, artifact)
+            except FileExistsError:
+                if artifact.is_symlink() or not artifact.is_file():
+                    raise CapabilityGrowthError(
+                        "Existing capability artifact is not a regular file."
+                    )
+                existing_digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+                if existing_digest != candidate_digest:
+                    raise CapabilityGrowthError(
+                        "Candidate artifact already exists with different validated bytes."
+                    )
         finally:
             try:
                 os.unlink(temporary)
             except FileNotFoundError:
                 pass
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        if digest != candidate_digest:
+            raise CapabilityGrowthError("Published capability artifact changed during verification.")
         complete_manifest = dict(manifest, artifact_sha256=digest)
         return self.bind_candidate(
             gap_id, manifest=complete_manifest, artifact_path=artifact, allowed_root=artifact_root
