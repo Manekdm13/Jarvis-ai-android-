@@ -13,6 +13,13 @@ for resolver in "${DNS_RESOLVERS[@]}"; do
     echo "Invalid IPv4 DNS resolver: $resolver" >&2
     exit 1
   }
+  IFS='.' read -r -a octets <<< "$resolver"
+  for octet in "${octets[@]}"; do
+    ((10#$octet <= 255)) || {
+      echo "Invalid IPv4 DNS resolver: $resolver" >&2
+      exit 1
+    }
+  done
 done
 CHAIN4="JARVIS_EGRESS_OUT"
 CHAIN6="JARVIS_EGRESS6_OUT"
@@ -29,7 +36,7 @@ SERVICE_UID="$(id -u "$SERVICE_USER")"
 existing_jump_state() {
   local binary="$1"
   local chain="$2"
-  local rules first_rule expected
+  local rules first_rule expected guard
   rules="$("$binary" -S OUTPUT)"
   first_rule="$(awk '$1 == "-A" && $2 == "OUTPUT" { print; exit }' <<< "$rules")"
   guard="-A OUTPUT -m owner --uid-owner $SERVICE_UID -j DROP"
