@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   strict-review:
-    name: strict-review
+    name: JARVIS Provider strict-review
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
