@@ -66,7 +66,7 @@ jobs:
             "firecracker-kvm-vsock-smoke"
           ];
           for (const name of required) {
-            const runs = checks.filter((check) => check.name === name)
+            const runs = checks.filter((check) => check.name === name && check.head_sha === SOURCE_REF && check.app?.id === 15368 && check.app?.slug === "github-actions")
               .sort((a, b) => Date.parse(b.completed_at || b.started_at || 0) - Date.parse(a.completed_at || a.started_at || 0));
             const latest = runs[0];
             if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
