@@ -101,6 +101,7 @@ test("Worker client rejects cross-host final URLs and non-success egress respons
 
 test("Worker client rejects missing secrets, invalid endpoints and oversized responses", async () => {
   await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_HMAC_SECRET: "" }, "https://docs.example.com/", new AbortController().signal), /not configured/i);
+  await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_ALLOWED_HOST: "" }, "https://docs.example.com/", new AbortController().signal), /not configured/i);
   await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "http://egress.example.net/v1/read" }, "https://docs.example.com/", new AbortController().signal), /HTTPS/i);
   await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "https://1.1.1.1/v1/read" }, "https://docs.example.com/", new AbortController().signal), /HTTPS/i);
   const huge = async () => new Response(new ReadableStream({
@@ -187,5 +188,6 @@ test("Worker client sanitizes active and hidden elements before extracting text"
 
 test("Worker client rejects internal DNS suffixes for both source and egress endpoint", async () => {
   await assert.rejects(readOfficialPageViaEgress(env, "https://metadata.arpa/", new AbortController().signal), /public HTTPS source/i);
-  await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "https://egress.internal/v1/read" }, "https://docs.example.com/", new AbortController().signal), /HTTPS/i);
+  await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "https://egress.internal/v1/read", OFFICIAL_PAGE_EGRESS_ALLOWED_HOST: "egress.internal" }, "https://docs.example.com/", new AbortController().signal), /configured HTTPS host/i);
+  await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "https://egress.localdomain/v1/read", OFFICIAL_PAGE_EGRESS_ALLOWED_HOST: "egress.localdomain" }, "https://docs.example.com/", new AbortController().signal), /configured HTTPS host/i);
 });
