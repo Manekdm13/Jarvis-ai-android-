@@ -70,7 +70,7 @@ iptables -F "$CHAIN4"
 # The service must reply to the local Cloudflare Tunnel origin connection.
 # Permit only TCP response packets emitted by this listener on loopback; do not
 # grant the service general access to other loopback destinations or ports.
-iptables -A "$CHAIN4" -o lo -s 127.0.0.1/32 -d 127.0.0.1/32 -p tcp --sport 8787 -j ACCEPT
+iptables -A "$CHAIN4" -o lo -s 127.0.0.1/32 -d 127.0.0.1/32 -p tcp --sport 8787 --tcp-flags ACK ACK -j ACCEPT
 for cidr in \
   0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 \
   172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 \
