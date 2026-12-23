@@ -17,6 +17,12 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.Locale
 
+/** Signed gateway credentials and payloads must never follow HTTP redirects. */
+internal fun openNoRedirectGatewayConnection(url: URL): HttpURLConnection =
+    (url.openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+    }
+
 /**
  * Device-scoped Android signing identity. The private key never leaves Android Keystore;
  * only its public P-256 coordinates are registered with the already-enrolled Termux device.
@@ -153,7 +159,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "Dedicated-host readiness requires an HTTPS gateway URL." }
         val signedHeaders = signGatewayRequest("POST", path, body.toString())
-        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+        val connection = openNoRedirectGatewayConnection(URL(base + path)).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -257,7 +263,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             "&timestamp=$timestamp&nonce=$nonce&signature=${java.net.URLEncoder.encode(signature, "UTF-8")}"
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "JARVIS task status requires an HTTPS gateway URL." }
-        val connection = (URL("$base/v1/device/tasks/status?$query").openConnection() as HttpURLConnection).apply {
+        val connection = openNoRedirectGatewayConnection(URL("$base/v1/device/tasks/status?$query")).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 20_000
