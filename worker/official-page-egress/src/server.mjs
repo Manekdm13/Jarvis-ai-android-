@@ -111,6 +111,17 @@ export function createEgressServer({
   const server = http.createServer({ maxHeaderSize: 16 * 1024 }, async (request, response) => {
     const requestId = randomUUID();
     const started = clock();
+    const upstreamController = new AbortController();
+    const abortForClientDisconnect = () => {
+      if (!upstreamController.signal.aborted) {
+        upstreamController.abort(new Error("Worker client disconnected"));
+      }
+    };
+    const onResponseClose = () => {
+      if (!response.writableEnded) abortForClientDisconnect();
+    };
+    request.once("aborted", abortForClientDisconnect);
+    response.once("close", onResponseClose);
     let hostname = null;
     if (request.method === "GET" && request.url === "/healthz") {
       try {
@@ -184,9 +195,15 @@ export function createEgressServer({
       return;
     }
 
+    if (upstreamController.signal.aborted || request.aborted || response.destroyed) return;
     active++;
     try {
-      const result = await fetchPage(source.href, { maxBytes: MAX_RESPONSE_BYTES, timeoutMs: 12_000, maxRedirects: 3 });
+      const result = await fetchPage(source.href, {
+        maxBytes: MAX_RESPONSE_BYTES,
+        timeoutMs: 12_000,
+        maxRedirects: 3,
+        signal: upstreamController.signal,
+      });
       let finalUrl;
       try { finalUrl = new URL(result?.finalUrl || ""); } catch { throw new Error("Upstream final URL is invalid"); }
       if (!result || !Buffer.isBuffer(result.body) || result.body.length > MAX_RESPONSE_BYTES ||
@@ -221,6 +238,8 @@ export function createEgressServer({
       console.log(JSON.stringify({ event: "official_page_egress", requestId, hostname, outcome: timeout ? "timeout" : "upstream_error", durationMs: Math.max(0, clock() - started) }));
     } finally {
       active--;
+      request.removeListener("aborted", abortForClientDisconnect);
+      response.removeListener("close", onResponseClose);
     }
   });
   server.requestTimeout = 5_000;
