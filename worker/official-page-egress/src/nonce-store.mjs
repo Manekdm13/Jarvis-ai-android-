@@ -86,6 +86,7 @@ export async function createNonceStore(filePath, clock = Date.now) {
   };
   return {
     consume,
+    get healthy() { return !faulted; },
     close: async () => { await queue; await handle?.close(); handle = null; },
   };
 }

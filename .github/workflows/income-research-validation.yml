@@ -61,6 +61,10 @@ jobs:
         run: npm install --no-package-lock
       - name: Run all Worker tests
         run: npm test
+      - name: Run dedicated resolver-pinned egress test suite
+        run: npm --prefix official-page-egress test
+      - name: Validate egress firewall and live qualification scripts
+        run: bash -n official-page-egress/deploy/install-firewall.sh && node --check official-page-egress/scripts/live-qualification.mjs
       - name: Type-check Worker
         run: npm run typecheck
       - name: Apply D1 migrations to an isolated local database

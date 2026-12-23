@@ -91,8 +91,11 @@ export function createEgressServer({
     const started = clock();
     let hostname = null;
     if (request.method === "GET" && request.url === "/healthz") {
-      try { await nonceStorePromise; sendJson(response, 200, { status: "ok" }); }
-      catch { sendJson(response, 503, { status: "unavailable" }); }
+      try {
+        const store = await nonceStorePromise;
+        if (!store.healthy) throw new Error("Replay store is unhealthy");
+        sendJson(response, 200, { status: "ok" });
+      } catch { sendJson(response, 503, { status: "unavailable" }); }
       return;
     }
     if (request.url !== "/v1/read") {
