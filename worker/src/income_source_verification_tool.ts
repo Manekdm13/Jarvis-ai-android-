@@ -73,6 +73,54 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
   } catch { return false; }
 }
 
+/**
+ * Allow only HTTPS browser requests inside the provider domain family of the
+ * exact official source being read. This is used before Chromium issues each
+ * navigation, redirect, or subresource request; post-navigation URL checks
+ * remain as a separate verification layer.
+ */
+export function isAllowedOfficialSourceRequest(sourceUrl: string, requestUrl: string): boolean {
+  try {
+    const source = new URL(sourceUrl);
+    const request = new URL(requestUrl);
+    const host = normalizedHost(request.hostname);
+    const sourceHost = normalizedHost(source.hostname);
+    const isIpLiteral = /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || host.includes(":");
+    const isLocalHost = host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test");
+    return source.protocol === "https:" && !source.username && !source.password &&
+      !source.port && sourceHost.includes(".") &&
+      request.protocol === "https:" && !request.username && !request.password &&
+      !request.port && host.includes(".") && !isIpLiteral && !isLocalHost &&
+      sameProviderDomain(source.href, request.href);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Install a fail-closed Puppeteer network boundary before page.goto(). Every
+ * browser request is explicitly continued only when it stays within the
+ * source provider's HTTPS domain family; all other requests are aborted.
+ */
+export async function installTrustedOfficialPageRequestGuard(page: any, sourceUrl: string): Promise<void> {
+  if (!isAllowedOfficialSourceRequest(sourceUrl, sourceUrl)) {
+    throw new Error("Official source request guard requires a public HTTPS provider URL.");
+  }
+  await page.setRequestInterception(true);
+  page.on("request", (request: any) => {
+    const permitted = isAllowedOfficialSourceRequest(sourceUrl, request.url());
+    try {
+      const resolution = permitted ? request.continue() : request.abort("blockedbyclient");
+      return Promise.resolve(resolution).catch(() => undefined);
+    } catch {
+      // Never retry a rejected request without interception. Leaving it stalled
+      // fails closed and lets the bounded navigation deadline terminate the read.
+      return undefined;
+    }
+  });
+}
+
 type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
 
 function reviewSignals(country: string, excerpt: string): VerificationSource["reviewSignals"] {
