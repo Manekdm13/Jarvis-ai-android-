@@ -18,6 +18,8 @@ For mission execution, capability growth, provider integrations, and Android own
 
 ## Test policy
 
+The Android workflow enforces a separate `strict-review` job before its validation jobs. The job reviews exact base/head snapshots without running project code. It fails closed on malformed or unavailable commits, empty diffs, more than 300 changed files, diffs above 4 MiB, symlinks/submodules, executable-mode changes, binary/LFS changes, unsafe added lines, and whitespace errors. It is a preliminary deterministic gate, not a replacement for the default-branch trusted reviewer or human/admin review.
+
 - Static review must not execute application code or project tests.
 - Test jobs must depend on strict review.
 - Production changes require regression tests in the same PR.

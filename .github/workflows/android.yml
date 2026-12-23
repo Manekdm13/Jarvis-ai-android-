@@ -26,7 +26,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  strict-review:
+    name: strict-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out exact event snapshot and required commit history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review exact base-to-head diff before project tests
+        run: python3 scripts/jarvis_ci_strict_review.py
+
   worker-typecheck:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -42,6 +59,10 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_jarvis_trusted_pr_review.py' -v
       - name: Compile trusted static review implementation
         run: python3 -m py_compile scripts/jarvis_trusted_pr_review.py
+      - name: Test enforced CI strict review gate
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_ci_strict_review.py' -v
+      - name: Compile CI strict review gate
+        run: python3 -m py_compile scripts/jarvis_ci_strict_review.py
       - name: Test self-improvement validation subprocess runner
         timeout-minutes: 5
         run: python3 -m unittest discover -s tests -p 'test_self_improvement_real_validation_runner.py' -v
@@ -99,6 +120,7 @@ jobs:
   live-self-improvement-integration:
     # Always qualify deterministic patch planning and the fail-closed execution
     # boundary. Provider availability must not mask a security regression.
+    needs: [strict-review]
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -120,6 +142,7 @@ jobs:
         run: python3 scripts/test_live_self_improvement_gateway.py
 
   build:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -197,6 +220,7 @@ jobs:
           echo "Verified package, version 0.3.3 (code $CODE), 21-section UI, and copy-reply UI."
 
   emulator-smoke-test:
+    needs: [strict-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:

@@ -143,14 +143,21 @@ class TrustedReviewTests(unittest.TestCase):
              "patch": "@@ -1 +1 @@\n-name: old\n+name: changed"},
             {"filename": "scripts/jarvis_trusted_pr_review.py", "status": "modified",
              "patch": "@@ -1 +1 @@\n-old\n+new"},
+            {"filename": "scripts/jarvis_ci_strict_review.py", "status": "modified",
+             "patch": "@@ -1 +1 @@\n-old\n+new"},
         ], {"scripts/jarvis_trusted_pr_review.py": {
             "type": "file", "path": "scripts/jarvis_trusted_pr_review.py",
+            "size": len(b"value = 1\n"), "encoding": "base64",
+            "content": base64.b64encode(b"value = 1\n").decode(),
+        }, "scripts/jarvis_ci_strict_review.py": {
+            "type": "file", "path": "scripts/jarvis_ci_strict_review.py",
             "size": len(b"value = 1\n"), "encoding": "base64",
             "content": base64.b64encode(b"value = 1\n").decode(),
         }})
         flagged = {(item["rule"], item["path"]) for item in findings}
         self.assertIn(("trusted_review_control_changed", ".github/workflows/android.yml"), flagged)
         self.assertIn(("trusted_review_control_changed", "scripts/jarvis_trusted_pr_review.py"), flagged)
+        self.assertIn(("trusted_review_control_changed", "scripts/jarvis_ci_strict_review.py"), flagged)
 
     def test_removed_file_without_patch_is_not_silently_ignored(self):
         findings = review_changed_files([

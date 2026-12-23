@@ -138,7 +138,8 @@ def review_changed_files(files: Any, python_sources: dict[str, Any]) -> list[dic
             continue
         paths.append(path)
         if path.startswith(".github/workflows/") or path in {
-            "scripts/jarvis_trusted_pr_review.py", "scripts/jarvis_patch_review.py"
+            "scripts/jarvis_trusted_pr_review.py", "scripts/jarvis_patch_review.py",
+            "scripts/jarvis_ci_strict_review.py"
         }:
             findings.append({"rule":"trusted_review_control_changed","path":path,
                              "detail":"Workflow or trusted reviewer changes require separate human/admin control."})
