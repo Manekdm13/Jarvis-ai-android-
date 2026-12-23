@@ -4,9 +4,9 @@
 
 **Goal:** Add a private, authenticated HTTPS egress service that validates complete DNS answer sets and pins outbound TLS connections to validated public IP addresses, while keeping JARVIS's page reader disabled until live qualification.
 
-**Architecture:** A standalone Node.js 22 service runs on a hardened Linux host behind private Cloudflare Tunnel/Access ingress. The Cloudflare Worker signs bounded requests and consumes bounded HTML responses. The service manually handles same-host redirects and pins every HTTPS socket to an address from a fully validated A/AAAA RRset.
+**Architecture:** A standalone Node.js 26 Active LTS service runs on a hardened Linux host behind private Cloudflare Tunnel/Access ingress. The Cloudflare Worker signs bounded requests and consumes bounded HTML responses. The service manually handles same-host redirects and pins every HTTPS socket to an address from a fully validated A/AAAA RRset.
 
-**Tech Stack:** Node.js 22 built-ins (dns/promises, https, crypto, net, http), Cloudflare Worker TypeScript, Docker, Linux nftables, Node test runner.
+**Tech Stack:** Node.js 26 built-ins (dns/promises, https, crypto, net, http), Cloudflare Worker TypeScript, Docker, Linux nftables, Node test runner.
 
 **Spec:** `docs/superpowers/specs/2026-12-23-resolver-pinned-official-page-egress-design.md`
 
