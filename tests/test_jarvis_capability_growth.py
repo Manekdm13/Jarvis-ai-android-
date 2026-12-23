@@ -106,6 +106,35 @@ class CapabilityGrowthTests(unittest.TestCase):
         self.assertEqual("not_required_no_external_scopes", promoted["promotion"]["approved_scope_reference"])
 
 
+    def test_candidate_packaging_rejects_path_traversal_gap_id_before_writing_artifact(self):
+        workspace = self.root.parent / "validated-workspace"
+        (workspace / "scripts").mkdir(parents=True)
+        (workspace / "tests").mkdir()
+        source = workspace / "scripts" / "specialist.py"
+        test_file = workspace / "tests" / "test_specialist.py"
+        source.write_text("def run(): return 'validated'\\n", encoding="utf-8")
+        test_file.write_text("def test_run(): assert True\\n", encoding="utf-8")
+        files = ["scripts/specialist.py", "tests/test_specialist.py"]
+        validated = {
+            relative: hashlib.sha256((workspace / relative).read_bytes()).hexdigest()
+            for relative in files
+        }
+        manifest = {
+            "name": "specialist-path-bound",
+            "version": "1.0.0",
+            "description": "Candidate identifier must be validated before filesystem writes.",
+            "required_scopes": [],
+        }
+        escaped_artifact = self.root.parent / "escaped-capability-artifact.zip"
+        with self.assertRaisesRegex(growth.CapabilityGrowthError, "gap identifier is invalid"):
+            self.engine.package_candidate(
+                "../../escaped-capability-artifact", manifest=manifest, workspace=workspace,
+                changed_files=files, expected_file_digests=validated,
+            )
+        self.assertFalse(escaped_artifact.exists())
+        self.assertEqual([], self.engine.list_records())
+        self.assertEqual([], list((self.root / "artifacts").glob("*.zip")))
+
     def test_candidate_packaging_rejects_bytes_not_present_in_validated_file_manifest(self):
         gap = self.engine.identify_gap({
             "evaluation_id": "candidate-byte-binding-001",
