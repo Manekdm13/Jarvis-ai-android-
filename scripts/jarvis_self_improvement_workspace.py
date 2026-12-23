@@ -2024,6 +2024,7 @@ def autonomous_improve(request, mission):
             record_validation_evidence(
                 target, mission, summary, checks, result.get("results", []),
                 commit_revision, base, supervisor_evidence=supervisor_evidence,
+                workspace_file_sha256=result.get("workspace_file_sha256"),
             )
             ledger_finish(mission["id"], "completed",
                           {"phase": "committed_and_validated", "revision": commit_revision,
@@ -2327,6 +2328,7 @@ def execute_next_task(request, mission):
             record_validation_evidence(
                 target, mission, summary, checks, result["results"], revision, base,
                 supervisor_evidence=supervisor_evidence,
+                workspace_file_sha256=validated_hashes,
             )
             record = _task_transition(
                 mission_id, task["id"], "completed",
@@ -2431,7 +2433,7 @@ def validation_report_path(mission):
 
 
 def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision,
-                               *, supervisor_evidence=None):
+                               *, supervisor_evidence=None, workspace_file_sha256=None):
     if (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision)
             or not isinstance(base_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", base_revision)):
         raise WorkspaceError("Validation evidence must be bound to full immutable source revisions.")
@@ -2455,12 +2457,27 @@ def record_validation_evidence(target, mission, summary, checks, results, revisi
             or not isinstance(workspace_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
             or not isinstance(receipt_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", receipt_sha256)):
         raise WorkspaceError("Supervisor evidence must include a valid attempt ID, workspace digest, and signed receipt digest.")
+    if (not isinstance(workspace_file_sha256, dict) or not workspace_file_sha256
+            or len(workspace_file_sha256) > 500):
+        raise WorkspaceError("Verified per-file hashes are required for durable validation provenance.")
+    canonical_file_hashes = {}
+    for relative, digest in workspace_file_sha256.items():
+        if (not isinstance(relative, str) or not relative or relative.startswith("/")
+                or chr(92) in relative
+                or any(part in ("", ".", "..") for part in relative.split("/"))
+                or Path(relative).as_posix() != relative
+                or not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise WorkspaceError("Verified per-file validation manifest contains an unsafe path or invalid digest.")
+        canonical_file_hashes[relative] = digest
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
         "checks": checks,
         "results": results,
         "workspace_digest": workspace_digest,
+        "validated_file_sha256": canonical_file_hashes,
         "supervisor_evidence": {
             "attempt_id": attempt_id,
             "workspace_digest": workspace_digest,
