@@ -23,12 +23,38 @@ id "$SERVICE_USER" >/dev/null 2>&1 || {
 }
 command -v iptables >/dev/null
 command -v ip6tables >/dev/null
+command -v awk >/dev/null
+SERVICE_UID="$(id -u "$SERVICE_USER")"
+
+existing_jump_state() {
+  local binary="$1"
+  local chain="$2"
+  local rules first_rule expected
+  rules="$("$binary" -S OUTPUT)"
+  if "$binary" -C OUTPUT -m owner --uid-owner "$SERVICE_UID" -j "$chain" 2>/dev/null; then
+    first_rule="$(awk '$1 == "-A" && $2 == "OUTPUT" { print; exit }' <<< "$rules")"
+    expected="-A OUTPUT -m owner --uid-owner $SERVICE_UID -j $chain"
+    [[ "$first_rule" == "$expected" ]] || {
+      echo "Existing $chain owner jump is not the first OUTPUT rule; refusing an unsafe in-place update." >&2
+      return 1
+    }
+    printf 'present'
+  else
+    printf 'absent'
+  fi
+}
+
+# Inspect both hook positions before changing either firewall family.
+HAD4="$(existing_jump_state iptables "$CHAIN4")"
+HAD6="$(existing_jump_state ip6tables "$CHAIN6")"
+
+# Temporary owner-scoped DROP guards make every update fail closed. If any
+# later command fails, the guard remains at OUTPUT position 1.
+iptables -I OUTPUT 1 -m owner --uid-owner "$SERVICE_UID" -j DROP
+ip6tables -I OUTPUT 1 -m owner --uid-owner "$SERVICE_UID" -j DROP
 
 iptables -N "$CHAIN4" 2>/dev/null || true
 iptables -F "$CHAIN4"
-iptables -C OUTPUT -m owner --uid-owner "$SERVICE_USER" -j "$CHAIN4" 2>/dev/null || \
-  iptables -I OUTPUT 1 -m owner --uid-owner "$SERVICE_USER" -j "$CHAIN4"
-
 for cidr in \
   0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 \
   172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 \
@@ -42,11 +68,13 @@ for resolver in "${DNS_RESOLVERS[@]}"; do
 done
 iptables -A "$CHAIN4" -p tcp --dport 443 -j ACCEPT
 iptables -A "$CHAIN4" -j DROP
+if [[ "$HAD4" == "absent" ]]; then
+  iptables -I OUTPUT 2 -m owner --uid-owner "$SERVICE_UID" -j "$CHAIN4"
+fi
+iptables -D OUTPUT -m owner --uid-owner "$SERVICE_UID" -j DROP
 
 ip6tables -N "$CHAIN6" 2>/dev/null || true
 ip6tables -F "$CHAIN6"
-ip6tables -C OUTPUT -m owner --uid-owner "$SERVICE_USER" -j "$CHAIN6" 2>/dev/null || \
-  ip6tables -I OUTPUT 1 -m owner --uid-owner "$SERVICE_USER" -j "$CHAIN6"
 for cidr in \
   ::/128 ::1/128 ::ffff:0:0/96 64:ff9b::/96 64:ff9b:1::/48 \
   100::/64 2001::/23 2001:db8::/32 2002::/16 3fff::/20 5f00::/16 \
@@ -55,5 +83,9 @@ for cidr in \
 done
 ip6tables -A "$CHAIN6" -d 2000::/3 -p tcp --dport 443 -j ACCEPT
 ip6tables -A "$CHAIN6" -j DROP
+if [[ "$HAD6" == "absent" ]]; then
+  ip6tables -I OUTPUT 2 -m owner --uid-owner "$SERVICE_UID" -j "$CHAIN6"
+fi
+ip6tables -D OUTPUT -m owner --uid-owner "$SERVICE_UID" -j DROP
 
-echo "JARVIS official-page egress firewall installed for UID $(id -u "$SERVICE_USER")."
+echo "JARVIS official-page egress firewall installed for UID $SERVICE_UID."
