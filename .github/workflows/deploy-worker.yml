@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out CI-verified lease-renewal source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.source_ref }}
           fetch-depth: 0
@@ -50,6 +50,10 @@ jobs:
           const pages = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
           const checks = (Array.isArray(pages) ? pages : [pages]).flatMap((page) => page.check_runs || []);
           const required = [
+            "JARVIS Android strict-review",
+            "JARVIS Income strict-review",
+            "JARVIS Provider strict-review",
+            "JARVIS Firecracker strict-review",
             "worker-validation",
             "income-research-validation",
             "worker-typecheck",
@@ -75,7 +79,7 @@ jobs:
           NODE
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
