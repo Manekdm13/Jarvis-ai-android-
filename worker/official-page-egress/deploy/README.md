@@ -35,7 +35,7 @@ Use the exact same 64-character value for the Worker secret `OFFICIAL_PAGE_EGRES
 
 ## 2. Install the per-UID firewall before starting the service
 
-The firewall matches only the `jarvis-egress` Unix UID. It permits DNS only to 1.1.1.1 and 1.0.0.1, permits outbound TCP 443 only to public destinations, drops listed special-purpose IPv4/IPv6 ranges, and drops all other outbound traffic for that UID.
+The firewall matches only the `jarvis-egress` Unix UID. It permits DNS only to 1.1.1.1 and 1.0.0.1, permits outbound TCP 443 only to public destinations, drops listed special-purpose IPv4/IPv6 ranges, and drops all other outbound traffic for that UID. It deliberately has **no broad ESTABLISHED/RELATED accept rule**: every outbound packet must continue to match the explicit DNS or HTTPS allow rules, including packets belonging to an already-established connection.
 
 ```sh
 sudo install -m 0750 deploy/install-firewall.sh /usr/local/sbin/jarvis-official-page-egress-firewall
@@ -83,7 +83,6 @@ A successful `/healthz` response confirms only process readiness. It does not qu
 - Logs contain request ID, hostname, outcome, byte count, and duration only; never log full URLs, query strings, bodies, or secrets.
 - The firewall applies only to the dedicated service UID; never run unrelated programs as `jarvis-egress`.
 - The official-page reader remains disabled until host firewall inspection, Access policy verification, and live negative tests pass.
-
 
 ## Live negative qualification fixtures
 
