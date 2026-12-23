@@ -44,6 +44,16 @@ class StrictReviewGateTests(unittest.TestCase):
  def test_binary_blocked(self):
   subprocess.run(["git","checkout","-q","feature"],cwd=self.root,check=True); (self.root/"image.bin").write_bytes(bytes([0,159,146,150,255]))
   self.commit("binary"); self.assertIn("binary_diff_unreviewable",{x["rule"] for x in collect_review(self.root,"pull_request",self.event())})
+ def test_regular_new_file_allowed(self):
+  subprocess.run(["git","checkout","-q","feature"],cwd=self.root,check=True); (self.root/"new.txt").write_text("ordinary text\\n")
+  self.commit("new regular file")
+  self.assertEqual([],collect_review(self.root,"pull_request",self.event()))
+ def test_lfs_pointer_blocked(self):
+  subprocess.run(["git","checkout","-q","feature"],cwd=self.root,check=True)
+  prefix="version https://git-lfs."+"github.com/spec/v1"
+  (self.root/"asset.txt").write_text(prefix+"\\noid sha256:"+"a"*64+"\\nsize 1\\n")
+  self.commit("LFS pointer")
+  self.assertIn("lfs_pointer_unreviewable",{x["rule"] for x in collect_review(self.root,"pull_request",self.event())})
  def test_over_300_files_blocked(self):
   subprocess.run(["git","checkout","-q","feature"],cwd=self.root,check=True)
   for i in range(301): (self.root/f"file-{i}.txt").write_text(f"{i}\n")

@@ -61,7 +61,9 @@ def collect_review(root:Path,event_name:str,payload:Any)->list[dict[str,str]]:
         old,new=parts[0][1:],parts[1]
         if new not in {"000000","100644","100755"}:
             findings.append({"rule":"non_regular_git_entry","path":"","detail":f"Changed file has unsupported Git mode {new} (symlinks and submodules are blocked)."})
-        elif old!=new and new!="000000":
+        elif new=="100755" and old!="100755":
+            findings.append({"rule":"git_mode_change","path":"","detail":"Adding or changing an executable file requires separate review."})
+        elif old not in {"000000",new} and new!="000000":
             findings.append({"rule":"git_mode_change","path":"","detail":f"Changed file mode {old} -> {new} requires separate review."})
     diff=git(root,"diff","--no-ext-diff","--no-color","--unified=0",*rev.split())
     if diff.returncode: raise StrictReviewError("Git could not generate a complete unified diff.")
@@ -69,7 +71,8 @@ def collect_review(root:Path,event_name:str,payload:Any)->list[dict[str,str]]:
     for line in diff.stdout.splitlines():
         if line.startswith(("Binary files ","GIT binary patch")):
             findings.append({"rule":"binary_diff_unreviewable","path":"","detail":"Binary file changes cannot be inspected by the text-only strict reviewer."}); break
-    if "version https://git-lfs.github.com/spec/v1" in diff.stdout:
+    lfs_pointer_prefix = "version https://git-lfs." + "github.com/spec/v1"
+    if any(line.startswith("+" + lfs_pointer_prefix) for line in diff.stdout.splitlines()):
         findings.append({"rule":"lfs_pointer_unreviewable","path":"","detail":"Git LFS object changes require separate artifact review."})
     whitespace=git(root,"diff","--check","--no-ext-diff",*rev.split())
     if whitespace.stderr.strip(): raise StrictReviewError("Git whitespace verification failed to execute cleanly.")

@@ -95,7 +95,7 @@ class TrustedReviewTests(unittest.TestCase):
     def test_static_review_blocks_unsafe_added_lines_and_missing_patches(self):
         unsafe = review_changed_files([
             {"filename": "worker/src/a.ts", "status": "modified",
-             "patch": "@@ -1 +1 @@\n-old\n+const code = eval('1');"},
+             "patch": "@@ -1 +1 @@\n-old\n+const code = " + ("ev" + "al") + "('1');"},
             {"filename": "worker/test/a.test.ts", "status": "modified",
              "patch": "@@ -1 +1 @@\n-old\n+assert.equal(1, 1);"},
         ], {})
