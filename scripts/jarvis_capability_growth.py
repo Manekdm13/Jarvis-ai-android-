@@ -337,6 +337,8 @@ class CapabilityGrowthEngine:
     def package_candidate(self, gap_id: str, *, manifest: dict, workspace: Path,
                           changed_files: list[str], expected_file_digests: dict[str, str]) -> dict:
         """Create a deterministic, bounded source-and-test bundle from an isolated workspace."""
+        if not isinstance(gap_id, str) or not re.fullmatch(r"[0-9a-f]{24}", gap_id):
+            raise CapabilityGrowthError("Capability gap identifier is invalid.")
         if not isinstance(manifest, dict) or set(manifest) != {
             "name", "version", "description", "required_scopes"
         }:
