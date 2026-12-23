@@ -4,6 +4,7 @@ import {
   installOfficialPageRequestPolicy,
   isAllowedOfficialPageRequestUrl,
   officialPageBrowserGuardrails,
+  OFFICIAL_PAGE_READER_EGRESS_QUALIFIED,
 } from "../src/official_page_network_policy.ts";
 
 test("official page request policy permits only HTTPS on the exact source hostname", () => {
@@ -60,4 +61,20 @@ test("request interception continues same-host HTTPS and aborts redirects and th
   assert.ok(calls.some((call) => call[0] === "continue" && call[1] === "https://support.upwork.com/hc/en-us/articles/terms"));
   assert.ok(calls.some((call) => call[0] === "abort" && call[2] === "https://cdn.example.net/tracker.js"));
   assert.ok(calls.some((call) => call[0] === "abort" && call[2] === "http://support.upwork.com/redirect"));
+});
+
+
+test("official page reader remains fail-closed until resolver-aware egress is qualified", () => {
+  assert.equal(OFFICIAL_PAGE_READER_EGRESS_QUALIFIED, false);
+});
+
+test("multi-host search policy permits only the explicitly listed Google origins", () => {
+  const allowed = ["google.com", "www.google.com"];
+  assert.equal(isAllowedOfficialPageRequestUrl("https://www.google.com/search?q=jarvis", allowed), true);
+  assert.equal(isAllowedOfficialPageRequestUrl("https://google.com/search?q=jarvis", allowed), true);
+  assert.equal(isAllowedOfficialPageRequestUrl("https://accounts.google.com/", allowed), false);
+  assert.equal(isAllowedOfficialPageRequestUrl("https://google.evil.example/", allowed), false);
+  assert.deepEqual(officialPageBrowserGuardrails(allowed), {
+    allowedDomains: ["google.com", "www.google.com"],
+  });
 });
