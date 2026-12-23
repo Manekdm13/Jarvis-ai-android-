@@ -63,6 +63,8 @@ jobs:
         run: npm test
       - name: Run dedicated resolver-pinned egress test suite
         run: npm --prefix official-page-egress test
+      - name: Verify DNS-pinned HTTPS inside the Cloudflare Workers runtime
+        run: node scripts/test_workerd_official_page_egress.mjs
       - name: Validate egress firewall and live qualification scripts
         run: bash -n official-page-egress/deploy/install-firewall.sh && node --check official-page-egress/scripts/live-qualification.mjs
       - name: Type-check Worker
