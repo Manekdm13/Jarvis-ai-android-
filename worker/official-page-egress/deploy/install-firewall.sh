@@ -4,7 +4,7 @@ set -euo pipefail
 SERVICE_USER="${JARVIS_EGRESS_USER:-jarvis-egress}"
 DNS_SERVERS="${JARVIS_EGRESS_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
 IFS=',' read -r -a DNS_RESOLVERS <<< "$DNS_SERVERS"
-if ((${#DNS_RESOLVERS[@]} < 1 || ${#DNS_RESOLVERS[@]} > 4)); then
+if (("${#DNS_RESOLVERS[@]} < 1 || ${#DNS_RESOLVERS[@]} > 4)); then
   echo "Configure one to four trusted IPv4 DNS resolvers." >&2
   exit 1
 fi
@@ -36,7 +36,6 @@ for cidr in \
   224.0.0.0/4 240.0.0.0/4; do
   iptables -A "$CHAIN4" -d "$cidr" -j DROP
 done
-iptables -A "$CHAIN4" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 for resolver in "${DNS_RESOLVERS[@]}"; do
   iptables -A "$CHAIN4" -d "$resolver" -p udp --dport 53 -j ACCEPT
   iptables -A "$CHAIN4" -d "$resolver" -p tcp --dport 53 -j ACCEPT
@@ -54,7 +53,6 @@ for cidr in \
   fc00::/7 fe80::/10 ff00::/8; do
   ip6tables -A "$CHAIN6" -d "$cidr" -j DROP
 done
-ip6tables -A "$CHAIN6" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ip6tables -A "$CHAIN6" -d 2000::/3 -p tcp --dport 443 -j ACCEPT
 ip6tables -A "$CHAIN6" -j DROP
 
