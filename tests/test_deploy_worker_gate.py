@@ -26,6 +26,10 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
 
     def test_all_production_checks_are_required_to_succeed(self):
         for check in (
+            "JARVIS Android strict-review",
+            "JARVIS Income strict-review",
+            "JARVIS Provider strict-review",
+            "JARVIS Firecracker strict-review",
             "worker-validation",
             "income-research-validation",
             "worker-typecheck",
@@ -40,6 +44,9 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn('"' + check + '"', self.source)
         self.assertIn('latest.conclusion !== "success"', self.source)
+        self.assertIn("check.head_sha === SOURCE_REF", self.source)
+        self.assertIn("check.app?.id === 15368", self.source)
+        self.assertIn('check.app?.slug === "github-actions"', self.source)
 
     def test_production_deploy_requires_a_qualified_paired_host_before_migrations(self):
         preflight = self.source.index("Verify production Firecracker host identity is qualified and paired")
