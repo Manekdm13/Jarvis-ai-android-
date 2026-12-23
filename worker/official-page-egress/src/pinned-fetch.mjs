@@ -2,7 +2,7 @@ import https from "node:https";
 import { isIP } from "node:net";
 import { randomInt } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { resolveValidatedAddresses } from "./dns-policy.mjs";
+import { createEgressResolver, resolveValidatedAddresses } from "./dns-policy.mjs";
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const ALLOWED_MEDIA_TYPES = new Set(["text/html", "application/xhtml+xml", "text/plain"]);
@@ -170,7 +170,8 @@ export async function fetchPinnedHttps(value, options = {}) {
   }
   const initial = validatePublicHttpsUrl(value);
   const originalHostname = initial.hostname;
-  const resolver = options.resolver;
+  const ownsResolver = !options.resolver;
+  const resolver = options.resolver || options.resolverFactory?.() || createEgressResolver();
   const requestImpl = options.requestImpl || https.request;
   const deadline = performance.now() + timeoutMs;
   let current = initial;
@@ -193,6 +194,11 @@ export async function fetchPinnedHttps(value, options = {}) {
     let answers;
     try {
       answers = await Promise.race([resolveValidatedAddresses(current.hostname, resolver), dnsTimeout, dnsAbort]);
+    } catch (error) {
+      // Each production request owns its Resolver, so cancellation cannot disrupt
+      // another request's A/AAAA lookups when the client disconnects or times out.
+      if (ownsResolver) resolver.cancel();
+      throw error;
     } finally {
       clearTimeout(dnsTimer);
       if (abortHandler) options.signal.removeEventListener("abort", abortHandler);
