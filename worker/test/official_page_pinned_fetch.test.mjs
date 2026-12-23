@@ -86,3 +86,9 @@ test("does not retry another DNS address after an HTTP response violates content
   await assert.rejects(fetchPinnedHttps("https://docs.example.com/", { resolver, requestImpl }), /unsupported content type/i);
   assert.equal(attempts, 1);
 });
+
+
+test("rejects reserved internal naming suffixes before DNS resolution", async () => {
+  const resolver = { resolve4: async () => { throw new Error("DNS must not run"); }, resolve6: async () => { throw new Error("DNS must not run"); } };
+  await assert.rejects(fetchPinnedHttps("https://metadata.arpa/", { resolver }), /public HTTPS hostnames/i);
+});

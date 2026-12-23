@@ -139,7 +139,7 @@ test("fails health closed if the durable nonce store is corrupt", async () => {
 test("rejects private or non-HTTPS source URLs before invoking the fetcher", async () => {
   let calls = 0;
   await withServer({ fetchPage: async () => { calls++; throw new Error("must not run"); } }, async (base) => {
-    for (const url of ["http://example.com/", "https://127.0.0.1/", "https://localhost/", "https://docs.example.com:8443/"]) {
+    for (const url of ["http://example.com/", "https://127.0.0.1/", "https://localhost/", "https://docs.example.com:8443/", "https://metadata.arpa/"]) {
       const body = JSON.stringify({ url });
       assert.equal((await post(base, body)).status, 400);
     }

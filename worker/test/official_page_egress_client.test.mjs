@@ -114,3 +114,9 @@ test("Worker client extracts title and body text through the HTMLRewriter path",
     else globalThis.HTMLRewriter = original;
   }
 });
+
+
+test("Worker client rejects internal DNS suffixes for both source and egress endpoint", async () => {
+  await assert.rejects(readOfficialPageViaEgress(env, "https://metadata.arpa/", new AbortController().signal), /public HTTPS source/i);
+  await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "https://egress.internal/v1/read" }, "https://docs.example.com/", new AbortController().signal), /HTTPS/i);
+});

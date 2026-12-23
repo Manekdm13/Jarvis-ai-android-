@@ -10,9 +10,9 @@ export type OfficialPagePage = {
 };
 
 /**
- * Arbitrary official-page browsing stays disabled until a resolver-aware egress
- * proxy can pin public DNS answers and reject private/reserved address ranges.
- * Browser Run hostname guardrails alone do not establish that guarantee.
+ * Official-page reading stays disabled until the resolver-aware egress service is
+ * deployed behind Access, its per-UID host firewall is inspected, and live negative
+ * qualification passes. Browser Run hostname guardrails alone do not establish IP safety.
  */
 export const OFFICIAL_PAGE_READER_EGRESS_QUALIFIED = false;
 
