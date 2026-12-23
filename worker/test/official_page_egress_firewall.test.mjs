@@ -47,3 +47,112 @@ test("interrupted guard state and unexpected existing hook order are rejected be
   const guard4 = script.indexOf('iptables -I OUTPUT 1 -m owner --uid-owner "$SERVICE_UID" -j DROP');
   assert.ok(inspect >= 0 && inspect < inspect6 && inspect6 < guard4, "both hook positions must be validated before firewall mutation");
 });
+
+
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile, chmod } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const firewallScriptPath = fileURLToPath(new URL("../official-page-egress/deploy/install-firewall.sh", import.meta.url));
+
+async function runFirewallInstaller({ failOn = "" } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-firewall-"));
+  const bin = join(directory, "bin");
+  const log = join(directory, "commands.log");
+  await mkdir(bin);
+  const idScript = `#!/bin/sh
+if [ "${1:-}" = "-u" ]; then
+  printf '4242\\n'
+fi
+exit 0
+`;
+  const commandScript = `#!/bin/sh
+set -eu
+name="${0##*/}"
+printf '%s %s\\n' "$name" "$*" >> "$JARVIS_TEST_LOG"
+if [ "${1:-}" = "-S" ] && [ "${2:-}" = "OUTPUT" ]; then
+  case "$name" in
+    iptables) printf '%s\\n' "${JARVIS_TEST_IPV4_RULES:-}" ;;
+    ip6tables) printf '%s\\n' "${JARVIS_TEST_IPV6_RULES:-}" ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = "-C" ] && [ "${2:-}" = "OUTPUT" ]; then
+  exit 1
+fi
+if [ -n "${JARVIS_TEST_FAIL_ON:-}" ] && [ "$*" = "$JARVIS_TEST_FAIL_ON" ]; then
+  exit 42
+fi
+exit 0
+`;
+  await writeFile(join(bin, "id"), idScript);
+  await writeFile(join(bin, "iptables"), commandScript);
+  await writeFile(join(bin, "ip6tables"), commandScript);
+  await Promise.all(["id", "iptables", "ip6tables"].map((name) => chmod(join(bin, name), 0o755)));
+  const result = spawnSync("bash", [firewallScriptPath], {
+    encoding: "utf8",
+    timeout: 10_000,
+    env: {
+      ...process.env,
+      PATH: bin + ":" + (process.env.PATH || "/usr/bin:/bin"),
+      JARVIS_TEST_LOG: log,
+      JARVIS_TEST_FAIL_ON: failOn,
+      JARVIS_EGRESS_USER: "jarvis-test",
+      JARVIS_EGRESS_DNS_SERVERS: "1.1.1.1,1.0.0.1",
+    },
+  });
+  const commands = await readFile(log, "utf8").catch(() => "");
+  return {
+    status: result.status,
+    error: result.error?.message || null,
+    stdout: result.stdout || "",
+    stderr: result.stderr || "",
+    commands,
+    cleanup: () => rm(directory, { recursive: true, force: true }),
+  };
+}
+
+test("firewall installer keeps both DROP guards when IPv4 policy installation fails", async () => {
+  const run = await runFirewallInstaller({
+    failOn: "-A JARVIS_EGRESS_OUT -d 0.0.0.0/8 -j DROP",
+  });
+  try {
+    assert.equal(run.error, null);
+    assert.notEqual(run.status, 0);
+    assert.match(run.commands, /iptables -I OUTPUT 1 -m owner --uid-owner 4242 -j DROP/);
+    assert.match(run.commands, /ip6tables -I OUTPUT 1 -m owner --uid-owner 4242 -j DROP/);
+    assert.doesNotMatch(run.commands, /iptables -D OUTPUT -m owner --uid-owner 4242 -j DROP/);
+    assert.doesNotMatch(run.commands, /ip6tables -D OUTPUT -m owner --uid-owner 4242 -j DROP/);
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test("firewall installer releases IPv4 only after completion and keeps IPv6 blocked on IPv6 failure", async () => {
+  const run = await runFirewallInstaller({
+    failOn: "-A JARVIS_EGRESS6_OUT -d ::/128 -j DROP",
+  });
+  try {
+    assert.equal(run.error, null);
+    assert.notEqual(run.status, 0);
+    assert.match(run.commands, /iptables -D OUTPUT -m owner --uid-owner 4242 -j DROP/);
+    assert.doesNotMatch(run.commands, /ip6tables -D OUTPUT -m owner --uid-owner 4242 -j DROP/);
+    assert.match(run.commands, /ip6tables -I OUTPUT 1 -m owner --uid-owner 4242 -j DROP/);
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test("firewall installer removes both guards after both default-deny policies are complete", async () => {
+  const run = await runFirewallInstaller();
+  try {
+    assert.equal(run.error, null);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.commands, /iptables -D OUTPUT -m owner --uid-owner 4242 -j DROP/);
+    assert.match(run.commands, /ip6tables -D OUTPUT -m owner --uid-owner 4242 -j DROP/);
+  } finally {
+    await run.cleanup();
+  }
+});
