@@ -94,11 +94,11 @@ export OFFICIAL_PAGE_EGRESS_URL='https://egress.example.com/v1/read'
 export OFFICIAL_PAGE_EGRESS_HMAC_SECRET='[same 64-character host secret]'
 export OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID='[service token ID]'
 export OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET='[service token secret]'
-export EGRESS_TEST_PUBLIC_URL='https://controlled-public-origin.example/health-page'
-export EGRESS_TEST_MIXED_DNS_URL='https://mixed-rrset.example/test'
-export EGRESS_TEST_CROSS_HOST_REDIRECT_URL='https://redirect-fixture.example/cross-host'
-export EGRESS_TEST_REBIND_URL='https://rebinding-fixture.example/test'
+export EGRESS_TEST_PUBLIC_URL='https://public-origin.yourdomain.com/health-page'
+export EGRESS_TEST_MIXED_DNS_URL='https://mixed-rrset.yourdomain.com/test'
+export EGRESS_TEST_CROSS_HOST_REDIRECT_URL='https://redirect-fixture.yourdomain.com/cross-host'
+export EGRESS_TEST_REBIND_URL='https://rebinding-fixture.yourdomain.com/test'
 node worker/official-page-egress/scripts/live-qualification.mjs
 ```
 
-The mixed-RRset fixture must return at least one public and one private/reserved A/AAAA answer. The redirect fixture must issue a redirect to a different hostname. The rebinding fixture must return a public address for the first A lookup and a private address for a hypothetical second lookup; the request should still succeed because the socket lookup is pinned to the first validated address and must not issue a second DNS lookup. Use a controlled authoritative DNS zone and inspect its query log to confirm the expected sequence. Do not point these fixtures at real private services.
+Replace `yourdomain.com` with a domain you control. The mixed-RRset fixture must return at least one public and one private/reserved A/AAAA answer. The redirect fixture must issue a redirect to a different hostname. The rebinding fixture must return a public address for the first A lookup and a private address for a hypothetical second lookup; the request should still succeed because the socket lookup is pinned to the first validated address and must not issue a second DNS lookup. Use a controlled authoritative DNS zone and inspect its query log to confirm the expected sequence. Do not point these fixtures at real private services.

@@ -64,6 +64,7 @@ test("Worker client rejects cross-host final URLs and non-success egress respons
 test("Worker client rejects missing secrets, invalid endpoints and oversized responses", async () => {
   await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_HMAC_SECRET: "" }, "https://docs.example.com/", new AbortController().signal), /not configured/i);
   await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "http://egress.example.net/v1/read" }, "https://docs.example.com/", new AbortController().signal), /HTTPS/i);
+  await assert.rejects(readOfficialPageViaEgress({ ...env, OFFICIAL_PAGE_EGRESS_URL: "https://1.1.1.1/v1/read" }, "https://docs.example.com/", new AbortController().signal), /HTTPS/i);
   const huge = async () => new Response(new ReadableStream({
     start(controller) { controller.enqueue(new Uint8Array(1024 * 1024)); controller.enqueue(new Uint8Array(1)); controller.close(); },
   }), {

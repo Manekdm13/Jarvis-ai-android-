@@ -74,10 +74,10 @@ async function expectSuccess(name, url) {
   await response.arrayBuffer();
   process.stdout.write("PASS " + name + "\n");
 }
-async function expectBlocked(name, url) {
+async function expectRejected(name, url, allowedStatuses) {
   const response = await call(url);
-  if (response.status !== 502 && response.status !== 504) {
-    throw new Error(name + " expected a fail-closed 502/504, received " + response.status);
+  if (!allowedStatuses.includes(response.status)) {
+    throw new Error(name + " expected a fail-closed status " + allowedStatuses.join("/") + ", received " + response.status);
   }
   await response.arrayBuffer();
   process.stdout.write("PASS " + name + " blocked (" + response.status + ")\n");
@@ -85,9 +85,9 @@ async function expectBlocked(name, url) {
 
 await healthCheck();
 await expectSuccess("public HTTPS source", process.env.EGRESS_TEST_PUBLIC_URL);
-await expectBlocked("private IPv4 literal", "https://127.0.0.1/");
-await expectBlocked("plain HTTP source", "http://example.com/");
-await expectBlocked("mixed public/private DNS RRset", process.env.EGRESS_TEST_MIXED_DNS_URL);
-await expectBlocked("cross-host redirect", process.env.EGRESS_TEST_CROSS_HOST_REDIRECT_URL);
+await expectRejected("private IPv4 literal", "https://127.0.0.1/", [400]);
+await expectRejected("plain HTTP source", "http://example.com/", [400]);
+await expectRejected("mixed public/private DNS RRset", process.env.EGRESS_TEST_MIXED_DNS_URL, [502, 504]);
+await expectRejected("cross-host redirect", process.env.EGRESS_TEST_CROSS_HOST_REDIRECT_URL, [502, 504]);
 await expectSuccess("DNS rebinding pinning fixture", process.env.EGRESS_TEST_REBIND_URL);
 process.stdout.write("LIVE QUALIFICATION PASSED. Keep the Worker reader flag disabled until firewall and Access configuration are independently inspected.\n");
