@@ -4,6 +4,7 @@ export async function createPairedGatewayHarness(worker) {
   const publicJwk = await crypto.subtle.exportKey("jwk", keys.publicKey);
   const nonces = new Set();
   const consumedOwnerApprovals = new Set();
+  let hostDeviceRow = null;
   const db = {
     prepare(sql) {
       let values = [];
@@ -12,6 +13,7 @@ export async function createPairedGatewayHarness(worker) {
         async first() {
           if (sql.includes("SELECT device_id, revoked_at FROM devices")) return { device_id: values[0], revoked_at: null };
           if (sql.includes("SELECT public_key_jwk FROM device_app_keys")) return { public_key_jwk: JSON.stringify(publicJwk) };
+          if (sql.includes("SELECT d.device_id, d.last_seen_at, k.paired_at FROM devices d")) return hostDeviceRow;
           return null;
         },
         async run() {
@@ -34,10 +36,11 @@ export async function createPairedGatewayHarness(worker) {
   };
   const realFetch = worker.fetch.bind(worker);
   return {
+    setHostDeviceRow(row) { hostDeviceRow = row; },
     env(extra = {}) { return { DEVICE_DB: db, CHAT_LIMITER: { limit: async () => ({ success: true }) }, ...extra }; },
     async fetch(request, bindings = {}) {
       const url = new URL(request.url);
-      if (["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/owner/actions/execute"].includes(url.pathname)) {
+      if (["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/host/status", "/v1/owner/actions/execute"].includes(url.pathname)) {
         const body = request.method === "GET" ? "" : await request.clone().text();
         const timestamp = String(Date.now());
         const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");

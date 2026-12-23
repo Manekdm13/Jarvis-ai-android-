@@ -33,6 +33,8 @@ export interface Env {
   DEVICE_DB?: D1Like;
   MISSION_WORKFLOW?: { create(options: { id: string; params: { missionId: string; ownerDeviceId: string } }): Promise<{ id: string }>; get(id: string): Promise<unknown> };
   JARVIS_DEVICE_TOKEN?: string;
+  JARVIS_FIRECRACKER_HOST_DEVICE_ID?: string;
+  JARVIS_FIRECRACKER_HOST_QUALIFIED?: string;
   PPH_API_KEY?: string;
   PPH_SANDBOX_ENABLED?: string;
   JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK?: string;
@@ -780,6 +782,12 @@ async function handleDeviceBridge(request: Request, url: URL, env: Env): Promise
     const deviceId = url.searchParams.get("device_id") || "";
     if (!validDeviceId(deviceId)) return json({ error: "A valid device_id is required." }, 400);
     const now = new Date().toISOString();
+    // An authenticated idle poll is the host broker's heartbeat. The production
+    // deployment gate checks last_seen_at within five minutes; without this write,
+    // a healthy host with an empty queue becomes permanently "offline" between jobs.
+    await env.DEVICE_DB.prepare(
+      "UPDATE devices SET last_seen_at = ? WHERE device_id = ? AND revoked_at IS NULL"
+    ).bind(now, deviceId).run();
     const leaseCutoff = new Date(Date.now() - DEVICE_TASK_CLAIM_LEASE_MS).toISOString();
     const claimToken = crypto.randomUUID();
     // Atomically claim queued work or reclaim a lease abandoned for 10 minutes.
@@ -1713,6 +1721,83 @@ async function handleMissionStatus(request: Request, env: Env, ownerDeviceId: st
   }
 }
 
+/**
+ * Paired-owner visibility into the production Firecracker deployment gate.
+ * This is a readiness snapshot, never an execution authorization. The
+ * root-owned host service independently verifies its signed qualification,
+ * exact source revision and owner approval for every attempt.
+ */
+async function handleMissionHostStatus(env: Env): Promise<Response> {
+  if (!env.DEVICE_DB) return json({ error: "Dedicated-host readiness ledger is unavailable." }, 503);
+  const configuredHostId = typeof env.JARVIS_FIRECRACKER_HOST_DEVICE_ID === "string"
+    ? env.JARVIS_FIRECRACKER_HOST_DEVICE_ID.trim() : "";
+  const adminQualificationFlag = env.JARVIS_FIRECRACKER_HOST_QUALIFIED === "true";
+  const validHostId = validDeviceId(configuredHostId);
+
+  if (!adminQualificationFlag || !validHostId) {
+    return json({
+      ok: true,
+      host: {
+        deviceId: validHostId ? configuredHostId : null,
+        adminQualificationFlag,
+        enrollmentPresent: false,
+        pairedKeyPresent: false,
+        heartbeatFresh: false,
+        lastSeenAt: null,
+        dispatchEligible: false,
+      },
+      executionEnabled: false,
+      reason: !adminQualificationFlag
+        ? "Production host qualification has not been enabled by the administrator."
+        : "A valid dedicated-host device ID is not configured.",
+      boundary: "This is an informational readiness check only. The root-owned host service independently verifies its signed qualification manifest, exact source revision and owner approval for every execution attempt.",
+    });
+  }
+
+  try {
+    const row = await env.DEVICE_DB.prepare(
+      "SELECT d.device_id, d.last_seen_at, k.paired_at FROM devices d " +
+      "JOIN device_app_keys k ON k.device_id = d.device_id " +
+      "WHERE d.device_id = ? AND d.revoked_at IS NULL AND k.revoked_at IS NULL " +
+      "AND length(d.token_hash) > 0 AND length(k.public_key_jwk) > 0"
+    ).bind(configuredHostId).first<Record<string, unknown>>();
+    const lastSeenAt = row && typeof row.last_seen_at === "string"
+      ? row.last_seen_at : null;
+    const lastSeenMillis = lastSeenAt ? Date.parse(lastSeenAt) : Number.NaN;
+    const nowMillis = Date.now();
+    const heartbeatFresh = Number.isFinite(lastSeenMillis) &&
+      lastSeenMillis <= nowMillis + 30_000 &&
+      nowMillis - lastSeenMillis <= 5 * 60 * 1000;
+    const enrollmentPresent = Boolean(row);
+    const pairedKeyPresent = Boolean(row && typeof row.paired_at === "string" && row.paired_at.length > 0);
+    const dispatchEligible = adminQualificationFlag && enrollmentPresent && pairedKeyPresent && heartbeatFresh;
+
+    return json({
+      ok: true,
+      host: {
+        deviceId: configuredHostId,
+        adminQualificationFlag,
+        enrollmentPresent,
+        pairedKeyPresent,
+        heartbeatFresh,
+        lastSeenAt,
+        dispatchEligible,
+      },
+      executionEnabled: false,
+      reason: dispatchEligible
+        ? "The administrative qualification flag, active host enrollment, paired app key and fresh broker heartbeat checks passed."
+        : !row
+          ? "The dedicated host is not actively enrolled with a paired Android signing key."
+          : !pairedKeyPresent
+            ? "The dedicated host does not have an active paired Android signing key."
+            : "The dedicated host broker heartbeat is missing, stale, or in the future.",
+      boundary: "This is an informational readiness snapshot, not permission to execute. The root-owned host service independently verifies its signed qualification manifest, exact source revision, teardown evidence and owner approval for every attempt.",
+    });
+  } catch {
+    return json({ error: "Dedicated-host readiness could not be checked." }, 503);
+  }
+}
+
 async function handleFoodCalculation(request: Request, env: Env): Promise<Response> {
   const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
   const rate = await env.CHAT_LIMITER.limit({ key: "food-calculate:" + clientIp });
@@ -1772,7 +1857,7 @@ export default {
       });
     }
     const protectedPost = request.method === "POST" &&
-      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/create", "/v1/missions/status", "/v1/owner/actions/execute"].includes(url.pathname);
+      ["/v1/chat", "/v1/web-agent", "/v1/tts", "/v1/food/calculate", "/v1/missions/create", "/v1/missions/status", "/v1/missions/host/status", "/v1/owner/actions/execute"].includes(url.pathname);
     if (!protectedPost) return json({ error: "Not found" }, 404);
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     const edgeRate = await env.CHAT_LIMITER.limit({ key: "auth-ip:" + clientIp });
@@ -1788,6 +1873,7 @@ export default {
     if (url.pathname === "/v1/missions/create") return handleMissionCreate(request, env, authentication.deviceId);
     if (url.pathname === "/v1/owner/actions/execute") return handleOwnerActionExecution(request, env, authentication.deviceId, url.origin);
     if (url.pathname === "/v1/missions/status") return handleMissionStatus(request, env, authentication.deviceId);
+    if (url.pathname === "/v1/missions/host/status") return handleMissionHostStatus(env);
     if (url.pathname === "/v1/tts") return handleTts(request, env);
     if (url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
     if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);

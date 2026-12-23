@@ -491,6 +491,8 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
         "ok": bool(result.get("ok")),
         "status": result.get("status", "failed"),
         "revision": result.get("revision"),
+        # Bind candidate packaging to the exact isolated workspace used for validation.
+        "workspace": str(workspace_for(cycle_mission)),
         "changed_files": changed_files,
         "capability_candidate": capability_candidate,
         "attempts": result.get("attempts", []),

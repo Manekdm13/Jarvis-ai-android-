@@ -377,7 +377,11 @@ test("Freelance Marketplace discovers public leads from JARVIS capabilities, not
     return { query, results: [
       { title: "Research project", url: "https://www.upwork.com/freelance-jobs/apply/research", snippet: "Prepare a source-backed report." },
       { title: "Data project", url: "https://www.freelancer.com/projects/data-entry/sample", snippet: "Public project listing." },
-      { title: "Unrelated job board", url: "https://example.org/jobs/research", snippet: "Must be filtered." },
+      { title: "PeoplePerHour project", url: "https://www.peopleperhour.com/freelance-jobs/research/sample", snippet: "Prepare a spreadsheet." },
+      { title: "Direct client project", url: "https://example.org/jobs/research", snippet: "Public paid research task." },
+      { title: "Search engine page", url: "https://www.google.com/search?q=paid+research", snippet: "Must not be returned as the source." },
+      { title: "Regional Google search page", url: "https://www.google.co.uk/search?q=paid+research", snippet: "Must not be returned as the source." },
+      { title: "Bing search page", url: "https://www.bing.com/search?q=paid+research", snippet: "Must not be returned as the source." },
       { title: "Insecure listing", url: "http://www.upwork.com/jobs/unsafe", snippet: "Must be filtered." },
     ] };
   });
@@ -385,13 +389,17 @@ test("Freelance Marketplace discovers public leads from JARVIS capabilities, not
     { grantedScopes: [], requestId: "freelance-discover-1" });
   assert.equal(result.routed, true);
   assert.equal(result.result.ok, true);
-  assert.match(observedQuery, /site:upwork.com.*site:freelancer.com/s);
+  assert.match(observedQuery, /Google-indexed public web pages/);
+  assert.match(observedQuery, /other permitted public job sources/);
   assert.match(observedQuery, /Execution operator is JARVIS/);
   assert.match(observedQuery, /not the account owner's CV/);
   assert.match(observedQuery, /bounded self-improvement/);
+  assert.match(observedQuery, /AI\/automation policy/);
   assert.equal(result.result.data.verification, "candidate_unverified");
-  assert.deepEqual(result.result.data.results.map((item) => item.title), ["Research project", "Data project"]);
-  assert.match(result.result.data.limitation, /not the owner's CV/);
+  assert.deepEqual(result.result.data.results.map((item) => item.title), [
+    "Research project", "Data project", "PeoplePerHour project", "Direct client project",
+  ]);
+  assert.match(result.result.data.limitation, /explicit AI\/automation permission/);
   assert.equal(result.result.provenance.requestId, "freelance-discover-1");
 });
 

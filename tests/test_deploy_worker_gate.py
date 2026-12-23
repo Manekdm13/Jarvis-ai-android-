@@ -26,6 +26,10 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
 
     def test_all_production_checks_are_required_to_succeed(self):
         for check in (
+            "JARVIS Android strict-review",
+            "JARVIS Income strict-review",
+            "JARVIS Provider strict-review",
+            "JARVIS Firecracker strict-review",
             "worker-validation",
             "income-research-validation",
             "worker-typecheck",
@@ -40,6 +44,9 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn('"' + check + '"', self.source)
         self.assertIn('latest.conclusion !== "success"', self.source)
+        self.assertIn("check.head_sha === SOURCE_REF", self.source)
+        self.assertIn("check.app?.id === 15368", self.source)
+        self.assertIn('check.app?.slug === "github-actions"', self.source)
 
     def test_production_deploy_requires_a_qualified_paired_host_before_migrations(self):
         preflight = self.source.index("Verify production Firecracker host identity is qualified and paired")
@@ -60,6 +67,16 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
         migration = self.source.index("wrangler d1 migrations apply")
         deployment = self.source.index("npx wrangler deploy")
         self.assertLess(migration, deployment)
+
+    def test_host_readiness_variables_checked_by_ci_are_injected_into_worker_runtime(self):
+        deploy = self.source.index("Deploy gateway with existing production bindings, secrets, and host readiness variables")
+        deploy_block = self.source[deploy:]
+        self.assertIn("HOST_DEVICE_ID: ${{ vars.JARVIS_FIRECRACKER_HOST_DEVICE_ID }}", deploy_block)
+        self.assertIn("HOST_QUALIFIED: ${{ vars.JARVIS_FIRECRACKER_HOST_QUALIFIED }}", deploy_block)
+        self.assertIn('npx wrangler deploy --var "JARVIS_FIRECRACKER_HOST_DEVICE_ID:$HOST_DEVICE_ID" '
+                      '"JARVIS_FIRECRACKER_HOST_QUALIFIED:$HOST_QUALIFIED"', deploy_block)
+        self.assertNotIn(":'$HOST_DEVICE_ID'", deploy_block)
+        self.assertNotIn(":'$HOST_QUALIFIED'", deploy_block)
 
     def test_time_travel_recovery_bookmark_is_captured_before_remote_migrations(self):
         backup = self.source.index("Capture pre-migration D1 Time Travel bookmark")
@@ -97,6 +114,16 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(secret=secret):
                 self.assertIn('"' + secret + '"', self.source)
         self.assertIn('secret_text', self.source)
+
+    def test_deployment_actions_are_pinned_to_verified_immutable_commits(self):
+        self.assertIn(
+            "uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            self.source,
+        )
+        self.assertIn(
+            "uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+            self.source,
+        )
 
     def test_cloudflare_token_is_only_read_from_actions_secret(self):
         self.assertIn("${{ secrets.CLOUDFLARE_API_TOKEN }}", self.source)

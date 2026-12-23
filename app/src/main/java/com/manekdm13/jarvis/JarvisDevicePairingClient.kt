@@ -17,6 +17,12 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.Locale
 
+/** Signed gateway credentials and payloads must never follow HTTP redirects. */
+internal fun openNoRedirectGatewayConnection(url: URL): HttpURLConnection =
+    (url.openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+    }
+
 /**
  * Device-scoped Android signing identity. The private key never leaves Android Keystore;
  * only its public P-256 coordinates are registered with the already-enrolled Termux device.
@@ -66,13 +72,32 @@ internal class JarvisDevicePairingClient(context: Context) {
         return "Android signing identity paired with dedicated host $hostId. This does not qualify or enable the host."
     }
 
-    /** Queue only a persisted qualified mission carrying a host-verifiable owner approval. */
+    /**
+     * Queue an approved waiting mission only after the authenticated Worker
+     * readiness gate confirms the configured, enrolled, paired and recently
+     * healthy dedicated host. The root-owned host service still verifies its
+     * signed host qualification and exact owner approval for this attempt.
+     */
     fun dispatchDedicatedHost(baseUrl: String, missionId: String, payload: JSONObject,
         missionStore: JarvisSelfImprovementMissionStore, nowMillis: Long = System.currentTimeMillis()): String {
         val hostId = preferences.getString(KEY_HOST_DEVICE_ID, null)
             ?: throw IllegalStateException("No dedicated host is paired.")
-        val mission = missionStore.findDedicatedHostQualifiedMissions(nowMillis).firstOrNull { it.id == missionId }
-            ?: throw IllegalStateException("Mission is not persisted, approved, unexpired, and dedicated-host qualified.")
+        val mission = missionStore.findApprovedWaitingForDedicatedHostMissions(nowMillis)
+            .firstOrNull { it.id == missionId }
+            ?: throw IllegalStateException("Mission is not persisted, owner-approved, unexpired, and waiting for the dedicated-host gate.")
+        check(missionStore.loadError == null) {
+            missionStore.loadError ?: "The encrypted mission ledger is unavailable."
+        }
+        val readiness = dedicatedHostReadiness(baseUrl)
+        val host = readiness.optJSONObject("host")
+        check(readiness.optBoolean("ok", false) &&
+            host != null &&
+            host.optBoolean("dispatchEligible", false) &&
+            host.optString("deviceId") == hostId) {
+            readiness.optString("reason").ifBlank {
+                "The paired dedicated host is not eligible for dispatch."
+            }
+        }
         val envelope = payload.optJSONObject("mission") ?: throw IllegalArgumentException("A signed mission envelope is required.")
         require(envelope.optString("id") == mission.id && envelope.opt("approved_by_user") == true) {
             "Host payload does not match the persisted approved mission."
@@ -122,6 +147,46 @@ internal class JarvisDevicePairingClient(context: Context) {
         signer.update(canonical.toByteArray(Charsets.UTF_8))
         return mapOf("X-Jarvis-Device-Id" to deviceId, "X-Jarvis-Timestamp" to timestamp, "X-Jarvis-Nonce" to nonce, "X-Jarvis-Signature" to base64Url(signer.sign()))
     }
+    /**
+     * Read the server-side dedicated-host readiness gate using this Android
+     * installation's paired-device P-256 key. The response is informational;
+     * the host service still verifies its own signed qualification and each
+     * exact owner approval before running any guest.
+     */
+    fun dedicatedHostReadiness(baseUrl: String): JSONObject {
+        val path = "/v1/missions/host/status"
+        val body = JSONObject()
+        val base = baseUrl.trim().trimEnd('/')
+        require(base.startsWith("https://")) { "Dedicated-host readiness requires an HTTPS gateway URL." }
+        val signedHeaders = signGatewayRequest("POST", path, body.toString())
+        val connection = openNoRedirectGatewayConnection(URL(base + path)).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Accept", "application/json")
+            signedHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
+            val result = runCatching { JSONObject(text) }.getOrElse {
+                throw IllegalStateException("Dedicated-host readiness returned HTTP $status without valid JSON.")
+            }
+            if (status !in 200..299) {
+                throw IllegalStateException(
+                    result.optString("error").ifBlank { "Dedicated-host readiness returned HTTP $status." }
+                )
+            }
+            return result
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
     fun dispatch(baseUrl: String, payload: JSONObject): String {
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
@@ -198,7 +263,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             "&timestamp=$timestamp&nonce=$nonce&signature=${java.net.URLEncoder.encode(signature, "UTF-8")}"
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "JARVIS task status requires an HTTPS gateway URL." }
-        val connection = (URL("$base/v1/device/tasks/status?$query").openConnection() as HttpURLConnection).apply {
+        val connection = openNoRedirectGatewayConnection(URL("$base/v1/device/tasks/status?$query")).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -405,7 +470,7 @@ internal class JarvisDevicePairingClient(context: Context) {
     private fun post(baseUrl: String, path: String, body: JSONObject): JSONObject {
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "JARVIS pairing requires an HTTPS gateway URL." }
-        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+        val connection = openNoRedirectGatewayConnection(URL(base + path)).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 20_000

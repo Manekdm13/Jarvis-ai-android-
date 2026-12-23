@@ -369,6 +369,7 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
     "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux"
   ), env({ DEVICE_DB: db }));
   assert.equal(unauthorized.status, 401);
+  assert.equal(db.calls.some((call) => call.sql.includes("UPDATE devices SET last_seen_at")), false);
 
   const bootstrapCannotImpersonateADevice = await worker.fetch(new Request(
     "https://jarvis.example/v1/device/tasks/next?device_id=redmi-termux",
@@ -390,6 +391,10 @@ test("task claim is authenticated and uses a single atomic queued-to-claimed upd
   assert.ok(claimCall.sql.includes("status = 'claimed' AND claimed_at <= ?"));
   assert.equal(claimCall.values[1].length, 36);
   assert.ok(claimCall.sql.includes("claim_token = ?"));
+  const heartbeat = db.calls.find((call) => call.sql.includes("UPDATE devices SET last_seen_at"));
+  assert.ok(heartbeat, "an authenticated idle poll must refresh the broker heartbeat");
+  assert.equal(heartbeat.values[1], "redmi-termux");
+  assert.ok(Date.parse(heartbeat.values[0]) > Date.now() - 5_000);
 });
 
 

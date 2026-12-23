@@ -9,12 +9,13 @@ on:
   pull_request:
     # Stacked fix PRs must run the same host qualification suite as feature branches.
     branches:
-      - main
-      - feat/**
-      - fix/**
-      - feat/fiverr-seller-mcp-readiness-20261219
-      - feat/three-engine-integrated-acceptance-20261217
-      - feat/firecracker-fixed-python-compile-profile-20261218
+      - "main"
+      - "integration/**"
+      - "feat/**"
+      - "fix/**"
+      - "docs/**"
+      - "test/**"
+      - "ci/**"
     paths:
       - "sandbox/firecracker_host/**"
       - "scripts/firecracker_kvm_vsock_smoke.py"
@@ -45,7 +46,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Run host protocol, supervisor, resource and observer tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
       - name: Test digest-pinned host runtime factory loader
@@ -104,7 +105,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install pinned guest image build tools
         run: |
           sudo apt-get update
@@ -122,7 +123,7 @@ jobs:
           grep -Fxq "node=v24.22.2" BUILD-METADATA
           test "$(grep '^kernel_config_sha256=' BUILD-METADATA | cut -d= -f2)" = "$(sha256sum kernel.config | cut -d' ' -f1)"
       - name: Upload unqualified guest image build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jarvis-firecracker-guest-amd64
           path: |
@@ -141,9 +142,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Download the unqualified guest image artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: jarvis-firecracker-guest-amd64
           path: ${{ runner.temp }}/jarvis-firecracker-guest

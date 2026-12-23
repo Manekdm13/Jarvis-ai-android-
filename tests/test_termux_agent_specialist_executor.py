@@ -998,6 +998,26 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
         self.assertEqual("brain", state["cycle_history"][-1]["target_id"])
         self.assertNotEqual(self.base, state["latest_revision"])
 
+        # Verify the real continuous loop persisted all three engine hand-offs.
+        handoffs = state.get("last_engine_handoffs")
+        self.assertIsInstance(handoffs, dict)
+        self.assertEqual("brain", handoffs["evaluation"]["target_id"])
+        self.assertEqual("identified", handoffs["capability_growth"]["status"])
+        self.assertEqual("candidate_proposed", handoffs["capability_growth"]["candidate_state"])
+        self.assertTrue(handoffs["self_improvement"]["validated_execution"])
+        self.assertEqual(state["latest_revision"], handoffs["self_improvement"]["revision"])
+        self.assertFalse(handoffs["capability_growth"]["permissions_granted"])
+
+        # A validated patch becomes a digest-pinned proposed capability, but is
+        # not promoted or activated merely because implementation tests passed.
+        growth_engine, _trust_status = workspace._build_capability_growth_engine()
+        candidates = growth_engine.list_records()
+        self.assertEqual(1, len(candidates))
+        self.assertEqual("proposed", candidates[0]["status"])
+        self.assertRegex(candidates[0]["artifact_sha256"], r"^[0-9a-f]{64}$")
+        self.assertIsNone(candidates[0]["validation"])
+        self.assertEqual("candidate_proposed", growth_engine.list_gaps()[0]["status"])
+
         cycle_id = self.mission["id"] + "-c1"
         cycle_record = workspace._LEDGER.load_mission(
             cycle_id, workspace.MISSION_LEDGER_ROOT

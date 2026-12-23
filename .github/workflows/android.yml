@@ -21,6 +21,7 @@ permissions:
 concurrency:
   # Keep only the newest candidate for a PR/ref. Rapid fix commits must not leave
   # obsolete emulator runs queued with no jobs behind the current acceptance run.
+  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
   group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
   # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
   cancel-in-progress: false
@@ -47,12 +48,16 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_jarvis_capability_growth.py' -v
       - name: Test integrated three-engine execution hand-offs
         run: python3 -m unittest discover -s tests -p 'test_three_engine_orchestrator.py' -v
+      - name: Test safe Hugging Face model discovery
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_hf_model_lab.py' -v
       - name: Test signed capability trust providers
         run: python3 -m unittest discover -s tests -p 'test_jarvis_trust_providers.py' -v
       - name: Test workspace capability trust wiring
         run: python3 -m unittest discover -s tests -p 'test_jarvis_workspace_trust_wiring.py' -v
       - name: Compile autonomous self-improvement and capability-growth scripts
         run: python3 -m py_compile scripts/jarvis_self_improvement_workspace.py scripts/jarvis_termux_agent.py scripts/jarvis_self_improvement_evaluator.py scripts/jarvis_patch_review.py scripts/jarvis_capability_growth.py scripts/jarvis_three_engine_orchestrator.py scripts/jarvis_trust_providers.py scripts/jarvis_life_improvement.py
+      - name: Compile Hugging Face model lab
+        run: python3 -m py_compile scripts/jarvis_hf_model_lab.py
       - name: Test production Worker deployment gates
         run: python3 -m unittest discover -s tests -p 'test_deploy_worker_gate.py' -v
       - name: Test Android release source and signing gates
@@ -61,9 +66,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Worker dependencies
+      - name: Restore hash-pinned Worker dependency lockfile
         working-directory: worker
-        run: npm install --no-package-lock
+        run: python3 ../scripts/restore_worker_package_lock.py
+      - name: Install exact Worker dependencies from committed lockfile
+        working-directory: worker
+        run: npm ci --no-audit --no-fund
+      - name: Test hash-pinned Worker lockfile restoration
+        run: python3 -m unittest discover -s tests -p 'test_restore_worker_package_lock.py' -v
       - name: Test Cloudflare Worker authentication, provider fallback, and canonical missions
         working-directory: worker
         run: npm test

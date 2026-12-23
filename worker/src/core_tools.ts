@@ -107,6 +107,17 @@ function validateResearchComparisonInput(value: unknown): value is { dimensions:
     new Set(record.dimensions.map((item) => (item as string).trim().toLowerCase())).size === record.dimensions.length;
 }
 
+function isSearchEngineHost(hostname: string): boolean {
+  const rawHost = hostname.toLowerCase();
+  const host = rawHost.endsWith(".") ? rawHost.slice(0, -1) : rawHost;
+  const googleHost = host === "google.com" || host.endsWith(".google.com") ||
+    host.startsWith("google.") || host.includes(".google.");
+  return googleHost || host === "bing.com" || host.endsWith(".bing.com") ||
+    host === "search.yahoo.com" || host.endsWith(".search.yahoo.com") ||
+    host === "duckduckgo.com" || host.endsWith(".duckduckgo.com") ||
+    host === "search.brave.com" || host === "yandex.com" || host === "yandex.ru";
+}
+
 function trustedPublicResults(value: unknown): WebSearchResult[] {
   if (!value || typeof value !== "object" || !Array.isArray((value as WebSearchOutput).results)) {
     throw new Error("Research provider returned an invalid result payload.");
@@ -117,8 +128,7 @@ function trustedPublicResults(value: unknown): WebSearchResult[] {
     try {
       const url = new URL(item.url);
       return url.protocol === "https:" && url.hostname.includes(".") &&
-        !url.username && !url.password && url.hostname !== "google.com" &&
-        !url.hostname.endsWith(".google.com");
+        !url.username && !url.password && !isSearchEngineHost(url.hostname);
     } catch { return false; }
   }).slice(0, 8).map((item) => ({
     title: item.title.slice(0, 240), url: item.url.slice(0, 2048), snippet: item.snippet.slice(0, 600),
@@ -138,8 +148,7 @@ function verifyTrustedPublicResults(value: unknown): value is WebSearchOutput {
     try {
       const url = new URL(result.url);
       return url.protocol === "https:" && url.hostname.includes(".") &&
-        !url.username && !url.password && url.hostname !== "google.com" &&
-        !url.hostname.endsWith(".google.com");
+        !url.username && !url.password && !isSearchEngineHost(url.hostname);
     } catch { return false; }
   });
 }
@@ -165,13 +174,11 @@ function validateFreelanceDiscoveryInput(value: unknown): value is FreelanceDisc
     record.country.trim().length >= 2 && record.country.length <= 80;
 }
 function trustedMarketplaceResults(value: unknown): WebSearchResult[] {
-  return trustedPublicResults(value).filter((item) => {
-    try {
-      const host = new URL(item.url).hostname.toLowerCase();
-      return host === "upwork.com" || host.endsWith(".upwork.com") ||
-        host === "freelancer.com" || host.endsWith(".freelancer.com");
-    } catch { return false; }
-  }).slice(0, 8);
+  // Google and other public search providers may surface legitimate project boards,
+  // company task portals, and direct client listings beyond two marketplaces.
+  // Keep only validated HTTPS result URLs; source legitimacy and automation permission
+  // remain unverified until a separate source-specific review is completed.
+  return trustedPublicResults(value).slice(0, 8);
 }
 function jarvisCapabilityContext(registeredTools: Array<{ name: string; description: string }>): string {
   return registeredTools
@@ -183,13 +190,15 @@ function jarvisCapabilityContext(registeredTools: Array<{ name: string; descript
 function buildFreelanceDiscoveryQuery(country: string, registeredTools: Array<{ name: string; description: string }>): string {
   const capabilities = jarvisCapabilityContext(registeredTools);
   return [
-    "site:upwork.com/freelance-jobs/apply OR site:freelancer.com/projects",
-    "Search worldwide for projects open to account holders residing in " + country.trim() + ", including international clients and cross-border remote work.",
+    "Search Google-indexed public web pages and other permitted public job sources worldwide; do not restrict discovery to a single freelance marketplace.",
+    "Find current paid one-off digital tasks, small fixed-price projects, remote contract work, data/research tasks, AI evaluation or annotation projects, spreadsheet work, document work, writing, and web research.",
+    "Prioritize listings open to a worker or account holder residing in " + country.trim() + ", including cross-border remote work. Return the original listing URL, not a search-engine URL.",
     "Execution operator is JARVIS. Match projects to JARVIS's registered tools and demonstrated capabilities, not the account owner's CV, education, employment history or personal skill list.",
-    "Also find projects where JARVIS can develop a missing capability through bounded self-improvement, build a tool, test it on a representative task and independently verify it before applying or promising delivery.",
+    "Also identify projects where JARVIS could safely grow a missing capability through bounded self-improvement, a practical test, and independent verification before making any proposal or delivery promise.",
     capabilities || "No registered specialist tool catalogue was available; do not claim existing skills.",
-    "Include data entry, content writing, product research, spreadsheet tasks, web research, coding, website/app development, automation, analysis and virtual assistance where relevant.",
-    "project job posting client requirements budget deadline official listing country eligibility payout supported payment methods",
+    "Prefer work that can be completed digitally with JARVIS's existing research, writing, data, coding and analysis tools. Exclude or clearly flag tasks requiring physical presence, personal recordings, identity impersonation, or human-only judgment.",
+    "Find the project title, client or platform, budget/rate, deadline, country restrictions, payment method, task requirements, and any stated AI/automation policy. If a fact is absent, leave it unknown.",
+    "Never suggest bypassing platform rules, access controls, identity checks, or payment requirements. Search results are leads only; do not claim that any job is active, legitimate, eligible, or AI-permitted without source verification.",
   ].join(" ");
 }
 
@@ -548,7 +557,7 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
 
     registry.register<FreelanceDiscoveryInput, FreelanceDiscoveryOutput>({
       name: "freelance.discover", version: "1.0.0",
-      description: "Freelance Marketplace specialist: discover worldwide Upwork and Freelancer projects using JARVIS registered tools and self-improvement potential, not the owner's CV or personal skill list. Returns unverified leads only; it never signs in, contacts clients, accepts work, or submits proposals.",
+      description: "Income Opportunity specialist: discover Google-indexed and other permitted public paid digital-work leads worldwide using JARVIS's registered tools and self-improvement potential, not the owner's CV. Returns unverified leads only; it never signs in, bypasses platform controls, contacts clients, accepts work, or submits proposals.",
       requiredScopes: [], timeoutMs: 25_000, idempotent: true, maxAttempts: 1,
       validate: validateFreelanceDiscoveryInput,
       execute: async ({ country }, context) => {
@@ -556,7 +565,7 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
         const result = await webSearch(query, context.signal);
         return { query, checkedAt: new Date().toISOString(), verification: "candidate_unverified",
           results: trustedMarketplaceResults(result),
-          limitation: "These are public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify client, scope, budget, country eligibility, payout and platform terms before any commitment. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal." };
+          limitation: "These are Google-indexed or other public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify the source, client, scope, budget, country eligibility, payout, and explicit AI/automation permission before any commitment or automated interaction. JARVIS has not signed in, bypassed controls, contacted anyone, accepted work or submitted a proposal." };
       },
       verify: (input, output) => {
         const expectedQuery = buildFreelanceDiscoveryQuery(input.country, registry.list());
@@ -564,13 +573,10 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
           output.verification === "candidate_unverified" &&
           Number.isFinite(Date.parse(output.checkedAt)) &&
           output.results.length <= 8 &&
-          output.results.every((item) => {
-            if (!verifyTrustedPublicResults({ query: output.query, results: [item] })) return false;
-            const host = new URL(item.url).hostname.toLowerCase();
-            return host === "upwork.com" || host.endsWith(".upwork.com") ||
-              host === "freelancer.com" || host.endsWith(".freelancer.com");
-          }) &&
-          output.limitation === "These are public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify client, scope, budget, country eligibility, payout and platform terms before any commitment. JARVIS has not signed in, contacted anyone, accepted work or submitted a proposal.";
+          output.results.every((item) =>
+            verifyTrustedPublicResults({ query: output.query, results: [item] })
+          ) &&
+          output.limitation === "These are Google-indexed or other public search leads, not verified active contracts or guaranteed legitimate jobs. JARVIS searches by its own registered capabilities and self-improvement potential, not the owner's CV. Verify the source, client, scope, budget, country eligibility, payout, and explicit AI/automation permission before any commitment or automated interaction. JARVIS has not signed in, bypassed controls, contacted anyone, accepted work or submitted a proposal.";
       },
     });
 
