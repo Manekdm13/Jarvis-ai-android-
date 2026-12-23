@@ -1,8 +1,12 @@
-import dns from "node:dns/promises";
+import { Resolver } from "node:dns/promises";
 import { isIP } from "node:net";
 import { areAllPublicAddresses } from "./ip-policy.mjs";
 
 const NO_RECORD_CODES = new Set(["ENODATA"]);
+const configuredServers = (process.env.OFFICIAL_PAGE_EGRESS_DNS_SERVERS || "1.1.1.1,1.0.0.1")
+  .split(",").map((value) => value.trim()).filter(Boolean);
+const defaultResolver = new Resolver();
+defaultResolver.setServers(configuredServers);
 
 async function resolveFamily(resolver, hostname, family) {
   const method = family === 4 ? "resolve4" : "resolve6";
@@ -20,7 +24,7 @@ async function resolveFamily(resolver, hostname, family) {
  * Resolve both address families and reject the whole RRset if any answer is
  * malformed or non-global. Only ENODATA for one family is treated as absence.
  */
-export async function resolveValidatedAddresses(hostname, resolver = dns) {
+export async function resolveValidatedAddresses(hostname, resolver = defaultResolver) {
   if (typeof hostname !== "string" || hostname.length < 1 || hostname.length > 253 ||
       hostname !== hostname.toLowerCase() || hostname.endsWith(".")) {
     throw new Error("Invalid canonical hostname");

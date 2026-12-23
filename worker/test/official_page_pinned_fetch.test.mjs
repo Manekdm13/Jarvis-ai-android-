@@ -14,3 +14,36 @@ test("response size and content type are bounded", async () => { await assert.re
 test("non-HTTPS, credentials, IP literals and non-default ports are rejected", async () => { for (const url of ["http://docs.example.com/", "https://user:pass@docs.example.com/", "https://127.0.0.1/", "https://docs.example.com:8443/"]) await assert.rejects(fetchPinnedHttps(url, { resolver: publicResolver, requestImpl: fakeRequestFactory([]) })); });
 test("redirect loops stop at the configured maximum", async () => { const responses = Array.from({ length: 4 }, () => ({ statusCode: 302, headers: { location: "/again" } })); await assert.rejects(fetchPinnedHttps("https://docs.example.com/start", { resolver: publicResolver, requestImpl: fakeRequestFactory(responses) }), /redirect limit/i); });
 test("DNS resolution is covered by the overall timeout", async () => { const resolver = { resolve4: () => new Promise(() => {}), resolve6: () => new Promise(() => {}) }; await assert.rejects(fetchPinnedHttps("https://docs.example.com/start", { resolver, timeoutMs: 100, requestImpl: fakeRequestFactory([]) }), /DNS resolution timed out/i); });
+
+
+test("connection failure retries only another address from the validated RRset", async () => {
+  let attempts = 0;
+  const resolver = {
+    resolve4: async () => ["93.184.216.34", "1.1.1.1"],
+    resolve6: async () => { const error = new Error(); error.code = "ENODATA"; throw error; },
+  };
+  const requestImpl = (url, options, callback) => {
+    attempts++;
+    const req = new EventEmitter();
+    req.end = () => {
+      if (attempts === 1) return req.emit("error", new Error("ECONNREFUSED"));
+      const res = Readable.from([Buffer.from("ok")]);
+      res.statusCode = 200;
+      res.headers = { "content-type": "text/plain" };
+      callback(res);
+    };
+    req.destroy = (error) => { if (error) req.emit("error", error); };
+    return req;
+  };
+  const result = await fetchPinnedHttps("https://docs.example.com/", { resolver, requestImpl });
+  assert.equal(result.body.toString(), "ok");
+  assert.equal(attempts, 2);
+});
+
+test("aborting during DNS resolution stops the request promptly", async () => {
+  const controller = new AbortController();
+  const resolver = { resolve4: () => new Promise(() => {}), resolve6: () => new Promise(() => {}) };
+  const pending = fetchPinnedHttps("https://docs.example.com/", { resolver, signal: controller.signal, timeoutMs: 2000, requestImpl: fakeRequestFactory([]) });
+  setTimeout(() => controller.abort(), 20);
+  await assert.rejects(pending, /aborted during DNS/i);
+});

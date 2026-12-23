@@ -1,4 +1,7 @@
 import http from "node:http";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { fetchPinnedHttps } from "./pinned-fetch.mjs";
 
@@ -69,11 +72,15 @@ function sendJson(response, status, value) {
 }
 
 export function createEgressServer({
-  secret = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET,
+  secret: providedSecret,
   fetchPage = fetchPinnedHttps,
   clock = Date.now,
   concurrencyLimit = 8,
 } = {}) {
+  const secretFile = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET_FILE;
+  const secret = providedSecret ?? (secretFile
+    ? readFileSync(secretFile, "utf8").trim()
+    : process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET);
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) {
     throw new Error("OFFICIAL_PAGE_EGRESS_HMAC_SECRET must contain at least 32 UTF-8 bytes");
   }
@@ -177,10 +184,11 @@ export function createEgressServer({
   return server;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const server = createEgressServer();
   const port = Number(process.env.PORT || 8787);
-  server.listen(port, "0.0.0.0", () => {
+  const host = process.env.HOST || "127.0.0.1";
+  server.listen(port, host, () => {
     console.log(JSON.stringify({ event: "official_page_egress", outcome: "ready", port }));
   });
   const shutdown = () => server.close(() => process.exit(0));

@@ -168,24 +168,47 @@ export async function fetchPinnedHttps(value, options = {}) {
     const dnsRemaining = deadline - Date.now();
     if (dnsRemaining <= 0) throw new Error("Official page request timed out during DNS resolution");
     let dnsTimer;
+    let abortHandler;
     const dnsTimeout = new Promise((_, reject) => {
       dnsTimer = setTimeout(() => reject(new Error("Official page DNS resolution timed out")), dnsRemaining);
     });
+    const dnsAbort = new Promise((_, reject) => {
+      if (!options.signal) return;
+      abortHandler = () => reject(new Error("Official page read aborted during DNS resolution"));
+      if (options.signal.aborted) abortHandler();
+      else options.signal.addEventListener("abort", abortHandler, { once: true });
+    });
     let answers;
     try {
-      answers = await Promise.race([resolveValidatedAddresses(current.hostname, resolver), dnsTimeout]);
+      answers = await Promise.race([resolveValidatedAddresses(current.hostname, resolver), dnsTimeout, dnsAbort]);
     } finally {
       clearTimeout(dnsTimer);
+      if (abortHandler) options.signal.removeEventListener("abort", abortHandler);
     }
-    const selected = answers[randomInt(answers.length)];
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error("Official page request timed out");
-    const response = await requestOnce(current, selected, {
-      requestImpl,
-      signal: options.signal,
-      timeoutMs: remaining,
-      maxBytes,
-    });
+    const candidates = [...answers];
+    for (let index = candidates.length - 1; index > 0; index--) {
+      const swap = randomInt(index + 1);
+      [candidates[index], candidates[swap]] = [candidates[swap], candidates[index]];
+    }
+    let response;
+    let lastError;
+    for (const candidate of candidates) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw lastError || new Error("Official page request timed out");
+      try {
+        response = await requestOnce(current, candidate, {
+          requestImpl,
+          signal: options.signal,
+          timeoutMs: remaining,
+          maxBytes,
+        });
+        break;
+      } catch (error) {
+        lastError = error;
+        if (options.signal?.aborted || Date.now() >= deadline || /timed out/i.test(error?.message || "")) throw error;
+      }
+    }
+    if (!response) throw lastError || new Error("No validated DNS address could be reached");
     if (REDIRECT_STATUSES.has(response.statusCode)) {
       if (redirectCount >= maxRedirects) throw new Error("Official page exceeded the redirect limit");
       if (typeof response.location !== "string" || response.location.length > 2048) {
