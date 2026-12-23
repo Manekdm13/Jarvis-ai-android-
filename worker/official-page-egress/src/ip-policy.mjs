@@ -39,10 +39,11 @@ function parseIpv6(value) {
 }
 
 const IPV6_DENY = [
-  ["2001::", 23],       // IETF protocol assignments, including ORCHID
+  ["2001::", 23],       // IETF protocol assignments; conservatively reject sub-allocations
   ["2001:db8::", 32],   // Documentation
   ["2002::", 16],       // 6to4 transition
   ["3fff::", 20],       // Documentation
+  ["5f00::", 16],       // SRv6 SIDs; IANA marks not globally reachable
 ].map(([address, prefix]) => ({ network: parseIpv6(address), mask: prefixMask(128, prefix) }));
 
 function inRanges(value, ranges) {
@@ -50,10 +51,11 @@ function inRanges(value, ranges) {
 }
 
 /**
- * Conservative global-unicast gate. This intentionally rejects whole special-
- * purpose blocks, including a few anycast exceptions, rather than risk allowing
- * an address whose global reachability is ambiguous. This is not a complete
- * live IANA registry implementation; keep the conservative ranges current.
+ * Conservative global-unicast gate based on the IANA special-purpose registries.
+ * Whole parent blocks are rejected where the registry has more-specific
+ * exceptions; this deliberately sacrifices reachability rather than risk SSRF.
+ * Registry snapshot reviewed 2026-12-23; refresh this policy and firewall
+ * together whenever IANA changes either registry.
  */
 export function isPublicAddress(address) {
   const family = isIP(address);
