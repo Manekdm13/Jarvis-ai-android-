@@ -11,7 +11,7 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
-import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails } from "./official_page_network_policy.ts";
+import { installOfficialPageRequestPolicy, isAllowedOfficialPageRequestUrl, officialPageBrowserGuardrails } from "./official_page_network_policy.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
