@@ -26,7 +26,9 @@ function createCloudflareDnsResolver(): WorkerResolver {
   };
 }
 
-function createCloudflareHttpsRequest(): NonNullable<FetchDependencies["requestImpl"]> {
+export function createCloudflarePinnedRequestImpl(
+  requester: (...args: any[]) => any = (https.request as any),
+): NonNullable<FetchDependencies["requestImpl"]> {
   return (url, options, callback) => {
     // Workers' TLS runtime always validates public CA chains and hostnames. It does not
     // implement Node's rejectUnauthorized option; omitting it retains mandatory verification.
@@ -34,7 +36,7 @@ function createCloudflareHttpsRequest(): NonNullable<FetchDependencies["requestI
     // already-validated address, preserving SNI and certificate identity without a second DNS lookup.
     const workerOptions = { ...options };
     delete workerOptions.rejectUnauthorized;
-    return (https.request as any)(url, workerOptions, callback);
+    return requester(url, workerOptions, callback);
   };
 }
 
@@ -68,7 +70,7 @@ export async function readOfficialPageWithWorkerEgress(
 
   const page = await fetchPinnedHttps(target.href, {
     resolver: dependencies.resolver || createCloudflareDnsResolver(),
-    requestImpl: dependencies.requestImpl || createCloudflareHttpsRequest(),
+    requestImpl: dependencies.requestImpl || createCloudflarePinnedRequestImpl(),
     signal,
     maxBytes: MAX_SOURCE_BYTES,
     timeoutMs: 12_000,
