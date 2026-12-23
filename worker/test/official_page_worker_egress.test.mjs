@@ -98,6 +98,7 @@ test("Cloudflare TLS adapter omits unsupported rejectUnauthorized while preservi
       lookup,
       servername: "docs.example.com",
       rejectUnauthorized: true,
+      maxHeaderSize: 16 * 1024,
       minVersion: "TLSv1.2",
       agent: false,
     },
@@ -105,6 +106,7 @@ test("Cloudflare TLS adapter omits unsupported rejectUnauthorized while preservi
   );
   assert.deepEqual(result, { request: "accepted" });
   assert.equal(captured.rejectUnauthorized, undefined);
+  assert.equal(captured.maxHeaderSize, undefined);
   assert.equal(captured.lookup, lookup);
   assert.equal(captured.servername, "docs.example.com");
   assert.equal(captured.minVersion, "TLSv1.2");
