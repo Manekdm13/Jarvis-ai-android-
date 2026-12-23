@@ -87,8 +87,8 @@ test("Worker client extracts title and body text through the HTMLRewriter path",
     transform(response) {
       return new Response((async () => {
         const html = await response.text();
-        const title = html.match(/<title>([\\s\\S]*?)<\\/title>/i)?.[1] || "";
-        const body = html.match(/<body>([\\s\\S]*?)<\\/body>/i)?.[1] || "";
+        const title = html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "";
+        const body = html.match(/<body>([\s\S]*?)<\/body>/i)?.[1] || "";
         this.handlers.get("title")?.text?.({ text: title });
         this.handlers.get("body")?.text?.({ text: body.replace(/<[^>]*>/g, " ") });
         return "";

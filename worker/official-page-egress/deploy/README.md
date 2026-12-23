@@ -83,3 +83,22 @@ A successful `/healthz` response confirms only process readiness. It does not qu
 - Logs contain request ID, hostname, outcome, byte count, and duration only; never log full URLs, query strings, bodies, or secrets.
 - The firewall applies only to the dedicated service UID; never run unrelated programs as `jarvis-egress`.
 - The official-page reader remains disabled until host firewall inspection, Access policy verification, and live negative tests pass.
+
+
+## Live negative qualification fixtures
+
+Run the script only after the service is deployed behind the private tunnel and Access Service Auth policy. It requires controlled DNS and HTTP fixtures; it is not a substitute for inspecting the host firewall and Access policy.
+
+```sh
+export OFFICIAL_PAGE_EGRESS_URL='https://egress.example.com/v1/read'
+export OFFICIAL_PAGE_EGRESS_HMAC_SECRET='[same 64-character host secret]'
+export OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_ID='[service token ID]'
+export OFFICIAL_PAGE_EGRESS_ACCESS_CLIENT_SECRET='[service token secret]'
+export EGRESS_TEST_PUBLIC_URL='https://controlled-public-origin.example/health-page'
+export EGRESS_TEST_MIXED_DNS_URL='https://mixed-rrset.example/test'
+export EGRESS_TEST_CROSS_HOST_REDIRECT_URL='https://redirect-fixture.example/cross-host'
+export EGRESS_TEST_REBIND_URL='https://rebinding-fixture.example/test'
+node worker/official-page-egress/scripts/live-qualification.mjs
+```
+
+The mixed-RRset fixture must return at least one public and one private/reserved A/AAAA answer. The redirect fixture must issue a redirect to a different hostname. The rebinding fixture must return a public address for the first A lookup and a private address for a hypothetical second lookup; the request should still succeed because the socket lookup is pinned to the first validated address and must not issue a second DNS lookup. Use a controlled authoritative DNS zone and inspect its query log to confirm the expected sequence. Do not point these fixtures at real private services.
