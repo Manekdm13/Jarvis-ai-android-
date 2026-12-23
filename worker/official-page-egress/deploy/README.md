@@ -19,7 +19,7 @@ sudo install -d -o root -g root -m 0755 /opt/jarvis/official-page-egress
 sudo cp -a src /opt/jarvis/official-page-egress/
 sudo chown -R root:root /opt/jarvis/official-page-egress
 sudo chmod -R a-w /opt/jarvis/official-page-egress
-node --version  # must be Node.js 26.x
+/usr/bin/node --version  # must be Node.js 26.x; systemd executes this exact binary
 ```
 
 Generate a 32-byte HMAC secret and install it as a root-only credential:
