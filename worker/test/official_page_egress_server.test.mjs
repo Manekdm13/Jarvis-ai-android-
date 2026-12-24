@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertSupportedNodeRuntime, createEgressServer } from "../official-page-egress/src/server.mjs";
@@ -162,6 +162,23 @@ test("nonce replay protection survives service restart with a durable store", as
     await withServer({ nonceStoreFile, fetchPage: async () => { throw new Error("replayed request must not execute"); } }, async (base) => {
       const freshTokenSameNonce = authHeaders({ nonce: headers["x-jarvis-request-nonce"] });
       assert.equal((await post(base, body, freshTokenSameNonce)).status, 409);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("nonce store initialization preserves permissions on an existing parent directory", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-parent-mode-"));
+  const nonceStoreFile = join(directory, "nonces.jsonl");
+  await chmod(directory, 0o755);
+  try {
+    await withServer({
+      nonceStoreFile,
+      fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }),
+    }, async (_base, server) => {
+      await server.nonceStoreReady;
+      assert.equal((await stat(directory)).mode & 0o777, 0o755);
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
