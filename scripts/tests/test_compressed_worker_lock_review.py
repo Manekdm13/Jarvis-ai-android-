@@ -40,6 +40,12 @@ class CompressedWorkerLockReviewTest(unittest.TestCase):
         with self.assertRaises(StrictReviewError):
             verify_reviewed_compressed_lock(self.root, ["worker/package-lock.json.gz"])
 
+    def test_rejects_oversized_decompressed_lock_with_a_bounded_read(self) -> None:
+        lock_path = self.root / "worker/package-lock.json.gz"
+        lock_path.write_bytes(gzip.compress(b"x" * (16 * 1024 * 1024 + 1)))
+        with self.assertRaisesRegex(StrictReviewError, "decompressed-size limit"):
+            verify_reviewed_compressed_lock(self.root, ["worker/package-lock.json.gz"])
+
     def test_does_not_apply_the_exception_when_the_lock_is_unchanged(self) -> None:
         self.assertIsNone(verify_reviewed_compressed_lock(self.root, ["worker/package.json"]))
 
