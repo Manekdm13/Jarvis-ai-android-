@@ -1,0 +1,26 @@
+name: JARVIS isolated egress staging qualification
+
+# Inert default-branch registration only.
+# The full, reviewed workflow lives on feat/isolated-egress-staging-20261224.
+# Select that branch in the Actions "Run workflow" branch selector after this
+# registration is merged. Running this registration on main intentionally
+# performs no provisioning or network action.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_ephemeral_staging:
+        description: This main-branch registration is inert. Select the reviewed staging branch to run qualification.
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  default-branch-safety-notice:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Keep the default-branch registration inert
+        run: echo "No staging resources were created. Select feat/isolated-egress-staging-20261224 in the branch selector to run the reviewed, manual-only staging workflow."
