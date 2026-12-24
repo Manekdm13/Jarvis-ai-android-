@@ -55,28 +55,36 @@ export async function createNonceStore(filePath, clock = Date.now) {
 
   let queue = Promise.resolve();
   let closePromise;
-  const consume = (nonce, now = clock()) => {
+  const consumeMany = (nonces, now = clock()) => {
     const operation = queue.then(async () => {
       if (faulted) return "storage_error";
-      if (typeof nonce !== "string" || !NONCE_PATTERN.test(nonce)) return "invalid";
+      if (!Array.isArray(nonces) || nonces.length < 1 || nonces.length > 8 ||
+          nonces.some((nonce) => typeof nonce !== "string" || !NONCE_PATTERN.test(nonce))) {
+        return "invalid";
+      }
+      const unique = [...new Set(nonces)];
+      if (unique.length !== nonces.length) return "invalid";
       for (const [key, expiry] of entries) if (expiry <= now) entries.delete(key);
-      if (entries.has(nonce)) return "replay";
-      if (entries.size >= MAX_NONCES) return "capacity";
+      if (unique.some((nonce) => entries.has(nonce))) return "replay";
+      if (entries.size + unique.length > MAX_NONCES) return "capacity";
       const expiry = now + NONCE_RETENTION_MS;
-      entries.set(nonce, expiry);
+      for (const nonce of unique) entries.set(nonce, expiry);
       if (handle) {
         try {
-          await handle.writeFile(JSON.stringify({ nonce, expiry }) + "\n");
+          for (const nonce of unique) {
+            await handle.writeFile(JSON.stringify({ nonce, expiry }) + "\n");
+            writes++;
+          }
           await handle.sync();
-          writes++;
-          if (writes % 256 === 0) {
+          if (writes >= 256) {
             await handle.close();
             handle = null;
             await atomicReplace(filePath, entries);
             handle = await open(filePath, "a", 0o600);
+            writes = 0;
           }
         } catch {
-          entries.delete(nonce);
+          for (const nonce of unique) entries.delete(nonce);
           faulted = true;
           try { await handle?.close(); } catch { /* Fail closed. */ }
           handle = null;
@@ -88,12 +96,14 @@ export async function createNonceStore(filePath, clock = Date.now) {
     queue = operation.catch(() => {});
     return operation;
   };
+  const consume = (nonce, now = clock()) => consumeMany([nonce], now);
   const close = () => {
     if (!closePromise) closePromise = (async () => { await queue; const current = handle; handle = null; await current?.close(); })();
     return closePromise;
   };
   return {
     consume,
+    consumeMany,
     get healthy() { return !faulted; },
     close,
   };
