@@ -27,13 +27,14 @@ async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audi
     });
   };
   const now = Math.floor(Date.now() / 1000);
-  const token = await new SignJWT({ execution: "deployed", ...claims })
+  const builder = new SignJWT({ execution: "deployed", ...claims })
     .setProtectedHeader({ alg: algorithm, kid: jwk.kid })
     .setIssuer(tokenIssuer)
     .setAudience(tokenAudience)
     .setSubject(tokenSubject)
-    .setIssuedAt(now)
-    .setNotBefore(notBefore ?? now - 1)
+    .setIssuedAt(now);
+  if (notBefore !== undefined) builder.setNotBefore(notBefore);
+  const token = await builder
     .setExpirationTime(expiry ?? now + 300)
     .sign(algorithm === "ES256" ? privateKey : await generateSecret(algorithm));
   const verify = createWorkerOidcVerifier({
@@ -100,7 +101,6 @@ test("fails closed when the pinned JWKS fetcher cannot retrieve signing keys", a
     .setAudience(audience)
     .setSubject(`worker:${workerId}`)
     .setIssuedAt()
-    .setNotBefore("0")
     .setExpirationTime("5m")
     .sign(privateKey);
   const verify = createWorkerOidcVerifier({
