@@ -8,6 +8,7 @@ import {
   listAllPages,
   resolveAccountPermissionIds,
   loadAccountPermissionGroupIds,
+  inspectCloudflareApiToken,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -36,6 +37,90 @@ test("Cloudflare preflight resolves each required account permission by exact na
   assert.deepEqual(calls.map((call) => call.url.searchParams.get("name")), names);
   assert.ok(calls.every((call) => call.url.searchParams.get("scope") === "com.cloudflare.api.account"));
   assert.ok(calls.every((call) => call.init.redirect === "error"));
+});
+
+test("Cloudflare preflight inspects a user-owned API token using user token endpoints", async () => {
+  const calls = [];
+  const policy = { effect: "allow", resources: { ["com.cloudflare.api.account." + accountId]: "*" }, permission_groups: [] };
+  const config = { accountId, token: "cfut_" + "u".repeat(48) };
+  const result = await inspectCloudflareApiToken(config, async (input, init) => {
+    const url = new URL(input);
+    calls.push({ path: url.pathname, init });
+    if (url.pathname === "/client/v4/user/tokens/verify") {
+      return new Response(JSON.stringify({ success: true, result: { id: "a".repeat(32), status: "active" } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.pathname === "/client/v4/user/tokens/" + "a".repeat(32)) {
+      return new Response(JSON.stringify({ success: true, result: { policies: [policy] } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    throw new Error("Unexpected endpoint " + url.pathname);
+  });
+  assert.equal(result.tokenType, "user");
+  assert.equal(result.tokenId, "a".repeat(32));
+  assert.deepEqual(result.policies, [policy]);
+  assert.deepEqual(calls.map((call) => call.path), [
+    "/client/v4/user/tokens/verify",
+    "/client/v4/user/tokens/" + "a".repeat(32),
+  ]);
+});
+
+test("Cloudflare preflight inspects an account-owned API token using account token endpoints", async () => {
+  const calls = [];
+  const policy = { effect: "allow", resources: { ["com.cloudflare.api.account." + accountId]: "*" }, permission_groups: [] };
+  const config = { accountId, token: "cfat_" + "a".repeat(48) };
+  const result = await inspectCloudflareApiToken(config, async (input, init) => {
+    const url = new URL(input);
+    calls.push({ path: url.pathname, init });
+    if (url.pathname === "/client/v4/accounts/" + accountId + "/tokens/verify") {
+      return new Response(JSON.stringify({ success: true, result: { id: "b".repeat(32), status: "active" } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.pathname === "/client/v4/accounts/" + accountId + "/tokens/" + "b".repeat(32)) {
+      return new Response(JSON.stringify({ success: true, result: { policies: [policy] } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    throw new Error("Unexpected endpoint " + url.pathname);
+  });
+  assert.equal(result.tokenType, "account");
+  assert.equal(result.tokenId, "b".repeat(32));
+  assert.deepEqual(result.policies, [policy]);
+  assert.deepEqual(calls.map((call) => call.path), [
+    "/client/v4/accounts/" + accountId + "/tokens/verify",
+    "/client/v4/accounts/" + accountId + "/tokens/" + "b".repeat(32),
+  ]);
+});
+
+test("Cloudflare preflight reports the token-type-specific metadata-read permission", async () => {
+  const config = { accountId, token: "cfat_" + "a".repeat(48) };
+  await assert.rejects(
+    inspectCloudflareApiToken(config, async () => new Response(JSON.stringify({
+      success: true, result: { id: "c".repeat(32), status: "active" },
+    }), { status: 200, headers: { "content-type": "application/json" } })),
+    /Account API Tokens Read or Account API Tokens Write/i,
+  );
+});
+
+test("Cloudflare account-token permission group lookup uses the account-scoped endpoint", async () => {
+  const names = ["Connectivity Directory Admin"];
+  const expectedId = "d".repeat(32);
+  const calls = [];
+  const result = await loadAccountPermissionGroupIds({ accountId, token: "cfat_test" }, names, async (input, init) => {
+    const url = new URL(input);
+    calls.push({ url, init });
+    return new Response(JSON.stringify({ success: true, result: [{
+      id: expectedId, name: names[0], scopes: ["com.cloudflare.api.account"],
+    }] }), { status: 200, headers: { "content-type": "application/json" } });
+  }, "account");
+  assert.equal(result.get(names[0]), expectedId);
+  assert.equal(calls[0].url.pathname, "/client/v4/accounts/" + accountId + "/tokens/permission_groups");
+  assert.equal(calls[0].url.searchParams.get("scope"), "com.cloudflare.api.account");
+  assert.equal(calls[0].url.searchParams.get("name"), names[0]);
+  assert.equal(calls[0].init.redirect, "error");
 });
 
 test("VPC Service payload binds localhost through the ephemeral Tunnel and requires verify_full mTLS", () => {
