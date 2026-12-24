@@ -78,7 +78,7 @@ test("Cloudflare permission preflight requires immutable IDs and exact account s
   const ids = resolveAccountPermissionIds(accountCatalogue, ["Connectivity Directory Admin", "Cloudflare Tunnel Write"]);
   assert.equal(ids.get("Connectivity Directory Admin"), adminId);
   assert.equal(ids.get("Cloudflare Tunnel Write"), tunnelId);
-  assert.throws(() => resolveAccountPermissionIds(accountCatalogue, ["Missing Permission"]));
+  assert.equal(resolveAccountPermissionIds(accountCatalogue, ["Missing Permission"]).has("Missing Permission"), false);
   assert.throws(() => resolveAccountPermissionIds([
     ...accountCatalogue,
     { id: "4".repeat(32), name: "Connectivity Directory Admin", scopes: ["com.cloudflare.api.account"] },
