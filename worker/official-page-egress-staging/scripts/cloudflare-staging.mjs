@@ -54,6 +54,7 @@ export function resolveAccountPermissionIds(availableGroups, names) {
       group?.name === name &&
       typeof group.id === "string" &&
       /^[a-f0-9]{32}$/i.test(group.id) &&
+      group.is_selectable !== false &&
       Array.isArray(group.scopes) &&
       group.scopes.includes("com.cloudflare.api.account"));
     const ids = [...new Set(matches.map((group) => group.id))];
