@@ -509,6 +509,37 @@ async function qualify(config, env = process.env) {
   }
 }
 
+export function verifyStagingResourceIdentity(resource, {
+  id,
+  name,
+  idField = "id",
+  additionalCheck,
+} = {}) {
+  if (!resource || typeof id !== "string" || !id ||
+      typeof name !== "string" || !name ||
+      typeof idField !== "string" || !idField ||
+      resource[idField] !== id || resource.name !== name ||
+      (additionalCheck !== undefined &&
+        (typeof additionalCheck !== "function" || additionalCheck(resource) !== true))) {
+    throw new Error("Cloudflare resource identity does not match the exact JARVIS staging resource");
+  }
+  return true;
+}
+
+async function deleteVerifiedResource(config, {
+  id,
+  name,
+  label,
+  getPath,
+  deletePath,
+  idField = "id",
+  additionalCheck,
+}) {
+  const resource = await cloudflareApi(config, "GET", getPath);
+  verifyStagingResourceIdentity(resource, { id, name, idField, additionalCheck });
+  await deleteIfPresent(config, "DELETE", deletePath, label);
+}
+
 async function cleanup(config) {
   const state = readState(config);
   const errors = [];
@@ -520,31 +551,63 @@ async function cleanup(config) {
       return [];
     }
   };
+  const attemptDelete = async (label, action) => {
+    try { await action(); }
+    catch { errors.push(label + " deletion failed or resource identity could not be verified"); }
+  };
 
   const workers = state.workerId ? [] : await safeList("/workers/workers?order_by=created_on&order=desc", "Workers", 100);
   const worker = workers.find((item) => item.name === config.workerName);
   const workerId = state.workerId || worker?.id;
   if (workerId) {
-    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)), "staging Worker"); }
-    catch { errors.push("staging Worker deletion failed"); }
+    await attemptDelete("staging Worker", () => deleteVerifiedResource(config, {
+      id: workerId,
+      name: config.workerName,
+      label: "staging Worker",
+      getPath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
+      deletePath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
+    }));
   }
 
   const services = state.serviceId ? [] : await safeList("/connectivity/directory/services", "VPC Services", 1000);
   const service = services.find((item) => item.name === config.serviceName);
   const serviceId = state.serviceId || service?.service_id || service?.id;
   if (serviceId) {
-    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)), "VPC Service"); }
-    catch { errors.push("VPC Service deletion failed"); }
+    await attemptDelete("VPC Service", () => deleteVerifiedResource(config, {
+      id: serviceId,
+      idField: "service_id",
+      name: config.serviceName,
+      label: "VPC Service",
+      getPath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
+      deletePath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
+      additionalCheck: (resource) =>
+        resource.type === "http" &&
+        resource.host?.hostname === "localhost" &&
+        resource.host?.resolver_network?.tunnel_id === state.tunnelId &&
+        resource.https_port === 8787 &&
+        resource.tls_settings?.cert_verification_mode === "verify_full" &&
+        resource.tls_settings?.certificate_authority === state.originCaId &&
+        resource.tls_settings?.client_certificate === state.clientCertificateId,
+    }));
   }
 
   const certificates = (state.clientCertificateId && state.originCaId)
     ? [] : await safeList("/mtls_certificates", "mTLS certificates", 1000);
   const clientId = state.clientCertificateId || certificates.find((item) => item.name === config.clientCertName)?.id;
   const caId = state.originCaId || certificates.find((item) => item.name === config.originCaName)?.id;
-  for (const [id, label] of [[clientId, "mTLS client certificate"], [caId, "origin CA certificate"]]) {
+  for (const [id, name, label, isCa] of [
+    [clientId, config.clientCertName, "mTLS client certificate", false],
+    [caId, config.originCaName, "origin CA certificate", true],
+  ]) {
     if (id) {
-      try { await deleteIfPresent(config, "DELETE", accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)), label); }
-      catch { errors.push(label + " deletion failed"); }
+      await attemptDelete(label, () => deleteVerifiedResource(config, {
+        id,
+        name,
+        label,
+        getPath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
+        deletePath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
+        additionalCheck: (resource) => resource.ca === isCa && resource.type === "custom",
+      }));
     }
   }
 
@@ -552,8 +615,14 @@ async function cleanup(config) {
   const tunnel = tunnels.find((item) => item.name === config.tunnelName);
   const tunnelId = state.tunnelId || tunnel?.id;
   if (tunnelId) {
-    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)), "Cloudflare Tunnel"); }
-    catch { errors.push("Cloudflare Tunnel deletion failed"); }
+    await attemptDelete("Cloudflare Tunnel", () => deleteVerifiedResource(config, {
+      id: tunnelId,
+      name: config.tunnelName,
+      label: "Cloudflare Tunnel",
+      getPath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
+      deletePath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
+      additionalCheck: (resource) => resource.config_src === "cloudflare" && resource.tun_type === "cfd_tunnel",
+    }));
   }
 
   if (errors.length) throw new Error("Ephemeral staging cleanup incomplete: " + errors.join("; "));
