@@ -54,6 +54,7 @@ export function resolveAccountPermissionIds(availableGroups, names) {
       group?.name === name &&
       typeof group.id === "string" &&
       /^[a-f0-9]{32}$/i.test(group.id) &&
+      group.is_selectable === true &&
       Array.isArray(group.scopes) &&
       group.scopes.includes("com.cloudflare.api.account"));
     const ids = [...new Set(matches.map((group) => group.id))];
@@ -63,6 +64,28 @@ export function resolveAccountPermissionIds(availableGroups, names) {
     if (ids.length === 1) resolved.set(name, ids[0]);
   }
   return resolved;
+}
+
+export function selectRequiredPermissionIds(requirements, permissionIds) {
+  if (!Array.isArray(requirements) || requirements.length < 1 ||
+      !(permissionIds instanceof Map)) {
+    throw new Error("Required Cloudflare permission selection is invalid");
+  }
+  const selected = [];
+  for (const requirement of requirements) {
+    if (!requirement || typeof requirement.label !== "string" ||
+        !Array.isArray(requirement.alternatives) || requirement.alternatives.length < 1) {
+      throw new Error("Required Cloudflare permission definition is invalid");
+    }
+    const name = requirement.alternatives.find((candidate) =>
+      typeof candidate === "string" && typeof permissionIds.get(candidate) === "string");
+    if (!name) {
+      throw new Error("Cloudflare staging token is missing a selectable account permission for " +
+        requirement.label + " [" + requirement.alternatives.join(" OR ") + "]");
+    }
+    selected.push({ label: requirement.label, name, id: permissionIds.get(name) });
+  }
+  return selected;
 }
 
 export async function loadAccountPermissionGroupIds(config, names, fetchImpl = fetch, tokenType = "user") {
@@ -312,16 +335,20 @@ async function preflight(config) {
   }
   const permissionNames = [...new Set(REQUIRED_PERMISSIONS.flatMap((item) => item.alternatives))];
   const permissionIds = await loadAccountPermissionGroupIds(config, permissionNames, fetch, token.tokenType);
-  const allowedPermissionIds = [...permissionIds.values()];
+  // Select only the first (narrowest) available permission for each required capability.
+  // Do not allow a token to carry all broader fallback roles merely because they are
+  // listed as alternatives for compatibility with different account configurations.
+  const selectedPermissions = selectRequiredPermissionIds(REQUIRED_PERMISSIONS, permissionIds);
+  const allowedPermissionIds = [...new Set(selectedPermissions.map((item) => item.id))];
   validateAccountOwnedTokenPolicyScope(token.policies, config.accountId, allowedPermissionIds);
   const missing = REQUIRED_PERMISSIONS
     .filter((item) => !hasAccountPermission(
       token.policies,
-      item.alternatives.map((name) => permissionIds.get(name)).filter((id) => typeof id === "string"),
+      selectedPermissions.filter((selected) => selected.label === item.label).map((selected) => selected.id),
       config.accountId,
     ))
-    .map((item) => item.label + " [" + item.alternatives.join(" OR ") + "]");
-  if (missing.length) throw new Error("Cloudflare staging token is missing account-scoped permissions: " + missing.join("; "));
+    .map((item) => item.label);
+  if (missing.length) throw new Error("Cloudflare staging token is missing exact account-scoped permissions: " + missing.join("; "));
 
   const existing = await listResources(config);
   const collision = [
