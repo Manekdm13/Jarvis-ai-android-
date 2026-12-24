@@ -11,7 +11,7 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
-import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails, OFFICIAL_PAGE_READER_EGRESS_QUALIFIED } from "./official_page_network_policy.ts";
+import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails, isOfficialPageReaderEgressQualified } from "./official_page_network_policy.ts";
 import { readOfficialPageViaEgress } from "./official_page_egress_client.ts";
 import { readOfficialPageWithWorkerEgress } from "./official_page_worker_egress.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
@@ -44,6 +44,7 @@ export interface Env {
   JARVIS_OWNER_APPROVAL_OWNER_ID?: string;
   JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
   BROWSER?: any;
+  OFFICIAL_PAGE_READER_EGRESS_QUALIFIED?: string;
   OFFICIAL_PAGE_EGRESS_URL?: string;
   OFFICIAL_PAGE_EGRESS_ALLOWED_HOST?: string;
   OFFICIAL_PAGE_EGRESS_HMAC_SECRET?: string;
@@ -142,8 +143,8 @@ async function readPublicOfficialPage(
   sourceUrl: string,
   signal: AbortSignal,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
-  if (!OFFICIAL_PAGE_READER_EGRESS_QUALIFIED) {
-    throw new Error("Official page reading remains disabled until the pinned egress service is deployed and live-qualified.");
+  if (!isOfficialPageReaderEgressQualified(env.OFFICIAL_PAGE_READER_EGRESS_QUALIFIED)) {
+    throw new Error("Official page reading remains disabled until deployed Worker egress has passed live security qualification.");
   }
   if (env.OFFICIAL_PAGE_EGRESS_URL) {
     return readOfficialPageViaEgress(env, sourceUrl, signal);
