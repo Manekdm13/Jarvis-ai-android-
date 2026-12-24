@@ -255,11 +255,14 @@ function normalizeExtractedText(value: string, maxLength: number): string {
  * 1. Fetch complete A and AAAA answer sets over DNS-over-HTTPS and reject the
  *    entire RRset if any returned address is special-purpose or non-global.
  * 2. Fetch through Cloudflare's global Fetch API with redirects disabled.
- * 3. Cloudflare's deployed edge independently blocks private, loopback,
- *    link-local, broadcast and internal Cloudflare destinations at connect time.
- * That edge network filter protects the DNS-validation-to-connect interval.
- * This path is platform-guarded rather than caller-pinned; the standalone
- * resolver-pinned service remains available for a future dedicated host.
+ * 3. Cloudflare's deployed edge independently blocks its documented private,
+ *    loopback, link-local, broadcast and internal Cloudflare destination classes
+ *    at connect time. This is an independent guard for those classes, not a
+ *    complete IANA special-purpose registry filter.
+ * The preflight answer is not bound to the later Fetch socket. A DNS change to a
+ * globally reachable special-purpose address between preflight and connection is
+ * therefore a residual risk. This path is platform-guarded, not caller-pinned;
+ * strict resolver-pinned behavior requires the separately qualified dedicated host.
  */
 export async function readOfficialPageWithWorkerEgress(
   sourceUrl: string,
