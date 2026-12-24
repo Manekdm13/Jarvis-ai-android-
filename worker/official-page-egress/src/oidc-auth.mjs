@@ -1,16 +1,9 @@
 import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
 import { fetchPinnedHttps } from "./pinned-fetch.mjs";
+import { validateCloudflareOidcIssuer, validateWorkerOidcConfig } from "./oidc-config.mjs";
 
 const ALLOWED_JWKS_MEDIA_TYPES = new Set(["application/json", "application/jwk-set+json"]);
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-
-function validateIssuer(issuer) {
-  if (typeof issuer !== "string" ||
-      !/^https:\/\/oidc\.cloudflare\.com\/accounts\/[a-f0-9]{32}$/.test(issuer)) {
-    throw new Error("OIDC issuer must be the exact Cloudflare account issuer");
-  }
-  return issuer;
-}
 
 function normalizeInputUrl(input) {
   if (input instanceof Request) return new URL(input.url);
@@ -24,7 +17,7 @@ function normalizeInputUrl(input) {
  * cannot be overridden by the JWT header or caller.
  */
 export function createPinnedJwksFetcher({ issuer, fetchPinned = fetchPinnedHttps } = {}) {
-  const normalizedIssuer = validateIssuer(issuer);
+  const normalizedIssuer = validateCloudflareOidcIssuer(issuer);
   if (typeof fetchPinned !== "function") throw new Error("Pinned JWKS transport is required");
   const jwksUrl = new URL(normalizedIssuer + "/.well-known/jwks.json");
 
@@ -64,14 +57,10 @@ export function createWorkerOidcVerifier({
   fetchImpl,
   clockTolerance = 5,
 } = {}) {
-  const normalizedIssuer = validateIssuer(issuer);
-  if (typeof audience !== "string" || audience.length < 1 || audience.length > 256 ||
-      /\s/.test(audience)) {
-    throw new Error("OIDC audience is invalid");
-  }
-  if (typeof workerId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(workerId)) {
-    throw new Error("OIDC Worker ID is invalid");
-  }
+  const config = validateWorkerOidcConfig({ issuer, audience, workerId });
+  const normalizedIssuer = config.issuer;
+  audience = config.audience;
+  workerId = config.workerId;
   if (typeof fetchImpl !== "function") {
     throw new Error("Pinned OIDC JWKS fetcher is required");
   }

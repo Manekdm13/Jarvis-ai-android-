@@ -15,6 +15,7 @@
 ## Requirements
 
 - Node.js 26 Active LTS.
+- The standalone service dependency `jose@6.3.1` (install with `npm --prefix worker/official-page-egress install --no-package-lock --ignore-scripts --no-audit --no-fund`).
 - Linux with systemd, iptables, and ip6tables.
 - A dedicated Unix account named `jarvis-egress`.
 - One service instance only. The replay journal is local and durable; do not run multiple replicas behind a load balancer.

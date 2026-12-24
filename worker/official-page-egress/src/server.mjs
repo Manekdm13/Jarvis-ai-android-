@@ -2,7 +2,7 @@ import http from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { createPinnedJwksFetcher, createWorkerOidcVerifier } from "./oidc-auth.mjs";
+import { validateWorkerOidcConfig } from "./oidc-config.mjs";
 import { fetchPinnedHttps } from "./pinned-fetch.mjs";
 import { createNonceStore } from "./nonce-store.mjs";
 
@@ -64,6 +64,26 @@ function sendJson(response, status, value) {
   }
 }
 
+function createDefaultWorkerVerifier() {
+  const config = validateWorkerOidcConfig({
+    issuer: process.env.OFFICIAL_PAGE_EGRESS_OIDC_ISSUER,
+    audience: process.env.OFFICIAL_PAGE_EGRESS_OIDC_AUDIENCE,
+    workerId: process.env.OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID,
+  });
+  let verifierPromise;
+  return async (token) => {
+    if (!verifierPromise) {
+      verifierPromise = import("./oidc-auth.mjs").then(({ createPinnedJwksFetcher, createWorkerOidcVerifier }) =>
+        createWorkerOidcVerifier({
+          ...config,
+          fetchImpl: createPinnedJwksFetcher({ issuer: config.issuer }),
+        })
+      );
+    }
+    return (await verifierPromise)(token);
+  };
+}
+
 export function createEgressServer({
   verifyWorkerToken: providedVerifier,
   fetchPage = fetchPinnedHttps,
@@ -71,13 +91,7 @@ export function createEgressServer({
   concurrencyLimit = 8,
   nonceStoreFile = process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE,
 } = {}) {
-  const issuer = process.env.OFFICIAL_PAGE_EGRESS_OIDC_ISSUER;
-  const verifyWorkerToken = providedVerifier ?? createWorkerOidcVerifier({
-    issuer,
-    audience: process.env.OFFICIAL_PAGE_EGRESS_OIDC_AUDIENCE,
-    workerId: process.env.OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID,
-    fetchImpl: createPinnedJwksFetcher({ issuer }),
-  });
+  const verifyWorkerToken = providedVerifier ?? createDefaultWorkerVerifier();
   if (typeof verifyWorkerToken !== "function") {
     throw new Error("Cloudflare Worker OIDC verification is required");
   }
