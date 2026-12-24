@@ -27,7 +27,10 @@ test("public staging route is exposed only after bearer secret, mTLS origin, and
   assert.ok(secret >= 0 && origin > secret && tunnel > origin && tunnelHealthy > tunnel && publicRoute > tunnelHealthy && qualify > publicRoute);
   assert.match(workflow, /--token-file/);
   assert.match(workflow, /sha256sum --check/);
-  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \\${{ secrets\\.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }/);
+  assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \\${{ secrets\\.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }/);
+  assert.match(workflow, /JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID: \\${{ vars\\.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }/);
+  assert.doesNotMatch(workflow, /secrets\\.CLOUDFLARE_API_TOKEN|secrets\\.CLOUDFLARE_ACCOUNT_ID|vars\\.CLOUDFLARE_ACCOUNT_ID/);
   const nodeService = workflow.slice(origin, tunnel);
   assert.doesNotMatch(nodeService, /CLOUDFLARE_API_TOKEN/);
   assert.doesNotMatch(workflow.slice(tunnel, tunnelHealthy), /CLOUDFLARE_API_TOKEN/);
@@ -59,4 +62,16 @@ test("staging Cloudflare resource inventory uses valid filters and bounded API p
   assert.match(stagingScript, /perPage:\s*1000/);
   assert.match(stagingScript, /perPage:\s*100/);
   assert.match(stagingScript, /redirect:\s*"error"/);
+});
+
+
+test("Cloudflare staging preflight uses an account-owned token and a distinct production-account guard", () => {
+  const cloudflareScript = readFileSync(new URL("../official-page-egress-staging/scripts/cloudflare-staging.mjs", import.meta.url), "utf8");
+  assert.match(workflow, /JARVIS_STAGING_CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(workflow, /JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(cloudflareScript, /token\\.tokenType !== "account"/);
+  assert.match(cloudflareScript, /validateStagingAccountIsolation\\(config\\.accountId, config\\.productionAccountId\\)/);
+  assert.match(cloudflareScript, /validateAccountOwnedTokenPolicyScope\\(token\\.policies, config\\.accountId, allowedPermissionIds\\)/);
+  assert.match(cloudflareScript, /Account API Tokens Read/);
 });
