@@ -599,19 +599,6 @@ export async function readBoundedJsonResponse(response, maxBytes = 16 * 1024) {
 }
 
 
-  id,
-  name,
-  label,
-  getPath,
-  deletePath,
-  idField = "id",
-  additionalCheck,
-}) {
-  const resource = await cloudflareApi(config, "GET", getPath);
-  verifyStagingResourceIdentity(resource, { id, name, idField, additionalCheck });
-  await deleteIfPresent(config, "DELETE", deletePath, label);
-}
-
 async function cleanup(config) {
   const state = readState(config);
   const errors = [];
