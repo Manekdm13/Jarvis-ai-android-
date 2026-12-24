@@ -8,7 +8,7 @@ import { createNonceStore } from "./src/nonce-store.mjs";
 
 const issuer = "https://oidc.cloudflare.com/accounts/0123456789abcdef0123456789abcdef";
 const audience = "jarvis-official-page-egress-staging";
-const workerId = "staging-worker-123456";
+const workerId = "1234567890abcdef1234567890abcdef";
 const jwksUrl = issuer + "/.well-known/jwks.json";
 
 async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audience, tokenSubject = `worker:${workerId}`, algorithm = "ES256", expiry, notBefore, omitClaims = [] } = {}) {
@@ -138,6 +138,12 @@ test("rejects malformed or mismatched OIDC verifier configuration", async () => 
     workerId: "",
     fetchImpl: async () => new Response("{}"),
   }));
+  assert.throws(() => createWorkerOidcVerifier({
+    issuer,
+    audience,
+    workerId: "staging-worker-123456",
+    fetchImpl: async () => new Response("{}"),
+  }));
 });
 
 
@@ -255,8 +261,10 @@ test("Node egress rejects duplicate request nonces before a second fetch", async
 });
 
 test("requires Cloudflare's complete OIDC lifetime and identity claim set", async () => {
-  for (const claim of ["exp", "iat", "nbf", "jti", "worker_id", "execution"]) {
+  for (const claim of ["exp", "iat", "nbf", "jti", "iss", "aud", "sub", "worker_id", "execution"]) {
     const { token, verify } = await fixture({ omitClaims: [claim] });
+    const decoded = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    assert.equal(Object.hasOwn(decoded, claim), false, "the negative fixture must omit " + claim);
     await assert.rejects(verify(token), new RegExp(claim + "|identity|unauthorized", "i"));
   }
 });
