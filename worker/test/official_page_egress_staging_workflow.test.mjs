@@ -75,3 +75,15 @@ test("Cloudflare staging preflight uses an account-owned token and a distinct pr
   assert.match(cloudflareScript, /validateAccountOwnedTokenPolicyScope\\(token\\.policies, config\\.accountId, allowedPermissionIds\\)/);
   assert.match(cloudflareScript, /Account API Tokens Read/);
 });
+
+test("live qualification uses a separate Cloudflare staging account and dedicated Account API Token", () => {
+  assert.match(workflow, /secrets\.JARVIS_STAGING_CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /secrets\.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(workflow, /vars\.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID/);
+  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID|vars\.CLOUDFLARE_ACCOUNT_ID/);
+  assert.equal((workflow.match(/JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID/g) || []).length, 1);
+  const stagingScript = readFileSync(new URL("../official-page-egress-staging/scripts/cloudflare-staging.mjs", import.meta.url), "utf8");
+  assert.match(stagingScript, /validateStagingAccountIsolation\(config\.accountId, config\.productionAccountId\)/);
+  assert.match(stagingScript, /token\.tokenType !== "account"/);
+  assert.match(stagingScript, /validateAccountOwnedTokenPolicyScope\(token\.policies, config\.accountId, allowedPermissionIds\)/);
+});
