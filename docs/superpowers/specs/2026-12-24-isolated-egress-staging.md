@@ -1,6 +1,6 @@
 # Isolated resolver-pinned egress staging specification
 
-**Date:** 2026-12-24  
+**Date:** 2026-12-24
 **Status:** Approved to implement as staging-only work; production activation is not approved.
 
 ## Goal
