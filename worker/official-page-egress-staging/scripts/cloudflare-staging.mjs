@@ -560,7 +560,7 @@ export async function readBoundedJsonResponse(response, maxBytes = 16 * 1024) {
     throw new Error("Staging qualification response is invalid");
   }
   const contentType = response.headers.get("content-type") || "";
-  if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(contentType)) {
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
     throw new Error("Staging qualification returned an unexpected content type");
   }
   const declaredLength = response.headers.get("content-length");
