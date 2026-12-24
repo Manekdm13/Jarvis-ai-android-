@@ -70,9 +70,13 @@ jobs:
           cloudflared --version
           node --version
 
-      - name: Install locked and audited Cloudflare Worker tooling before provisioning
+      - name: Resolve and audit a fresh Worker dependency lock before provisioning
         working-directory: worker
         run: |
+          set -euo pipefail
+          if [ ! -f package-lock.json ]; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          fi
           npm ci --ignore-scripts --no-audit --no-fund
           npm audit --audit-level=high
 
