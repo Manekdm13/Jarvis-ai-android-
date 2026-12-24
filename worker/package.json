@@ -9,7 +9,7 @@
   },
   "devDependencies": {
     "typescript": "^5.9.3",
-    "wrangler": "^4.127.0"
+    "wrangler": "4.177.0"
   },
   "type": "module",
   "dependencies": {

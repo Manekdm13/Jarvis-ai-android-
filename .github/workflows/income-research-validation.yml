@@ -62,6 +62,9 @@ jobs:
           ruby -e 'require "yaml"; YAML.load_file("../.github/workflows/official-page-egress-staging.yml", aliases: true)'
       - name: Install Worker dependencies
         run: npm install --no-package-lock
+      - name: Verify the exact pinned Wrangler CLI
+        run: |
+          node -e 'const p=JSON.parse(require("node:fs").readFileSync("node_modules/wrangler/package.json","utf8")); if(p.version!=="4.177.0") throw new Error("Unexpected Wrangler version: "+p.version); console.log("Verified Wrangler "+p.version)'
       - name: Run all Worker tests
         run: npm test
       - name: Verify free-first egress helper in Workerd with controlled DNS and fetch fixtures
