@@ -265,3 +265,22 @@ test("Worker egress rejects globally reachable IANA special-purpose addresses du
     assert.equal(fetchCalls, 0, special);
   }
 });
+
+
+test("Worker egress applies a total request timeout to DNS and page fetching", async () => {
+  const outcome = await Promise.race([
+    readOfficialPageWithWorkerEgress(
+      "https://docs.example.com/slow",
+      new AbortController().signal,
+      {
+        timeoutMs: 20,
+        resolver: resolver(),
+        fetcher: async (_input, init) => new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+        }),
+      },
+    ).then(() => "resolved", () => "rejected"),
+    new Promise((resolve) => setTimeout(() => resolve("still-pending"), 80)),
+  ]);
+  assert.equal(outcome, "rejected", "the source fetch must be cancelled by the total request deadline");
+});
