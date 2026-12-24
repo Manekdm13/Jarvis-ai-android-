@@ -80,7 +80,7 @@ jobs:
       - name: Install locked and audited Cloudflare Worker tooling before provisioning
         working-directory: worker
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm audit --audit-level=high
 
       - name: Verify the exact pinned Wrangler CLI
