@@ -49,6 +49,18 @@ test("every live run attempts process, firewall, and Cloudflare resource cleanup
   assert.match(workflow.slice(cleanup), /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
 });
 
+test("durable replay state is stored inside the private service credentials directory", () => {
+  const origin = workflow.slice(
+    workflow.indexOf("Start HTTPS+mTLS egress origin"),
+    workflow.indexOf("Start the temporary Cloudflare Tunnel connector"),
+  );
+  assert.match(origin, /credentials_dir="\/tmp\/jarvis-egress-credentials-\$GITHUB_RUN_ID"/);
+  assert.match(origin, /nonce_file="\$credentials_dir\/nonces\.jsonl"/);
+  assert.match(origin, /sudo install -o jarvis-egress -g jarvis-egress -m 0600 \/dev\/null "\$nonce_file"/);
+  assert.doesNotMatch(origin, /nonce_file="\/tmp\/jarvis-egress-nonces-/);
+  assert.doesNotMatch(workflow, /\/tmp\/jarvis-egress-nonces-\$GITHUB_RUN_ID\.jsonl/);
+});
+
 test("staging origin receives the exact OIDC Worker ID variable consumed by the server", () => {
   assert.match(workflow, /OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID="\$WORKER_ID"/);
   assert.doesNotMatch(workflow, /OFFICIAL_PAGE_EGRESS_WORKER_ID=/);
