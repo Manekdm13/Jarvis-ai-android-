@@ -12,6 +12,7 @@ const REQUIRED_PERMISSIONS = [
   { label: "Workers VPC Service creation", alternatives: ["Connectivity Directory Admin"] },
   { label: "mTLS certificate upload", alternatives: ["Account: SSL and Certificates Write"] },
   { label: "staging Worker deployment and deletion", alternatives: ["Workers Scripts Write", "Workers Admin", "Workers Editor", "Individual Workers Admin", "Individual Workers Editor"] },
+  { label: "read-only inspection of the staging account API token policy", alternatives: ["Account API Tokens Read"] },
 ];
 
 function envConfig(env = process.env, requireApiToken = true) {
@@ -29,6 +30,7 @@ function envConfig(env = process.env, requireApiToken = true) {
   const suffix = runId + "-" + attempt;
   return {
     accountId,
+    productionAccountId: env.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID || "",
     token: token || "",
     workerName,
     tunnelName: "jarvis-egress-staging-tunnel-" + suffix,
@@ -131,6 +133,39 @@ export async function inspectCloudflareApiToken(config, fetchImpl = fetch) {
   }
   throw new Error("Cloudflare API token must be an active User API Token or Account API Token. " +
     failures.join("; "));
+}
+
+export function validateStagingAccountIsolation(stagingAccountId, productionAccountId) {
+  if (!ACCOUNT_PATTERN.test(String(stagingAccountId || "")) ||
+      !ACCOUNT_PATTERN.test(String(productionAccountId || ""))) {
+    throw new Error("Separate staging and production Cloudflare account IDs must both be configured");
+  }
+  if (stagingAccountId.toLowerCase() === productionAccountId.toLowerCase()) {
+    throw new Error("Refusing to use the production Cloudflare account for ephemeral staging");
+  }
+  return true;
+}
+
+export function validateAccountOwnedTokenPolicyScope(policies, stagingAccountId, allowedPermissionIds) {
+  if (!Array.isArray(policies) || !Array.isArray(allowedPermissionIds) ||
+      allowedPermissionIds.length < 1 || allowedPermissionIds.some((id) => typeof id !== "string")) {
+    throw new Error("Cloudflare account token policy scope is invalid");
+  }
+  const stagingResource = "com.cloudflare.api.account." + stagingAccountId;
+  const allowed = new Set(allowedPermissionIds);
+  const allowPolicies = policies.filter((policy) => policy?.effect === "allow");
+  if (allowPolicies.length < 1) throw new Error("Cloudflare staging token has no explicit allow policy");
+  for (const policy of allowPolicies) {
+    const resources = policy?.resources || {};
+    const keys = Object.keys(resources);
+    const groups = policy?.permission_groups;
+    if (keys.length !== 1 || keys[0] !== stagingResource || resources[stagingResource] !== "*" ||
+        !Array.isArray(groups) || groups.length < 1 ||
+        groups.some((group) => typeof group?.id !== "string" || !allowed.has(group.id))) {
+      throw new Error("Cloudflare staging token grants an unapproved account, resource, or permission scope");
+    }
+  }
+  return true;
 }
 
 export function hasAccountPermission(policies, alternatives, accountId) {
@@ -270,9 +305,15 @@ export async function listResources(config, fetchImpl = fetch) {
 }
 
 async function preflight(config) {
+  validateStagingAccountIsolation(config.accountId, config.productionAccountId);
   const token = await inspectCloudflareApiToken(config);
+  if (token.tokenType !== "account") {
+    throw new Error("Staging must use a dedicated Cloudflare Account API Token, not a user-owned token");
+  }
   const permissionNames = [...new Set(REQUIRED_PERMISSIONS.flatMap((item) => item.alternatives))];
   const permissionIds = await loadAccountPermissionGroupIds(config, permissionNames, fetch, token.tokenType);
+  const allowedPermissionIds = [...permissionIds.values()];
+  validateAccountOwnedTokenPolicyScope(token.policies, config.accountId, allowedPermissionIds);
   const missing = REQUIRED_PERMISSIONS
     .filter((item) => !hasAccountPermission(
       token.policies,
@@ -280,7 +321,7 @@ async function preflight(config) {
       config.accountId,
     ))
     .map((item) => item.label + " [" + item.alternatives.join(" OR ") + "]");
-  if (missing.length) throw new Error("Cloudflare token is missing account-scoped permissions: " + missing.join("; "));
+  if (missing.length) throw new Error("Cloudflare staging token is missing account-scoped permissions: " + missing.join("; "));
 
   const existing = await listResources(config);
   const collision = [
