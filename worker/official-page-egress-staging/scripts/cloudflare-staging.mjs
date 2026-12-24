@@ -122,7 +122,10 @@ export async function inspectCloudflareApiToken(config, fetchImpl = fetch) {
         " token's policy; grant " + access + ", then retry");
     }
     if (!Array.isArray(details?.policies)) {
-      throw new Error("Cloudflare " + tokenType + " token policy details are unavailable");
+      const access = tokenType === "account"
+        ? "Account API Tokens Read or Account API Tokens Write"
+        : "API Tokens Read or API Tokens Write";
+      throw new Error("Cloudflare " + tokenType + " token policy details are unavailable; grant " + access);
     }
     return { tokenType, tokenId: verified.id, policies: details.policies };
   }
