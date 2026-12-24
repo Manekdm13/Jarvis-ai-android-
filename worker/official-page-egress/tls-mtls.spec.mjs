@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { createEgressServer } from "./src/server.mjs";
 
 const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-mtls-"));
-const files = {};
 function openssl(args) {
   execFileSync("openssl", args, { stdio: "ignore" });
 }
@@ -25,7 +24,7 @@ function createCa(name) {
   ]);
   return { key, cert };
 }
-function createLeaf(name, commonName, ca, usage, san) {
+async function createLeaf(name, commonName, ca, usage, san) {
   const key = join(directory, name + ".key");
   const csr = join(directory, name + ".csr");
   const cert = join(directory, name + ".crt");
