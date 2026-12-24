@@ -1,0 +1,46 @@
+# Isolated resolver-pinned egress staging specification
+
+**Date:** 2026-12-24  
+**Status:** Approved to implement as staging-only work; production activation is not approved.
+
+## Goal
+
+Build a genuinely isolated qualification path for JARVIS official-page egress that proves resolver-pinned HTTPS transport and rejects unauthorized or unsafe requests without touching production traffic, data, secrets, or bindings.
+
+## Architecture
+
+A dedicated Cloudflare Worker named `jarvis-official-page-egress-staging` calls one private Cloudflare Workers VPC Service. The VPC Service routes through a temporary Cloudflare Tunnel to a Node.js 26 Active LTS egress service bound only to loopback on an ephemeral GitHub-hosted Linux runner. The Worker obtains a short-lived Cloudflare OIDC token; the Node service validates its signature, issuer, audience, exact Worker subject, and deployed execution claim. The Node service uses DNS-over-HTTPS to a pinned Cloudflare resolver IP, validates the complete A/AAAA RRsets, pins the HTTPS socket to one validated address, and verifies TLS against the original hostname.
+
+The initial qualification host is ephemeral CI infrastructure, not a permanent VM. A persistent dedicated VM may later run the same service and tunnel, but no paid VM, domain, or container is required for this staging slice.
+
+## Non-negotiable boundaries
+
+- Keep `OFFICIAL_PAGE_READER_EGRESS_QUALIFIED="false"` in the production gateway.
+- Do not deploy or modify `jarvis-ai-gateway` as part of this staging work.
+- The staging Worker must have only its VPC Service and OIDC token bindings. It must not bind production D1, Workflows, Browser Rendering, AI, rate limits, or production secrets.
+- Do not use Worker Preview as staging.
+- The Node service must bind to `127.0.0.1` only and run as an unprivileged dedicated user.
+- Apply a per-UID default-deny firewall before the service starts. Do not permit plaintext DNS; resolver traffic must use pinned HTTPS to Cloudflare DoH.
+- No public listener, public DNS record, or public tunnel hostname. Use a Workers VPC Service bound to the temporary tunnel.
+- The OIDC verifier must require exact `iss`, `aud`, `sub=worker:<staging-worker-id>`, `execution=deployed`, valid `exp` and `nbf`, and an allowlisted algorithm.
+- Keep nonce replay protection durable and fail-closed.
+- No merge, production deployment, official-page reader activation, release, APK installation, or user-data access.
+
+## Required qualification cases
+
+1. Public HTTPS read succeeds and reports the exact original hostname.
+2. Missing, invalid, expired, wrong-issuer, wrong-audience, wrong-subject, Preview, and unsupported-algorithm OIDC tokens are rejected before egress.
+3. A duplicate request nonce is rejected, including at clock-skew boundaries and after service restart.
+4. Private, loopback, link-local, shared, multicast, documentation, reserved, and mixed A/AAAA RRsets are rejected before socket creation.
+5. DNS rebinding cannot change the actual socket destination after validation.
+6. TLS hostname mismatch, untrusted certificate, and invalid TLS version fail closed.
+7. Cross-host, HTTP, non-default-port, and private-address redirects are rejected before a second connection.
+8. Oversized, compressed, unsupported-media, slow-DNS, slow-connect, and client-disconnect cases fail closed within bounded time.
+9. The Node listener is unreachable from public interfaces; the VPC Service is the only ingress route.
+10. Tunnel health and VPC service health are checked; cleanup removes the ephemeral Worker, VPC Service, and Tunnel even on failure.
+
+## Deployment and evidence
+
+The live qualification workflow is manual-only and staging-only. It must preflight required Cloudflare API permissions before creating resources, use a unique temporary tunnel and VPC Service, deploy only the dedicated staging Worker, capture redacted test evidence, and clean up in an unconditional finalizer. If the current Cloudflare token lacks the required Tunnel Write, Connectivity Directory Admin, or Worker deployment permissions, the workflow must stop before resource creation and report the missing permission. No credential values may appear in logs.
+
+The workflow's ephemeral host is a qualification fixture. It does not qualify a persistent production host. Production remains disabled until a persistent host, firewall, ingress, OIDC identity, and all live negative cases are independently inspected.
