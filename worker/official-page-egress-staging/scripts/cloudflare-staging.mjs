@@ -54,14 +54,15 @@ export function resolveAccountPermissionIds(availableGroups, names) {
       group?.name === name &&
       typeof group.id === "string" &&
       /^[a-f0-9]{32}$/i.test(group.id) &&
-      group.is_selectable === true &&
       Array.isArray(group.scopes) &&
       group.scopes.includes("com.cloudflare.api.account"));
     const ids = [...new Set(matches.map((group) => group.id))];
-    if (ids.length > 1) {
+    if (ids.length > 1 || matches.length > 1) {
       throw new Error("Cloudflare account permission group is ambiguous: " + name);
     }
-    if (ids.length === 1) resolved.set(name, ids[0]);
+    if (matches.length === 1 && matches[0].is_selectable === true) {
+      resolved.set(name, matches[0].id);
+    }
   }
   return resolved;
 }
