@@ -44,11 +44,14 @@ function envConfig(env = process.env, requireApiToken = true) {
 
 export function hasAccountPermission(policies, alternatives, accountId) {
   const accountResource = "com.cloudflare.api.account." + accountId;
-  return Array.isArray(policies) && policies.some((policy) =>
-    policy?.effect === "allow" &&
-    Object.prototype.hasOwnProperty.call(policy.resources || {}, accountResource) &&
-    alternatives.some((name) => (policy.permission_groups || []).some((group) => group?.name === name))
-  );
+  const applies = (policy) =>
+    policy?.resources?.[accountResource] === "*" &&
+    alternatives.some((name) => (policy.permission_groups || []).some((group) => group?.name === name));
+  // Cloudflare evaluates explicit DENY policies before explicit ALLOW policies.
+  if (Array.isArray(policies) && policies.some((policy) => policy?.effect === "deny" && applies(policy))) {
+    return false;
+  }
+  return Array.isArray(policies) && policies.some((policy) => policy?.effect === "allow" && applies(policy));
 }
 
 export function buildVPCServicePayload({ name, tunnelId, originCaId, clientCertificateId }) {
