@@ -310,11 +310,13 @@ async function getWorker(config, env = process.env) {
 
 export function validateStagingWorkerUrl(worker) {
   const value = worker?.subdomain?.url;
-  if (worker?.subdomain?.enabled !== true || worker?.subdomain?.previews_enabled === true || typeof value !== "string") {
-    throw new Error("The staging Worker has no enabled, preview-free workers.dev URL");
+  if (worker?.subdomain?.enabled !== true || worker?.subdomain?.previews_enabled !== false || typeof value !== "string") {
+    throw new Error("The staging Worker has no enabled, explicitly preview-disabled workers.dev URL");
   }
   const url = new URL(value);
-  if (url.protocol !== "https:" || !url.hostname.endsWith(".workers.dev") || url.pathname !== "/") {
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".workers.dev") ||
+      url.username || url.password || url.port !== "" || url.pathname !== "/" ||
+      url.search !== "" || url.hash !== "") {
     throw new Error("Cloudflare returned an unexpected staging Worker URL");
   }
   return url.origin;
@@ -341,8 +343,12 @@ async function waitForTunnel(config) {
 
 async function qualify(config, env = process.env) {
   const workerUrl = env.JARVIS_STAGING_WORKER_URL;
-  if (typeof workerUrl !== "string" || !workerUrl.startsWith("https://") || !workerUrl.endsWith(".workers.dev")) {
-    throw new Error("A verified staging workers.dev URL is required");
+  let parsedWorkerUrl;
+  try { parsedWorkerUrl = new URL(workerUrl); } catch { throw new Error("A verified staging workers.dev URL is required"); }
+  if (parsedWorkerUrl.protocol !== "https:" || !parsedWorkerUrl.hostname.endsWith(".workers.dev") ||
+      parsedWorkerUrl.username || parsedWorkerUrl.password || parsedWorkerUrl.port !== "" ||
+      parsedWorkerUrl.pathname !== "/" || parsedWorkerUrl.search !== "" || parsedWorkerUrl.hash !== "") {
+    throw new Error("A verified staging workers.dev origin is required");
   }
   const bearer = readFileSync(config.bearerFile, "utf8").trim();
   if (bearer.length < 32 || bearer.length > 256) throw new Error("Staging bearer secret is invalid");
