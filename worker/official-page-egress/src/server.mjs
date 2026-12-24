@@ -8,7 +8,7 @@ import { createNonceStore } from "./nonce-store.mjs";
 
 const MAX_REQUEST_BYTES = 8 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
-const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/;
+const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const REQUEST_NONCE_PATTERN = /^[a-f0-9]{32,128}$/;
 
 class RequestBodyError extends Error {
