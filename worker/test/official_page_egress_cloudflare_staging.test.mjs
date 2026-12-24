@@ -7,6 +7,7 @@ import {
   validateStagingWorkerUrl,
   listAllPages,
   resolveAccountPermissionIds,
+  selectRequiredPermissionIds,
   loadAccountPermissionGroupIds,
   inspectCloudflareApiToken,
   validateStagingAccountIsolation,
@@ -32,7 +33,7 @@ test("Cloudflare preflight resolves each required account permission by exact na
     const id = ids.get(name);
     return new Response(JSON.stringify({
       success: true,
-      result: id ? [{ id, name, scopes: ["com.cloudflare.api.account"] }] : [],
+      result: id ? [{ id, name, scopes: ["com.cloudflare.api.account"], is_selectable: true }] : [],
     }), { status: 200, headers: { "content-type": "application/json" } });
   });
   assert.deepEqual([...result.entries()], names.map((name, index) => [name, String(index + 1).repeat(32)]));
@@ -212,6 +213,34 @@ test("Cloudflare staging account token rejects user tokens, other accounts, wild
   assert.throws(() => validateAccountOwnedTokenPolicyScope([], account, allowed), /no explicit allow/i);
 });
 
+test("staging preflight selects one narrowest available permission per capability", () => {
+  const narrowId = "1".repeat(32);
+  const broadId = "2".repeat(32);
+  const selected = selectRequiredPermissionIds([
+    { label: "Worker deployment", alternatives: ["Workers Scripts Write", "Workers Admin"] },
+  ], new Map([
+    ["Workers Scripts Write", narrowId],
+    ["Workers Admin", broadId],
+  ]));
+  assert.deepEqual(selected, [{ label: "Worker deployment", name: "Workers Scripts Write", id: narrowId }]);
+
+  const account = "a".repeat(32);
+  const exactPolicy = [{
+    effect: "allow",
+    resources: { ["com.cloudflare.api.account." + account]: "*" },
+    permission_groups: [{ id: narrowId }],
+  }];
+  assert.equal(validateAccountOwnedTokenPolicyScope(exactPolicy, account, selected.map((item) => item.id)), true);
+  assert.throws(() => validateAccountOwnedTokenPolicyScope([{
+    effect: "allow",
+    resources: { ["com.cloudflare.api.account." + account]: "*" },
+    permission_groups: [{ id: narrowId }, { id: broadId }],
+  }], account, selected.map((item) => item.id)), /unapproved account|permission scope/i);
+  assert.throws(() => selectRequiredPermissionIds([
+    { label: "Worker deployment", alternatives: ["Workers Scripts Write", "Workers Admin"] },
+  ], new Map()), /missing a selectable account permission/i);
+});
+
 test("Cloudflare permission preflight requires immutable IDs and exact account scope with deny precedence", () => {
   const adminId = "1".repeat(32);
   const tunnelId = "2".repeat(32);
@@ -223,6 +252,10 @@ test("Cloudflare permission preflight requires immutable IDs and exact account s
   const ids = resolveAccountPermissionIds(accountCatalogue, ["Connectivity Directory Admin", "Cloudflare Tunnel Write"]);
   assert.equal(ids.get("Connectivity Directory Admin"), adminId);
   assert.equal(ids.get("Cloudflare Tunnel Write"), tunnelId);
+  assert.equal(resolveAccountPermissionIds([
+    ...accountCatalogue,
+    { id: "5".repeat(32), name: "Connectivity Directory Admin", scopes: ["com.cloudflare.api.account"], is_selectable: false },
+  ], ["Connectivity Directory Admin"]).get("Connectivity Directory Admin"), adminId);
   assert.equal(resolveAccountPermissionIds(accountCatalogue, ["Missing Permission"]).has("Missing Permission"), false);
   assert.throws(() => resolveAccountPermissionIds([
     ...accountCatalogue,
