@@ -76,6 +76,16 @@ test("Cloudflare permission preflight requires an allow policy scoped to the exa
   assert.equal(hasAccountPermission([policy], ["Connectivity Directory Admin"], "b".repeat(32)), false);
   assert.equal(hasAccountPermission([{ ...policy, effect: "deny" }], ["Connectivity Directory Admin"], accountId), false);
   assert.equal(hasAccountPermission([{ ...policy, permission_groups: [{ name: "Connectivity Directory Read" }] }], ["Connectivity Directory Admin"], accountId), false);
+  assert.equal(hasAccountPermission([
+    policy,
+    { ...policy, effect: "deny" },
+  ], ["Connectivity Directory Admin"], accountId), false);
+  assert.equal(hasAccountPermission([
+    { ...policy, resources: { ["com.cloudflare.api.account." + accountId]: false } },
+  ], ["Connectivity Directory Admin"], accountId), false);
+  assert.equal(hasAccountPermission([
+    { ...policy, resources: { "com.cloudflare.api.account.*": "*" } },
+  ], ["Connectivity Directory Admin"], accountId), false);
 });
 
 test("staging Worker URL requires workers.dev enabled and preview URLs disabled", () => {
