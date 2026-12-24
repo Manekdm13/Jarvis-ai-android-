@@ -67,8 +67,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 26
-      - name: Install standalone egress service dependencies
-        run: npm --prefix official-page-egress install --no-package-lock --ignore-scripts --no-audit --no-fund
+      - name: Install locked standalone egress service dependencies
+        run: npm --prefix official-page-egress ci --ignore-scripts --no-audit --no-fund
+      - name: Audit standalone egress service dependencies
+        run: npm --prefix official-page-egress audit --omit=dev --audit-level=high
       - name: Run standalone egress service tests on Node.js 26
         run: npm --prefix official-page-egress test
       - name: Validate egress firewall and live qualification scripts on Node.js 26
