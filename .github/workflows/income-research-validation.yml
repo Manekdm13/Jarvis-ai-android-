@@ -57,6 +57,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate manual staging workflow YAML syntax
+        run: ruby -e 'require "yaml"; YAML.load_file("../.github/workflows/official-page-egress-staging.yml", aliases: true)'
       - name: Install Worker dependencies
         run: npm install --no-package-lock
       - name: Run all Worker tests

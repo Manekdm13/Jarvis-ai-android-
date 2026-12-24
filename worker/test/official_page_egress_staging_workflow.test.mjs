@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const workflow = readFileSync(new URL("../../.github/workflows/official-page-egress-staging.yml", import.meta.url), "utf8");
+const workerTemplate = readFileSync(new URL("../official-page-egress-staging/wrangler.template.toml", import.meta.url), "utf8");
+
+test("live egress qualification is manual, explicitly confirmed, and isolated from production triggers", () => {
+  assert.match(workflow, /^on:\n  workflow_dispatch:/m);
+  assert.match(workflow, /confirm_ephemeral_staging:[\s\S]*?type: boolean[\s\S]*?default: false/);
+  assert.match(workflow, /if: inputs\.confirm_ephemeral_staging/);
+  assert.doesNotMatch(workflow, /^\s{2}(push|pull_request|schedule):/m);
+  assert.doesNotMatch(workflow, /production[-_ ]?(worker|database|d1|traffic|secret)/i);
+  assert.match(workerTemplate, /^workers_dev = false$/m);
+  assert.match(workerTemplate, /^preview_urls = false$/m);
+  assert.doesNotMatch(workerTemplate, /DEVICE_DB|MISSION_WORKFLOW|BROWSER|CHAT_LIMITER|\[\[d1_databases\]\]|custom_domain|^routes\s*=/im);
+});
+
+test("public staging route is exposed only after bearer secret, mTLS origin, and healthy Tunnel are ready", () => {
+  const secret = workflow.indexOf("Set the staging bearer secret");
+  const origin = workflow.indexOf("Start HTTPS+mTLS egress origin");
+  const tunnel = workflow.indexOf("Start the temporary Cloudflare Tunnel connector");
+  const tunnelHealthy = workflow.indexOf("Wait for Cloudflare Tunnel health");
+  const publicRoute = workflow.indexOf("Enable the protected workers.dev route");
+  const qualify = workflow.indexOf("Run live positive and negative egress qualification");
+  assert.ok(secret >= 0 && origin > secret && tunnel > origin && tunnelHealthy > tunnel && publicRoute > tunnelHealthy && qualify > publicRoute);
+  assert.match(workflow, /--token-file/);
+  assert.match(workflow, /sha256sum --check/);
+  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+  const nodeService = workflow.slice(origin, tunnel);
+  assert.doesNotMatch(nodeService, /CLOUDFLARE_API_TOKEN/);
+  assert.doesNotMatch(workflow.slice(tunnel, tunnelHealthy), /CLOUDFLARE_API_TOKEN/);
+});
+
+test("every live run attempts process, firewall, and Cloudflare resource cleanup", () => {
+  const cleanup = workflow.indexOf("Stop processes, remove firewall rules, and delete every ephemeral Cloudflare resource");
+  assert.ok(cleanup > 0);
+  assert.match(workflow.slice(cleanup), /if: always\(\) && steps\.cloudflare_preflight\.outcome == 'success'/);
+  assert.match(workflow.slice(cleanup), /JARVIS_EGRESS6_OUT/);
+  assert.match(workflow.slice(cleanup), /JARVIS_EGRESS_OUT/);
+  assert.match(workflow.slice(cleanup), /cloudflare-staging\.mjs cleanup/);
+  assert.match(workflow.slice(cleanup), /upload-artifact@v4/);
+});
