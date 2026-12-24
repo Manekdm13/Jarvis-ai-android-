@@ -14,13 +14,14 @@ const REQUIRED_PERMISSIONS = [
   { label: "staging Worker deployment and deletion", alternatives: ["Workers Scripts Write", "Workers Admin", "Workers Editor", "Individual Workers Admin", "Individual Workers Editor"] },
 ];
 
-function envConfig(env = process.env) {
+function envConfig(env = process.env, requireApiToken = true) {
   const accountId = env.CLOUDFLARE_ACCOUNT_ID;
   const token = env.CLOUDFLARE_API_TOKEN;
   const runId = env.GITHUB_RUN_ID;
   const attempt = env.GITHUB_RUN_ATTEMPT;
   const workerName = env.JARVIS_STAGING_WORKER_NAME;
-  if (!ACCOUNT_PATTERN.test(String(accountId || "")) || typeof token !== "string" || token.length < 20 ||
+  if (!ACCOUNT_PATTERN.test(String(accountId || "")) ||
+      (requireApiToken && (typeof token !== "string" || token.length < 20)) ||
       !/^[0-9]{1,20}$/.test(String(runId || "")) || !/^[0-9]{1,3}$/.test(String(attempt || "")) ||
       typeof workerName !== "string" || !new RegExp("^" + WORKER_PREFIX + "[0-9]{1,20}-[0-9]{1,3}$").test(workerName)) {
     throw new Error("Cloudflare staging environment is missing a valid account, token, run ID, or unique Worker name");
@@ -28,7 +29,7 @@ function envConfig(env = process.env) {
   const suffix = runId + "-" + attempt;
   return {
     accountId,
-    token,
+    token: token || "",
     workerName,
     tunnelName: "jarvis-egress-staging-tunnel-" + suffix,
     serviceName: "jarvis-egress-staging-vpc-" + suffix,
@@ -168,7 +169,13 @@ async function createResources(config, env = process.env) {
   const originCa = readFileSync(resolve(config.certDir, "origin-ca.crt"), "utf8");
   const clientCert = readFileSync(resolve(config.certDir, "client.crt"), "utf8");
   const clientKey = readFileSync(resolve(config.certDir, "client.key"), "utf8");
-  const state = { workerName: config.workerName };
+  const state = {
+    workerName: config.workerName,
+    tunnelName: config.tunnelName,
+    serviceName: config.serviceName,
+    originCaName: config.originCaName,
+    clientCertName: config.clientCertName,
+  };
   saveState(config, state);
 
   const tunnel = await cloudflareApi(config, "POST", accountPath(config, "/cfd_tunnel"), {
@@ -235,7 +242,7 @@ async function getWorker(config, env = process.env) {
 async function getWorkerUrl(config, env = process.env) {
   const worker = await getWorker(config, env);
   const value = worker.subdomain?.url;
-  if (worker.subdomain?.enabled !== true || typeof value !== "string") {
+  if (worker.subdomain?.enabled !== true || worker.subdomain?.previews_enabled === true || typeof value !== "string") {
     throw new Error("The staging Worker has no enabled workers.dev URL");
   }
   const url = new URL(value);
@@ -361,7 +368,7 @@ async function deleteIfPresent(config, method, path, label) {
 
 async function main() {
   const command = process.argv[2];
-  const config = envConfig();
+  const config = envConfig(process.env, command !== "qualify");
   if (command === "preflight") {
     const result = await preflight(config);
     console.log("Cloudflare permission and collision preflight passed (" + result.permissions.join(", ") + ")");
