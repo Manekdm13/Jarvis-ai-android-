@@ -38,6 +38,9 @@ test("every live run attempts process, firewall, and Cloudflare resource cleanup
   assert.ok(cleanup > 0);
   assert.match(workflow.slice(cleanup), /if: always\(\) && steps\.cloudflare_preflight\.outcome == 'success'/);
   assert.match(workflow.slice(cleanup), /JARVIS_EGRESS6_OUT/);
+  assert.match(workflow.slice(cleanup), /pgrep -u "\$egress_uid" -x node/);
+  assert.match(workflow.slice(cleanup), /retaining fail-closed firewall DROP guards/);
+  assert.match(workflow.slice(cleanup), /egress_cleanup_safe/);
   assert.match(workflow.slice(cleanup), /JARVIS_EGRESS_OUT/);
   assert.match(workflow.slice(cleanup), /cloudflare-staging\.mjs cleanup/);
   assert.match(workflow.slice(cleanup), /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
