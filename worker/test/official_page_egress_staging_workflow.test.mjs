@@ -29,7 +29,7 @@ test("public staging route is exposed only after bearer secret, mTLS origin, and
   assert.match(workflow, /sha256sum --check/);
   assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.JARVIS_STAGING_CLOUDFLARE_API_TOKEN \}\}/);
   assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \$\{\{ secrets\.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID \}\}/);
-  assert.match(workflow, /JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID:\s*\$\{\{\s*vars\.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID\s*\|\|\s*'[a-f0-9]{32}'\s*\}\}/);
+  assert.ok(workflow.includes("JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID: ${{ vars.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID || '062179a4bcf7eb2f04f18a486eae2994' }}"));
   assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID|vars\.CLOUDFLARE_ACCOUNT_ID/);
   const nodeService = workflow.slice(origin, tunnel);
   assert.doesNotMatch(nodeService, /CLOUDFLARE_API_TOKEN/);
