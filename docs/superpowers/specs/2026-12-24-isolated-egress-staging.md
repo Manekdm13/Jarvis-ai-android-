@@ -9,7 +9,7 @@ Build a genuinely isolated qualification path for JARVIS official-page egress th
 
 ## Architecture
 
-A dedicated Cloudflare Worker named `jarvis-official-page-egress-staging` calls one private Cloudflare Workers VPC Service. The VPC Service routes through a temporary Cloudflare Tunnel to a Node.js 26 Active LTS egress service bound only to loopback on an ephemeral GitHub-hosted Linux runner. The Worker obtains a short-lived Cloudflare OIDC token; the Node service validates its signature, issuer, audience, exact Worker subject, and deployed execution claim. The Node service uses DNS-over-HTTPS to a pinned Cloudflare resolver IP, validates the complete A/AAAA RRsets, pins the HTTPS socket to one validated address, and verifies TLS against the original hostname.
+A dedicated Cloudflare Worker named `jarvis-official-page-egress-staging` calls one private Cloudflare Workers VPC Service. The VPC Service routes through a temporary Cloudflare Tunnel to a Node.js 26 Active LTS egress service bound only to loopback on an ephemeral GitHub-hosted Linux runner. The Worker obtains a short-lived Cloudflare OIDC token; the Node service validates its signature, issuer, audience, exact Worker subject, and deployed execution claim. The VPC Service also uses mutual TLS: Cloudflare verifies the Node origin against an ephemeral private CA with `verify_full` hostname validation and presents an ephemeral client certificate; Node requires and verifies that client certificate. OIDC authorizes the exact Worker, while mTLS proves the connection arrived through the configured VPC Service. The Node service uses DNS-over-HTTPS to a pinned Cloudflare resolver IP, validates the complete A/AAAA RRsets, pins the HTTPS socket to one validated address, and verifies TLS against the original hostname.
 
 The initial qualification host is ephemeral CI infrastructure, not a permanent VM. A persistent dedicated VM may later run the same service and tunnel, but no paid VM, domain, or container is required for this staging slice.
 
@@ -21,8 +21,8 @@ The initial qualification host is ephemeral CI infrastructure, not a permanent V
 - Do not use Worker Preview as staging.
 - The Node service must bind to `127.0.0.1` only and run as an unprivileged dedicated user.
 - Apply a per-UID default-deny firewall before the service starts. Do not permit plaintext DNS; resolver traffic must use pinned HTTPS to Cloudflare DoH.
-- No public listener, public DNS record, or public tunnel hostname. Use a Workers VPC Service bound to the temporary tunnel.
-- The OIDC verifier must require exact `iss`, `aud`, `sub=worker:<staging-worker-id>`, `execution=deployed`, valid `exp` and `nbf`, and an allowlisted algorithm.
+- No public listener on the Node host, no custom DNS record, and no public tunnel hostname. Use a Workers VPC Service bound to the temporary tunnel. The staging Worker may expose one temporary bearer-protected `workers.dev` qualification route for the manual CI run only; it must not expose a general proxy or custom-domain route.
+- The OIDC verifier must require exact `iss`, `aud`, `sub=worker:<staging-worker-id>`, `execution=deployed`, valid `exp`, validate `nbf` when present, and allow only ES256.
 - Keep nonce replay protection durable and fail-closed.
 - No merge, production deployment, official-page reader activation, release, APK installation, or user-data access.
 
@@ -35,12 +35,13 @@ The initial qualification host is ephemeral CI infrastructure, not a permanent V
 5. DNS rebinding cannot change the actual socket destination after validation.
 6. TLS hostname mismatch, untrusted certificate, and invalid TLS version fail closed.
 7. Cross-host, HTTP, non-default-port, and private-address redirects are rejected before a second connection.
-8. Oversized, compressed, unsupported-media, slow-DNS, slow-connect, and client-disconnect cases fail closed within bounded time.
-9. The Node listener is unreachable from public interfaces; the VPC Service is the only ingress route.
-10. Tunnel health and VPC service health are checked; cleanup removes the ephemeral Worker, VPC Service, and Tunnel even on failure.
+8. VPC mTLS rejects a missing or untrusted client certificate; Cloudflare rejects a wrong origin CA, hostname, or expired server certificate under `verify_full`.
+9. Oversized, compressed, unsupported-media, slow-DNS, slow-connect, and client-disconnect cases fail closed within bounded time.
+10. The Node listener is unreachable from public interfaces; the VPC Service is the only ingress route.
+11. Tunnel health and VPC service health are checked; cleanup removes the ephemeral Worker, VPC Service, Tunnel, and uploaded certificate resources even on failure.
 
 ## Deployment and evidence
 
-The live qualification workflow is manual-only and staging-only. It must preflight required Cloudflare API permissions before creating resources, use a unique temporary tunnel and VPC Service, deploy only the dedicated staging Worker, capture redacted test evidence, and clean up in an unconditional finalizer. If the current Cloudflare token lacks the required Tunnel Write, Connectivity Directory Admin, or Worker deployment permissions, the workflow must stop before resource creation and report the missing permission. No credential values may appear in logs.
+The live qualification workflow is manual-only and staging-only. It must preflight required Cloudflare API permissions before creating resources, use a unique temporary tunnel and VPC Service, deploy only the dedicated staging Worker, capture redacted test evidence, and clean up in an unconditional finalizer. If the current Cloudflare token lacks the required Tunnel Write, Connectivity Directory Admin, Workers Scripts/Secrets Write, or SSL and Certificates Write permissions, the workflow must stop before resource creation and report the missing permission. The workflow must generate separate ephemeral origin and client CAs, upload only the origin CA and client certificate/key to Cloudflare, and delete both certificate resources in cleanup. No credential values may appear in logs.
 
 The workflow's ephemeral host is a qualification fixture. It does not qualify a persistent production host. Production remains disabled until a persistent host, firewall, ingress, OIDC identity, and all live negative cases are independently inspected.

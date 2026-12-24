@@ -4,7 +4,7 @@
 
 **Goal:** Build a private, isolated staging Worker and resolver-pinned Node.js egress service with independently inspectable security qualification.
 
-**Architecture:** A dedicated Cloudflare Worker uses a VPC Service binding and a short-lived OIDC token to call a loopback-only Node.js 26 service through an ephemeral Cloudflare Tunnel on a GitHub-hosted runner. The service uses pinned DNS-over-HTTPS, pinned HTTPS sockets, strict TLS, nonce replay protection, and a per-UID default-deny firewall.
+**Architecture:** A dedicated Cloudflare Worker uses a VPC Service binding and a short-lived OIDC token to call a loopback-only Node.js 26 HTTPS service through an ephemeral Cloudflare Tunnel on a GitHub-hosted runner. The VPC Service uses a private origin CA, `verify_full`, and an mTLS client certificate; Node requires that client certificate. The service uses pinned DNS-over-HTTPS, pinned HTTPS sockets, nonce replay protection, and a per-UID default-deny firewall.
 
 **Tech Stack:** Cloudflare Workers VPC, Wrangler, Cloudflare Tunnel, Node.js 26 Active LTS, `jose`, Linux iptables/ip6tables, GitHub Actions.
 
@@ -14,11 +14,11 @@
 
 - Production official-page reader remains disabled.
 - No production Worker, D1, Workflow, Browser, AI, rate-limit, or secret binding is used.
-- No public listener, hostname route, paid VM, paid domain, or production deployment is created.
+- No public Node listener, custom DNS/hostname route, paid VM, paid domain, or production deployment is created. Only a temporary bearer-protected `workers.dev` qualification route is allowed for the staging Worker.
 - Staging Worker identity is exact-match OIDC only; Preview tokens are rejected.
 - Node egress uses complete A/AAAA validation and a custom pinned socket lookup.
 - DNS resolution uses pinned HTTPS to Cloudflare DoH; plaintext DNS is removed.
-- Node listener is loopback-only, non-root, default-deny firewalled, and response-size/time bounded.
+- Node listener is HTTPS+mTLS, loopback-only, non-root, default-deny firewalled, and response-size/time bounded.
 - All live Cloudflare resources are ephemeral and removed by workflow cleanup.
 - No merge, production activation, release, or install without explicit authorization.
 
@@ -64,11 +64,13 @@
 - Preserve the JSON request schema but add a cryptographically random per-request nonce consumed before egress.
 - Use `jose@6.3.1`; fetch rotating JWKS through the pinned HTTPS transport from Task 3.
 
-- [ ] **Step 1: Add tests for valid deployed staging identity and invalid issuer, audience, subject, Preview execution, expiry, not-before, algorithm, and replay nonce.**
-- [ ] **Step 2: Run the Node 26 tests in CI and confirm the new authentication cases fail because OIDC verification is not implemented.**
-- [ ] **Step 3: Implement OIDC verification and nonce consumption; remove the static HMAC and Access-token requirement from the staging service path.**
-- [ ] **Step 4: Install the service's pinned dependency in CI and run the complete standalone egress suite.**
-- [ ] **Step 5: Commit the OIDC boundary.**
+- [x] **Step 1: Add tests for valid deployed staging identity and invalid issuer, audience, subject, Preview execution, expiry, not-before, algorithm, pinned JWKS URL, and replay nonce.**
+- [x] **Step 2: Run the Node 26 tests in CI and confirm the new authentication and replay-retention cases fail before implementation.**
+- [x] **Step 3: Implement `createWorkerOidcVerifier` with pinned JWKS retrieval, exact issuer/audience/subject, ES256-only verification, deployed-execution enforcement, and nonce consumption; remove static HMAC and Access-token trust from the Node service.**
+- [x] **Step 4: Lock `jose@6.3.1` with registry integrity, use `npm ci`, run `npm audit`, and pass the complete standalone egress suite.**
+- [x] **Step 5: Commit the OIDC boundary.** Final task commit: `3095208ad880ff71aa5c9bc09710ae03f5f185ca`.
+
+**Task 2 evidence:** The new tests first failed because the server still required HMAC and the nonce journal retained only 90 seconds. After implementation, PR validation run `51597200113` passed strict review, Worker tests, Workerd tests, Node.js 26 OIDC/egress tests, `npm ci`, `npm audit`, firewall/script validation, Worker type-check, isolated D1 migrations, and Wrangler dry-run. The production reader remained disabled.
 
 ### Task 3: Pin DNS-over-HTTPS and JWKS transport
 
@@ -92,7 +94,28 @@
 - [ ] **Step 5: Run the complete Node 26 egress suite and firewall script tests.**
 - [ ] **Step 6: Commit the pinned resolver transport.**
 
-### Task 4: Create a separate staging Worker
+### Task 4: Require mutual TLS between the VPC Service and Node origin
+
+**Files:**
+- Modify: `worker/official-page-egress/src/server.mjs`
+- Modify: `worker/official-page-egress/deploy/jarvis-official-page-egress.service`
+- Modify: `worker/official-page-egress/deploy/README.md`
+- Test: `worker/official-page-egress/oidc-auth.spec.mjs` or a dedicated TLS test file
+
+**Interfaces:**
+- Replace the loopback HTTP server with an HTTPS server on `127.0.0.1:8787`.
+- Load an ephemeral origin certificate/key and a separate client-CA trust bundle through systemd credentials.
+- Require `requestCert: true`, `rejectUnauthorized: true`, TLS 1.2+, and the expected client certificate identity.
+- Configure the VPC Service with the origin CA, client certificate, and `cert_verification_mode: "verify_full"`; Worker fetches `https://localhost` through the VPC binding.
+- Keep OIDC checks in place; mTLS is an additional transport gate, not a replacement.
+
+- [ ] **Step 1: Add tests for missing client certificate, untrusted client CA, wrong client identity, wrong server CA, and hostname mismatch.**
+- [ ] **Step 2: Run Node 26 TLS tests and confirm each negative case fails closed before application handling.**
+- [ ] **Step 3: Implement HTTPS+mTLS server startup and systemd credential loading; remove loopback plaintext HTTP.**
+- [ ] **Step 4: Add a configuration test proving the VPC Service uses `verify_full`, the expected origin CA, and the client certificate.**
+- [ ] **Step 5: Commit the mTLS boundary.**
+
+### Task 5: Create a separate staging Worker
 
 **Files:**
 - Create: `worker/official-page-egress-staging/wrangler.toml`
@@ -112,7 +135,7 @@
 - [ ] **Step 4: Type-check and dry-run the staging Worker configuration with a generated temporary VPC service ID; inspect the bindings list for absence of production resources.**
 - [ ] **Step 5: Commit the isolated staging Worker.**
 
-### Task 5: Add ephemeral live qualification and cleanup
+### Task 6: Add ephemeral live qualification and cleanup
 
 **Files:**
 - Create: `.github/workflows/official-page-egress-staging.yml`
@@ -122,11 +145,11 @@
 **Interfaces:**
 - Trigger: manual-only `workflow_dispatch`; never production deploy.
 - Preflight Cloudflare API permissions before creating any resource.
-- Create one temporary remotely managed Tunnel and one VPC Service targeting loopback port 8787.
+- Create one temporary remotely managed Tunnel and one VPC Service targeting the loopback hostname `localhost` and HTTPS port 8787, with `verify_full`, a temporary origin CA, and a temporary mTLS client certificate.
 - Start the Node 26 service and Cloudflare Tunnel connector on the ephemeral runner; install firewall before service start.
 - Deploy only the dedicated staging Worker with the temporary VPC service ID and staging bearer secret.
 - Run all required positive and negative qualification cases.
-- In an unconditional cleanup step, delete the temporary staging Worker, VPC Service, and Tunnel; redact all credentials and tokens from logs.
+- In an unconditional cleanup step, delete the temporary staging Worker, VPC Service, Tunnel, and both uploaded certificate resources; redact all credentials and tokens from logs.
 
 - [ ] **Step 1: Add a dry-run/preflight test for API permissions, unique resource naming, and unconditional cleanup behavior.**
 - [ ] **Step 2: Run CI validation and confirm the new workflow checks fail until the staging harness is implemented.**
