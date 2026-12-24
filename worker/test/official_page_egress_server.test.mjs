@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertSupportedNodeRuntime, createEgressServer } from "../official-page-egress/src/server.mjs";
@@ -13,16 +13,23 @@ test("standalone egress service refuses unsupported Node.js runtimes", () => {
   assert.throws(() => assertSupportedNodeRuntime("22.20.0"), /requires Node\.js 26/i);
   assert.throws(() => assertSupportedNodeRuntime("27.0.0"), /requires Node\.js 26/i);
 });
-const VALID_WORKER_TOKEN = "header.payload.signature";
-function authHeaders({ nonce = randomBytes(16).toString("hex"), token = VALID_WORKER_TOKEN } = {}) {
+let issuedTokenCount = 0;
+const tokenJtis = new Map();
+function authHeaders({ nonce = randomBytes(16).toString("hex"), token } = {}) {
+  if (typeof token !== "string") {
+    issuedTokenCount++;
+    token = "header.payload-" + issuedTokenCount + ".signature";
+    tokenJtis.set(token, "00000000-0000-4000-8000-" + String(issuedTokenCount).padStart(12, "0"));
+  }
   return { "content-type": "application/json", authorization: "Bearer " + token, "x-jarvis-request-nonce": nonce };
 }
 async function withServer(options, run) {
   const server = createEgressServer({
     allowInsecureTestTransport: true,
     verifyWorkerToken: async (token) => {
-      if (token !== VALID_WORKER_TOKEN) throw new Error("Invalid Worker token");
-      return { sub: "worker:test", execution: "deployed" };
+      const jti = tokenJtis.get(token);
+      if (!jti) throw new Error("Invalid Worker token");
+      return { sub: "worker:test", execution: "deployed", jti };
     },
     ...options,
   });
@@ -67,12 +74,30 @@ test("rejects malformed request nonces before invoking the fetcher", async () =>
   });
 });
 
-test("rejects nonce replay", async () => {
+test("rejects request nonce replay even when a fresh OIDC token is presented", async () => {
   await withServer({ fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }) }, async (base) => {
     const body = JSON.stringify({ url: "https://docs.example.com/" });
     const headers = authHeaders();
     assert.equal((await post(base, body, headers)).status, 200);
-    assert.equal((await post(base, body, headers)).status, 409);
+    const freshTokenSameNonce = authHeaders({ nonce: headers["x-jarvis-request-nonce"] });
+    assert.equal((await post(base, body, freshTokenSameNonce)).status, 409);
+  });
+});
+
+test("rejects OIDC token jti replay even when the request nonce changes", async () => {
+  let calls = 0;
+  await withServer({
+    fetchPage: async (url) => {
+      calls++;
+      return { finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") };
+    },
+  }, async (base) => {
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    const first = authHeaders();
+    assert.equal((await post(base, body, first)).status, 200);
+    const replayedToken = { ...first, "x-jarvis-request-nonce": randomBytes(16).toString("hex") };
+    assert.equal((await post(base, body, replayedToken)).status, 409);
+    assert.equal(calls, 1);
   });
 });
 
@@ -135,7 +160,25 @@ test("nonce replay protection survives service restart with a durable store", as
       assert.equal((await post(base, body, headers)).status, 200);
     });
     await withServer({ nonceStoreFile, fetchPage: async () => { throw new Error("replayed request must not execute"); } }, async (base) => {
-      assert.equal((await post(base, body, headers)).status, 409);
+      const freshTokenSameNonce = authHeaders({ nonce: headers["x-jarvis-request-nonce"] });
+      assert.equal((await post(base, body, freshTokenSameNonce)).status, 409);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("nonce store initialization preserves permissions on an existing parent directory", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-parent-mode-"));
+  const nonceStoreFile = join(directory, "nonces.jsonl");
+  await chmod(directory, 0o755);
+  try {
+    await withServer({
+      nonceStoreFile,
+      fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }),
+    }, async (_base, server) => {
+      await server.nonceStoreReady;
+      assert.equal((await stat(directory)).mode & 0o777, 0o755);
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -218,6 +261,7 @@ test("nonce replay remains rejected through the full five-minute OIDC token life
     const headers = authHeaders({ nonce: "a".repeat(32) });
     assert.equal((await post(base, body, headers)).status, 200);
     now += 359_000;
-    assert.equal((await post(base, body, headers)).status, 409);
+    const freshTokenSameNonce = authHeaders({ nonce: headers["x-jarvis-request-nonce"] });
+    assert.equal((await post(base, body, freshTokenSameNonce)).status, 409);
   });
 });

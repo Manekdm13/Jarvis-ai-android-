@@ -12,6 +12,7 @@ const REQUIRED_PERMISSIONS = [
   { label: "Workers VPC Service creation", alternatives: ["Connectivity Directory Admin"] },
   { label: "mTLS certificate upload", alternatives: ["Account: SSL and Certificates Write"] },
   { label: "staging Worker deployment and deletion", alternatives: ["Workers Scripts Write", "Workers Admin", "Workers Editor", "Individual Workers Admin", "Individual Workers Editor"] },
+  { label: "read-only inspection of the staging account API token policy", alternatives: ["Account API Tokens Read"] },
 ];
 
 function envConfig(env = process.env, requireApiToken = true) {
@@ -29,6 +30,7 @@ function envConfig(env = process.env, requireApiToken = true) {
   const suffix = runId + "-" + attempt;
   return {
     accountId,
+    productionAccountId: env.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID || "",
     token: token || "",
     workerName,
     tunnelName: "jarvis-egress-staging-tunnel-" + suffix,
@@ -42,13 +44,172 @@ function envConfig(env = process.env, requireApiToken = true) {
   };
 }
 
+export function resolveAccountPermissionIds(availableGroups, names) {
+  if (!Array.isArray(availableGroups) || !Array.isArray(names)) {
+    throw new Error("Cloudflare permission group catalogue is invalid");
+  }
+  const resolved = new Map();
+  for (const name of new Set(names)) {
+    const matches = availableGroups.filter((group) =>
+      group?.name === name &&
+      typeof group.id === "string" &&
+      /^[a-f0-9]{32}$/i.test(group.id) &&
+      group.is_selectable !== false &&
+      Array.isArray(group.scopes) &&
+      group.scopes.includes("com.cloudflare.api.account"));
+    const ids = [...new Set(matches.map((group) => group.id))];
+    if (ids.length > 1 || matches.length > 1) {
+      throw new Error("Cloudflare account permission group is ambiguous: " + name);
+    }
+    if (matches.length === 1 && matches[0].is_selectable === true) {
+      resolved.set(name, matches[0].id);
+    }
+  }
+  return resolved;
+}
+
+export function selectRequiredPermissionIds(requirements, permissionIds) {
+  if (!Array.isArray(requirements) || requirements.length < 1 ||
+      !(permissionIds instanceof Map)) {
+    throw new Error("Required Cloudflare permission selection is invalid");
+  }
+  const selected = [];
+  for (const requirement of requirements) {
+    if (!requirement || typeof requirement.label !== "string" ||
+        !Array.isArray(requirement.alternatives) || requirement.alternatives.length < 1) {
+      throw new Error("Required Cloudflare permission definition is invalid");
+    }
+    const name = requirement.alternatives.find((candidate) =>
+      typeof candidate === "string" && typeof permissionIds.get(candidate) === "string");
+    if (!name) {
+      throw new Error("Cloudflare staging token is missing a selectable account permission for " +
+        requirement.label + " [" + requirement.alternatives.join(" OR ") + "]");
+    }
+    selected.push({ label: requirement.label, name, id: permissionIds.get(name) });
+  }
+  return selected;
+}
+
+export async function loadAccountPermissionGroupIds(config, names, fetchImpl = fetch, tokenType = "user") {
+  if (!Array.isArray(names) || names.length < 1 || names.length > 64 ||
+      typeof fetchImpl !== "function" || !["user", "account"].includes(tokenType) ||
+      names.some((name) => typeof name !== "string" || !name.trim())) {
+    throw new Error("Cloudflare permission group lookup is invalid");
+  }
+  const uniqueNames = [...new Set(names)];
+  const endpoint = tokenType === "account"
+    ? accountPath(config, "/tokens/permission_groups")
+    : "/user/tokens/permission_groups";
+  const groups = await Promise.all(uniqueNames.map((name) => {
+    const query = new URLSearchParams({
+      scope: "com.cloudflare.api.account",
+      name,
+    });
+    return cloudflareApi(config, "GET", endpoint + "?" + query, undefined, fetchImpl);
+  }));
+  if (groups.some((items) => !Array.isArray(items))) {
+    throw new Error("Cloudflare permission group lookup returned an invalid response");
+  }
+  return resolveAccountPermissionIds(groups.flat(), uniqueNames);
+}
+
+export async function inspectCloudflareApiToken(config, fetchImpl = fetch) {
+  if (typeof fetchImpl !== "function") throw new Error("Cloudflare token inspection transport is invalid");
+  const preferred = config.token.startsWith("cfat_") ? "account"
+    : config.token.startsWith("cfut_") ? "user" : null;
+  const candidates = preferred ? [preferred] : ["user", "account"];
+  const failures = [];
+  for (const tokenType of candidates) {
+    const verifyPath = tokenType === "account"
+      ? accountPath(config, "/tokens/verify")
+      : "/user/tokens/verify";
+    let verified;
+    try {
+      verified = await cloudflareApi(config, "GET", verifyPath, undefined, fetchImpl);
+    } catch {
+      failures.push(tokenType + " token verification failed");
+      continue;
+    }
+    if (verified?.status !== "active" || typeof verified.id !== "string" ||
+        !/^[a-f0-9]{32}$/i.test(verified.id)) {
+      failures.push(tokenType + " token is not active");
+      continue;
+    }
+    const detailsPath = tokenType === "account"
+      ? accountPath(config, "/tokens/" + encodeURIComponent(verified.id))
+      : "/user/tokens/" + encodeURIComponent(verified.id);
+    let details;
+    try {
+      details = await cloudflareApi(config, "GET", detailsPath, undefined, fetchImpl);
+    } catch {
+      const access = tokenType === "account"
+        ? "Account API Tokens Read or Account API Tokens Write"
+        : "API Tokens Read or API Tokens Write";
+      throw new Error("Permission preflight cannot inspect this " + tokenType +
+        " token's policy; grant " + access + ", then retry");
+    }
+    if (!Array.isArray(details?.policies)) {
+      const access = tokenType === "account"
+        ? "Account API Tokens Read or Account API Tokens Write"
+        : "API Tokens Read or API Tokens Write";
+      throw new Error("Cloudflare " + tokenType + " token policy details are unavailable; grant " + access);
+    }
+    return { tokenType, tokenId: verified.id, policies: details.policies };
+  }
+  throw new Error("Cloudflare API token must be an active User API Token or Account API Token. " +
+    failures.join("; "));
+}
+
+export function validateStagingAccountIsolation(stagingAccountId, productionAccountId) {
+  if (!ACCOUNT_PATTERN.test(String(stagingAccountId || "")) ||
+      !ACCOUNT_PATTERN.test(String(productionAccountId || ""))) {
+    throw new Error("Separate staging and production Cloudflare account IDs must both be configured");
+  }
+  if (stagingAccountId.toLowerCase() === productionAccountId.toLowerCase()) {
+    throw new Error("Refusing to use the production Cloudflare account for ephemeral staging");
+  }
+  return true;
+}
+
+export function validateAccountOwnedTokenPolicyScope(policies, stagingAccountId, allowedPermissionIds) {
+  if (!Array.isArray(policies) || !Array.isArray(allowedPermissionIds) ||
+      allowedPermissionIds.length < 1 || allowedPermissionIds.some((id) => typeof id !== "string")) {
+    throw new Error("Cloudflare account token policy scope is invalid");
+  }
+  const stagingResource = "com.cloudflare.api.account." + stagingAccountId;
+  const allowed = new Set(allowedPermissionIds);
+  const allowPolicies = policies.filter((policy) => policy?.effect === "allow");
+  if (allowPolicies.length < 1) throw new Error("Cloudflare staging token has no explicit allow policy");
+  for (const policy of allowPolicies) {
+    const resources = policy?.resources || {};
+    const keys = Object.keys(resources);
+    const groups = policy?.permission_groups;
+    if (keys.length !== 1 || keys[0] !== stagingResource || resources[stagingResource] !== "*" ||
+        !Array.isArray(groups) || groups.length < 1 ||
+        groups.some((group) => typeof group?.id !== "string" || !allowed.has(group.id))) {
+      throw new Error("Cloudflare staging token grants an unapproved account, resource, or permission scope");
+    }
+  }
+  return true;
+}
+
 export function hasAccountPermission(policies, alternatives, accountId) {
   const accountResource = "com.cloudflare.api.account." + accountId;
+  const applies = (policy, includeAllAccounts) => {
+    const resources = policy?.resources || {};
+    const scoped = resources[accountResource] === "*" ||
+      (includeAllAccounts && resources["com.cloudflare.api.account.*"] === "*");
+    return scoped &&
+      alternatives.some((id) => (policy.permission_groups || []).some((group) => group?.id === id));
+  };
+  // Cloudflare evaluates explicit DENY policies before explicit ALLOW policies.
+  // A deny scoped to every account overrides an otherwise account-specific allow.
+  if (Array.isArray(policies) && policies.some((policy) =>
+    policy?.effect === "deny" && applies(policy, true))) {
+    return false;
+  }
   return Array.isArray(policies) && policies.some((policy) =>
-    policy?.effect === "allow" &&
-    Object.prototype.hasOwnProperty.call(policy.resources || {}, accountResource) &&
-    alternatives.some((name) => (policy.permission_groups || []).some((group) => group?.name === name))
-  );
+    policy?.effect === "allow" && applies(policy, false));
 }
 
 export function buildVPCServicePayload({ name, tunnelId, originCaId, clientCertificateId }) {
@@ -110,6 +271,7 @@ async function cloudflareApi(config, method, path, body, fetchImpl = fetch) {
     method,
     headers: { authorization: "Bearer " + config.token, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
     signal: AbortSignal.timeout(20_000),
   });
   let payload;
@@ -126,37 +288,69 @@ function accountPath(config, suffix) {
   return "/accounts/" + config.accountId + suffix;
 }
 
-async function listResources(config) {
+export async function listAllPages(config, path, {
+  perPage,
+  maxPages = 100,
+  fetchImpl = fetch,
+} = {}) {
+  if (!Number.isInteger(perPage) || perPage < 1 || perPage > 1000 ||
+      !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 1000 ||
+      typeof fetchImpl !== "function") {
+    throw new Error("Cloudflare pagination configuration is invalid");
+  }
+  const base = new URL(API_ROOT + path);
+  const apiOrigin = new URL(API_ROOT);
+  if (base.origin !== apiOrigin.origin || !base.pathname.startsWith(apiOrigin.pathname + "/")) {
+    throw new Error("Cloudflare API pagination URL is outside the approved API root");
+  }
+  const items = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const url = new URL(base.href);
+    url.searchParams.set("page", String(page));
+    url.searchParams.set("per_page", String(perPage));
+    const requestPath = url.pathname.slice(apiOrigin.pathname.length) + url.search;
+    const result = await cloudflareApi(config, "GET", requestPath, undefined, fetchImpl);
+    if (!Array.isArray(result) || result.length > perPage) {
+      throw new Error("Cloudflare API returned an invalid paginated resource list");
+    }
+    items.push(...result);
+    if (result.length < perPage) return items;
+  }
+  throw new Error("Cloudflare API pagination exceeded the configured safety limit");
+}
+
+export async function listResources(config, fetchImpl = fetch) {
   const [tunnels, certificates, services, workers] = await Promise.all([
-    cloudflareApi(config, "GET", accountPath(config, "/cfd_tunnel?per_page=1000&is_deleted=false0")),
-    cloudflareApi(config, "GET", accountPath(config, "/mtls_certificates?per_page=10000")),
-    cloudflareApi(config, "GET", accountPath(config, "/connectivity/directory/services?per_page=10000")),
-    cloudflareApi(config, "GET", accountPath(config, "/workers/workers?per_page=100&order_by=created_on&order=desc&order_by=created_on&order=desc")),
+    listAllPages(config, accountPath(config, "/cfd_tunnel?is_deleted=false"), { perPage: 1000, fetchImpl }),
+    listAllPages(config, accountPath(config, "/mtls_certificates"), { perPage: 1000, fetchImpl }),
+    listAllPages(config, accountPath(config, "/connectivity/directory/services"), { perPage: 1000, fetchImpl }),
+    listAllPages(config, accountPath(config, "/workers/workers?order_by=created_on&order=desc"), { perPage: 100, fetchImpl }),
   ]);
-  return {
-    tunnels: Array.isArray(tunnels) ? tunnels : [],
-    certificates: Array.isArray(certificates) ? certificates : [],
-    services: Array.isArray(services) ? services : [],
-    workers: Array.isArray(workers) ? workers : [],
-  };
+  return { tunnels, certificates, services, workers };
 }
 
 async function preflight(config) {
-  const verified = await cloudflareApi(config, "GET", "/user/tokens/verify");
-  if (verified?.status !== "active" || typeof verified.id !== "string" || !verified.id) {
-    throw new Error("Cloudflare API token is not active");
+  validateStagingAccountIsolation(config.accountId, config.productionAccountId);
+  const token = await inspectCloudflareApiToken(config);
+  if (token.tokenType !== "account") {
+    throw new Error("Staging must use a dedicated Cloudflare Account API Token, not a user-owned token");
   }
-  let details;
-  try {
-    details = await cloudflareApi(config, "GET", "/user/tokens/" + encodeURIComponent(verified.id));
-  } catch {
-    throw new Error("Permission preflight cannot inspect this token's policy; grant API Tokens Read or API Tokens Write, then retry");
-  }
-  if (!Array.isArray(details?.policies)) throw new Error("Cloudflare token policy details are unavailable");
+  const permissionNames = [...new Set(REQUIRED_PERMISSIONS.flatMap((item) => item.alternatives))];
+  const permissionIds = await loadAccountPermissionGroupIds(config, permissionNames, fetch, token.tokenType);
+  // Select only the first (narrowest) available permission for each required capability.
+  // Do not allow a token to carry all broader fallback roles merely because they are
+  // listed as alternatives for compatibility with different account configurations.
+  const selectedPermissions = selectRequiredPermissionIds(REQUIRED_PERMISSIONS, permissionIds);
+  const allowedPermissionIds = [...new Set(selectedPermissions.map((item) => item.id))];
+  validateAccountOwnedTokenPolicyScope(token.policies, config.accountId, allowedPermissionIds);
   const missing = REQUIRED_PERMISSIONS
-    .filter((item) => !hasAccountPermission(details.policies, item.alternatives, config.accountId))
-    .map((item) => item.label + " [" + item.alternatives.join(" OR ") + "]");
-  if (missing.length) throw new Error("Cloudflare token is missing account-scoped permissions: " + missing.join("; "));
+    .filter((item) => !hasAccountPermission(
+      token.policies,
+      selectedPermissions.filter((selected) => selected.label === item.label).map((selected) => selected.id),
+      config.accountId,
+    ))
+    .map((item) => item.label);
+  if (missing.length) throw new Error("Cloudflare staging token is missing exact account-scoped permissions: " + missing.join("; "));
 
   const existing = await listResources(config);
   const collision = [
@@ -166,7 +360,7 @@ async function preflight(config) {
     existing.workers.some((item) => item.name === config.workerName),
   ].some(Boolean);
   if (collision) throw new Error("A resource with this exact staging run name already exists; refusing to overwrite it");
-  return { tokenId: verified.id, permissions: REQUIRED_PERMISSIONS.map((item) => item.label) };
+  return { tokenId: token.tokenId, tokenType: token.tokenType, permissions: REQUIRED_PERMISSIONS.map((item) => item.label) };
 }
 
 async function createResources(config, env = process.env) {
@@ -232,8 +426,8 @@ async function createResources(config, env = process.env) {
 
 async function getWorker(config, env = process.env) {
   const state = readState(config);
-  const workers = await cloudflareApi(config, "GET", accountPath(config, "/workers/workers?per_page=100&order_by=created_on&order=desc&order_by=created_on&order=desc"));
-  const worker = (Array.isArray(workers) ? workers : []).find((item) => item.name === config.workerName);
+  const workers = await listAllPages(config, accountPath(config, "/workers/workers?order_by=created_on&order=desc"), { perPage: 100 });
+  const worker = workers.find((item) => item.name === config.workerName);
   if (!worker || typeof worker.id !== "string" || !/^[a-f0-9]{32}$/i.test(worker.id)) {
     throw new Error("The deployed staging Worker ID was not found");
   }
@@ -245,11 +439,13 @@ async function getWorker(config, env = process.env) {
 
 export function validateStagingWorkerUrl(worker) {
   const value = worker?.subdomain?.url;
-  if (worker?.subdomain?.enabled !== true || worker?.subdomain?.previews_enabled === true || typeof value !== "string") {
-    throw new Error("The staging Worker has no enabled, preview-free workers.dev URL");
+  if (worker?.subdomain?.enabled !== true || worker?.subdomain?.previews_enabled !== false || typeof value !== "string") {
+    throw new Error("The staging Worker has no enabled, explicitly preview-disabled workers.dev URL");
   }
   const url = new URL(value);
-  if (url.protocol !== "https:" || !url.hostname.endsWith(".workers.dev") || url.pathname !== "/") {
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".workers.dev") ||
+      url.username || url.password || url.port !== "" || url.pathname !== "/" ||
+      url.search !== "" || url.hash !== "") {
     throw new Error("Cloudflare returned an unexpected staging Worker URL");
   }
   return url.origin;
@@ -276,8 +472,12 @@ async function waitForTunnel(config) {
 
 async function qualify(config, env = process.env) {
   const workerUrl = env.JARVIS_STAGING_WORKER_URL;
-  if (typeof workerUrl !== "string" || !workerUrl.startsWith("https://") || !workerUrl.endsWith(".workers.dev")) {
-    throw new Error("A verified staging workers.dev URL is required");
+  let parsedWorkerUrl;
+  try { parsedWorkerUrl = new URL(workerUrl); } catch { throw new Error("A verified staging workers.dev URL is required"); }
+  if (parsedWorkerUrl.protocol !== "https:" || !parsedWorkerUrl.hostname.endsWith(".workers.dev") ||
+      parsedWorkerUrl.username || parsedWorkerUrl.password || parsedWorkerUrl.port !== "" ||
+      parsedWorkerUrl.pathname !== "/" || parsedWorkerUrl.search !== "" || parsedWorkerUrl.hash !== "") {
+    throw new Error("A verified staging workers.dev origin is required");
   }
   const bearer = readFileSync(config.bearerFile, "utf8").trim();
   if (bearer.length < 32 || bearer.length > 256) throw new Error("Staging bearer secret is invalid");
@@ -293,9 +493,13 @@ async function qualify(config, env = process.env) {
       method: "POST",
       headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
       body: JSON.stringify({ case: name }),
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
-    const result = await response.json().catch(() => null);
+    if (response.status !== 200 || new URL(response.url).origin !== parsedWorkerUrl.origin) {
+      throw new Error("Live staging qualification returned an unexpected response origin or status");
+    }
+    const result = await readBoundedJsonResponse(response);
     if (!response.ok || result?.passed !== true || result?.testCase !== name ||
         result?.expectedStatus !== expectedStatus || result?.upstreamStatus !== expectedStatus) {
       throw new Error("Live staging qualification failed for case " + name);
@@ -311,52 +515,175 @@ async function qualify(config, env = process.env) {
   }
 }
 
+export function verifyStagingResourceIdentity(resource, {
+  id,
+  name,
+  idField = "id",
+  additionalCheck,
+} = {}) {
+  if (!resource || typeof id !== "string" || !id ||
+      typeof name !== "string" || !name ||
+      typeof idField !== "string" || !idField ||
+      resource[idField] !== id || resource.name !== name ||
+      (additionalCheck !== undefined &&
+        (typeof additionalCheck !== "function" || additionalCheck(resource) !== true))) {
+    throw new Error("Cloudflare resource identity does not match the exact JARVIS staging resource");
+  }
+  return true;
+}
+
+async function deleteVerifiedResource(config, {
+  id,
+  name,
+  label,
+  getPath,
+  deletePath,
+  idField = "id",
+  additionalCheck,
+}) {
+  let resource;
+  try {
+    resource = await cloudflareApi(config, "GET", getPath);
+  } catch (error) {
+    if (String(error?.message || "").includes("HTTP 404")) {
+      console.log("Staging resource already absent: " + label);
+      return;
+    }
+    throw error;
+  }
+  verifyStagingResourceIdentity(resource, { id, name, idField, additionalCheck });
+  await deleteIfPresent(config, "DELETE", deletePath, label);
+}
+
+export async function readBoundedJsonResponse(response, maxBytes = 16 * 1024) {
+  if (!response || !Number.isSafeInteger(maxBytes) || maxBytes < 1 ||
+      !response.headers || typeof response.headers.get !== "function" ||
+      !response.body || typeof response.body.getReader !== "function") {
+    throw new Error("Staging qualification response is invalid");
+  }
+  const contentType = response.headers.get("content-type") || "";
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
+    throw new Error("Staging qualification returned an unexpected content type");
+  }
+  const declaredLength = response.headers.get("content-length");
+  if (declaredLength !== null &&
+      (!/^[0-9]+$/.test(declaredLength) || Number(declaredLength) > maxBytes)) {
+    throw new Error("Staging qualification response exceeds the size limit");
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("Staging qualification response exceeds the size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error("Staging qualification returned invalid JSON");
+  }
+}
+
+
 async function cleanup(config) {
   const state = readState(config);
   const errors = [];
-  const safeList = async (path, label) => {
+  const safeList = async (path, label, perPage) => {
     try {
-      const result = await cloudflareApi(config, "GET", accountPath(config, path));
-      return Array.isArray(result) ? result : [];
+      return await listAllPages(config, accountPath(config, path), { perPage });
     } catch {
       errors.push("could not list " + label + " during cleanup");
       return [];
     }
   };
+  const attemptDelete = async (label, action) => {
+    try { await action(); }
+    catch { errors.push(label + " deletion failed or resource identity could not be verified"); }
+  };
 
-  const workers = state.workerId ? [] : await safeList("/workers/workers?per_page=100&order_by=created_on&order=desc&order_by=created_on&order=desc", "Workers");
+  const workers = state.workerId ? [] : await safeList("/workers/workers?order_by=created_on&order=desc", "Workers", 100);
   const worker = workers.find((item) => item.name === config.workerName);
   const workerId = state.workerId || worker?.id;
   if (workerId) {
-    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)), "staging Worker"); }
-    catch { errors.push("staging Worker deletion failed"); }
+    await attemptDelete("staging Worker", () => deleteVerifiedResource(config, {
+      id: workerId,
+      name: config.workerName,
+      label: "staging Worker",
+      getPath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
+      deletePath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
+    }));
   }
 
-  const services = state.serviceId ? [] : await safeList("/connectivity/directory/services?per_page=10000", "VPC Services");
+  const services = state.serviceId ? [] : await safeList("/connectivity/directory/services", "VPC Services", 1000);
   const service = services.find((item) => item.name === config.serviceName);
   const serviceId = state.serviceId || service?.service_id || service?.id;
   if (serviceId) {
-    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)), "VPC Service"); }
-    catch { errors.push("VPC Service deletion failed"); }
+    await attemptDelete("VPC Service", () => deleteVerifiedResource(config, {
+      id: serviceId,
+      idField: "service_id",
+      name: config.serviceName,
+      label: "VPC Service",
+      getPath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
+      deletePath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
+      additionalCheck: (resource) =>
+        resource.type === "http" &&
+        resource.host?.hostname === "localhost" &&
+        resource.host?.resolver_network?.tunnel_id === state.tunnelId &&
+        resource.https_port === 8787 &&
+        resource.tls_settings?.cert_verification_mode === "verify_full" &&
+        resource.tls_settings?.certificate_authority === state.originCaId &&
+        resource.tls_settings?.client_certificate === state.clientCertificateId,
+    }));
   }
 
   const certificates = (state.clientCertificateId && state.originCaId)
-    ? [] : await safeList("/mtls_certificates?per_page=10000", "mTLS certificates");
+    ? [] : await safeList("/mtls_certificates", "mTLS certificates", 1000);
   const clientId = state.clientCertificateId || certificates.find((item) => item.name === config.clientCertName)?.id;
   const caId = state.originCaId || certificates.find((item) => item.name === config.originCaName)?.id;
-  for (const [id, label] of [[clientId, "mTLS client certificate"], [caId, "origin CA certificate"]]) {
+  for (const [id, name, label, isCa] of [
+    [clientId, config.clientCertName, "mTLS client certificate", false],
+    [caId, config.originCaName, "origin CA certificate", true],
+  ]) {
     if (id) {
-      try { await deleteIfPresent(config, "DELETE", accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)), label); }
-      catch { errors.push(label + " deletion failed"); }
+      await attemptDelete(label, () => deleteVerifiedResource(config, {
+        id,
+        name,
+        label,
+        getPath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
+        deletePath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
+        additionalCheck: (resource) => resource.ca === isCa && resource.type === "custom",
+      }));
     }
   }
 
-  const tunnels = state.tunnelId ? [] : await safeList("/cfd_tunnel?per_page=1000&is_deleted=false0", "Tunnels");
+  const tunnels = state.tunnelId ? [] : await safeList("/cfd_tunnel?is_deleted=false", "Tunnels", 1000);
   const tunnel = tunnels.find((item) => item.name === config.tunnelName);
   const tunnelId = state.tunnelId || tunnel?.id;
   if (tunnelId) {
-    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)), "Cloudflare Tunnel"); }
-    catch { errors.push("Cloudflare Tunnel deletion failed"); }
+    await attemptDelete("Cloudflare Tunnel", () => deleteVerifiedResource(config, {
+      id: tunnelId,
+      name: config.tunnelName,
+      label: "Cloudflare Tunnel",
+      getPath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
+      deletePath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
+      additionalCheck: (resource) => resource.config_src === "cloudflare" && resource.tun_type === "cfd_tunnel",
+    }));
   }
 
   if (errors.length) throw new Error("Ephemeral staging cleanup incomplete: " + errors.join("; "));

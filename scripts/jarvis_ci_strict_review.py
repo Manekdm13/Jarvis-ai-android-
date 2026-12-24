@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic pre-test CI review. Never executes project code."""
 from __future__ import annotations
-import json, os, re, subprocess, sys
+import gzip, hashlib, json, os, re, subprocess, sys, zlib
 from pathlib import Path
 from typing import Any
 from jarvis_patch_review import review_diff
@@ -9,6 +9,10 @@ _SHA=re.compile(r"^[0-9a-f]{40}$")
 _ZERO="0"*40
 _MAX_FILES=300
 _MAX_DIFF=4*1024*1024
+_MAX_COMPRESSED_LOCK=1024*1024
+_MAX_DECOMPRESSED_LOCK=16*1024*1024
+_REVIEWED_COMPRESSED_LOCK="worker/package-lock.json.gz"
+_REVIEWED_LOCK_SHA256="7ea72493d2bdb455577c0b0f412b63bd19b5e4f845584440ba422ef9ec9307d4"
 class StrictReviewError(RuntimeError): pass
 def valid_sha(value:Any)->bool: return isinstance(value,str) and bool(_SHA.fullmatch(value))
 def git(root:Path,*args:str)->subprocess.CompletedProcess[str]:
@@ -43,6 +47,49 @@ def review_range(event_name:str,payload:Any,root:Path)->tuple[str,str,bool]:
         hs,bs=h.stdout.strip(),b.stdout.strip(); require_commit(root,bs); require_commit(root,hs)
         return bs,hs,False
     raise StrictReviewError(f"Unsupported CI event for strict review: {event_name or '<empty>'}.")
+def verify_reviewed_compressed_lock(root:Path,changed:list[str])->str|None:
+    if _REVIEWED_COMPRESSED_LOCK not in changed:
+        return None
+    try:
+        lock_path=root/_REVIEWED_COMPRESSED_LOCK
+        if lock_path.stat().st_size>_MAX_COMPRESSED_LOCK:
+            raise StrictReviewError("Compressed Worker dependency lock exceeds the compressed-size limit.")
+        with gzip.open(lock_path,"rb") as stream:
+            lock_bytes=stream.read(_MAX_DECOMPRESSED_LOCK+1)
+            if len(lock_bytes)>_MAX_DECOMPRESSED_LOCK or stream.read(1):
+                raise StrictReviewError("Compressed Worker dependency lock exceeds the decompressed-size limit.")
+        digest=hashlib.sha256(lock_bytes).hexdigest()
+        if digest!=_REVIEWED_LOCK_SHA256:
+            raise StrictReviewError("Compressed Worker dependency lock does not match the reviewed SHA-256.")
+        lock=json.loads(lock_bytes.decode("utf-8"))
+        manifest=json.loads((root/"worker/package.json").read_text(encoding="utf-8"))
+    except StrictReviewError:
+        raise
+    except (OSError,EOFError,zlib.error,UnicodeError,json.JSONDecodeError) as exc:
+        raise StrictReviewError("Compressed Worker dependency lock could not be decompressed and parsed safely.") from exc
+    if not isinstance(lock,dict) or not isinstance(manifest,dict):
+        raise StrictReviewError("Compressed Worker dependency lock or manifest is not a JSON object.")
+    if lock.get("lockfileVersion")!=3 or lock.get("name")!="jarvis-ai-gateway":
+        raise StrictReviewError("Compressed Worker dependency lock has an unexpected npm lockfile identity or version.")
+    entries=lock.get("packages")
+    if not isinstance(entries,dict) or len(entries)<20:
+        raise StrictReviewError("Compressed Worker dependency lock package graph is incomplete.")
+    root_package=entries.get("")
+    if not isinstance(root_package,dict) or root_package.get("name")!=manifest.get("name") or \
+       root_package.get("dependencies")!=manifest.get("dependencies",{}) or \
+       root_package.get("devDependencies")!=manifest.get("devDependencies",{}):
+        raise StrictReviewError("Compressed Worker dependency lock root dependencies do not exactly match worker/package.json.")
+    for name,entry in entries.items():
+        if name=="":
+            continue
+        if not isinstance(name,str) or not name.startswith("node_modules/") or not isinstance(entry,dict):
+            raise StrictReviewError("Compressed Worker dependency lock contains an unsupported package entry.")
+        if not isinstance(entry.get("version"),str) or not isinstance(entry.get("resolved"),str) or \
+           not entry["resolved"].startswith("https://registry.npmjs.org/") or \
+           not isinstance(entry.get("integrity"),str) or not entry["integrity"].startswith("sha512-"):
+            raise StrictReviewError("Compressed Worker dependency lock contains an unpinned or unverified package entry.")
+    return f"Reviewed compressed Worker lock: {len(entries)-1} npm package entries, SHA-256 {digest}."
+
 def collect_review(root:Path,event_name:str,payload:Any)->list[dict[str,str]]:
     base,head,three=review_range(event_name,payload,root)
     rev=f"{base}...{head}" if three else f"{base} {head}"
@@ -68,9 +115,21 @@ def collect_review(root:Path,event_name:str,payload:Any)->list[dict[str,str]]:
     diff=git(root,"diff","--no-ext-diff","--no-color","--unified=0",*rev.split())
     if diff.returncode: raise StrictReviewError("Git could not generate a complete unified diff.")
     if len(diff.stdout.encode("utf-8"))>_MAX_DIFF: raise StrictReviewError(f"Unified diff exceeds the {_MAX_DIFF}-byte strict-review limit.")
+    compressed_lock_review=verify_reviewed_compressed_lock(root,changed)
     for line in diff.stdout.splitlines():
         if line.startswith(("Binary files ","GIT binary patch")):
-            findings.append({"rule":"binary_diff_unreviewable","path":"","detail":"Binary file changes cannot be inspected by the text-only strict reviewer."}); break
+            allowed_lock_binary=(
+                _REVIEWED_COMPRESSED_LOCK in changed and
+                line.startswith("Binary files ") and
+                bool(re.fullmatch(
+                    r"Binary files (?:/dev/null|a/worker/package-lock\.json\.gz) and (?:/dev/null|b/worker/package-lock\.json\.gz) differ",
+                    line,
+                ))
+            )
+            if not allowed_lock_binary:
+                findings.append({"rule":"binary_diff_unreviewable","path":"","detail":"Binary file changes cannot be inspected by the text-only strict reviewer."}); break
+    if compressed_lock_review:
+        print(compressed_lock_review)
     lfs_pointer_prefix = "version https://git-lfs." + "github.com/spec/v1"
     if any(line.startswith("+" + lfs_pointer_prefix) for line in diff.stdout.splitlines()):
         findings.append({"rule":"lfs_pointer_unreviewable","path":"","detail":"Git LFS object changes require separate artifact review."})

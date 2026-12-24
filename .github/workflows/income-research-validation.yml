@@ -60,8 +60,24 @@ jobs:
       - name: Validate manual staging workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; YAML.load_file("../.github/workflows/official-page-egress-staging.yml", aliases: true)'
-      - name: Install Worker dependencies
-        run: npm install --no-package-lock
+      - name: Test the narrowly scoped compressed lock strict-review exception
+        run: python3 ../scripts/tests/test_compressed_worker_lock_review.py
+      - name: Restore and verify the committed Worker dependency lock
+        run: |
+          set -euo pipefail
+          gzip --decompress --stdout package-lock.json.gz > package-lock.json
+          printf '%s  %s\n' '7ea72493d2bdb455577c0b0f412b63bd19b5e4f845584440ba422ef9ec9307d4' package-lock.json | sha256sum --check
+      - name: Install Worker dependencies from the committed lock
+        run: npm ci --no-audit --no-fund
+      - name: Audit complete Worker toolchain dependencies
+        run: npm audit --audit-level=high
+      - name: Export Worker dependency lock for review and commit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jarvis-worker-package-lock
+          path: worker/package-lock.json
+          if-no-files-found: error
+          retention-days: 3
       - name: Verify the exact pinned Wrangler CLI
         run: |
           node -e 'const p=JSON.parse(require("node:fs").readFileSync("node_modules/wrangler/package.json","utf8")); if(p.version!=="4.177.0") throw new Error("Unexpected Wrangler version: "+p.version); console.log("Verified Wrangler "+p.version)'

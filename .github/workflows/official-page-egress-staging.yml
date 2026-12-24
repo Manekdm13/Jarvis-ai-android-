@@ -63,16 +63,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for command in openssl iptables ip6tables curl sha256sum sudo useradd pkill node npm; do
+          for command in openssl iptables ip6tables curl sha256sum sudo useradd pkill pgrep node npm; do
             command -v "$command" >/dev/null || { echo "Missing required runner command: $command"; exit 1; }
           done
           sudo -n true
           cloudflared --version
           node --version
 
-      - name: Install Cloudflare Worker tooling before provisioning resources
+      - name: Restore and verify the committed Worker dependency lock
         working-directory: worker
-        run: npm install --no-package-lock
+        run: |
+          set -euo pipefail
+          gzip --decompress --stdout package-lock.json.gz > package-lock.json
+          printf '%s  %s\n' '7ea72493d2bdb455577c0b0f412b63bd19b5e4f845584440ba422ef9ec9307d4' package-lock.json | sha256sum --check
+
+      - name: Install locked and audited Cloudflare Worker tooling before provisioning
+        working-directory: worker
+        run: |
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
 
       - name: Verify the exact pinned Wrangler CLI
         working-directory: worker
@@ -98,8 +107,9 @@ jobs:
         id: cloudflare_preflight
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+          JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID: ${{ vars.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID || '062179a4bcf7eb2f04f18a486eae2994' }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs preflight
 
       - name: Generate one-run origin and client certificates
@@ -109,15 +119,15 @@ jobs:
       - name: Create temporary Tunnel, certificates, and VPC Service
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs create
 
       - name: Deploy staging Worker privately before exposing a route
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           node official-page-egress-staging/scripts/render-wrangler-config.mjs \
@@ -129,15 +139,15 @@ jobs:
       - name: Read the deployed Worker identity for exact OIDC verification
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs worker-id
 
       - name: Set the staging bearer secret while the Worker route is still disabled
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           node -e 'const fs=require("node:fs");const crypto=require("node:crypto");fs.writeFileSync(process.env.JARVIS_STAGING_BEARER_FILE,crypto.randomBytes(48).toString("base64url"),{mode:0o600})'
@@ -149,12 +159,12 @@ jobs:
       - name: Start HTTPS+mTLS egress origin under a dedicated unprivileged UID
         shell: bash
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           app_dir="/tmp/jarvis-egress-app-$GITHUB_RUN_ID"
           credentials_dir="/tmp/jarvis-egress-credentials-$GITHUB_RUN_ID"
-          nonce_file="/tmp/jarvis-egress-nonces-$GITHUB_RUN_ID.jsonl"
+          nonce_file="$credentials_dir/nonces.jsonl"
 
           sudo useradd --system --no-create-home --shell /usr/sbin/nologin jarvis-egress
           sudo install -d -o root -g root -m 0755 "$app_dir"
@@ -179,7 +189,7 @@ jobs:
             CREDENTIALS_DIRECTORY="$credentials_dir" \
             OFFICIAL_PAGE_EGRESS_OIDC_ISSUER="https://oidc.cloudflare.com/accounts/$CLOUDFLARE_ACCOUNT_ID" \
             OFFICIAL_PAGE_EGRESS_OIDC_AUDIENCE="jarvis-official-page-egress-staging" \
-            OFFICIAL_PAGE_EGRESS_WORKER_ID="$WORKER_ID" \
+            OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID="$WORKER_ID" \
             OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE="$nonce_file" \
             "$JARVIS_NODE26_BIN" "$app_dir/src/server.mjs" \
             > "$RUNNER_TEMP/jarvis-egress-node.log" 2>&1 &
@@ -211,8 +221,8 @@ jobs:
       - name: Wait for Cloudflare Tunnel health
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs wait-tunnel
 
       - name: Restore Node.js 22 for the public staging Worker
@@ -223,8 +233,8 @@ jobs:
       - name: Enable the protected workers.dev route only after origin and Tunnel are ready
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           node official-page-egress-staging/scripts/render-wrangler-config.mjs \
@@ -237,64 +247,91 @@ jobs:
       - name: Resolve the actual staging Worker URL and verify previews remain disabled
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs worker-url
 
       - name: Run live positive and negative egress qualification
         working-directory: worker
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: JARVIS_STAGING_WORKER_URL="$WORKER_URL" node official-page-egress-staging/scripts/cloudflare-staging.mjs qualify
 
       - name: Stop processes, remove firewall rules, and delete every ephemeral Cloudflare resource
         if: always() && steps.cloudflare_preflight.outcome == 'success'
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         shell: bash
         run: |
           set +e
           cleanup_status=0
           if [ -f "$RUNNER_TEMP/jarvis-cloudflared.pid" ]; then
             tunnel_pid="$(cat "$RUNNER_TEMP/jarvis-cloudflared.pid")"
-            kill -TERM "$tunnel_pid" 2>/dev/null || true
-            for attempt in $(seq 1 5); do
-              kill -0 "$tunnel_pid" 2>/dev/null || break
-              sleep 1
-            done
-            kill -KILL "$tunnel_pid" 2>/dev/null || true
-          fi
-          if id jarvis-egress >/dev/null 2>&1; then
-            sudo pkill -TERM -u jarvis-egress -f 'server.mjs' 2>/dev/null || true
-            sleep 2
-            sudo pkill -KILL -u jarvis-egress -f 'server.mjs' 2>/dev/null || true
-            egress_uid="$(id -u jarvis-egress)"
-            if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
-              sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+            if [ -r "/proc/$tunnel_pid/cmdline" ] && tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run"; then
+              kill -TERM "$tunnel_pid" 2>/dev/null || true
+              for attempt in $(seq 1 5); do
+                [ -r "/proc/$tunnel_pid/cmdline" ] || break
+                tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run" || break
+                sleep 1
+              done
+              if [ -r "/proc/$tunnel_pid/cmdline" ] && tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run"; then
+                kill -KILL "$tunnel_pid" 2>/dev/null || true
+                sleep 1
+                if [ -r "/proc/$tunnel_pid/cmdline" ] && tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run"; then
+                  echo "Cloudflared connector did not stop cleanly."
+                  cleanup_status=1
+                fi
+              fi
             fi
-            if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
-              sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
-            fi
-            if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT 2>/dev/null; then
-              sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT || cleanup_status=1
-            fi
-            if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT 2>/dev/null; then
-              sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT || cleanup_status=1
-            fi
-            if sudo iptables -S JARVIS_EGRESS_OUT >/dev/null 2>&1; then
-              sudo iptables -F JARVIS_EGRESS_OUT && sudo iptables -X JARVIS_EGRESS_OUT || cleanup_status=1
-            fi
-            if sudo ip6tables -S JARVIS_EGRESS6_OUT >/dev/null 2>&1; then
-              sudo ip6tables -F JARVIS_EGRESS6_OUT && sudo ip6tables -X JARVIS_EGRESS6_OUT || cleanup_status=1
-            fi
-            sudo userdel jarvis-egress || cleanup_status=1
           fi
 
-          sudo rm -rf "/tmp/jarvis-egress-app-$GITHUB_RUN_ID" \
-            "/tmp/jarvis-egress-credentials-$GITHUB_RUN_ID" \
-            "/tmp/jarvis-egress-nonces-$GITHUB_RUN_ID.jsonl" || cleanup_status=1
+          egress_cleanup_safe=1
+          if id jarvis-egress >/dev/null 2>&1; then
+            egress_uid="$(id -u jarvis-egress)"
+            sudo pkill -TERM -u "$egress_uid" -x node 2>/dev/null || true
+            sleep 2
+            sudo pkill -KILL -u "$egress_uid" -x node 2>/dev/null || true
+            if sudo pgrep -u "$egress_uid" -x node >/dev/null 2>&1; then
+              echo "Egress Node process remains alive; retaining fail-closed firewall DROP guards and credentials."
+              if ! sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo iptables -I OUTPUT 1 -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              if ! sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              egress_cleanup_safe=0
+              cleanup_status=1
+            else
+              if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT 2>/dev/null; then
+                sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT || cleanup_status=1
+              fi
+              if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT 2>/dev/null; then
+                sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT || cleanup_status=1
+              fi
+              if sudo iptables -S JARVIS_EGRESS_OUT >/dev/null 2>&1; then
+                sudo iptables -F JARVIS_EGRESS_OUT && sudo iptables -X JARVIS_EGRESS_OUT || cleanup_status=1
+              fi
+              if sudo ip6tables -S JARVIS_EGRESS6_OUT >/dev/null 2>&1; then
+                sudo ip6tables -F JARVIS_EGRESS6_OUT && sudo ip6tables -X JARVIS_EGRESS6_OUT || cleanup_status=1
+              fi
+              sudo userdel jarvis-egress || cleanup_status=1
+            fi
+          fi
+
+          if [ "$egress_cleanup_safe" -eq 1 ]; then
+            sudo rm -rf "/tmp/jarvis-egress-app-$GITHUB_RUN_ID" \
+              "/tmp/jarvis-egress-credentials-$GITHUB_RUN_ID" \
+              || cleanup_status=1
+            rm -rf "$JARVIS_EGRESS_CERT_DIR" || cleanup_status=1
+          fi
           rm -f "$RUNNER_TEMP/jarvis-cloudflared.pid" "$RUNNER_TEMP/jarvis-egress-node.pid"
           rm -f "$RUNNER_TEMP/jarvis-egress-node.log" "$RUNNER_TEMP/jarvis-cloudflared.log"
           rm -f "$JARVIS_TUNNEL_TOKEN_FILE" "$JARVIS_STAGING_BEARER_FILE"
@@ -303,7 +340,6 @@ jobs:
           node official-page-egress-staging/scripts/cloudflare-staging.mjs cleanup
           cloudflare_cleanup_status=$?
           if [ "$cloudflare_cleanup_status" -ne 0 ]; then cleanup_status=1; fi
-          rm -rf "$JARVIS_EGRESS_CERT_DIR" || cleanup_status=1
           if [ "$cleanup_status" -ne 0 ]; then
             cp "$JARVIS_EGRESS_STATE_FILE" "$GITHUB_WORKSPACE/jarvis-egress-staging-cleanup-state.json" 2>/dev/null || true
             echo "Staging cleanup did not complete; any remaining resource IDs will be retained as a workflow artifact."
