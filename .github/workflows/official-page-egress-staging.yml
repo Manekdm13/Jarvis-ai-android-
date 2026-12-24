@@ -107,8 +107,9 @@ jobs:
         id: cloudflare_preflight
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+          JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID: ${{ vars.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs preflight
 
       - name: Generate one-run origin and client certificates
@@ -118,15 +119,15 @@ jobs:
       - name: Create temporary Tunnel, certificates, and VPC Service
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs create
 
       - name: Deploy staging Worker privately before exposing a route
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           node official-page-egress-staging/scripts/render-wrangler-config.mjs \
@@ -138,15 +139,15 @@ jobs:
       - name: Read the deployed Worker identity for exact OIDC verification
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs worker-id
 
       - name: Set the staging bearer secret while the Worker route is still disabled
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           node -e 'const fs=require("node:fs");const crypto=require("node:crypto");fs.writeFileSync(process.env.JARVIS_STAGING_BEARER_FILE,crypto.randomBytes(48).toString("base64url"),{mode:0o600})'
@@ -158,7 +159,7 @@ jobs:
       - name: Start HTTPS+mTLS egress origin under a dedicated unprivileged UID
         shell: bash
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           app_dir="/tmp/jarvis-egress-app-$GITHUB_RUN_ID"
@@ -220,8 +221,8 @@ jobs:
       - name: Wait for Cloudflare Tunnel health
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs wait-tunnel
 
       - name: Restore Node.js 22 for the public staging Worker
@@ -232,8 +233,8 @@ jobs:
       - name: Enable the protected workers.dev route only after origin and Tunnel are ready
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           node official-page-egress-staging/scripts/render-wrangler-config.mjs \
@@ -246,22 +247,22 @@ jobs:
       - name: Resolve the actual staging Worker URL and verify previews remain disabled
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: node official-page-egress-staging/scripts/cloudflare-staging.mjs worker-url
 
       - name: Run live positive and negative egress qualification
         working-directory: worker
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         run: JARVIS_STAGING_WORKER_URL="$WORKER_URL" node official-page-egress-staging/scripts/cloudflare-staging.mjs qualify
 
       - name: Stop processes, remove firewall rules, and delete every ephemeral Cloudflare resource
         if: always() && steps.cloudflare_preflight.outcome == 'success'
         working-directory: worker
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }}
         shell: bash
         run: |
           set +e
