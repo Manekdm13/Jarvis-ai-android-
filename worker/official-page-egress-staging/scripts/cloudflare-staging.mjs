@@ -42,6 +42,27 @@ function envConfig(env = process.env, requireApiToken = true) {
   };
 }
 
+export function resolveAccountPermissionIds(availableGroups, names) {
+  if (!Array.isArray(availableGroups) || !Array.isArray(names)) {
+    throw new Error("Cloudflare permission group catalogue is invalid");
+  }
+  const resolved = new Map();
+  for (const name of new Set(names)) {
+    const matches = availableGroups.filter((group) =>
+      group?.name === name &&
+      typeof group.id === "string" &&
+      /^[a-f0-9]{32}$/i.test(group.id) &&
+      Array.isArray(group.scopes) &&
+      group.scopes.includes("com.cloudflare.api.account"));
+    const ids = [...new Set(matches.map((group) => group.id))];
+    if (ids.length !== 1) {
+      throw new Error("Cloudflare account permission group is missing or ambiguous: " + name);
+    }
+    resolved.set(name, ids[0]);
+  }
+  return resolved;
+}
+
 export function hasAccountPermission(policies, alternatives, accountId) {
   const accountResource = "com.cloudflare.api.account." + accountId;
   const applies = (policy, includeAllAccounts) => {
@@ -49,7 +70,7 @@ export function hasAccountPermission(policies, alternatives, accountId) {
     const scoped = resources[accountResource] === "*" ||
       (includeAllAccounts && resources["com.cloudflare.api.account.*"] === "*");
     return scoped &&
-      alternatives.some((name) => (policy.permission_groups || []).some((group) => group?.name === name));
+      alternatives.some((id) => (policy.permission_groups || []).some((group) => group?.id === id));
   };
   // Cloudflare evaluates explicit DENY policies before explicit ALLOW policies.
   // A deny scoped to every account overrides an otherwise account-specific allow.
@@ -190,8 +211,15 @@ async function preflight(config) {
     throw new Error("Permission preflight cannot inspect this token's policy; grant API Tokens Read or API Tokens Write, then retry");
   }
   if (!Array.isArray(details?.policies)) throw new Error("Cloudflare token policy details are unavailable");
+  const permissionNames = [...new Set(REQUIRED_PERMISSIONS.flatMap((item) => item.alternatives))];
+  const catalogue = await cloudflareApi(config, "GET", "/user/tokens/permission_groups?scope=com.cloudflare.api.account");
+  const permissionIds = resolveAccountPermissionIds(catalogue, permissionNames);
   const missing = REQUIRED_PERMISSIONS
-    .filter((item) => !hasAccountPermission(details.policies, item.alternatives, config.accountId))
+    .filter((item) => !hasAccountPermission(
+      details.policies,
+      item.alternatives.map((name) => permissionIds.get(name)),
+      config.accountId,
+    ))
     .map((item) => item.label + " [" + item.alternatives.join(" OR ") + "]");
   if (missing.length) throw new Error("Cloudflare token is missing account-scoped permissions: " + missing.join("; "));
 
