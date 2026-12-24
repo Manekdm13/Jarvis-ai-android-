@@ -30,7 +30,9 @@ Make the free-first Cloudflare Worker official-page reader internally consistent
 
 - The Worker rejects IP literals, unsafe URL forms, unsafe or empty A/AAAA answer sets, cross-host redirects, unsupported content types, compressed responses, and bodies above 1 MiB.
 - Cloudflare's deployed global Fetch independently blocks direct IP literals and fetch destinations resolving to private, loopback, link-local, broadcast, and internal Cloudflare address ranges.
-- The DNS preflight rejects IANA special-purpose ranges in addition to the platform checks, but it does not pin the subsequent Fetch connection to the preflight answer. The implementation must never describe this mode as resolver-pinned.
+- The DNS preflight rejects IANA special-purpose ranges in addition to the platform checks, but it does not pin the subsequent Fetch connection to the preflight answer.
+- Cloudflare's documented connection-time protections cover private, loopback, link-local, broadcast, and internal Cloudflare destination classes; they are not a complete IANA special-purpose registry filter. A DNS change between preflight and connection to a globally reachable special-purpose address remains a residual risk in this mode.
+- The implementation must never describe this mode as resolver-pinned or claim that it eliminates every DNS-rebinding scenario. Strict resolver pinning requires the separately qualified dedicated-host path.
 - `OFFICIAL_PAGE_READER_EGRESS_QUALIFIED` must be exactly `"true"` to permit reading. The committed Wrangler default is `"false"`.
 - Actual deployed negative qualification remains required before changing the production flag.
 
