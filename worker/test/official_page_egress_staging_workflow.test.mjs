@@ -27,9 +27,9 @@ test("public staging route is exposed only after bearer secret, mTLS origin, and
   assert.ok(secret >= 0 && origin > secret && tunnel > origin && tunnelHealthy > tunnel && publicRoute > tunnelHealthy && qualify > publicRoute);
   assert.match(workflow, /--token-file/);
   assert.match(workflow, /sha256sum --check/);
-  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \\${{ secrets\\.JARVIS_STAGING_CLOUDFLARE_API_TOKEN }/);
-  assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \\${{ secrets\\.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID }/);
-  assert.match(workflow, /JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID: \\${{ vars\\.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }/);
+  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \\$\\{\\{ secrets\\.JARVIS_STAGING_CLOUDFLARE_API_TOKEN \\}\\}/);
+  assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \\$\\{\\{ secrets\\.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID \\}\\}/);
+  assert.match(workflow, /JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID: \\$\\{\\{ vars\\.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID \\}\\}/);
   assert.doesNotMatch(workflow, /secrets\\.CLOUDFLARE_API_TOKEN|secrets\\.CLOUDFLARE_ACCOUNT_ID|vars\\.CLOUDFLARE_ACCOUNT_ID/);
   const nodeService = workflow.slice(origin, tunnel);
   assert.doesNotMatch(nodeService, /CLOUDFLARE_API_TOKEN/);
