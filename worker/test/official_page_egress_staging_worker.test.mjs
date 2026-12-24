@@ -71,7 +71,7 @@ test("only the fixed public HTML qualification case reaches the private VPC serv
   assert.equal(call.input, "https://localhost/v1/read");
   assert.equal(call.init.method, "POST");
   assert.equal(call.init.redirect, "manual");
-  assert.equal(call.init.headers.Authorization, "Bearer header.payload.signature.staging-oidc-test-token");
+  assert.equal(call.init.headers.authorization, "Bearer header.payload.signature.staging-oidc-test-token");
   assert.match(call.init.headers["x-jarvis-request-nonce"], /^[a-f0-9]{32}$/);
   assert.deepEqual(JSON.parse(call.init.body), { url: CASES["public-html"].url });
 });
