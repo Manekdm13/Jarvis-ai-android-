@@ -6,12 +6,12 @@ const script = readFileSync(new URL("../official-page-egress/deploy/install-fire
 
 test("IPv4 egress chain has no broad established-connection bypass", () => {
   assert.doesNotMatch(script, /--ctstate\s+ESTABLISHED(?:,RELATED)?/);
-  assert.doesNotMatch(script, /--dport\\s+53/, "plaintext DNS must not be permitted");
+  assert.doesNotMatch(script, /--dport\s+53/, "plaintext DNS must not be permitted");
   assert.doesNotMatch(script, /DNS_SERVERS/, "firewall must not accept runtime DNS server overrides");
-  assert.doesNotMatch(script, /-p udp\\b/, "the egress UID must not have UDP access");
+  assert.doesNotMatch(script, /-p udp\b/, "the egress UID must not have UDP access");
   assert.match(script, /iptables -A "\\$CHAIN4" -j DROP/, "all non-HTTPS IPv4 egress must reach the default DROP");
   assert.match(script, /iptables -A "\$CHAIN4" -p tcp --dport 443 -j ACCEPT/);
-  assert.match(script, /\(\(10#\$octet <= 255\)\)/, "DNS resolver octets must be in the IPv4 range");
+  assert.doesNotMatch(script, /--dport\s+(?!443\b)\d+/, "only outbound TCP 443 may be allowed");
 
   const guard = script.indexOf('iptables -I OUTPUT 1 -m owner --uid-owner "$SERVICE_UID" -j DROP');
   const flush = script.indexOf('iptables -F "$CHAIN4"');
