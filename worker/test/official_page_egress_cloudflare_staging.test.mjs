@@ -116,7 +116,10 @@ test("staging Worker URL requires workers.dev enabled and preview URLs disabled"
   assert.equal(validateStagingWorkerUrl(worker), "https://jarvis-staging.example.workers.dev");
   assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: false, url: worker.subdomain.url } }));
   assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, previews_enabled: true, url: worker.subdomain.url } }));
-  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, url: "https://custom.example.com" } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, url: worker.subdomain.url } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, previews_enabled: false, url: "https://custom.example.com" } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, previews_enabled: false, url: "https://jarvis-staging.example.workers.dev/?token=bad" } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, previews_enabled: false, url: "https://user:pass@jarvis-staging.example.workers.dev/" } }));
 });
 
 test("Cloudflare resource inventory follows every page and refuses excess pagination", async () => {
