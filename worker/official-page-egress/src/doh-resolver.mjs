@@ -7,6 +7,7 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const MAX_RECORDS = 512;
 const MAX_CNAME_DEPTH = 8;
+const RETRYABLE_NETWORK_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT"]);
 
 function encodeName(value) {
   const labels = value.toLowerCase().split(".");
@@ -39,6 +40,7 @@ function readName(packet, start) {
   let offset = start;
   let nextOffset = null;
   let jumps = 0;
+  let expandedLength = 0;
   const labels = [];
   const visited = new Set();
   while (true) {
@@ -47,7 +49,7 @@ function readName(packet, start) {
     if ((length & 0xc0) === 0xc0) {
       if (offset + 1 >= packet.length) throw new Error("Truncated DNS compression pointer");
       const pointer = ((length & 0x3f) << 8) | packet[offset + 1];
-      if (pointer >= packet.length || visited.has(pointer) || ++jumps > 16) {
+      if (pointer < 12 || pointer >= offset || pointer >= packet.length || visited.has(pointer) || ++jumps > 16) {
         throw new Error("Invalid DNS compression pointer");
       }
       visited.add(pointer);
@@ -65,6 +67,8 @@ function readName(packet, start) {
     if (!/^[a-z0-9-]+$/.test(label) || label.startsWith("-") || label.endsWith("-")) {
       throw new Error("Invalid DNS label data");
     }
+    expandedLength += length + 1;
+    if (expandedLength > 254 || labels.length >= 127) throw new Error("DNS name exceeds the wire-format limit");
     labels.push(label);
     offset += length;
   }
@@ -117,7 +121,7 @@ function parseResponse(packet, query, hostname, type) {
       if (i < anCount) records.push({ owner: owner.name, type: recordType, address });
     } else if (recordClass === 1 && recordType === 5) {
       const target = readName(packet, offset);
-      if (target.nextOffset !== end) throw new Error("Malformed DNS CNAME record");
+      if (!target.name || target.nextOffset !== end) throw new Error("Malformed DNS CNAME record");
       if (i < anCount) records.push({ owner: owner.name, type: 5, target: target.name });
     }
     offset = end;
@@ -239,7 +243,7 @@ function requestOnce({ hostname, type, query, bootstrapIp, requestImpl, timeoutM
         response.on("error", (error) => finish(error));
       });
       request.on("error", (error) => {
-        if (!/timed out|cancelled/i.test(error?.message || "")) error.retryable = true;
+        if (RETRYABLE_NETWORK_CODES.has(error?.code)) error.retryable = true;
         finish(error);
       });
       request.end(query.bytes);

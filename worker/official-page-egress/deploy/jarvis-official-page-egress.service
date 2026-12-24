@@ -15,7 +15,6 @@ WorkingDirectory=/opt/jarvis/official-page-egress
 Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=8787
-Environment=OFFICIAL_PAGE_EGRESS_DNS_SERVERS=1.1.1.1,1.0.0.1
 Environment=OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE=/var/lib/jarvis-egress/nonces.jsonl
 StateDirectory=jarvis-egress
 StateDirectoryMode=0700

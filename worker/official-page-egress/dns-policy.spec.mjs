@@ -220,3 +220,8 @@ test("DoH does not retry malformed DNS responses against the second bootstrap IP
   assert.equal(fake.calls.length, 2);
   assert.ok(fake.calls.every((call) => call.pinnedIp === "1.1.1.1"));
 });
+
+test("systemd service does not configure plaintext DNS resolver overrides", async () => {
+  const service = readFileSync(new URL("./deploy/jarvis-official-page-egress.service", import.meta.url), "utf8");
+  assert.doesNotMatch(service, /OFFICIAL_PAGE_EGRESS_DNS_SERVERS|JARVIS_EGRESS_DNS_SERVERS/);
+});
