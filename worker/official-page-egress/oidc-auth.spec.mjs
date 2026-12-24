@@ -31,6 +31,9 @@ async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audi
   };
   const now = Math.floor(Date.now() / 1000);
   const payload = { worker_id: workerId, jti: randomUUID(), execution: "deployed", ...claims };
+  if (omitClaims.includes("jti")) delete payload.jti;
+  if (omitClaims.includes("worker_id")) delete payload.worker_id;
+  if (omitClaims.includes("execution")) delete payload.execution;
   const builder = new SignJWT(payload)
     .setProtectedHeader({ alg: algorithm, kid: jwk.kid })
     .setIssuer(tokenIssuer)
@@ -39,9 +42,6 @@ async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audi
   if (!omitClaims.includes("iat")) builder.setIssuedAt(now);
   if (!omitClaims.includes("nbf")) builder.setNotBefore(notBefore ?? now);
   if (!omitClaims.includes("exp")) builder.setExpirationTime(expiry ?? now + 300);
-  if (omitClaims.includes("jti")) delete payload.jti;
-  if (omitClaims.includes("worker_id")) delete payload.worker_id;
-  if (omitClaims.includes("execution")) delete payload.execution;
   const token = await builder.sign(algorithm === "ES256" ? privateKey : await generateSecret(algorithm));
   const verify = createWorkerOidcVerifier({
     issuer,
