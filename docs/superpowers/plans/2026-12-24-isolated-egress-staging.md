@@ -42,11 +42,13 @@
 - Preserve `createNonceStore(filePath, clock)` and `consume(nonce, now)`.
 - Preserve fail-closed durable journal behavior.
 
-- [ ] **Step 1: Add the regression test first.** Use a fixed clock; sign a request with timestamp `now + 30_000`; accept it once; advance the server clock by `60_000`; assert the identical request returns HTTP 409, not 200.
-- [ ] **Step 2: Run the Node 26 standalone egress service tests in CI and confirm this new test fails for the expected replay-window reason.**
-- [ ] **Step 3: Increase nonce retention to exceed the full `2 * MAX_CLOCK_SKEW_MS` acceptance window with a 30-second safety margin.**
-- [ ] **Step 4: Re-run the standalone egress service tests and confirm the boundary replay remains rejected and the existing restart/corrupt-store tests still pass.**
-- [ ] **Step 5: Commit the isolated fix.**
+- [x] **Step 1: Add the regression test first.** Use a fixed clock; sign a request with timestamp `now + 30_000`; accept it once; advance the server clock by `60_000`; assert the identical request returns HTTP 409, not 200.
+- [x] **Step 2: Run the all-worker test stage first and confirm the new regression test fails for the expected replay-window reason.** The CI matrix runs this suite on Node 22 before the standalone Node 26 service suite.
+- [x] **Step 3: Increase nonce retention to exceed the full `2 * MAX_CLOCK_SKEW_MS` acceptance window with a 30-second safety margin.**
+- [x] **Step 4: Re-run the standalone egress service tests and confirm the boundary replay remains rejected and the existing restart/corrupt-store tests still pass.**
+- [x] **Step 5: Commit the isolated fix.** Commit: `c2333a9ecb79bc2794672f0c1b864f9a76535e31`.
+
+**Task 1 evidence:** The regression test failed before the fix with `200 !== 409`; after the fix, the full Income Research Worker validation workflow passed, including the Node.js 26 standalone egress suite, firewall/live-script validation, Worker type-check, isolated D1 migrations, and Wrangler dry-run. The strict-review job also passed.
 
 ### Task 2: Replace static HMAC/Access trust with exact Worker OIDC
 
