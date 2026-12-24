@@ -66,7 +66,7 @@ jobs:
           gzip --decompress --stdout package-lock.json.gz > package-lock.json
           printf '%s  %s\n' '7ea72493d2bdb455577c0b0f412b63bd19b5e4f845584440ba422ef9ec9307d4' package-lock.json | sha256sum --check
       - name: Install Worker dependencies from the committed lock
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Audit complete Worker toolchain dependencies
         run: npm audit --audit-level=high
       - name: Export Worker dependency lock for review and commit
