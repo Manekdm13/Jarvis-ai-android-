@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildVPCServicePayload,
+  hasAccountPermission,
+  verifyVPCServiceConfiguration,
+  validateStagingWorkerUrl,
+} from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
+
+const accountId = "a".repeat(32);
+const expected = {
+  name: "jarvis-egress-staging-vpc-123-1",
+  tunnelId: "12345678-1234-4234-8234-123456789abc",
+  originCaId: "22345678-1234-4234-8234-123456789abc",
+  clientCertificateId: "32345678-1234-4234-8234-123456789abc",
+};
+
+test("VPC Service payload binds localhost through the ephemeral Tunnel and requires verify_full mTLS", () => {
+  const payload = buildVPCServicePayload({
+    name: expected.name,
+    tunnelId: expected.tunnelId,
+    originCaId: expected.originCaId,
+    clientCertificateId: expected.clientCertificateId,
+  });
+  assert.deepEqual(payload, {
+    name: expected.name,
+    type: "http",
+    host: { hostname: "localhost", resolver_network: { tunnel_id: expected.tunnelId } },
+    https_port: 8787,
+    tls_settings: {
+      cert_verification_mode: "verify_full",
+      certificate_authority: expected.originCaId,
+      client_certificate: expected.clientCertificateId,
+    },
+  });
+  assert.equal(Object.hasOwn(payload, "http_port"), false);
+});
+
+test("VPC Service read-back accepts only the exact reviewed mTLS configuration", () => {
+  const payload = buildVPCServicePayload({
+    name: expected.name,
+    tunnelId: expected.tunnelId,
+    originCaId: expected.originCaId,
+    clientCertificateId: expected.clientCertificateId,
+  });
+  const actual = { ...payload, service_id: "42345678-1234-4234-8234-123456789abc" };
+  assert.equal(verifyVPCServiceConfiguration(actual, expected), true);
+  for (const mutate of [
+    (value) => { value.tls_settings.cert_verification_mode = "verify_ca"; },
+    (value) => { value.tls_settings.cert_verification_mode = "disabled"; },
+    (value) => { value.tls_settings.certificate_authority = "wrong"; },
+    (value) => { value.tls_settings.client_certificate = "wrong"; },
+    (value) => { value.host.hostname = "127.0.0.1"; },
+    (value) => { value.host.resolver_network.tunnel_id = "wrong"; },
+    (value) => { value.https_port = 443; },
+    (value) => { value.http_port = 8080; },
+  ]) {
+    const changed = structuredClone(actual);
+    mutate(changed);
+    assert.equal(verifyVPCServiceConfiguration(changed, expected), false);
+  }
+});
+
+test("VPC Service payload refuses missing resource identities", () => {
+  assert.throws(() => buildVPCServicePayload({ name: expected.name, tunnelId: "", originCaId: expected.originCaId, clientCertificateId: expected.clientCertificateId }));
+});
+
+test("Cloudflare permission preflight requires an allow policy scoped to the exact account", () => {
+  const policy = {
+    effect: "allow",
+    resources: { ["com.cloudflare.api.account." + accountId]: "*" },
+    permission_groups: [{ name: "Connectivity Directory Admin" }],
+  };
+  assert.equal(hasAccountPermission([policy], ["Connectivity Directory Admin"], accountId), true);
+  assert.equal(hasAccountPermission([policy], ["Connectivity Directory Admin"], "b".repeat(32)), false);
+  assert.equal(hasAccountPermission([{ ...policy, effect: "deny" }], ["Connectivity Directory Admin"], accountId), false);
+  assert.equal(hasAccountPermission([{ ...policy, permission_groups: [{ name: "Connectivity Directory Read" }] }], ["Connectivity Directory Admin"], accountId), false);
+});
+
+test("staging Worker URL requires workers.dev enabled and preview URLs disabled", () => {
+  const worker = { subdomain: { enabled: true, previews_enabled: false, url: "https://jarvis-staging.example.workers.dev" } };
+  assert.equal(validateStagingWorkerUrl(worker), "https://jarvis-staging.example.workers.dev");
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: false, url: worker.subdomain.url } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, previews_enabled: true, url: worker.subdomain.url } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, url: "https://custom.example.com" } }));
+});

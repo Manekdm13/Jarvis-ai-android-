@@ -15,6 +15,7 @@
     "allowImportingTsExtensions": true
   },
   "include": [
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "official-page-egress-staging/src/**/*.ts"
   ]
 }

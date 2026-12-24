@@ -6,6 +6,7 @@ import { createEgressResolver, resolveValidatedAddresses } from "./dns-policy.mj
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const ALLOWED_MEDIA_TYPES = new Set(["text/html", "application/xhtml+xml", "text/plain"]);
+const SUPPORTED_MEDIA_TYPES = new Set([...ALLOWED_MEDIA_TYPES, "application/json", "application/jwk-set+json", "application/dns-json"]);
 const DEFAULT_MAX_BYTES = 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 12_000;
 const MAX_REDIRECTS = 3;
@@ -49,7 +50,7 @@ export function createPinnedLookup(expectedHostname, answer) {
   };
 }
 
-function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes }) {
+function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes, allowedMediaTypes, accept }) {
   return new Promise((resolve, reject) => {
     let request;
     let responseStarted = false;
@@ -86,7 +87,7 @@ function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes }) 
         maxHeaderSize: 16 * 1024,
         timeout: timeoutMs,
         headers: {
-          "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+          "Accept": accept || "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
           "Accept-Encoding": "identity",
           "User-Agent": "JARVIS-Official-Page-Reader/1.0",
           "Connection": "close",
@@ -109,7 +110,7 @@ function requestOnce(url, answer, { requestImpl, signal, timeoutMs, maxBytes }) 
           return;
         }
         const mediaType = String(headers["content-type"] || "").split(";", 1)[0].trim().toLowerCase();
-        if (!ALLOWED_MEDIA_TYPES.has(mediaType)) {
+        if (!allowedMediaTypes.has(mediaType)) {
           response.destroy();
           finish(new Error("Unsupported content type from official page"));
           return;
@@ -163,6 +164,13 @@ export async function fetchPinnedHttps(value, options = {}) {
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
+  const allowedMediaTypes = options.allowedMediaTypes ?? [...ALLOWED_MEDIA_TYPES];
+  const accept = options.accept;
+  if (!Array.isArray(allowedMediaTypes) || allowedMediaTypes.length < 1 ||
+      allowedMediaTypes.some((type) => typeof type !== "string" || !SUPPORTED_MEDIA_TYPES.has(type)) ||
+      (accept !== undefined && (typeof accept !== "string" || accept.length > 256))) {
+    throw new Error("Official page media policy is invalid");
+  }
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > DEFAULT_MAX_BYTES ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > DEFAULT_TIMEOUT_MS ||
       !Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > MAX_REDIRECTS) {
@@ -219,6 +227,8 @@ export async function fetchPinnedHttps(value, options = {}) {
           signal: options.signal,
           timeoutMs: remaining,
           maxBytes,
+          allowedMediaTypes: new Set(allowedMediaTypes),
+          accept,
         });
         break;
       } catch (error) {

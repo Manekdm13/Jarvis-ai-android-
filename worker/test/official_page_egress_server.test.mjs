@@ -1,13 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import http from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertSupportedNodeRuntime, createEgressServer } from "../official-page-egress/src/server.mjs";
-
-const secret = "0123456789abcdef0123456789abcdef";
 
 test("standalone egress service refuses unsupported Node.js runtimes", () => {
   assert.doesNotThrow(() => assertSupportedNodeRuntime("26.0.0"));
@@ -15,24 +13,29 @@ test("standalone egress service refuses unsupported Node.js runtimes", () => {
   assert.throws(() => assertSupportedNodeRuntime("22.20.0"), /requires Node\.js 26/i);
   assert.throws(() => assertSupportedNodeRuntime("27.0.0"), /requires Node\.js 26/i);
 });
-function signedHeaders(body, { timestamp = Date.now(), nonce = randomBytes(16).toString("hex"), key = secret } = {}) {
-  const bodyHash = createHash("sha256").update(body).digest("hex");
-  const canonical = [String(timestamp), nonce, bodyHash].join("\n");
-  const signature = createHmac("sha256", key).update(canonical).digest("hex");
-  return { "content-type": "application/json", "x-jarvis-timestamp": String(timestamp), "x-jarvis-nonce": nonce, "x-jarvis-body-sha256": bodyHash, "x-jarvis-signature": signature };
+const VALID_WORKER_TOKEN = "header.payload.signature";
+function authHeaders({ nonce = randomBytes(16).toString("hex"), token = VALID_WORKER_TOKEN } = {}) {
+  return { "content-type": "application/json", authorization: "Bearer " + token, "x-jarvis-request-nonce": nonce };
 }
 async function withServer(options, run) {
-  const server = createEgressServer({ secret, ...options });
+  const server = createEgressServer({
+    allowInsecureTestTransport: true,
+    verifyWorkerToken: async (token) => {
+      if (token !== VALID_WORKER_TOKEN) throw new Error("Invalid Worker token");
+      return { sub: "worker:test", execution: "deployed" };
+    },
+    ...options,
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   try { await run("http://127.0.0.1:" + address.port, server); }
   finally { await new Promise((resolve) => server.close(resolve)); }
 }
-async function post(base, body, headers = signedHeaders(body)) {
+async function post(base, body, headers = authHeaders()) {
   return fetch(base + "/v1/read", { method: "POST", headers, body });
 }
 
-test("accepts a valid signed request and returns only bounded page content", async () => {
+test("accepts a valid deployed Worker OIDC request and returns only bounded page content", async () => {
   let calls = 0;
   await withServer({ fetchPage: async (url) => { calls++; assert.equal(url, "https://docs.example.com/terms"); return { finalUrl: url, statusCode: 200, contentType: "text/html", body: Buffer.from("<title>Terms</title>") }; } }, async (base) => {
     const body = JSON.stringify({ url: "https://docs.example.com/terms" });
@@ -45,31 +48,29 @@ test("accepts a valid signed request and returns only bounded page content", asy
   });
 });
 
-test("rejects invalid HMAC and altered body before invoking the fetcher", async () => {
+test("rejects invalid or missing Worker bearer tokens before invoking the fetcher", async () => {
   let calls = 0;
   await withServer({ fetchPage: async () => { calls++; throw new Error("must not run"); } }, async (base) => {
     const body = JSON.stringify({ url: "https://docs.example.com/" });
-    const badSignature = signedHeaders(body);
-    badSignature["x-jarvis-signature"] = "0".repeat(64);
-    assert.equal((await post(base, body, badSignature)).status, 401);
-    const valid = signedHeaders(body);
-    assert.equal((await post(base, body + " ", valid)).status, 401);
+    assert.equal((await post(base, body, authHeaders({ token: "invalid.token.value" }))).status, 401);
+    const missing = authHeaders();
+    delete missing.authorization;
+    assert.equal((await post(base, body, missing)).status, 401);
     assert.equal(calls, 0);
   });
 });
 
-test("rejects stale signed requests", async () => {
+test("rejects malformed request nonces before invoking the fetcher", async () => {
   await withServer({ fetchPage: async () => { throw new Error("must not run"); } }, async (base) => {
     const body = JSON.stringify({ url: "https://docs.example.com/" });
-    const stale = signedHeaders(body, { timestamp: Date.now() - 60_000 });
-    assert.equal((await post(base, body, stale)).status, 401);
+    assert.equal((await post(base, body, authHeaders({ nonce: "invalid-nonce" }))).status, 401);
   });
 });
 
 test("rejects nonce replay", async () => {
   await withServer({ fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }) }, async (base) => {
     const body = JSON.stringify({ url: "https://docs.example.com/" });
-    const headers = signedHeaders(body);
+    const headers = authHeaders();
     assert.equal((await post(base, body, headers)).status, 200);
     assert.equal((await post(base, body, headers)).status, 409);
   });
@@ -128,7 +129,7 @@ test("nonce replay protection survives service restart with a durable store", as
   const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-nonce-"));
   const nonceStoreFile = join(directory, "nonces.jsonl");
   const body = JSON.stringify({ url: "https://docs.example.com/" });
-  const headers = signedHeaders(body);
+  const headers = authHeaders();
   try {
     await withServer({ nonceStoreFile, fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }) }, async (base) => {
       assert.equal((await post(base, body, headers)).status, 200);
@@ -194,7 +195,7 @@ test("aborts the upstream fetch when the Worker client disconnects", async () =>
       port: Number(target.port),
       path: "/v1/read",
       method: "POST",
-      headers: signedHeaders(body),
+      headers: authHeaders(),
     });
     request.on("error", () => {});
     request.end(body);
@@ -203,5 +204,20 @@ test("aborts the upstream fetch when the Worker client disconnects", async () =>
     request.destroy();
     await aborted;
     assert.equal(upstreamSignal.aborted, true);
+  });
+});
+
+
+test("nonce replay remains rejected through the full five-minute OIDC token lifetime", async () => {
+  let now = 1_700_000_000_000;
+  await withServer({
+    clock: () => now,
+    fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }),
+  }, async (base) => {
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    const headers = authHeaders({ nonce: "a".repeat(32) });
+    assert.equal((await post(base, body, headers)).status, 200);
+    now += 359_000;
+    assert.equal((await post(base, body, headers)).status, 409);
   });
 });

@@ -2,25 +2,6 @@
 set -euo pipefail
 
 SERVICE_USER="${JARVIS_EGRESS_USER:-jarvis-egress}"
-DNS_SERVERS="${JARVIS_EGRESS_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
-IFS=',' read -r -a DNS_RESOLVERS <<< "$DNS_SERVERS"
-if ((${#DNS_RESOLVERS[@]} < 1 || ${#DNS_RESOLVERS[@]} > 4)); then
-  echo "Configure one to four trusted IPv4 DNS resolvers." >&2
-  exit 1
-fi
-for resolver in "${DNS_RESOLVERS[@]}"; do
-  [[ "$resolver" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || {
-    echo "Invalid IPv4 DNS resolver: $resolver" >&2
-    exit 1
-  }
-  IFS='.' read -r -a octets <<< "$resolver"
-  for octet in "${octets[@]}"; do
-    ((10#$octet <= 255)) || {
-      echo "Invalid IPv4 DNS resolver: $resolver" >&2
-      exit 1
-    }
-  done
-done
 CHAIN4="JARVIS_EGRESS_OUT"
 CHAIN6="JARVIS_EGRESS6_OUT"
 
@@ -77,10 +58,6 @@ for cidr in \
   192.52.193.0/24 192.88.99.0/24 192.168.0.0/16 192.175.48.0/24 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 \
   224.0.0.0/4 240.0.0.0/4; do
   iptables -A "$CHAIN4" -d "$cidr" -j DROP
-done
-for resolver in "${DNS_RESOLVERS[@]}"; do
-  iptables -A "$CHAIN4" -d "$resolver" -p udp --dport 53 -j ACCEPT
-  iptables -A "$CHAIN4" -d "$resolver" -p tcp --dport 53 -j ACCEPT
 done
 iptables -A "$CHAIN4" -p tcp --dport 443 -j ACCEPT
 iptables -A "$CHAIN4" -j DROP

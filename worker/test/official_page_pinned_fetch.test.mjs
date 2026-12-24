@@ -103,3 +103,19 @@ test("rejects reserved internal naming suffixes before DNS resolution", async ()
   const resolver = { resolve4: async () => { throw new Error("DNS must not run"); }, resolve6: async () => { throw new Error("DNS must not run"); } };
   await assert.rejects(fetchPinnedHttps("https://metadata.arpa/", { resolver }), /public HTTPS hostnames/i);
 });
+
+
+test("JSON media types require an explicit internal allowlist", async () => {
+  const jsonResponse = { statusCode: 200, headers: { "content-type": "application/json" }, body: "{}" };
+  const result = await fetchPinnedHttps("https://oidc.cloudflare.com/accounts/0123456789abcdef0123456789abcdef/.well-known/jwks.json", {
+    resolver: publicResolver,
+    allowedMediaTypes: ["application/json"],
+    accept: "application/json",
+    requestImpl: fakeRequestFactory([jsonResponse]),
+  });
+  assert.equal(result.contentType, "application/json");
+  await assert.rejects(fetchPinnedHttps("https://oidc.cloudflare.com/accounts/0123456789abcdef0123456789abcdef/.well-known/jwks.json", {
+    resolver: publicResolver,
+    requestImpl: fakeRequestFactory([jsonResponse]),
+  }), /unsupported content type/i);
+});

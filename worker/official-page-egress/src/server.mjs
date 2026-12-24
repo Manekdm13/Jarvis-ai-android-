@@ -1,14 +1,18 @@
 import http from "node:http";
+import https from "node:https";
 import { readFileSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { validateWorkerOidcConfig } from "./oidc-config.mjs";
 import { fetchPinnedHttps } from "./pinned-fetch.mjs";
 import { createNonceStore } from "./nonce-store.mjs";
 
 const MAX_REQUEST_BYTES = 8 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
-const MAX_CLOCK_SKEW_MS = 30_000;
+const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const REQUEST_NONCE_PATTERN = /^[a-f0-9]{32,128}$/;
 
 class RequestBodyError extends Error {
   constructor(message, status) { super(message); this.status = status; }
@@ -27,31 +31,6 @@ async function readBody(request) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, size);
-}
-
-function safeEqualHex(provided, expected) {
-  if (typeof provided !== "string" || !/^[a-f0-9]{64}$/.test(provided)) return false;
-  return timingSafeEqual(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"));
-}
-
-function verifyRequest(headers, body, { secret, clock }) {
-  const timestampText = headers["x-jarvis-timestamp"];
-  const nonce = headers["x-jarvis-nonce"];
-  const bodyHash = headers["x-jarvis-body-sha256"];
-  const signature = headers["x-jarvis-signature"];
-  if (typeof timestampText !== "string" || !/^\d{13}$/.test(timestampText) ||
-      typeof nonce !== "string" || !/^[a-f0-9]{32,128}$/.test(nonce) ||
-      typeof bodyHash !== "string" || !/^[a-f0-9]{64}$/.test(bodyHash)) return "invalid";
-  const timestamp = Number(timestampText);
-  const now = clock();
-  if (!Number.isSafeInteger(timestamp) || timestamp < now - MAX_CLOCK_SKEW_MS ||
-      timestamp > now + MAX_CLOCK_SKEW_MS) return "stale";
-  const actualBodyHash = createHash("sha256").update(body).digest("hex");
-  if (!safeEqualHex(bodyHash, actualBodyHash)) return "invalid";
-  const canonical = [timestampText, nonce, actualBodyHash].join("\n");
-  const expected = createHmac("sha256", secret).update(canonical).digest("hex");
-  if (!safeEqualHex(signature, expected)) return "invalid";
-  return "valid";
 }
 
 function validateSourceUrl(value) {
@@ -88,19 +67,81 @@ function sendJson(response, status, value) {
   }
 }
 
+function createDefaultWorkerVerifier() {
+  const config = validateWorkerOidcConfig({
+    issuer: process.env.OFFICIAL_PAGE_EGRESS_OIDC_ISSUER,
+    audience: process.env.OFFICIAL_PAGE_EGRESS_OIDC_AUDIENCE,
+    workerId: process.env.OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID,
+  });
+  let verifierPromise;
+  return async (token) => {
+    if (!verifierPromise) {
+      verifierPromise = import("./oidc-auth.mjs").then(({ createPinnedJwksFetcher, createWorkerOidcVerifier }) =>
+        createWorkerOidcVerifier({
+          ...config,
+          fetchImpl: createPinnedJwksFetcher({ issuer: config.issuer }),
+        })
+      );
+    }
+    return (await verifierPromise)(token);
+  };
+}
+
+function normalizeTlsOptions(options) {
+  if (!options || !Buffer.isBuffer(options.key) || !options.key.length ||
+      !Buffer.isBuffer(options.cert) || !options.cert.length ||
+      !Buffer.isBuffer(options.ca) || !options.ca.length ||
+      typeof options.clientCertSha256 !== "string") {
+    throw new Error("HTTPS+mTLS requires origin key, origin certificate, client CA, and pinned client certificate fingerprint");
+  }
+  const fingerprint = options.clientCertSha256.replaceAll(":", "").toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(fingerprint)) {
+    throw new Error("HTTPS+mTLS client certificate fingerprint must be a SHA-256 hex digest");
+  }
+  return {
+    key: options.key,
+    cert: options.cert,
+    ca: options.ca,
+    expectedClientFingerprint: Buffer.from(fingerprint, "hex"),
+  };
+}
+
+function loadTlsOptionsFromSystemdCredentials() {
+  const directory = process.env.CREDENTIALS_DIRECTORY;
+  if (typeof directory !== "string" || directory.length < 1) {
+    throw new Error("systemd CREDENTIALS_DIRECTORY is required for HTTPS+mTLS");
+  }
+  const read = (name) => readFileSync(resolve(directory, name));
+  return {
+    cert: read("origin.crt"),
+    key: read("origin.key"),
+    ca: read("client-ca.crt"),
+    clientCertSha256: read("client-cert.sha256").toString("utf8").trim(),
+  };
+}
+
 export function createEgressServer({
-  secret: providedSecret,
+  verifyWorkerToken: providedVerifier,
   fetchPage = fetchPinnedHttps,
   clock = Date.now,
   concurrencyLimit = 8,
   nonceStoreFile = process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE,
+  tlsOptions,
+  allowInsecureTestTransport = false,
 } = {}) {
-  const secretFile = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET_FILE;
-  const secret = providedSecret ?? (secretFile
-    ? readFileSync(secretFile, "utf8").trim()
-    : process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET);
-  if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) {
-    throw new Error("OFFICIAL_PAGE_EGRESS_HMAC_SECRET must contain at least 32 UTF-8 bytes");
+  const tlsConfig = tlsOptions ? normalizeTlsOptions(tlsOptions) : null;
+  if (!tlsConfig && !allowInsecureTestTransport) {
+    throw new Error("HTTPS+mTLS credentials are mandatory for the egress service");
+  }
+  if (tlsConfig && allowInsecureTestTransport) {
+    throw new Error("Insecure test transport cannot be combined with HTTPS+mTLS");
+  }
+  if (allowInsecureTestTransport && process.env.NODE_ENV === "production") {
+    throw new Error("Insecure test transport is forbidden in production");
+  }
+  const verifyWorkerToken = providedVerifier ?? createDefaultWorkerVerifier();
+  if (typeof verifyWorkerToken !== "function") {
+    throw new Error("Cloudflare Worker OIDC verification is required");
   }
   if (!Number.isInteger(concurrencyLimit) || concurrencyLimit < 1 || concurrencyLimit > 32) {
     throw new Error("Invalid egress concurrency limit");
@@ -108,7 +149,7 @@ export function createEgressServer({
   const nonceStorePromise = createNonceStore(nonceStoreFile, clock);
   let active = 0;
 
-  const server = http.createServer({ maxHeaderSize: 16 * 1024 }, async (request, response) => {
+  const requestHandler = async (request, response) => {
     const requestId = randomUUID();
     const started = clock();
     const upstreamController = new AbortController();
@@ -142,6 +183,23 @@ export function createEgressServer({
       return;
     }
 
+    const authorization = request.headers.authorization;
+    const bearerToken = typeof authorization === "string" && authorization.startsWith("Bearer ")
+      ? authorization.slice(7)
+      : null;
+    const nonce = request.headers["x-jarvis-request-nonce"];
+    if (typeof bearerToken !== "string" || bearerToken.length > 8_192 ||
+        !BEARER_TOKEN_PATTERN.test(bearerToken) ||
+        typeof nonce !== "string" || !REQUEST_NONCE_PATTERN.test(nonce)) {
+      sendJson(response, 401, { error: "Unauthorized", requestId });
+      return;
+    }
+    try { await verifyWorkerToken(bearerToken); }
+    catch {
+      sendJson(response, 401, { error: "Unauthorized", requestId });
+      return;
+    }
+
     let body;
     try { body = await readBody(request); }
     catch (error) {
@@ -149,15 +207,10 @@ export function createEgressServer({
       sendJson(response, status, { error: status === 413 ? "Request too large" : "Invalid request body", requestId });
       return;
     }
-    const auth = verifyRequest(request.headers, body, { secret, clock });
-    if (auth !== "valid") {
-      sendJson(response, 401, { error: "Unauthorized", requestId });
-      return;
-    }
     let nonceResult;
     try {
       const store = await nonceStorePromise;
-      nonceResult = await store.consume(request.headers["x-jarvis-nonce"], clock());
+      nonceResult = await store.consume(nonce, clock());
     } catch {
       sendJson(response, 503, { error: "Replay protection unavailable", requestId });
       return;
@@ -241,7 +294,32 @@ export function createEgressServer({
       request.removeListener("aborted", abortForClientDisconnect);
       response.removeListener("close", onResponseClose);
     }
-  });
+  };
+  let server;
+  if (tlsConfig) {
+    server = https.createServer({
+      key: tlsConfig.key,
+      cert: tlsConfig.cert,
+      ca: tlsConfig.ca,
+      requestCert: true,
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.2",
+      maxHeaderSize: 16 * 1024,
+    }, requestHandler);
+    server.on("secureConnection", (socket) => {
+      const peer = socket.getPeerCertificate(true);
+      if (!socket.authorized || !Buffer.isBuffer(peer?.raw)) {
+        socket.destroy();
+        return;
+      }
+      const actualFingerprint = createHash("sha256").update(peer.raw).digest();
+      if (!timingSafeEqual(actualFingerprint, tlsConfig.expectedClientFingerprint)) {
+        socket.destroy();
+      }
+    });
+  } else {
+    server = http.createServer({ maxHeaderSize: 16 * 1024 }, requestHandler);
+  }
   // Bound accepted sockets independently of the outbound fetch concurrency.
   // Keep a small allowance for health checks and tunnel retries without
   // permitting an unbounded number of idle/slow loopback connections.
@@ -267,9 +345,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (!process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE) {
     throw new Error("OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE is required in production");
   }
-  const server = createEgressServer();
+  const server = createEgressServer({ tlsOptions: loadTlsOptionsFromSystemdCredentials() });
   const port = Number(process.env.PORT || 8787);
-  const host = process.env.HOST || "127.0.0.1";
+  if (process.env.HOST && process.env.HOST !== "127.0.0.1") {
+    throw new Error("Official-page egress must bind to loopback only");
+  }
+  const host = "127.0.0.1";
   await server.nonceStoreReady;
   server.listen(port, host, () => {
     console.log(JSON.stringify({ event: "official_page_egress", outcome: "ready", port }));

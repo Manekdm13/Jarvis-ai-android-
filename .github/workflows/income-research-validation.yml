@@ -57,8 +57,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate manual staging workflow YAML syntax
+        run: |
+          ruby -e 'require "yaml"; YAML.load_file("../.github/workflows/official-page-egress-staging.yml", aliases: true)'
       - name: Install Worker dependencies
         run: npm install --no-package-lock
+      - name: Verify the exact pinned Wrangler CLI
+        run: |
+          node -e 'const p=JSON.parse(require("node:fs").readFileSync("node_modules/wrangler/package.json","utf8")); if(p.version!=="4.177.0") throw new Error("Unexpected Wrangler version: "+p.version); console.log("Verified Wrangler "+p.version)'
       - name: Run all Worker tests
         run: npm test
       - name: Verify free-first egress helper in Workerd with controlled DNS and fetch fixtures
@@ -67,6 +73,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 26
+      - name: Install locked standalone egress service dependencies
+        run: npm --prefix official-page-egress ci --ignore-scripts --no-audit --no-fund
+      - name: Audit standalone egress service dependencies
+        run: npm --prefix official-page-egress audit --omit=dev --audit-level=high
       - name: Run standalone egress service tests on Node.js 26
         run: npm --prefix official-page-egress test
       - name: Validate egress firewall and live qualification scripts on Node.js 26
@@ -79,5 +89,10 @@ jobs:
         run: npm run typecheck
       - name: Apply D1 migrations to an isolated local database
         run: npx wrangler d1 migrations apply jarvis-device-bridge --local --force
+      - name: Validate isolated staging Worker bundle without deploying
+        run: |
+          node official-page-egress-staging/scripts/render-wrangler-config.mjs --service-id 12345678-1234-4234-8234-123456789abc --output official-page-egress-staging/wrangler.validation.toml
+          npx wrangler deploy --dry-run --config official-page-egress-staging/wrangler.validation.toml --outdir dist-staging
+          rm -f official-page-egress-staging/wrangler.validation.toml
       - name: Validate Worker deployment bundle without deploying
         run: npx wrangler deploy --dry-run --outdir dist
