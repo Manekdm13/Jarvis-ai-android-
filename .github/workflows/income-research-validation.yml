@@ -60,13 +60,13 @@ jobs:
       - name: Validate manual staging workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; YAML.load_file("../.github/workflows/official-page-egress-staging.yml", aliases: true)'
-      - name: Install Worker dependencies from a committed or freshly generated lock
+      - name: Restore and verify the committed Worker dependency lock
         run: |
           set -euo pipefail
-          if [ ! -f package-lock.json ]; then
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          fi
-          npm ci --ignore-scripts --no-audit --no-fund
+          gzip --decompress --stdout package-lock.json.gz > package-lock.json
+          printf '%s  %s\\n' '7ea72493d2bdb455577c0b0f412b63bd19b5e4f845584440ba422ef9ec9307d4' package-lock.json | sha256sum --check
+      - name: Install Worker dependencies from the committed lock
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit complete Worker toolchain dependencies
         run: npm audit --audit-level=high
       - name: Export Worker dependency lock for review and commit
