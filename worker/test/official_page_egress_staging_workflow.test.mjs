@@ -39,5 +39,5 @@ test("every live run attempts process, firewall, and Cloudflare resource cleanup
   assert.match(workflow.slice(cleanup), /JARVIS_EGRESS6_OUT/);
   assert.match(workflow.slice(cleanup), /JARVIS_EGRESS_OUT/);
   assert.match(workflow.slice(cleanup), /cloudflare-staging\.mjs cleanup/);
-  assert.match(workflow.slice(cleanup), /upload-artifact@v4/);
+  assert.match(workflow.slice(cleanup), /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
 });
