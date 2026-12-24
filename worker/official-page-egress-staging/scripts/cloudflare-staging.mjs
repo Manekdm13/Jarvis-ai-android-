@@ -239,18 +239,23 @@ async function getWorker(config, env = process.env) {
   return worker;
 }
 
-async function getWorkerUrl(config, env = process.env) {
-  const worker = await getWorker(config, env);
-  const value = worker.subdomain?.url;
-  if (worker.subdomain?.enabled !== true || worker.subdomain?.previews_enabled === true || typeof value !== "string") {
-    throw new Error("The staging Worker has no enabled workers.dev URL");
+export function validateStagingWorkerUrl(worker) {
+  const value = worker?.subdomain?.url;
+  if (worker?.subdomain?.enabled !== true || worker?.subdomain?.previews_enabled === true || typeof value !== "string") {
+    throw new Error("The staging Worker has no enabled, preview-free workers.dev URL");
   }
   const url = new URL(value);
   if (url.protocol !== "https:" || !url.hostname.endsWith(".workers.dev") || url.pathname !== "/") {
     throw new Error("Cloudflare returned an unexpected staging Worker URL");
   }
-  output("worker_url", url.origin, env);
   return url.origin;
+}
+
+async function getWorkerUrl(config, env = process.env) {
+  const worker = await getWorker(config, env);
+  const value = validateStagingWorkerUrl(worker);
+  output("worker_url", value, env);
+  return value;
 }
 
 async function waitForTunnel(config) {
