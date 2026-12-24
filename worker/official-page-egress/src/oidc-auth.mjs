@@ -105,11 +105,15 @@ export function createWorkerOidcVerifier({
       audience,
       subject: expectedSubject,
       algorithms: ["ES256"],
-      requiredClaims: ["exp", "iss", "aud", "sub"],
+      requiredClaims: ["exp", "iat", "nbf", "jti", "iss", "aud", "sub", "worker_id", "execution"],
       clockTolerance,
     });
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     if (protectedHeader.alg !== "ES256" || payload.execution !== "deployed" ||
-        payload.sub !== expectedSubject) {
+        payload.sub !== expectedSubject || payload.worker_id !== workerId ||
+        !Number.isSafeInteger(payload.iat) || payload.nbf !== payload.iat ||
+        payload.exp !== payload.iat + 300 || typeof payload.jti !== "string" ||
+        !uuidPattern.test(payload.jti)) {
       throw new Error("Unauthorized Cloudflare Worker identity");
     }
     return payload;
