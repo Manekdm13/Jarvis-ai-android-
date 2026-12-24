@@ -110,6 +110,7 @@ async function cloudflareApi(config, method, path, body, fetchImpl = fetch) {
     method,
     headers: { authorization: "Bearer " + config.token, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
     signal: AbortSignal.timeout(20_000),
   });
   let payload;
@@ -126,19 +127,41 @@ function accountPath(config, suffix) {
   return "/accounts/" + config.accountId + suffix;
 }
 
-async function listResources(config) {
+export async function listAllPages(config, path, {
+  perPage,
+  maxPages = 100,
+  fetchImpl = fetch,
+} = {}) {
+  if (!Number.isInteger(perPage) || perPage < 1 || perPage > 1000 ||
+      !Number.isInteger(maxPages) || maxPages < 1 || maxPages > 1000 ||
+      typeof fetchImpl !== "function") {
+    throw new Error("Cloudflare pagination configuration is invalid");
+  }
+  const base = new URL(API_ROOT + path);
+  if (base.origin !== API_ROOT) throw new Error("Cloudflare API pagination URL is outside the API origin");
+  const items = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const url = new URL(base.href);
+    url.searchParams.set("page", String(page));
+    url.searchParams.set("per_page", String(perPage));
+    const result = await cloudflareApi(config, "GET", url.pathname + url.search, undefined, fetchImpl);
+    if (!Array.isArray(result) || result.length > perPage) {
+      throw new Error("Cloudflare API returned an invalid paginated resource list");
+    }
+    items.push(...result);
+    if (result.length < perPage) return items;
+  }
+  throw new Error("Cloudflare API pagination exceeded the configured safety limit");
+}
+
+export async function listResources(config, fetchImpl = fetch) {
   const [tunnels, certificates, services, workers] = await Promise.all([
-    cloudflareApi(config, "GET", accountPath(config, "/cfd_tunnel?per_page=1000&is_deleted=false0")),
-    cloudflareApi(config, "GET", accountPath(config, "/mtls_certificates?per_page=10000")),
-    cloudflareApi(config, "GET", accountPath(config, "/connectivity/directory/services?per_page=10000")),
-    cloudflareApi(config, "GET", accountPath(config, "/workers/workers?per_page=100&order_by=created_on&order=desc&order_by=created_on&order=desc")),
+    listAllPages(config, accountPath(config, "/cfd_tunnel?is_deleted=false"), { perPage: 1000, fetchImpl }),
+    listAllPages(config, accountPath(config, "/mtls_certificates"), { perPage: 1000, fetchImpl }),
+    listAllPages(config, accountPath(config, "/connectivity/directory/services"), { perPage: 1000, fetchImpl }),
+    listAllPages(config, accountPath(config, "/workers/workers?order_by=created_on&order=desc"), { perPage: 100, fetchImpl }),
   ]);
-  return {
-    tunnels: Array.isArray(tunnels) ? tunnels : [],
-    certificates: Array.isArray(certificates) ? certificates : [],
-    services: Array.isArray(services) ? services : [],
-    workers: Array.isArray(workers) ? workers : [],
-  };
+  return { tunnels, certificates, services, workers };
 }
 
 async function preflight(config) {
@@ -232,8 +255,8 @@ async function createResources(config, env = process.env) {
 
 async function getWorker(config, env = process.env) {
   const state = readState(config);
-  const workers = await cloudflareApi(config, "GET", accountPath(config, "/workers/workers?per_page=100&order_by=created_on&order=desc&order_by=created_on&order=desc"));
-  const worker = (Array.isArray(workers) ? workers : []).find((item) => item.name === config.workerName);
+  const workers = await listAllPages(config, accountPath(config, "/workers/workers?order_by=created_on&order=desc"), { perPage: 100 });
+  const worker = workers.find((item) => item.name === config.workerName);
   if (!worker || typeof worker.id !== "string" || !/^[a-f0-9]{32}$/i.test(worker.id)) {
     throw new Error("The deployed staging Worker ID was not found");
   }
@@ -314,17 +337,16 @@ async function qualify(config, env = process.env) {
 async function cleanup(config) {
   const state = readState(config);
   const errors = [];
-  const safeList = async (path, label) => {
+  const safeList = async (path, label, perPage) => {
     try {
-      const result = await cloudflareApi(config, "GET", accountPath(config, path));
-      return Array.isArray(result) ? result : [];
+      return await listAllPages(config, accountPath(config, path), { perPage });
     } catch {
       errors.push("could not list " + label + " during cleanup");
       return [];
     }
   };
 
-  const workers = state.workerId ? [] : await safeList("/workers/workers?per_page=100&order_by=created_on&order=desc&order_by=created_on&order=desc", "Workers");
+  const workers = state.workerId ? [] : await safeList("/workers/workers?order_by=created_on&order=desc", "Workers", 100);
   const worker = workers.find((item) => item.name === config.workerName);
   const workerId = state.workerId || worker?.id;
   if (workerId) {
@@ -332,7 +354,7 @@ async function cleanup(config) {
     catch { errors.push("staging Worker deletion failed"); }
   }
 
-  const services = state.serviceId ? [] : await safeList("/connectivity/directory/services?per_page=10000", "VPC Services");
+  const services = state.serviceId ? [] : await safeList("/connectivity/directory/services", "VPC Services", 1000);
   const service = services.find((item) => item.name === config.serviceName);
   const serviceId = state.serviceId || service?.service_id || service?.id;
   if (serviceId) {
@@ -341,7 +363,7 @@ async function cleanup(config) {
   }
 
   const certificates = (state.clientCertificateId && state.originCaId)
-    ? [] : await safeList("/mtls_certificates?per_page=10000", "mTLS certificates");
+    ? [] : await safeList("/mtls_certificates", "mTLS certificates", 1000);
   const clientId = state.clientCertificateId || certificates.find((item) => item.name === config.clientCertName)?.id;
   const caId = state.originCaId || certificates.find((item) => item.name === config.originCaName)?.id;
   for (const [id, label] of [[clientId, "mTLS client certificate"], [caId, "origin CA certificate"]]) {
@@ -351,7 +373,7 @@ async function cleanup(config) {
     }
   }
 
-  const tunnels = state.tunnelId ? [] : await safeList("/cfd_tunnel?per_page=1000&is_deleted=false0", "Tunnels");
+  const tunnels = state.tunnelId ? [] : await safeList("/cfd_tunnel?is_deleted=false", "Tunnels", 1000);
   const tunnel = tunnels.find((item) => item.name === config.tunnelName);
   const tunnelId = state.tunnelId || tunnel?.id;
   if (tunnelId) {
