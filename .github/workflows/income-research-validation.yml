@@ -83,5 +83,10 @@ jobs:
         run: npm run typecheck
       - name: Apply D1 migrations to an isolated local database
         run: npx wrangler d1 migrations apply jarvis-device-bridge --local --force
+      - name: Validate isolated staging Worker bundle without deploying
+        run: |
+          node official-page-egress-staging/scripts/render-wrangler-config.mjs --service-id 12345678-1234-4234-8234-123456789abc --output official-page-egress-staging/wrangler.validation.toml
+          npx wrangler deploy --dry-run --config official-page-egress-staging/wrangler.validation.toml --outdir dist-staging
+          rm -f official-page-egress-staging/wrangler.validation.toml
       - name: Validate Worker deployment bundle without deploying
         run: npx wrangler deploy --dry-run --outdir dist
