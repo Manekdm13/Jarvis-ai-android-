@@ -22,6 +22,7 @@ type FetchDependencies = {
   resolver?: WorkerDnsResolver;
   fetcher?: typeof fetch;
   dnsFetcher?: typeof fetch;
+  timeoutMs?: number;
 };
 
 type DnsJsonAnswer = {
@@ -265,15 +266,33 @@ export async function readOfficialPageWithWorkerEgress(
   signal: AbortSignal,
   dependencies: FetchDependencies = {},
 ): Promise<{ finalUrl: string; httpStatus: number; title: string; text: string }> {
+  const timeoutMs = dependencies.timeoutMs ?? 12_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 12_000) {
+    throw new Error("Official-page request timeout is invalid.");
+  }
+  const requestController = new AbortController();
+  const abortFromParent = () => requestController.abort(
+    signal.reason || new Error("Official-page read was cancelled."),
+  );
+  if (signal.aborted) abortFromParent();
+  else signal.addEventListener("abort", abortFromParent, { once: true });
+  const timeout = setTimeout(
+    () => requestController.abort(new Error("Official-page request timed out.")),
+    timeoutMs,
+  );
+  const requestSignal = requestController.signal;
+  try {
   const initial = validatePublicHttpsUrl(sourceUrl);
   const originalHostname = initial.hostname;
   const fetcher = dependencies.fetcher || fetch;
   const resolver = dependencies.resolver ||
-    createCloudflareDnsResolver(signal, dependencies.dnsFetcher || fetch);
+    createCloudflareDnsResolver(requestSignal, dependencies.dnsFetcher || fetch);
   let current = initial;
 
   for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount++) {
-    if (signal.aborted) throw new Error("Official page read was cancelled.");
+    if (requestSignal.aborted) {
+      throw requestSignal.reason instanceof Error ? requestSignal.reason : new Error("Official-page read was cancelled.");
+    }
 
     // Check every address in both DNS families before each request hop.
     await validateCompleteDnsAnswerSet(current.hostname, resolver);
@@ -283,7 +302,7 @@ export async function readOfficialPageWithWorkerEgress(
       response = await fetcher(current.href, {
         method: "GET",
         redirect: "manual",
-        signal,
+        signal: requestSignal,
         headers: {
           "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
           "Accept-Encoding": "identity",
@@ -291,8 +310,15 @@ export async function readOfficialPageWithWorkerEgress(
         },
       });
     } catch {
+      if (requestSignal.aborted) {
+        throw requestSignal.reason instanceof Error ? requestSignal.reason : new Error("Official-page read was cancelled.");
+      }
       // The deployed Worker egress layer independently rejects private/internal destinations.
       throw new Error("Cloudflare public-network egress rejected the source request.");
+    }
+    if (requestSignal.aborted) {
+      await response.body?.cancel();
+      throw requestSignal.reason instanceof Error ? requestSignal.reason : new Error("Official-page request timed out or was cancelled.");
     }
 
     if (REDIRECT_STATUSES.has(response.status)) {
@@ -368,4 +394,8 @@ export async function readOfficialPageWithWorkerEgress(
   }
 
   throw new Error("Official page redirect processing failed closed.");
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", abortFromParent);
+  }
 }
