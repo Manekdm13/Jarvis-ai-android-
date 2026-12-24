@@ -4,6 +4,7 @@ import {
   buildVPCServicePayload,
   hasAccountPermission,
   verifyVPCServiceConfiguration,
+  validateStagingWorkerUrl,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -74,4 +75,12 @@ test("Cloudflare permission preflight requires an allow policy scoped to the exa
   assert.equal(hasAccountPermission([policy], ["Connectivity Directory Admin"], "b".repeat(32)), false);
   assert.equal(hasAccountPermission([{ ...policy, effect: "deny" }], ["Connectivity Directory Admin"], accountId), false);
   assert.equal(hasAccountPermission([{ ...policy, permission_groups: [{ name: "Connectivity Directory Read" }] }], ["Connectivity Directory Admin"], accountId), false);
+});
+
+test("staging Worker URL requires workers.dev enabled and preview URLs disabled", () => {
+  const worker = { subdomain: { enabled: true, previews_enabled: false, url: "https://jarvis-staging.example.workers.dev" } };
+  assert.equal(validateStagingWorkerUrl(worker), "https://jarvis-staging.example.workers.dev");
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: false, url: worker.subdomain.url } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, previews_enabled: true, url: worker.subdomain.url } }));
+  assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, url: "https://custom.example.com" } }));
 });
