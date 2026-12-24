@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 const workflow = readFileSync(new URL("../../.github/workflows/official-page-egress-staging.yml", import.meta.url), "utf8");
 const workerTemplate = readFileSync(new URL("../official-page-egress-staging/wrangler.template.toml", import.meta.url), "utf8");
+const egressServer = readFileSync(new URL("../official-page-egress/src/server.mjs", import.meta.url), "utf8");
 
 test("live egress qualification is manual, explicitly confirmed, and isolated from production triggers", () => {
   assert.match(workflow, /^on:\n  workflow_dispatch:/m);
@@ -40,4 +41,19 @@ test("every live run attempts process, firewall, and Cloudflare resource cleanup
   assert.match(workflow.slice(cleanup), /JARVIS_EGRESS_OUT/);
   assert.match(workflow.slice(cleanup), /cloudflare-staging\.mjs cleanup/);
   assert.match(workflow.slice(cleanup), /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2/);
+});
+
+test("staging origin receives the exact OIDC Worker ID variable consumed by the server", () => {
+  assert.match(workflow, /OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID="\$WORKER_ID"/);
+  assert.doesNotMatch(workflow, /OFFICIAL_PAGE_EGRESS_WORKER_ID=/);
+  assert.match(egressServer, /workerId:\s*process\.env\.OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID/);
+});
+
+test("staging Cloudflare resource inventory uses valid filters and bounded API page sizes", () => {
+  const stagingScript = readFileSync(new URL("../official-page-egress-staging/scripts/cloudflare-staging.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(stagingScript, /is_deleted=false0|per_page=10000|order_by=created_on&order=desc&order_by=/);
+  assert.match(stagingScript, /\/cfd_tunnel\?is_deleted=false/);
+  assert.match(stagingScript, /perPage:\s*1000/);
+  assert.match(stagingScript, /perPage:\s*100/);
+  assert.match(stagingScript, /redirect:\s*"error"/);
 });
