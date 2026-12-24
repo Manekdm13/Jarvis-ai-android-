@@ -3,7 +3,10 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const PLACEHOLDER_SERVICE_ID = "00000000-0000-0000-0000-000000000000";
 const SERVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export function renderStagingWranglerConfig(template, serviceId, { exposeWorkersDev = false } = {}) {
+export function renderStagingWranglerConfig(template, serviceId, {
+  exposeWorkersDev = false,
+  workerName = "jarvis-official-page-egress-staging",
+} = {}) {
   if (typeof template !== "string" || !SERVICE_ID_PATTERN.test(String(serviceId))) {
     throw new Error("A valid VPC Service UUID is required");
   }
@@ -18,10 +21,11 @@ export function renderStagingWranglerConfig(template, serviceId, { exposeWorkers
   if (exposeWorkersDev && serviceId.toLowerCase() === PLACEHOLDER_SERVICE_ID) {
     throw new Error("Cannot expose workers.dev with the placeholder VPC Service ID");
   }
-  if (/DEVICE_DB|MISSION_WORKFLOW|BROWSER|CHAT_LIMITER|\[\[d1_databases\]\]|\[ai\]|custom_domain|^routes\s*=/im.test(template)) {
+  if (/DEVICE_DB|MISSION_WORKFLOW|BROWSER|CHAT_LIMITER|\[\[d1_databases\]\]|\[\[kv_namespaces\]\]|\[\[r2_buckets\]\]|\[\[services\]\]|\[\[workflows\]\]|\[\[queues\.producers\]\]|\[\[durable_objects\.bindings\]\]|\[ai\]|^\[vars\]|custom_domain|^routes\s*=/im.test(template)) {
     throw new Error("Staging Wrangler template contains a forbidden production binding or route");
   }
   let rendered = template.replace(PLACEHOLDER_SERVICE_ID, serviceId);
+  rendered = rendered.replace(/^name = "jarvis-official-page-egress-staging"$/m, 'name = "' + workerName + '"');
   if (exposeWorkersDev) rendered = rendered.replace(/^workers_dev = false$/m, "workers_dev = true");
   return rendered;
 }

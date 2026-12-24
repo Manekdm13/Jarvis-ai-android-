@@ -149,8 +149,12 @@ test("Wrangler config renderer injects only a validated VPC Service ID and enabl
   const local = renderStagingWranglerConfig(template, serviceId);
   assert.match(local, new RegExp(serviceId));
   assert.match(local, /workers_dev\s*=\s*false/);
-  const live = renderStagingWranglerConfig(template, serviceId, { exposeWorkersDev: true });
+  const liveName = "jarvis-official-page-egress-staging-123456789-2";
+  const live = renderStagingWranglerConfig(template, serviceId, { exposeWorkersDev: true, workerName: liveName });
   assert.match(live, /workers_dev\s*=\s*true/);
+  assert.match(live, new RegExp('name = "' + liveName + '"'));
+  assert.throws(() => renderStagingWranglerConfig(template, serviceId, { workerName: "jarvis-prod" }));
+  assert.throws(() => renderStagingWranglerConfig(template.replace("[[oidc_tokens]]", "[[oidc_tokens]]\n[[oidc_tokens]]"), serviceId));
   assert.throws(() => renderStagingWranglerConfig(template, "not-a-uuid"));
   assert.throws(() => renderStagingWranglerConfig(template, "00000000-0000-0000-0000-000000000000", { exposeWorkersDev: true }));
 });
