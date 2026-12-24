@@ -83,17 +83,19 @@
 - Modify: `worker/test/official_page_egress_firewall.test.mjs`
 
 **Interfaces:**
-- Replace `dns.promises.Resolver` with a DoH resolver using fixed bootstrap addresses `1.1.1.1` and `1.0.0.1`, TLS SNI `cloudflare-dns.com`, and certificate verification.
-- Resolve complete A and AAAA RRsets and reject the entire set if any answer is malformed or non-public.
+- Replace `dns.promises.Resolver` with DNS wire-format DoH (`application/dns-message`, POST) using fixed bootstrap addresses `1.1.1.1` and `1.0.0.1`, TLS SNI `cloudflare-dns.com`, and certificate verification.
+- Resolve complete A and AAAA answer RRsets, follow bounded CNAME chains, ignore non-answer-section records, and reject malformed, truncated, ambiguous, or non-public answers.
 - Keep the actual page socket pinned to exactly one validated IP per request hop, with original-host SNI and certificate verification.
-- Add a bounded JSON/JWKS transport that uses the same pinned HTTPS socket path.
+- Add a bounded JSON/JWKS transport that uses the same pinned HTTPS socket path; retry the second bootstrap only for selected transient network errors.
 
-- [ ] **Step 1: Add tests for DoH bootstrap pinning, TLS verification, malformed/truncated DNS answers, mixed RRsets, DNS timeout, and JWKS host pinning.**
-- [ ] **Step 2: Run Node 26 tests in CI and confirm the new DoH tests fail for the expected missing transport behavior.**
-- [ ] **Step 3: Implement pinned DoH and pinned JWKS retrieval.**
-- [ ] **Step 4: Remove UDP/TCP 53 firewall permits; allow only HTTPS to the two pinned resolver addresses plus validated public HTTPS destinations.**
-- [ ] **Step 5: Run the complete Node 26 egress suite and firewall script tests.**
-- [ ] **Step 6: Commit the pinned resolver transport.**
+- [x] **Step 1: Add tests for DoH bootstrap pinning, TLS verification, malformed/truncated DNS answers, mixed RRsets, DNS timeout/cancellation, CNAME handling, retry policy, and JWKS host pinning.**
+- [x] **Step 2: Run CI and confirm the new tests fail before the transport is implemented.**
+- [x] **Step 3: Implement RFC 1035 wire-format pinned DoH and pinned JWKS retrieval.**
+- [x] **Step 4: Remove UDP/TCP 53 firewall permits and stale DNS overrides; allow only HTTPS after public-IP validation.**
+- [x] **Step 5: Run the complete Node 26 egress suite and firewall script tests.**
+- [x] **Step 6: Commit the pinned resolver transport.**
+
+**Task 3 evidence:** The full validation run `51600133903` passed strict review, all Worker tests, Workerd integration, Node.js 26 DoH/egress tests, `npm audit`, firewall checks, Worker type-check, isolated D1 migrations, and Wrangler dry-run. The earlier failure was the expected firewall regression: port 53 and the stale resolver override were still present. Both were removed before the passing run.
 
 ### Task 4: Require mutual TLS between the VPC Service and Node origin
 
@@ -110,11 +112,13 @@
 - Configure the VPC Service with the origin CA, client certificate, and `cert_verification_mode: "verify_full"`; Worker fetches `https://localhost` through the VPC binding.
 - Keep OIDC checks in place; mTLS is an additional transport gate, not a replacement.
 
-- [ ] **Step 1: Add tests for missing client certificate, untrusted client CA, wrong client identity, wrong server CA, and hostname mismatch.**
-- [ ] **Step 2: Run Node 26 TLS tests and confirm each negative case fails closed before application handling.**
-- [ ] **Step 3: Implement HTTPS+mTLS server startup and systemd credential loading; remove loopback plaintext HTTP.**
-- [ ] **Step 4: Add a configuration test proving the VPC Service uses `verify_full`, the expected origin CA, and the client certificate.**
-- [ ] **Step 5: Commit the mTLS boundary.**
+- [x] **Step 1: Add tests for missing client certificate, untrusted client CA, wrong client identity, wrong server CA, and hostname mismatch.**
+- [x] **Step 2: Run Node 26 TLS tests; all negative cases fail closed and the trusted mTLS client succeeds.**
+- [x] **Step 3: Implement HTTPS+mTLS server startup, systemd credential loading, loopback-only binding, and remove the production plaintext HTTP path.**
+- [ ] **Step 4: Add an automated VPC Service configuration test proving `verify_full`, the origin CA reference, and the client certificate reference when Task 5 creates the staging Worker/service.**
+- [x] **Step 5: Commit the mTLS boundary.**
+
+**Task 4 evidence:** The full validation run `51600133903` passed the Node.js 26 TLS suite, including trusted client success, missing/untrusted client certificate rejection, wrong client fingerprint rejection, wrong origin CA rejection, and hostname mismatch rejection. Production server startup now fails without HTTPS+mTLS credentials; HTTP is available only through an explicit non-production test override.
 
 ### Task 5: Create a separate staging Worker
 

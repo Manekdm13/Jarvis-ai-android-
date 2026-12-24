@@ -6,10 +6,11 @@
 
 - A dedicated staging Worker obtains a short-lived Cloudflare OIDC JWT from its `oidc_tokens` binding.
 - The private Node API validates the JWT signature against the Cloudflare account JWKS, pins `alg=ES256`, checks the exact account issuer and unique audience, requires the exact `worker:<WORKER_ID>` subject, and rejects any token whose `execution` claim is not `deployed`.
-- JWKS is fetched through the same resolver-validated and socket-pinned HTTPS transport as official pages. The next hardening task replaces plaintext DNS with pinned DNS-over-HTTPS.
+- JWKS and page lookups use RFC 1035 DNS wire-format DoH POSTs to `cloudflare-dns.com`, pinned to fixed bootstrap IPs with TLS SNI and certificate verification. The resolver validates response IDs, question sections, answer records, CNAME chains, and complete A/AAAA sets; it never calls the operating-system DNS resolver.
 - Each request carries a fresh 128-bit hexadecimal nonce. The durable nonce journal retains entries for six minutes, exceeding the five-minute OIDC token lifetime.
-- The Node listener binds to `127.0.0.1:8787` only and runs as the unprivileged `jarvis-egress` account.
-- A per-UID default-deny firewall is installed before the service starts. Its current DNS rules are temporary until the DNS-over-HTTPS task is complete; do not deploy this intermediate state.
+- The Node listener uses HTTPS with mandatory client-certificate authentication (mTLS), pins the expected client certificate SHA-256 fingerprint, binds to `127.0.0.1:8787` only, and runs as the unprivileged `jarvis-egress` account.
+- The VPC Service must present the ephemeral client certificate and verify the origin certificate using the ephemeral origin CA with `verify_full` hostname checking.
+- A per-UID default-deny firewall is installed before the service starts. Plaintext DNS (UDP/TCP 53) is not permitted; outbound traffic is limited to validated public HTTPS destinations.
 - A temporary Cloudflare Tunnel and VPC Service will be created only by the manual staging qualification workflow. There is no public tunnel hostname or direct public listener.
 
 ## Requirements
@@ -36,12 +37,12 @@ sudo chmod -R a-w /opt/jarvis/official-page-egress
 Install the non-secret OIDC verifier configuration only after the staging Worker is deployed and its permanent Worker ID is recorded:
 
 ```sh
-sudo install -d -o root -g root -m 0700 /etc/jarvis
+sudo install -d -o root -g root -m 0700 /etc/jarvis /etc/jarvis/official-page-egress
 sudo install -o root -g root -m 0600 /dev/null /etc/jarvis/official-page-egress.env
 sudoedit /etc/jarvis/official-page-egress.env
 ```
 
-The file contains only these values; it must not contain a static HMAC secret or Cloudflare Access token:
+The OIDC environment file contains only these values; it must not contain a static HMAC secret or Cloudflare Access token:
 
 ```sh
 OFFICIAL_PAGE_EGRESS_OIDC_ISSUER=https://oidc.cloudflare.com/accounts/<ACCOUNT_ID>
@@ -51,9 +52,18 @@ OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID=<PERMANENT_STAGING_WORKER_ID>
 
 The service fails closed if any value is missing or malformed.
 
+The service unit also loads four systemd credentials from /etc/jarvis/official-page-egress/:
+- origin.crt and origin.key: Node's server certificate and private key, with SAN DNS:localhost.
+- client-ca.crt: the CA that issued the one permitted VPC client certificate.
+- client-cert.sha256: the lowercase SHA-256 fingerprint of that client certificate's DER bytes.
+
+Keep the origin CA certificate (the issuer of origin.crt) separately for the Cloudflare VPC Service's certificate_authority reference. Upload the VPC client certificate and private key as a Cloudflare mTLS client certificate. Do not upload the client CA as the origin CA. Protect source files as root-owned, mode 0600; systemd copies them into its protected credential directory at service start.
+
+The manual staging workflow generates all certificates ephemerally. Do not manually reuse a staging private key or certificate in production.
+
 ## 2. Install the per-UID firewall before starting the service
 
-The firewall matches only the `jarvis-egress` Unix UID, drops listed special-purpose IPv4/IPv6 ranges, permits validated public HTTPS destinations, and keeps all other outbound traffic blocked. Its current resolver transport still uses DNS to the configured Cloudflare resolver addresses; this intermediate firewall configuration is not approved for live deployment. The DNS-over-HTTPS task will remove UDP/TCP port 53 permits and pin the resolver endpoint to Cloudflare's HTTPS IPs.
+The firewall matches only the `jarvis-egress` Unix UID, drops listed special-purpose IPv4/IPv6 ranges, permits TCP 443 for validated public HTTPS destinations, and keeps all other outbound traffic blocked. The resolver itself uses pinned HTTPS DoH; no UDP/TCP port 53 exception exists.
 
 ```sh
 sudo install -m 0750 deploy/install-firewall.sh /usr/local/sbin/jarvis-official-page-egress-firewall
@@ -65,12 +75,19 @@ sudo systemctl enable --now jarvis-official-page-egress-firewall.service
 
 Review the firewall script against the host's actual iptables/ip6tables backend before enabling it. Confirm owner rules match `id -u jarvis-egress`.
 
-## 3. Start the loopback-only service
+## 3. Start the loopback-only HTTPS+mTLS service
 
 ```sh
 sudo systemctl enable --now jarvis-official-page-egress.service
 sudo systemctl status jarvis-official-page-egress.service
-curl --fail http://127.0.0.1:8787/healthz
+```
+
+A local health check must use HTTPS, trust the origin CA, and present the exact pinned client certificate and key. For example, from a protected staging shell that has those test credentials:
+
+```sh
+curl --fail --resolve localhost:8787:127.0.0.1 \\
+  --cacert ./origin-ca.crt --cert ./vpc-client.crt --key ./vpc-client.key \\
+  https://localhost:8787/healthz
 ```
 
 The service binds to `127.0.0.1:8787` only. Do not change `HOST` to `0.0.0.0` or create a public firewall opening for port 8787. The VPC Service and tunnel configuration are not yet provisioned.
