@@ -5,6 +5,7 @@ import {
   hasAccountPermission,
   verifyVPCServiceConfiguration,
   validateStagingWorkerUrl,
+  listAllPages,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -83,4 +84,33 @@ test("staging Worker URL requires workers.dev enabled and preview URLs disabled"
   assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: false, url: worker.subdomain.url } }));
   assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, previews_enabled: true, url: worker.subdomain.url } }));
   assert.throws(() => validateStagingWorkerUrl({ subdomain: { enabled: true, url: "https://custom.example.com" } }));
+});
+
+test("Cloudflare resource inventory follows every page and refuses excess pagination", async () => {
+  const calls = [];
+  const fetchImpl = async (input, init) => {
+    const url = new URL(input);
+    calls.push({ url, init });
+    const page = Number(url.searchParams.get("page"));
+    const rows = page === 1 ? [{ id: "one" }, { id: "two" }] : [{ id: "three" }];
+    return new Response(JSON.stringify({ success: true, result: rows }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const result = await listAllPages({ accountId, token: "test-token" },
+    "/accounts/" + accountId + "/cfd_tunnel?is_deleted=false",
+    { perPage: 2, fetchImpl });
+  assert.deepEqual(result.map((item) => item.id), ["one", "two", "three"]);
+  assert.deepEqual(calls.map((call) => call.url.searchParams.get("page")), ["1", "2"]);
+  assert.ok(calls.every((call) => call.url.searchParams.get("per_page") === "2"));
+  assert.ok(calls.every((call) => call.init.redirect === "error"));
+  await assert.rejects(
+    listAllPages({ accountId, token: "test-token" },
+      "/accounts/" + accountId + "/cfd_tunnel",
+      { perPage: 1, maxPages: 2, fetchImpl: async () => new Response(JSON.stringify({
+        success: true, result: [{ id: "full-page" }],
+      }), { status: 200, headers: { "content-type": "application/json" } }) }),
+    /pagination exceeded/i,
+  );
 });
