@@ -60,8 +60,22 @@ jobs:
       - name: Validate manual staging workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; YAML.load_file("../.github/workflows/official-page-egress-staging.yml", aliases: true)'
-      - name: Install Worker dependencies
-        run: npm install --no-package-lock
+      - name: Install Worker dependencies from a committed or freshly generated lock
+        run: |
+          set -euo pipefail
+          if [ ! -f package-lock.json ]; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit complete Worker toolchain dependencies
+        run: npm audit --audit-level=high
+      - name: Export Worker dependency lock for review and commit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jarvis-worker-package-lock
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 3
       - name: Verify the exact pinned Wrangler CLI
         run: |
           node -e 'const p=JSON.parse(require("node:fs").readFileSync("node_modules/wrangler/package.json","utf8")); if(p.version!=="4.177.0") throw new Error("Unexpected Wrangler version: "+p.version); console.log("Verified Wrangler "+p.version)'
