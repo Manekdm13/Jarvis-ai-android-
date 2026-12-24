@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic pre-test CI review. Never executes project code."""
 from __future__ import annotations
-import gzip, hashlib, json, os, re, subprocess, sys
+import gzip, hashlib, json, os, re, subprocess, sys, zlib
 from pathlib import Path
 from typing import Any
 from jarvis_patch_review import review_diff
@@ -9,6 +9,8 @@ _SHA=re.compile(r"^[0-9a-f]{40}$")
 _ZERO="0"*40
 _MAX_FILES=300
 _MAX_DIFF=4*1024*1024
+_MAX_COMPRESSED_LOCK=1024*1024
+_MAX_DECOMPRESSED_LOCK=16*1024*1024
 _REVIEWED_COMPRESSED_LOCK="worker/package-lock.json.gz"
 _REVIEWED_LOCK_SHA256="7ea72493d2bdb455577c0b0f412b63bd19b5e4f845584440ba422ef9ec9307d4"
 class StrictReviewError(RuntimeError): pass
@@ -49,8 +51,13 @@ def verify_reviewed_compressed_lock(root:Path,changed:list[str])->str|None:
     if _REVIEWED_COMPRESSED_LOCK not in changed:
         return None
     try:
-        compressed=(root/_REVIEWED_COMPRESSED_LOCK).read_bytes()
-        lock_bytes=gzip.decompress(compressed)
+        lock_path=root/_REVIEWED_COMPRESSED_LOCK
+        if lock_path.stat().st_size>_MAX_COMPRESSED_LOCK:
+            raise StrictReviewError("Compressed Worker dependency lock exceeds the compressed-size limit.")
+        with gzip.open(lock_path,"rb") as stream:
+            lock_bytes=stream.read(_MAX_DECOMPRESSED_LOCK+1)
+            if len(lock_bytes)>_MAX_DECOMPRESSED_LOCK or stream.read(1):
+                raise StrictReviewError("Compressed Worker dependency lock exceeds the decompressed-size limit.")
         digest=hashlib.sha256(lock_bytes).hexdigest()
         if digest!=_REVIEWED_LOCK_SHA256:
             raise StrictReviewError("Compressed Worker dependency lock does not match the reviewed SHA-256.")
@@ -58,7 +65,7 @@ def verify_reviewed_compressed_lock(root:Path,changed:list[str])->str|None:
         manifest=json.loads((root/"worker/package.json").read_text(encoding="utf-8"))
     except StrictReviewError:
         raise
-    except (OSError,UnicodeError,json.JSONDecodeError) as exc:
+    except (OSError,EOFError,zlib.error,UnicodeError,json.JSONDecodeError) as exc:
         raise StrictReviewError("Compressed Worker dependency lock could not be decompressed and parsed safely.") from exc
     if not isinstance(lock,dict) or not isinstance(manifest,dict):
         raise StrictReviewError("Compressed Worker dependency lock or manifest is not a JSON object.")
