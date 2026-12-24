@@ -205,3 +205,21 @@ test("aborts the upstream fetch when the Worker client disconnects", async () =>
     assert.equal(upstreamSignal.aborted, true);
   });
 });
+
+
+test("nonce replay remains rejected through the full accepted clock-skew window", async () => {
+  let now = 1_700_000_000_000;
+  await withServer({
+    clock: () => now,
+    fetchPage: async (url) => ({ finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }),
+  }, async (base) => {
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    const headers = signedHeaders(body, { timestamp: now + 30_000, nonce: "a".repeat(32) });
+    assert.equal((await post(base, body, headers)).status, 200);
+
+    // At +60s the signed timestamp is exactly at the lower accepted skew
+    // boundary. The original nonce must still be retained and rejected.
+    now += 60_000;
+    assert.equal((await post(base, body, headers)).status, 409);
+  });
+});
