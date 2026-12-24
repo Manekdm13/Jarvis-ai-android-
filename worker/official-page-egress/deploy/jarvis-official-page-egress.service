@@ -8,6 +8,7 @@ Requires=jarvis-official-page-egress-firewall.service
 
 [Service]
 Type=simple
+EnvironmentFile=/etc/jarvis/official-page-egress.env
 User=jarvis-egress
 Group=jarvis-egress
 WorkingDirectory=/opt/jarvis/official-page-egress
@@ -15,9 +16,7 @@ Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=8787
 Environment=OFFICIAL_PAGE_EGRESS_DNS_SERVERS=1.1.1.1,1.0.0.1
-Environment=OFFICIAL_PAGE_EGRESS_HMAC_SECRET_FILE=%d/egress_hmac_secret
 Environment=OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE=/var/lib/jarvis-egress/nonces.jsonl
-LoadCredential=egress_hmac_secret:/etc/jarvis/egress_hmac_secret
 StateDirectory=jarvis-egress
 StateDirectoryMode=0700
 ExecStart=/usr/bin/node /opt/jarvis/official-page-egress/src/server.mjs

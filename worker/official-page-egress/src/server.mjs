@@ -1,14 +1,15 @@
 import http from "node:http";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { createPinnedJwksFetcher, createWorkerOidcVerifier } from "./oidc-auth.mjs";
 import { fetchPinnedHttps } from "./pinned-fetch.mjs";
 import { createNonceStore } from "./nonce-store.mjs";
 
 const MAX_REQUEST_BYTES = 8 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
-const MAX_CLOCK_SKEW_MS = 30_000;
+const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/;
+const REQUEST_NONCE_PATTERN = /^[a-f0-9]{32,128}$/;
 
 class RequestBodyError extends Error {
   constructor(message, status) { super(message); this.status = status; }
@@ -27,31 +28,6 @@ async function readBody(request) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, size);
-}
-
-function safeEqualHex(provided, expected) {
-  if (typeof provided !== "string" || !/^[a-f0-9]{64}$/.test(provided)) return false;
-  return timingSafeEqual(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"));
-}
-
-function verifyRequest(headers, body, { secret, clock }) {
-  const timestampText = headers["x-jarvis-timestamp"];
-  const nonce = headers["x-jarvis-nonce"];
-  const bodyHash = headers["x-jarvis-body-sha256"];
-  const signature = headers["x-jarvis-signature"];
-  if (typeof timestampText !== "string" || !/^\d{13}$/.test(timestampText) ||
-      typeof nonce !== "string" || !/^[a-f0-9]{32,128}$/.test(nonce) ||
-      typeof bodyHash !== "string" || !/^[a-f0-9]{64}$/.test(bodyHash)) return "invalid";
-  const timestamp = Number(timestampText);
-  const now = clock();
-  if (!Number.isSafeInteger(timestamp) || timestamp < now - MAX_CLOCK_SKEW_MS ||
-      timestamp > now + MAX_CLOCK_SKEW_MS) return "stale";
-  const actualBodyHash = createHash("sha256").update(body).digest("hex");
-  if (!safeEqualHex(bodyHash, actualBodyHash)) return "invalid";
-  const canonical = [timestampText, nonce, actualBodyHash].join("\n");
-  const expected = createHmac("sha256", secret).update(canonical).digest("hex");
-  if (!safeEqualHex(signature, expected)) return "invalid";
-  return "valid";
 }
 
 function validateSourceUrl(value) {
@@ -89,18 +65,21 @@ function sendJson(response, status, value) {
 }
 
 export function createEgressServer({
-  secret: providedSecret,
+  verifyWorkerToken: providedVerifier,
   fetchPage = fetchPinnedHttps,
   clock = Date.now,
   concurrencyLimit = 8,
   nonceStoreFile = process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE,
 } = {}) {
-  const secretFile = process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET_FILE;
-  const secret = providedSecret ?? (secretFile
-    ? readFileSync(secretFile, "utf8").trim()
-    : process.env.OFFICIAL_PAGE_EGRESS_HMAC_SECRET);
-  if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) {
-    throw new Error("OFFICIAL_PAGE_EGRESS_HMAC_SECRET must contain at least 32 UTF-8 bytes");
+  const issuer = process.env.OFFICIAL_PAGE_EGRESS_OIDC_ISSUER;
+  const verifyWorkerToken = providedVerifier ?? createWorkerOidcVerifier({
+    issuer,
+    audience: process.env.OFFICIAL_PAGE_EGRESS_OIDC_AUDIENCE,
+    workerId: process.env.OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID,
+    fetchImpl: createPinnedJwksFetcher({ issuer }),
+  });
+  if (typeof verifyWorkerToken !== "function") {
+    throw new Error("Cloudflare Worker OIDC verification is required");
   }
   if (!Number.isInteger(concurrencyLimit) || concurrencyLimit < 1 || concurrencyLimit > 32) {
     throw new Error("Invalid egress concurrency limit");
@@ -142,6 +121,23 @@ export function createEgressServer({
       return;
     }
 
+    const authorization = request.headers.authorization;
+    const bearerToken = typeof authorization === "string" && authorization.startsWith("Bearer ")
+      ? authorization.slice(7)
+      : null;
+    const nonce = request.headers["x-jarvis-request-nonce"];
+    if (typeof bearerToken !== "string" || bearerToken.length > 8_192 ||
+        !BEARER_TOKEN_PATTERN.test(bearerToken) ||
+        typeof nonce !== "string" || !REQUEST_NONCE_PATTERN.test(nonce)) {
+      sendJson(response, 401, { error: "Unauthorized", requestId });
+      return;
+    }
+    try { await verifyWorkerToken(bearerToken); }
+    catch {
+      sendJson(response, 401, { error: "Unauthorized", requestId });
+      return;
+    }
+
     let body;
     try { body = await readBody(request); }
     catch (error) {
@@ -149,15 +145,10 @@ export function createEgressServer({
       sendJson(response, status, { error: status === 413 ? "Request too large" : "Invalid request body", requestId });
       return;
     }
-    const auth = verifyRequest(request.headers, body, { secret, clock });
-    if (auth !== "valid") {
-      sendJson(response, 401, { error: "Unauthorized", requestId });
-      return;
-    }
     let nonceResult;
     try {
       const store = await nonceStorePromise;
-      nonceResult = await store.consume(request.headers["x-jarvis-nonce"], clock());
+      nonceResult = await store.consume(nonce, clock());
     } catch {
       sendJson(response, 503, { error: "Replay protection unavailable", requestId });
       return;

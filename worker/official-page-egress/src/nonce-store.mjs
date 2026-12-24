@@ -3,8 +3,9 @@ import { chmod, mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const MAX_NONCES = 10_000;
-// Keep replay entries beyond the full +/-30s timestamp acceptance window.
-const NONCE_RETENTION_MS = 90_000;
+// Cloudflare OIDC bearer tokens are valid for five minutes; retain replay nonces
+// for the full token lifetime plus a one-minute safety margin.
+const NONCE_RETENTION_MS = 360_000;
 const NONCE_PATTERN = /^[a-f0-9]{32,128}$/;
 
 async function atomicReplace(filePath, entries) {
