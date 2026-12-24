@@ -164,7 +164,7 @@ jobs:
           set -euo pipefail
           app_dir="/tmp/jarvis-egress-app-$GITHUB_RUN_ID"
           credentials_dir="/tmp/jarvis-egress-credentials-$GITHUB_RUN_ID"
-          nonce_file="/tmp/jarvis-egress-nonces-$GITHUB_RUN_ID.jsonl"
+          nonce_file="$credentials_dir/nonces.jsonl"
 
           sudo useradd --system --no-create-home --shell /usr/sbin/nologin jarvis-egress
           sudo install -d -o root -g root -m 0755 "$app_dir"
@@ -329,7 +329,7 @@ jobs:
           if [ "$egress_cleanup_safe" -eq 1 ]; then
             sudo rm -rf "/tmp/jarvis-egress-app-$GITHUB_RUN_ID" \
               "/tmp/jarvis-egress-credentials-$GITHUB_RUN_ID" \
-              "/tmp/jarvis-egress-nonces-$GITHUB_RUN_ID.jsonl" || cleanup_status=1
+              || cleanup_status=1
             rm -rf "$JARVIS_EGRESS_CERT_DIR" || cleanup_status=1
           fi
           rm -f "$RUNNER_TEMP/jarvis-cloudflared.pid" "$RUNNER_TEMP/jarvis-egress-node.pid"
