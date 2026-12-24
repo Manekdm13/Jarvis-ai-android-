@@ -491,9 +491,13 @@ async function qualify(config, env = process.env) {
       method: "POST",
       headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
       body: JSON.stringify({ case: name }),
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
-    const result = await response.json().catch(() => null);
+    if (response.status !== 200 || new URL(response.url).origin !== parsedWorkerUrl.origin) {
+      throw new Error("Live staging qualification returned an unexpected response origin or status");
+    }
+    const result = await readBoundedJsonResponse(response);
     if (!response.ok || result?.passed !== true || result?.testCase !== name ||
         result?.expectedStatus !== expectedStatus || result?.upstreamStatus !== expectedStatus) {
       throw new Error("Live staging qualification failed for case " + name);
@@ -527,6 +531,74 @@ export function verifyStagingResourceIdentity(resource, {
 }
 
 async function deleteVerifiedResource(config, {
+  id,
+  name,
+  label,
+  getPath,
+  deletePath,
+  idField = "id",
+  additionalCheck,
+}) {
+  let resource;
+  try {
+    resource = await cloudflareApi(config, "GET", getPath);
+  } catch (error) {
+    if (String(error?.message || "").includes("HTTP 404")) {
+      console.log("Staging resource already absent: " + label);
+      return;
+    }
+    throw error;
+  }
+  verifyStagingResourceIdentity(resource, { id, name, idField, additionalCheck });
+  await deleteIfPresent(config, "DELETE", deletePath, label);
+}
+
+export async function readBoundedJsonResponse(response, maxBytes = 16 * 1024) {
+  if (!response || !Number.isSafeInteger(maxBytes) || maxBytes < 1 ||
+      !response.headers || typeof response.headers.get !== "function" ||
+      !response.body || typeof response.body.getReader !== "function") {
+    throw new Error("Staging qualification response is invalid");
+  }
+  const contentType = response.headers.get("content-type") || "";
+  if (!/^application\\/json(?:\\s*;|\\s*$)/i.test(contentType)) {
+    throw new Error("Staging qualification returned an unexpected content type");
+  }
+  const declaredLength = response.headers.get("content-length");
+  if (declaredLength !== null &&
+      (!/^[0-9]+$/.test(declaredLength) || Number(declaredLength) > maxBytes)) {
+    throw new Error("Staging qualification response exceeds the size limit");
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("Staging qualification response exceeds the size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error("Staging qualification returned invalid JSON");
+  }
+}
+
+
   id,
   name,
   label,
