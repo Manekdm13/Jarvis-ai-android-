@@ -63,8 +63,9 @@ const alternateClientCertPem = await readFile(alternateClient.cert);
 const alternateClientKeyPem = await readFile(alternateClient.key);
 const rogueClientCertPem = await readFile(rogueClient.cert);
 const rogueClientKeyPem = await readFile(rogueClient.key);
-const fingerprint = (await readFile(clientIdentity.cert))
-  && createHash("sha256").update(execFileSync("openssl", ["x509", "-in", clientIdentity.cert, "-outform", "DER"])).digest("hex");
+const fingerprint = createHash("sha256")
+  .update(execFileSync("openssl", ["x509", "-in", clientIdentity.cert, "-outform", "DER"]))
+  .digest("hex");
 
 after(async () => {
   await rm(directory, { recursive: true, force: true });
@@ -73,6 +74,7 @@ after(async () => {
 async function withTlsServer(tlsOptions, run) {
   const server = createEgressServer({
     tlsOptions,
+    verifyWorkerToken: async () => ({ sub: "worker:staging-worker", execution: "deployed" }),
     fetchPage: async () => ({ finalUrl: "https://docs.example.com/", statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") }),
   });
   await server.nonceStoreReady;

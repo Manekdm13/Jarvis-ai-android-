@@ -16,6 +16,10 @@ Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=8787
 Environment=OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE=/var/lib/jarvis-egress/nonces.jsonl
+LoadCredential=origin.crt:/etc/jarvis/official-page-egress/origin.crt
+LoadCredential=origin.key:/etc/jarvis/official-page-egress/origin.key
+LoadCredential=client-ca.crt:/etc/jarvis/official-page-egress/client-ca.crt
+LoadCredential=client-cert.sha256:/etc/jarvis/official-page-egress/client-cert.sha256
 StateDirectory=jarvis-egress
 StateDirectoryMode=0700
 ExecStart=/usr/bin/node /opt/jarvis/official-page-egress/src/server.mjs

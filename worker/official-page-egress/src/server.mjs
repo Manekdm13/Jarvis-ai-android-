@@ -1,4 +1,7 @@
 import http from "node:http";
+import https from "node:https";
+import { readFileSync } from "node:fs";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -84,13 +87,58 @@ function createDefaultWorkerVerifier() {
   };
 }
 
+function normalizeTlsOptions(options) {
+  if (!options || !Buffer.isBuffer(options.key) || !options.key.length ||
+      !Buffer.isBuffer(options.cert) || !options.cert.length ||
+      !Buffer.isBuffer(options.ca) || !options.ca.length ||
+      typeof options.clientCertSha256 !== "string") {
+    throw new Error("HTTPS+mTLS requires origin key, origin certificate, client CA, and pinned client certificate fingerprint");
+  }
+  const fingerprint = options.clientCertSha256.replaceAll(":", "").toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(fingerprint)) {
+    throw new Error("HTTPS+mTLS client certificate fingerprint must be a SHA-256 hex digest");
+  }
+  return {
+    key: options.key,
+    cert: options.cert,
+    ca: options.ca,
+    expectedClientFingerprint: Buffer.from(fingerprint, "hex"),
+  };
+}
+
+function loadTlsOptionsFromSystemdCredentials() {
+  const directory = process.env.CREDENTIALS_DIRECTORY;
+  if (typeof directory !== "string" || directory.length < 1) {
+    throw new Error("systemd CREDENTIALS_DIRECTORY is required for HTTPS+mTLS");
+  }
+  const read = (name) => readFileSync(resolve(directory, name));
+  return {
+    cert: read("origin.crt"),
+    key: read("origin.key"),
+    ca: read("client-ca.crt"),
+    clientCertSha256: read("client-cert.sha256").toString("utf8").trim(),
+  };
+}
+
 export function createEgressServer({
   verifyWorkerToken: providedVerifier,
   fetchPage = fetchPinnedHttps,
   clock = Date.now,
   concurrencyLimit = 8,
   nonceStoreFile = process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE,
+  tlsOptions,
+  allowInsecureTestTransport = false,
 } = {}) {
+  const tlsConfig = tlsOptions ? normalizeTlsOptions(tlsOptions) : null;
+  if (!tlsConfig && !allowInsecureTestTransport) {
+    throw new Error("HTTPS+mTLS credentials are mandatory for the egress service");
+  }
+  if (tlsConfig && allowInsecureTestTransport) {
+    throw new Error("Insecure test transport cannot be combined with HTTPS+mTLS");
+  }
+  if (allowInsecureTestTransport && process.env.NODE_ENV === "production") {
+    throw new Error("Insecure test transport is forbidden in production");
+  }
   const verifyWorkerToken = providedVerifier ?? createDefaultWorkerVerifier();
   if (typeof verifyWorkerToken !== "function") {
     throw new Error("Cloudflare Worker OIDC verification is required");
@@ -101,7 +149,7 @@ export function createEgressServer({
   const nonceStorePromise = createNonceStore(nonceStoreFile, clock);
   let active = 0;
 
-  const server = http.createServer({ maxHeaderSize: 16 * 1024 }, async (request, response) => {
+  const requestHandler = async (request, response) => {
     const requestId = randomUUID();
     const started = clock();
     const upstreamController = new AbortController();
@@ -246,7 +294,32 @@ export function createEgressServer({
       request.removeListener("aborted", abortForClientDisconnect);
       response.removeListener("close", onResponseClose);
     }
-  });
+  };
+  let server;
+  if (tlsConfig) {
+    server = https.createServer({
+      key: tlsConfig.key,
+      cert: tlsConfig.cert,
+      ca: tlsConfig.ca,
+      requestCert: true,
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.2",
+      maxHeaderSize: 16 * 1024,
+    }, requestHandler);
+    server.on("secureConnection", (socket) => {
+      const peer = socket.getPeerCertificate(true);
+      if (!socket.authorized || !Buffer.isBuffer(peer?.raw)) {
+        socket.destroy();
+        return;
+      }
+      const actualFingerprint = createHash("sha256").update(peer.raw).digest();
+      if (!timingSafeEqual(actualFingerprint, tlsConfig.expectedClientFingerprint)) {
+        socket.destroy();
+      }
+    });
+  } else {
+    server = http.createServer({ maxHeaderSize: 16 * 1024 }, requestHandler);
+  }
   // Bound accepted sockets independently of the outbound fetch concurrency.
   // Keep a small allowance for health checks and tunnel retries without
   // permitting an unbounded number of idle/slow loopback connections.
@@ -272,9 +345,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (!process.env.OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE) {
     throw new Error("OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE is required in production");
   }
-  const server = createEgressServer();
+  const server = createEgressServer({ tlsOptions: loadTlsOptionsFromSystemdCredentials() });
   const port = Number(process.env.PORT || 8787);
-  const host = process.env.HOST || "127.0.0.1";
+  if (process.env.HOST && process.env.HOST !== "127.0.0.1") {
+    throw new Error("Official-page egress must bind to loopback only");
+  }
+  const host = "127.0.0.1";
   await server.nonceStoreReady;
   server.listen(port, host, () => {
     console.log(JSON.stringify({ event: "official_page_egress", outcome: "ready", port }));
