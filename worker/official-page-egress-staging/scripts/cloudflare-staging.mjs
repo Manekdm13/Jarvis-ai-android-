@@ -63,6 +63,25 @@ export function resolveAccountPermissionIds(availableGroups, names) {
   return resolved;
 }
 
+export async function loadAccountPermissionGroupIds(config, names, fetchImpl = fetch) {
+  if (!Array.isArray(names) || names.length < 1 || names.length > 64 ||
+      typeof fetchImpl !== "function" || names.some((name) => typeof name !== "string" || !name.trim())) {
+    throw new Error("Cloudflare permission group lookup is invalid");
+  }
+  const uniqueNames = [...new Set(names)];
+  const groups = await Promise.all(uniqueNames.map((name) => {
+    const query = new URLSearchParams({
+      scope: "com.cloudflare.api.account",
+      name,
+    });
+    return cloudflareApi(config, "GET", "/user/tokens/permission_groups?" + query, undefined, fetchImpl);
+  }));
+  if (groups.some((items) => !Array.isArray(items))) {
+    throw new Error("Cloudflare permission group lookup returned an invalid response");
+  }
+  return resolveAccountPermissionIds(groups.flat(), uniqueNames);
+}
+
 export function hasAccountPermission(policies, alternatives, accountId) {
   const accountResource = "com.cloudflare.api.account." + accountId;
   const applies = (policy, includeAllAccounts) => {
@@ -212,8 +231,7 @@ async function preflight(config) {
   }
   if (!Array.isArray(details?.policies)) throw new Error("Cloudflare token policy details are unavailable");
   const permissionNames = [...new Set(REQUIRED_PERMISSIONS.flatMap((item) => item.alternatives))];
-  const catalogue = await cloudflareApi(config, "GET", "/user/tokens/permission_groups?scope=com.cloudflare.api.account");
-  const permissionIds = resolveAccountPermissionIds(catalogue, permissionNames);
+  const permissionIds = await loadAccountPermissionGroupIds(config, permissionNames);
   const missing = REQUIRED_PERMISSIONS
     .filter((item) => !hasAccountPermission(
       details.policies,
