@@ -102,6 +102,7 @@ test("Cloudflare resource inventory follows every page and refuses excess pagina
     "/accounts/" + accountId + "/cfd_tunnel?is_deleted=false",
     { perPage: 2, fetchImpl });
   assert.deepEqual(result.map((item) => item.id), ["one", "two", "three"]);
+  assert.ok(calls.every((call) => call.url.pathname.startsWith("/client/v4/accounts/" + accountId + "/cfd_tunnel")));
   assert.deepEqual(calls.map((call) => call.url.searchParams.get("page")), ["1", "2"]);
   assert.ok(calls.every((call) => call.url.searchParams.get("per_page") === "2"));
   assert.ok(calls.every((call) => call.init.redirect === "error"));
