@@ -1,4 +1,5 @@
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { SignJWT, exportJWK, generateKeyPair, generateSecret } from "jose";
 import { createPinnedJwksFetcher, createWorkerOidcVerifier } from "./src/oidc-auth.mjs";
@@ -10,7 +11,7 @@ const audience = "jarvis-official-page-egress-staging";
 const workerId = "staging-worker-123456";
 const jwksUrl = issuer + "/.well-known/jwks.json";
 
-async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audience, tokenSubject = `worker:${workerId}`, algorithm = "ES256", expiry, notBefore } = {}) {
+async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audience, tokenSubject = `worker:${workerId}`, algorithm = "ES256", expiry, notBefore, omitClaims = [] } = {}) {
   const { privateKey, publicKey } = await generateKeyPair("ES256");
   const jwk = await exportJWK(publicKey);
   jwk.kid = "staging-test-key";
@@ -29,16 +30,19 @@ async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audi
     });
   };
   const now = Math.floor(Date.now() / 1000);
-  const builder = new SignJWT({ execution: "deployed", ...claims })
+  const payload = { worker_id: workerId, jti: randomUUID(), execution: "deployed", ...claims };
+  const builder = new SignJWT(payload)
     .setProtectedHeader({ alg: algorithm, kid: jwk.kid })
     .setIssuer(tokenIssuer)
     .setAudience(tokenAudience)
-    .setSubject(tokenSubject)
-    .setIssuedAt(now);
-  if (notBefore !== undefined) builder.setNotBefore(notBefore);
-  const token = await builder
-    .setExpirationTime(expiry ?? now + 300)
-    .sign(algorithm === "ES256" ? privateKey : await generateSecret(algorithm));
+    .setSubject(tokenSubject);
+  if (!omitClaims.includes("iat")) builder.setIssuedAt(now);
+  if (!omitClaims.includes("nbf")) builder.setNotBefore(notBefore ?? now);
+  if (!omitClaims.includes("exp")) builder.setExpirationTime(expiry ?? now + 300);
+  if (omitClaims.includes("jti")) delete payload.jti;
+  if (omitClaims.includes("worker_id")) delete payload.worker_id;
+  if (omitClaims.includes("execution")) delete payload.execution;
+  const token = await builder.sign(algorithm === "ES256" ? privateKey : await generateSecret(algorithm));
   const verify = createWorkerOidcVerifier({
     issuer,
     audience,
@@ -247,4 +251,22 @@ test("Node egress rejects duplicate request nonces before a second fetch", async
     assert.equal((await fetch(base + "/v1/read", { method: "POST", headers, body })).status, 409);
     assert.equal(calls, 1);
   });
+});
+
+test("requires Cloudflare's complete OIDC lifetime and identity claim set", async () => {
+  for (const claim of ["exp", "iat", "nbf", "jti", "worker_id", "execution"]) {
+    const { token, verify } = await fixture({ omitClaims: [claim] });
+    await assert.rejects(verify(token), new RegExp(claim, "i"));
+  }
+});
+
+test("rejects mismatched Worker ID, malformed JWT ID, and non-Cloudflare token lifetime", async () => {
+  const mismatchedWorker = await fixture({ claims: { worker_id: "another-worker" } });
+  await assert.rejects(mismatchedWorker.verify(mismatchedWorker.token), /identity|unauthorized/i);
+
+  const malformedJti = await fixture({ claims: { jti: "not-a-uuid" } });
+  await assert.rejects(malformedJti.verify(malformedJti.token), /identity|unauthorized/i);
+
+  const wrongLifetime = await fixture({ expiry: Math.floor(Date.now() / 1000) + 600 });
+  await assert.rejects(wrongLifetime.verify(wrongLifetime.token), /identity|unauthorized/i);
 });
