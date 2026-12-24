@@ -244,3 +244,43 @@ test("Worker egress rejects unsupported content types and non-success origin res
     /non-success status/i,
   );
 });
+
+
+test("Worker egress rejects globally reachable IANA special-purpose addresses during DNS preflight", async () => {
+  for (const special of ["192.31.196.1", "192.52.193.1", "192.175.48.1", "2620:4f:8000::1"]) {
+    let fetchCalls = 0;
+    const resolver = {
+      resolve4: async () => special.includes(":") ? ["93.184.216.34"] : [special],
+      resolve6: async () => special.includes(":") ? [special] : [],
+    };
+    await assert.rejects(
+      readOfficialPageWithWorkerEgress(
+        "https://docs.example.com/terms",
+        new AbortController().signal,
+        { resolver, fetcher: async () => { fetchCalls++; return textResponse("must not run"); } },
+      ),
+      /unsafe|non-public/i,
+      special,
+    );
+    assert.equal(fetchCalls, 0, special);
+  }
+});
+
+
+test("Worker egress applies a total request timeout to DNS and page fetching", async () => {
+  const outcome = await Promise.race([
+    readOfficialPageWithWorkerEgress(
+      "https://docs.example.com/slow",
+      new AbortController().signal,
+      {
+        timeoutMs: 20,
+        resolver: resolver(),
+        fetcher: async (_input, init) => new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+        }),
+      },
+    ).then(() => "resolved", () => "rejected"),
+    new Promise((resolve) => setTimeout(() => resolve("still-pending"), 80)),
+  ]);
+  assert.equal(outcome, "rejected", "the source fetch must be cancelled by the total request deadline");
+});

@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   installOfficialPageRequestPolicy,
   isAllowedOfficialPageRequestUrl,
   areAllPublicEgressAddresses,
   isPublicEgressAddress,
   officialPageBrowserGuardrails,
-  OFFICIAL_PAGE_READER_EGRESS_QUALIFIED,
+  isOfficialPageReaderEgressQualified,
 } from "../src/official_page_network_policy.ts";
 
 test("official page request policy permits only HTTPS on the exact source hostname", () => {
@@ -65,8 +66,18 @@ test("request interception continues same-host HTTPS and aborts redirects and th
   assert.ok(calls.some((call) => call[0] === "abort" && call[2] === "http://support.upwork.com/redirect"));
 });
 
-test("official page reader remains fail-closed until resolver-aware egress is qualified", () => {
-  assert.equal(OFFICIAL_PAGE_READER_EGRESS_QUALIFIED, false);
+test("official-page qualification requires an exact true opt-in", () => {
+  assert.equal(isOfficialPageReaderEgressQualified(undefined), false);
+  assert.equal(isOfficialPageReaderEgressQualified(""), false);
+  assert.equal(isOfficialPageReaderEgressQualified("false"), false);
+  assert.equal(isOfficialPageReaderEgressQualified("TRUE"), false);
+  assert.equal(isOfficialPageReaderEgressQualified(" true "), false);
+  assert.equal(isOfficialPageReaderEgressQualified("true"), true);
+});
+
+test("Wrangler keeps official-page reading disabled by default", () => {
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(config, /^OFFICIAL_PAGE_READER_EGRESS_QUALIFIED = "false"$/m);
 });
 
 test("multi-host search policy permits only the explicitly listed Google origins", () => {
@@ -90,7 +101,7 @@ test("public egress address policy rejects private, local, shared, reserved and 
   for (const address of [
     "0.0.0.0", "10.0.0.1", "100.64.0.1", "100.127.255.254", "127.0.0.1",
     "169.254.1.1", "172.16.0.1", "172.31.255.254", "192.0.0.1", "192.0.2.1",
-    "192.88.99.1", "192.168.1.1", "198.18.0.1", "198.19.255.254",
+    "192.31.196.1", "192.52.193.1", "192.88.99.1", "192.168.1.1", "192.175.48.1", "198.18.0.1", "198.19.255.254",
     "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
     "01.2.3.4", "256.1.1.1", "1.2.3",
   ]) {
@@ -109,7 +120,7 @@ test("public egress address policy rejects non-global and special-purpose IPv6",
   for (const address of [
     "::", "::1", "::ffff:192.0.2.1", "fc00::1", "fd12:3456::1",
     "fe80::1", "ff02::1", "64:ff9b::808:808", "2001::1", "2001:db8::1",
-    "2002:0808:0808::1", "3fff::1", "5f00::1", "2001:4860::1%eth0",
+    "2002:0808:0808::1", "3fff::1", "5f00::1", "2620:4f:8000::1", "2001:4860::1%eth0",
     "not-an-ip", "2001:4860:4860::gggg", "2001:4860:4860::1::2",
   ]) {
     assert.equal(isPublicEgressAddress(address), false, address);

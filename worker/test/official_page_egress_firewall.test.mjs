@@ -171,3 +171,11 @@ test("firewall installer removes both guards after both default-deny policies ar
     await run.cleanup();
   }
 });
+
+
+test("firewall denies all known globally reachable special-purpose IANA allocations in both families", () => {
+  for (const cidr of ["192.31.196.0/24", "192.52.193.0/24", "192.175.48.0/24"]) {
+    assert.ok(script.includes(cidr), "missing IPv4 deny CIDR " + cidr);
+  }
+  assert.ok(script.includes("2620:4f:8000::/48"), "missing IPv6 AS112 deny CIDR");
+});

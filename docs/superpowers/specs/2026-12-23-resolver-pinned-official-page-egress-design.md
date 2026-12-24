@@ -1,3 +1,5 @@
+> **Superseded on 2026-12-24 for the initial release.** This document describes the deferred dedicated-host resolver-pinned architecture. The active initial architecture is `docs/superpowers/specs/2026-12-24-worker-egress-hardening-design.md`. Do not provision the Node host, domain, Tunnel, or Access app as part of the free-first initial path.
+
 # Resolver-Pinned Official Page Egress Design
 
 Date: 2026-12-23

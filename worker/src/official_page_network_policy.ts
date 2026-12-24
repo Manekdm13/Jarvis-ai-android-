@@ -10,11 +10,15 @@ export type OfficialPagePage = {
 };
 
 /**
- * Official-page reading stays disabled until the resolver-aware egress service is
- * deployed behind Access, its per-UID host firewall is inspected, and live negative
- * qualification passes. Browser Run hostname guardrails alone do not establish IP safety.
+ * The Worker egress mode is platform-guarded, not resolver-pinned TLS. Cloudflare's
+ * deployed global Fetch enforces connection-time restrictions for private, loopback,
+ * link-local, broadcast and internal Cloudflare destinations. DNS preflight adds IANA
+ * special-purpose filtering but cannot pin the subsequent Fetch socket to its answer.
+ * Keep this opt-in gate false until deployed negative qualification passes.
  */
-export const OFFICIAL_PAGE_READER_EGRESS_QUALIFIED = false;
+export function isOfficialPageReaderEgressQualified(value: string | undefined): boolean {
+  return value === "true";
+}
 
 type AllowedHostnames = string | readonly string[];
 
@@ -39,7 +43,10 @@ export function isPublicEgressAddress(value: string): boolean {
     if (a === 192 && b === 168) return false;
     if (a === 192 && b === 0 && c === 0) return false;
     if (a === 192 && b === 0 && c === 2) return false;
+    if (a === 192 && b === 31 && c === 196) return false;
+    if (a === 192 && b === 52 && c === 193) return false;
     if (a === 192 && b === 88 && c === 99) return false;
+    if (a === 192 && b === 175 && c === 48) return false;
     if (a === 198 && (b === 18 || b === 19)) return false;
     if (a === 198 && b === 51 && c === 100) return false;
     if (a === 203 && b === 0 && c === 113) return false;
@@ -55,6 +62,7 @@ export function isPublicEgressAddress(value: string): boolean {
 
   const first = Number((ipv6 >> 112n) & 0xffffn);
   const second = Number((ipv6 >> 96n) & 0xffffn);
+  const third = Number((ipv6 >> 80n) & 0xffffn);
   // Reject IETF protocol assignments (2001::/23), documentation (2001:db8::/32),
   // 6to4 (2002::/16), and documentation prefix 3fff::/20.
   if (first === 0x2001 && second <= 0x01ff) return false;
@@ -63,6 +71,8 @@ export function isPublicEgressAddress(value: string): boolean {
   if (first === 0x3fff && second <= 0x0fff) return false;
   // SRv6 SIDs (5f00::/16) are outside the eligible 2000::/3 global-unicast block.
   if (first === 0x5f00) return false;
+  // Direct Delegation AS112 Service (2620:4f:8000::/48), globally reachable but special-purpose.
+  if (first === 0x2620 && second === 0x004f && third === 0x8000) return false;
   return true;
 }
 

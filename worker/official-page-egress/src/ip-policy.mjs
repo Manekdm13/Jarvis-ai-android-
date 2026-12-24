@@ -3,7 +3,8 @@ import { isIP } from "node:net";
 const IPV4_DENY = [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
   ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24],
-  ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16],
+  ["192.0.2.0", 24], ["192.31.196.0", 24], ["192.52.193.0", 24],
+  ["192.88.99.0", 24], ["192.168.0.0", 16], ["192.175.48.0", 24],
   ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24],
   ["224.0.0.0", 4], ["240.0.0.0", 4],
 ].map(([address, prefix]) => ({ network: ipv4ToBigInt(address), mask: prefixMask(32, prefix) }));
@@ -44,6 +45,7 @@ const IPV6_DENY = [
   ["2002::", 16],       // 6to4 transition
   ["3fff::", 20],       // Documentation
   ["5f00::", 16],       // SRv6 SIDs; IANA marks not globally reachable
+  ["2620:4f:8000::", 48], // Direct Delegation AS112 Service
 ].map(([address, prefix]) => ({ network: parseIpv6(address), mask: prefixMask(128, prefix) }));
 
 function inRanges(value, ranges) {
@@ -54,7 +56,7 @@ function inRanges(value, ranges) {
  * Conservative global-unicast gate based on the IANA special-purpose registries.
  * Whole parent blocks are rejected where the registry has more-specific
  * exceptions; this deliberately sacrifices reachability rather than risk SSRF.
- * Registry snapshot reviewed 2026-12-23; refresh this policy and firewall
+ * Registry snapshot reviewed 2026-12-24; refresh this policy and firewall
  * together whenever IANA changes either registry.
  */
 export function isPublicAddress(address) {
