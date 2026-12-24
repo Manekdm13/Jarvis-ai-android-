@@ -86,6 +86,10 @@ function output(name, value, env = process.env) {
     if (/[\r\n]/.test(String(value))) throw new Error("Invalid GitHub output value");
     appendFileSync(env.GITHUB_OUTPUT, name + "=" + value + "\n", { mode: 0o600 });
   }
+  if (typeof env.GITHUB_ENV === "string" && env.GITHUB_ENV.length > 0) {
+    if (/[\r\n]/.test(String(value))) throw new Error("Invalid GitHub environment value");
+    appendFileSync(env.GITHUB_ENV, name.toUpperCase() + "=" + value + "\n", { mode: 0o600 });
+  }
 }
 
 function saveState(config, state) {
