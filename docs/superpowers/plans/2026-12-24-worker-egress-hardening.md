@@ -55,8 +55,10 @@
 **Files:**
 - Modify: `worker/src/official_page_network_policy.ts`
 - Modify: `worker/src/index.ts`
+- Modify: `worker/src/official_page_worker_egress.ts`
 - Modify: `worker/wrangler.toml`
 - Test: `worker/test/official_page_network_policy.test.mjs`
+- Test: `worker/test/official_page_worker_egress.test.mjs`
 
 **Interfaces:**
 - Add `isOfficialPageReaderEgressQualified(value: string | undefined): boolean`, returning true only for exact `"true"`.
@@ -67,6 +69,9 @@
 - [ ] Add a configuration assertion that Wrangler keeps the flag false by default.
 - [ ] Run the focused policy test and confirm the qualification helper is absent.
 - [ ] Wire the runtime gate to the Env variable and add the false default to Wrangler vars.
+- [ ] Add a failing 20 ms source-fetch deadline test and verify it remains pending without cancellation.
+- [ ] Add a request-wide timeout (default 12 seconds, maximum 12 seconds) that aborts DNS-over-HTTPS and source fetches, propagating the parent cancellation signal.
+- [ ] Ensure the initial gateway route uses only Worker global Fetch; the deferred Node/Tunnel client must not be selected by an environment override.
 - [ ] Run `npm test`, `npm run typecheck`, and the non-deploying Wrangler bundle check.
 
 ### Task 3: Update the security and operations documentation
@@ -83,4 +88,4 @@
 
 ## Completion gates
 
-The branch is code-ready only when all focused and full Worker checks pass. The official-page reader remains disabled. Production qualification remains blocked until a real deployed Worker passes positive and negative tests for private IPv4/IPv6, direct IP literals, redirects, DNS rebinding, timeout, and response limits, with captured evidence. No production flag change or deployment is included in this plan.
+The branch is code-ready only when all focused and full Worker checks pass. The official-page reader remains disabled. Production qualification remains blocked until a real deployed Worker passes positive and negative tests for private IPv4/IPv6, direct IP literals, redirects, timeout, and response limits, with captured evidence. The Worker architecture does not pin sockets to preflight DNS answers: a rebinding change to a globally reachable special-purpose address remains a documented residual risk and must not be represented as eliminated. No production flag change or deployment is included in this plan.
