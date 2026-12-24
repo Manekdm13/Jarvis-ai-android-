@@ -60,6 +60,8 @@ jobs:
       - name: Validate manual staging workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; YAML.load_file("../.github/workflows/official-page-egress-staging.yml", aliases: true)'
+      - name: Test the narrowly scoped compressed lock strict-review exception
+        run: python3 ../scripts/tests/test_compressed_worker_lock_review.py
       - name: Restore and verify the committed Worker dependency lock
         run: |
           set -euo pipefail
