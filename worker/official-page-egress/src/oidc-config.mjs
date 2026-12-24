@@ -12,7 +12,7 @@ export function validateWorkerOidcConfig({ issuer, audience, workerId } = {}) {
       /\s/.test(audience)) {
     throw new Error("OIDC audience is invalid");
   }
-  if (typeof workerId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(workerId)) {
+  if (typeof workerId !== "string" || !/^[a-f0-9]{32}$/i.test(workerId)) {
     throw new Error("OIDC Worker ID is invalid");
   }
   return Object.freeze({ issuer: normalizedIssuer, audience, workerId });
