@@ -13,6 +13,7 @@ const MAX_REQUEST_BYTES = 8 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const REQUEST_NONCE_PATTERN = /^[a-f0-9]{32,128}$/;
+const OIDC_JTI_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 class RequestBodyError extends Error {
   constructor(message, status) { super(message); this.status = status; }
@@ -194,9 +195,31 @@ export function createEgressServer({
       sendJson(response, 401, { error: "Unauthorized", requestId });
       return;
     }
-    try { await verifyWorkerToken(bearerToken); }
+    let verifiedClaims;
+    try { verifiedClaims = await verifyWorkerToken(bearerToken); }
     catch {
       sendJson(response, 401, { error: "Unauthorized", requestId });
+      return;
+    }
+    const tokenJti = verifiedClaims?.jti;
+    if (typeof tokenJti !== "string" || !OIDC_JTI_PATTERN.test(tokenJti)) {
+      sendJson(response, 401, { error: "Unauthorized", requestId });
+      return;
+    }
+
+    // Atomically consume the request nonce and the signed OIDC token's jti.
+    // Reusing a valid token with a fresh client nonce is still a replay.
+    let replayResult;
+    try {
+      const store = await nonceStorePromise;
+      replayResult = await store.consumeMany([nonce, tokenJti.replaceAll("-", "")], clock());
+    } catch {
+      sendJson(response, 503, { error: "Replay protection unavailable", requestId });
+      return;
+    }
+    if (replayResult !== "valid") {
+      const status = replayResult === "replay" ? 409 : replayResult === "capacity" ? 429 : 503;
+      sendJson(response, status, { error: replayResult === "replay" ? "Request replay rejected" : "Replay protection unavailable", requestId });
       return;
     }
 
@@ -207,20 +230,6 @@ export function createEgressServer({
       sendJson(response, status, { error: status === 413 ? "Request too large" : "Invalid request body", requestId });
       return;
     }
-    let nonceResult;
-    try {
-      const store = await nonceStorePromise;
-      nonceResult = await store.consume(nonce, clock());
-    } catch {
-      sendJson(response, 503, { error: "Replay protection unavailable", requestId });
-      return;
-    }
-    if (nonceResult !== "valid") {
-      const status = nonceResult === "replay" ? 409 : nonceResult === "capacity" ? 429 : 503;
-      sendJson(response, status, { error: nonceResult === "replay" ? "Request replay rejected" : "Replay protection unavailable", requestId });
-      return;
-    }
-
     let payload;
     try { payload = JSON.parse(body.toString("utf8")); }
     catch {
