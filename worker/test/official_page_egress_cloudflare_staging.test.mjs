@@ -126,7 +126,7 @@ test("Cloudflare account-token permission group lookup uses the account-scoped e
     const url = new URL(input);
     calls.push({ url, init });
     return new Response(JSON.stringify({ success: true, result: [{
-      id: expectedId, name: names[0], scopes: ["com.cloudflare.api.account"],
+      id: expectedId, name: names[0], scopes: ["com.cloudflare.api.account"], is_selectable: true,
     }] }), { status: 200, headers: { "content-type": "application/json" } });
   }, "account");
   assert.equal(result.get(names[0]), expectedId);
@@ -343,7 +343,9 @@ test("staging qualification accepts bounded JSON only and rejects invalid media 
     /unexpected content type/i,
   );
   await assert.rejects(
-    readBoundedJsonResponse(new Response('{"payload":"123456789"}'), 8),
+    readBoundedJsonResponse(new Response('{"payload":"123456789"}', {
+      headers: { "content-type": "application/json" },
+    }), 8),
     /size limit/i,
   );
   await assert.rejects(
