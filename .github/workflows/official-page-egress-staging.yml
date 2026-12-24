@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for command in openssl iptables ip6tables curl sha256sum sudo useradd pkill node npm; do
+          for command in openssl iptables ip6tables curl sha256sum sudo useradd pkill pgrep node npm; do
             command -v "$command" >/dev/null || { echo "Missing required runner command: $command"; exit 1; }
           done
           sudo -n true
@@ -261,42 +261,69 @@ jobs:
           cleanup_status=0
           if [ -f "$RUNNER_TEMP/jarvis-cloudflared.pid" ]; then
             tunnel_pid="$(cat "$RUNNER_TEMP/jarvis-cloudflared.pid")"
-            kill -TERM "$tunnel_pid" 2>/dev/null || true
-            for attempt in $(seq 1 5); do
-              kill -0 "$tunnel_pid" 2>/dev/null || break
-              sleep 1
-            done
-            kill -KILL "$tunnel_pid" 2>/dev/null || true
-          fi
-          if id jarvis-egress >/dev/null 2>&1; then
-            sudo pkill -TERM -u jarvis-egress -f 'server.mjs' 2>/dev/null || true
-            sleep 2
-            sudo pkill -KILL -u jarvis-egress -f 'server.mjs' 2>/dev/null || true
-            egress_uid="$(id -u jarvis-egress)"
-            if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
-              sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+            if [ -r "/proc/$tunnel_pid/cmdline" ] && tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run"; then
+              kill -TERM "$tunnel_pid" 2>/dev/null || true
+              for attempt in $(seq 1 5); do
+                [ -r "/proc/$tunnel_pid/cmdline" ] || break
+                tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run" || break
+                sleep 1
+              done
+              if [ -r "/proc/$tunnel_pid/cmdline" ] && tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run"; then
+                kill -KILL "$tunnel_pid" 2>/dev/null || true
+                sleep 1
+                if [ -r "/proc/$tunnel_pid/cmdline" ] && tr '\0' ' ' < "/proc/$tunnel_pid/cmdline" | grep -Fq "$RUNNER_TEMP/cloudflared tunnel run"; then
+                  echo "Cloudflared connector did not stop cleanly."
+                  cleanup_status=1
+                fi
+              fi
             fi
-            if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
-              sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
-            fi
-            if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT 2>/dev/null; then
-              sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT || cleanup_status=1
-            fi
-            if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT 2>/dev/null; then
-              sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT || cleanup_status=1
-            fi
-            if sudo iptables -S JARVIS_EGRESS_OUT >/dev/null 2>&1; then
-              sudo iptables -F JARVIS_EGRESS_OUT && sudo iptables -X JARVIS_EGRESS_OUT || cleanup_status=1
-            fi
-            if sudo ip6tables -S JARVIS_EGRESS6_OUT >/dev/null 2>&1; then
-              sudo ip6tables -F JARVIS_EGRESS6_OUT && sudo ip6tables -X JARVIS_EGRESS6_OUT || cleanup_status=1
-            fi
-            sudo userdel jarvis-egress || cleanup_status=1
           fi
 
-          sudo rm -rf "/tmp/jarvis-egress-app-$GITHUB_RUN_ID" \
-            "/tmp/jarvis-egress-credentials-$GITHUB_RUN_ID" \
-            "/tmp/jarvis-egress-nonces-$GITHUB_RUN_ID.jsonl" || cleanup_status=1
+          egress_cleanup_safe=1
+          if id jarvis-egress >/dev/null 2>&1; then
+            egress_uid="$(id -u jarvis-egress)"
+            sudo pkill -TERM -u "$egress_uid" -x node 2>/dev/null || true
+            sleep 2
+            sudo pkill -KILL -u "$egress_uid" -x node 2>/dev/null || true
+            if sudo pgrep -u "$egress_uid" -x node >/dev/null 2>&1; then
+              echo "Egress Node process remains alive; retaining fail-closed firewall DROP guards and credentials."
+              if ! sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo iptables -I OUTPUT 1 -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              if ! sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              egress_cleanup_safe=0
+              cleanup_status=1
+            else
+              if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j DROP 2>/dev/null; then
+                sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j DROP || cleanup_status=1
+              fi
+              if sudo iptables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT 2>/dev/null; then
+                sudo iptables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS_OUT || cleanup_status=1
+              fi
+              if sudo ip6tables -C OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT 2>/dev/null; then
+                sudo ip6tables -D OUTPUT -m owner --uid-owner "$egress_uid" -j JARVIS_EGRESS6_OUT || cleanup_status=1
+              fi
+              if sudo iptables -S JARVIS_EGRESS_OUT >/dev/null 2>&1; then
+                sudo iptables -F JARVIS_EGRESS_OUT && sudo iptables -X JARVIS_EGRESS_OUT || cleanup_status=1
+              fi
+              if sudo ip6tables -S JARVIS_EGRESS6_OUT >/dev/null 2>&1; then
+                sudo ip6tables -F JARVIS_EGRESS6_OUT && sudo ip6tables -X JARVIS_EGRESS6_OUT || cleanup_status=1
+              fi
+              sudo userdel jarvis-egress || cleanup_status=1
+            fi
+          fi
+
+          if [ "$egress_cleanup_safe" -eq 1 ]; then
+            sudo rm -rf "/tmp/jarvis-egress-app-$GITHUB_RUN_ID" \
+              "/tmp/jarvis-egress-credentials-$GITHUB_RUN_ID" \
+              "/tmp/jarvis-egress-nonces-$GITHUB_RUN_ID.jsonl" || cleanup_status=1
+            rm -rf "$JARVIS_EGRESS_CERT_DIR" || cleanup_status=1
+          fi
           rm -f "$RUNNER_TEMP/jarvis-cloudflared.pid" "$RUNNER_TEMP/jarvis-egress-node.pid"
           rm -f "$RUNNER_TEMP/jarvis-egress-node.log" "$RUNNER_TEMP/jarvis-cloudflared.log"
           rm -f "$JARVIS_TUNNEL_TOKEN_FILE" "$JARVIS_STAGING_BEARER_FILE"
@@ -305,7 +332,6 @@ jobs:
           node official-page-egress-staging/scripts/cloudflare-staging.mjs cleanup
           cloudflare_cleanup_status=$?
           if [ "$cloudflare_cleanup_status" -ne 0 ]; then cleanup_status=1; fi
-          rm -rf "$JARVIS_EGRESS_CERT_DIR" || cleanup_status=1
           if [ "$cleanup_status" -ne 0 ]; then
             cp "$JARVIS_EGRESS_STATE_FILE" "$GITHUB_WORKSPACE/jarvis-egress-staging-cleanup-state.json" 2>/dev/null || true
             echo "Staging cleanup did not complete; any remaining resource IDs will be retained as a workflow artifact."
