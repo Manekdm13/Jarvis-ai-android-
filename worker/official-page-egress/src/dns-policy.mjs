@@ -1,16 +1,10 @@
-import dns from "node:dns";
-
-const Resolver = dns.promises.Resolver;
+import { createDohResolver } from "./doh-resolver.mjs";
 import { isIP } from "node:net";
 import { areAllPublicAddresses } from "./ip-policy.mjs";
 
 const NO_RECORD_CODES = new Set(["ENODATA"]);
-const configuredServers = (process.env.OFFICIAL_PAGE_EGRESS_DNS_SERVERS || "1.1.1.1,1.0.0.1")
-  .split(",").map((value) => value.trim()).filter(Boolean);
-export function createEgressResolver() {
-  const resolver = new Resolver();
-  resolver.setServers(configuredServers);
-  return resolver;
+export function createEgressResolver(options) {
+  return createDohResolver(options);
 }
 
 let defaultResolver;

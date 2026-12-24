@@ -78,10 +78,6 @@ for cidr in \
   224.0.0.0/4 240.0.0.0/4; do
   iptables -A "$CHAIN4" -d "$cidr" -j DROP
 done
-for resolver in "${DNS_RESOLVERS[@]}"; do
-  iptables -A "$CHAIN4" -d "$resolver" -p udp --dport 53 -j ACCEPT
-  iptables -A "$CHAIN4" -d "$resolver" -p tcp --dport 53 -j ACCEPT
-done
 iptables -A "$CHAIN4" -p tcp --dport 443 -j ACCEPT
 iptables -A "$CHAIN4" -j DROP
 if [[ "$HAD4" == "absent" ]]; then
