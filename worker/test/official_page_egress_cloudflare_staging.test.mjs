@@ -6,6 +6,7 @@ import {
   verifyVPCServiceConfiguration,
   validateStagingWorkerUrl,
   listAllPages,
+  resolveAccountPermissionIds,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -66,30 +67,48 @@ test("VPC Service payload refuses missing resource identities", () => {
   assert.throws(() => buildVPCServicePayload({ name: expected.name, tunnelId: "", originCaId: expected.originCaId, clientCertificateId: expected.clientCertificateId }));
 });
 
-test("Cloudflare permission preflight requires an allow policy scoped to the exact account", () => {
+test("Cloudflare permission preflight requires immutable IDs and exact account scope with deny precedence", () => {
+  const adminId = "1".repeat(32);
+  const tunnelId = "2".repeat(32);
+  const accountCatalogue = [
+    { id: adminId, name: "Connectivity Directory Admin", scopes: ["com.cloudflare.api.account"], is_selectable: true },
+    { id: tunnelId, name: "Cloudflare Tunnel Write", scopes: ["com.cloudflare.api.account"], is_selectable: true },
+    { id: "3".repeat(32), name: "Connectivity Directory Admin", scopes: ["com.cloudflare.api.user"], is_selectable: true },
+  ];
+  const ids = resolveAccountPermissionIds(accountCatalogue, ["Connectivity Directory Admin", "Cloudflare Tunnel Write"]);
+  assert.equal(ids.get("Connectivity Directory Admin"), adminId);
+  assert.equal(ids.get("Cloudflare Tunnel Write"), tunnelId);
+  assert.throws(() => resolveAccountPermissionIds(accountCatalogue, ["Missing Permission"]));
+  assert.throws(() => resolveAccountPermissionIds([
+    ...accountCatalogue,
+    { id: "4".repeat(32), name: "Connectivity Directory Admin", scopes: ["com.cloudflare.api.account"] },
+  ], ["Connectivity Directory Admin"]));
+
   const policy = {
     effect: "allow",
     resources: { ["com.cloudflare.api.account." + accountId]: "*" },
-    permission_groups: [{ name: "Connectivity Directory Admin" }],
+    permission_groups: [{ id: adminId, name: "Cosmetic / changeable display name" }],
   };
-  assert.equal(hasAccountPermission([policy], ["Connectivity Directory Admin"], accountId), true);
-  assert.equal(hasAccountPermission([policy], ["Connectivity Directory Admin"], "b".repeat(32)), false);
-  assert.equal(hasAccountPermission([{ ...policy, effect: "deny" }], ["Connectivity Directory Admin"], accountId), false);
-  assert.equal(hasAccountPermission([{ ...policy, permission_groups: [{ name: "Connectivity Directory Read" }] }], ["Connectivity Directory Admin"], accountId), false);
+  assert.equal(hasAccountPermission([policy], [adminId], accountId), true);
+  assert.equal(hasAccountPermission([policy], [adminId], "b".repeat(32)), false);
+  assert.equal(hasAccountPermission([{ ...policy, effect: "deny" }], [adminId], accountId), false);
   assert.equal(hasAccountPermission([
     policy,
     { ...policy, effect: "deny" },
-  ], ["Connectivity Directory Admin"], accountId), false);
+  ], [adminId], accountId), false);
   assert.equal(hasAccountPermission([
     { ...policy, resources: { ["com.cloudflare.api.account." + accountId]: false } },
-  ], ["Connectivity Directory Admin"], accountId), false);
+  ], [adminId], accountId), false);
   assert.equal(hasAccountPermission([
     { ...policy, resources: { "com.cloudflare.api.account.*": "*" } },
-  ], ["Connectivity Directory Admin"], accountId), false);
+  ], [adminId], accountId), false);
   assert.equal(hasAccountPermission([
     policy,
     { ...policy, effect: "deny", resources: { "com.cloudflare.api.account.*": "*" } },
-  ], ["Connectivity Directory Admin"], accountId), false);
+  ], [adminId], accountId), false);
+  assert.equal(hasAccountPermission([
+    { ...policy, permission_groups: [{ name: "Connectivity Directory Admin" }] },
+  ], [adminId], accountId), false);
 });
 
 test("staging Worker URL requires workers.dev enabled and preview URLs disabled", () => {
