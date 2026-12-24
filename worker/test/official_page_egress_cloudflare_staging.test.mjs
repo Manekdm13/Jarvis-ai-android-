@@ -7,6 +7,7 @@ import {
   validateStagingWorkerUrl,
   listAllPages,
   resolveAccountPermissionIds,
+  loadAccountPermissionGroupIds,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -16,6 +17,26 @@ const expected = {
   originCaId: "22345678-1234-4234-8234-123456789abc",
   clientCertificateId: "32345678-1234-4234-8234-123456789abc",
 };
+
+test("Cloudflare preflight resolves each required account permission by exact name", async () => {
+  const names = ["Cloudflare Tunnel Write", "Connectivity Directory Admin"];
+  const ids = new Map(names.map((name, index) => [name, String(index + 1).repeat(32)]));
+  const calls = [];
+  const result = await loadAccountPermissionGroupIds({ accountId, token: "test-token" }, names, async (input, init) => {
+    const url = new URL(input);
+    calls.push({ url, init });
+    const name = url.searchParams.get("name");
+    const id = ids.get(name);
+    return new Response(JSON.stringify({
+      success: true,
+      result: id ? [{ id, name, scopes: ["com.cloudflare.api.account"] }] : [],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  assert.deepEqual([...result.entries()], names.map((name, index) => [name, String(index + 1).repeat(32)]));
+  assert.deepEqual(calls.map((call) => call.url.searchParams.get("name")), names);
+  assert.ok(calls.every((call) => call.url.searchParams.get("scope") === "com.cloudflare.api.account"));
+  assert.ok(calls.every((call) => call.init.redirect === "error"));
+});
 
 test("VPC Service payload binds localhost through the ephemeral Tunnel and requires verify_full mTLS", () => {
   const payload = buildVPCServicePayload({
