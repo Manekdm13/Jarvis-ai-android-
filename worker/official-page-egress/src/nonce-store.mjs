@@ -3,7 +3,8 @@ import { chmod, mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const MAX_NONCES = 10_000;
-const NONCE_RETENTION_MS = 60_000;
+// Keep replay entries beyond the full +/-30s timestamp acceptance window.
+const NONCE_RETENTION_MS = 90_000;
 const NONCE_PATTERN = /^[a-f0-9]{32,128}$/;
 
 async function atomicReplace(filePath, entries) {
