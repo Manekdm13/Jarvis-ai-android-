@@ -138,7 +138,10 @@ export async function listAllPages(config, path, {
     throw new Error("Cloudflare pagination configuration is invalid");
   }
   const base = new URL(API_ROOT + path);
-  if (base.origin !== API_ROOT) throw new Error("Cloudflare API pagination URL is outside the API origin");
+  const apiOrigin = new URL(API_ROOT);
+  if (base.origin !== apiOrigin.origin || !base.pathname.startsWith(apiOrigin.pathname + "/")) {
+    throw new Error("Cloudflare API pagination URL is outside the approved API root");
+  }
   const items = [];
   for (let page = 1; page <= maxPages; page++) {
     const url = new URL(base.href);
