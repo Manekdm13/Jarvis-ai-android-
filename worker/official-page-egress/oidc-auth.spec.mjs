@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SignJWT, exportJWK, generateKeyPair, generateSecret } from "jose";
-import { createWorkerOidcVerifier } from "./src/oidc-auth.mjs";
+import { createPinnedJwksFetcher, createWorkerOidcVerifier } from "./src/oidc-auth.mjs";
+import { createEgressServer } from "./src/server.mjs";
+import { createNonceStore } from "./src/nonce-store.mjs";
 
 const issuer = "https://oidc.cloudflare.com/accounts/0123456789abcdef0123456789abcdef";
 const audience = "jarvis-official-page-egress-staging";
@@ -131,4 +133,117 @@ test("rejects malformed or mismatched OIDC verifier configuration", async () => 
     workerId: "",
     fetchImpl: async () => new Response("{}"),
   }));
+});
+
+
+test("pinned JWKS fetcher permits only the exact account JWKS GET and bounds the response", async () => {
+  const calls = [];
+  const fetcher = createPinnedJwksFetcher({
+    issuer,
+    fetchPinned: async (url, options) => {
+      calls.push({ url, options });
+      return {
+        finalUrl: url,
+        statusCode: 200,
+        contentType: "application/json",
+        body: Buffer.from(JSON.stringify({ keys: [] })),
+      };
+    },
+  });
+  const response = await fetcher(new URL(jwksUrl), { method: "GET" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/json");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, jwksUrl);
+  assert.equal(calls[0].options.maxBytes, 64 * 1024);
+  assert.equal(calls[0].options.timeoutMs, 5_000);
+  assert.equal(calls[0].options.maxRedirects, 0);
+  assert.deepEqual(calls[0].options.allowedMediaTypes, ["application/json", "application/jwk-set+json"]);
+  await assert.rejects(fetcher("https://attacker.example/.well-known/jwks.json", { method: "GET" }));
+  await assert.rejects(fetcher(jwksUrl, { method: "POST" }));
+  assert.equal(calls.length, 1);
+});
+
+test("nonce entries remain retained for the five-minute OIDC token lifetime plus margin", async () => {
+  let now = 1_700_000_000_000;
+  const store = await createNonceStore(undefined, () => now);
+  const nonce = "b".repeat(32);
+  try {
+    assert.equal(await store.consume(nonce, now), "valid");
+    now += 359_000;
+    assert.equal(await store.consume(nonce, now), "replay");
+  } finally {
+    await store.close();
+  }
+});
+
+const TEST_WORKER_TOKEN = "header.payload.signature";
+const TEST_WORKER_ID = "staging-worker-123456";
+
+function workerHeaders(nonce = "c".repeat(32), token = TEST_WORKER_TOKEN) {
+  return {
+    "content-type": "application/json",
+    authorization: "Bearer " + token,
+    "x-jarvis-request-nonce": nonce,
+  };
+}
+
+async function withOidcServer(options, run) {
+  const server = createEgressServer({
+    verifyWorkerToken: async (token) => {
+      if (token !== TEST_WORKER_TOKEN) throw new Error("Invalid token");
+      return { sub: "worker:" + TEST_WORKER_ID, execution: "deployed" };
+    },
+    fetchPage: async (url) => ({
+      finalUrl: url,
+      statusCode: 200,
+      contentType: "text/plain",
+      body: Buffer.from("ok"),
+    }),
+    ...options,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  try {
+    await run("http://127.0.0.1:" + address.port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test("Node egress accepts only a verified Worker bearer token and one-time nonce", async () => {
+  await withOidcServer({}, async (base) => {
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    const valid = await fetch(base + "/v1/read", { method: "POST", headers: workerHeaders(), body });
+    assert.equal(valid.status, 200);
+    assert.equal(await valid.text(), "ok");
+
+    const invalid = await fetch(base + "/v1/read", {
+      method: "POST",
+      headers: workerHeaders("d".repeat(32), "invalid.token.value"),
+      body,
+    });
+    assert.equal(invalid.status, 401);
+
+    const missing = workerHeaders("e".repeat(32));
+    delete missing.authorization;
+    const noBearer = await fetch(base + "/v1/read", { method: "POST", headers: missing, body });
+    assert.equal(noBearer.status, 401);
+  });
+});
+
+test("Node egress rejects duplicate request nonces before a second fetch", async () => {
+  let calls = 0;
+  await withOidcServer({
+    fetchPage: async (url) => {
+      calls++;
+      return { finalUrl: url, statusCode: 200, contentType: "text/plain", body: Buffer.from("ok") };
+    },
+  }, async (base) => {
+    const body = JSON.stringify({ url: "https://docs.example.com/" });
+    const headers = workerHeaders("f".repeat(32));
+    assert.equal((await fetch(base + "/v1/read", { method: "POST", headers, body })).status, 200);
+    assert.equal((await fetch(base + "/v1/read", { method: "POST", headers, body })).status, 409);
+    assert.equal(calls, 1);
+  });
 });
