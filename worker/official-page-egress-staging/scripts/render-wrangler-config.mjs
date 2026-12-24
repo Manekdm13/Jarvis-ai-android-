@@ -21,7 +21,9 @@ export function renderStagingWranglerConfig(template, serviceId, {
       count(/^\[\[oidc_tokens\]\]$/gm) !== 1 ||
       count(/^binding = "EGRESS_OIDC"$/gm) !== 1 ||
       count(/^audience = "jarvis-official-page-egress-staging"$/gm) !== 1 ||
-      count(/^workers_dev = false$/gm) !== 1) {
+      count(/^workers_dev = false$/gm) !== 1 ||
+      count(/^preview_urls = false$/gm) !== 1 ||
+      count(/^preview_urls = true$/gm) !== 0) {
     throw new Error("Staging Wrangler template does not match the reviewed binding contract");
   }
   if (exposeWorkersDev && serviceId.toLowerCase() === PLACEHOLDER_SERVICE_ID) throw new Error("Cannot expose workers.dev with the placeholder VPC Service ID");
