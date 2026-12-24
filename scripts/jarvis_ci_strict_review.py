@@ -64,14 +64,14 @@ def verify_reviewed_compressed_lock(root:Path,changed:list[str])->str|None:
         raise StrictReviewError("Compressed Worker dependency lock or manifest is not a JSON object.")
     if lock.get("lockfileVersion")!=3 or lock.get("name")!="jarvis-ai-gateway":
         raise StrictReviewError("Compressed Worker dependency lock has an unexpected npm lockfile identity or version.")
-    root_package=lock.get("packages",{}).get("")
+    entries=lock.get("packages")
+    if not isinstance(entries,dict) or len(entries)<20:
+        raise StrictReviewError("Compressed Worker dependency lock package graph is incomplete.")
+    root_package=entries.get("")
     if not isinstance(root_package,dict) or root_package.get("name")!=manifest.get("name") or \
        root_package.get("dependencies")!=manifest.get("dependencies",{}) or \
        root_package.get("devDependencies")!=manifest.get("devDependencies",{}):
         raise StrictReviewError("Compressed Worker dependency lock root dependencies do not exactly match worker/package.json.")
-    entries=lock.get("packages")
-    if not isinstance(entries,dict) or len(entries)<20:
-        raise StrictReviewError("Compressed Worker dependency lock package graph is incomplete.")
     for name,entry in entries.items():
         if name=="":
             continue
