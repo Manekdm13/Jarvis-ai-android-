@@ -63,23 +63,71 @@ export function resolveAccountPermissionIds(availableGroups, names) {
   return resolved;
 }
 
-export async function loadAccountPermissionGroupIds(config, names, fetchImpl = fetch) {
+export async function loadAccountPermissionGroupIds(config, names, fetchImpl = fetch, tokenType = "user") {
   if (!Array.isArray(names) || names.length < 1 || names.length > 64 ||
-      typeof fetchImpl !== "function" || names.some((name) => typeof name !== "string" || !name.trim())) {
+      typeof fetchImpl !== "function" || !["user", "account"].includes(tokenType) ||
+      names.some((name) => typeof name !== "string" || !name.trim())) {
     throw new Error("Cloudflare permission group lookup is invalid");
   }
   const uniqueNames = [...new Set(names)];
+  const endpoint = tokenType === "account"
+    ? accountPath(config, "/tokens/permission_groups")
+    : "/user/tokens/permission_groups";
   const groups = await Promise.all(uniqueNames.map((name) => {
     const query = new URLSearchParams({
       scope: "com.cloudflare.api.account",
       name,
     });
-    return cloudflareApi(config, "GET", "/user/tokens/permission_groups?" + query, undefined, fetchImpl);
+    return cloudflareApi(config, "GET", endpoint + "?" + query, undefined, fetchImpl);
   }));
   if (groups.some((items) => !Array.isArray(items))) {
     throw new Error("Cloudflare permission group lookup returned an invalid response");
   }
   return resolveAccountPermissionIds(groups.flat(), uniqueNames);
+}
+
+export async function inspectCloudflareApiToken(config, fetchImpl = fetch) {
+  if (typeof fetchImpl !== "function") throw new Error("Cloudflare token inspection transport is invalid");
+  const preferred = config.token.startsWith("cfat_") ? "account"
+    : config.token.startsWith("cfut_") ? "user" : null;
+  const candidates = preferred ? [preferred] : ["user", "account"];
+  const failures = [];
+  for (const tokenType of candidates) {
+    const verifyPath = tokenType === "account"
+      ? accountPath(config, "/tokens/verify")
+      : "/user/tokens/verify";
+    let verified;
+    try {
+      verified = await cloudflareApi(config, "GET", verifyPath, undefined, fetchImpl);
+    } catch {
+      failures.push(tokenType + " token verification failed");
+      continue;
+    }
+    if (verified?.status !== "active" || typeof verified.id !== "string" ||
+        !/^[a-f0-9]{32}$/i.test(verified.id)) {
+      failures.push(tokenType + " token is not active");
+      continue;
+    }
+    const detailsPath = tokenType === "account"
+      ? accountPath(config, "/tokens/" + encodeURIComponent(verified.id))
+      : "/user/tokens/" + encodeURIComponent(verified.id);
+    let details;
+    try {
+      details = await cloudflareApi(config, "GET", detailsPath, undefined, fetchImpl);
+    } catch {
+      const access = tokenType === "account"
+        ? "Account API Tokens Read or Account API Tokens Write"
+        : "API Tokens Read or API Tokens Write";
+      throw new Error("Permission preflight cannot inspect this " + tokenType +
+        " token's policy; grant " + access + ", then retry");
+    }
+    if (!Array.isArray(details?.policies)) {
+      throw new Error("Cloudflare " + tokenType + " token policy details are unavailable");
+    }
+    return { tokenType, tokenId: verified.id, policies: details.policies };
+  }
+  throw new Error("Cloudflare API token must be an active User API Token or Account API Token. " +
+    failures.join("; "));
 }
 
 export function hasAccountPermission(policies, alternatives, accountId) {
@@ -219,22 +267,12 @@ export async function listResources(config, fetchImpl = fetch) {
 }
 
 async function preflight(config) {
-  const verified = await cloudflareApi(config, "GET", "/user/tokens/verify");
-  if (verified?.status !== "active" || typeof verified.id !== "string" || !verified.id) {
-    throw new Error("Cloudflare API token is not active");
-  }
-  let details;
-  try {
-    details = await cloudflareApi(config, "GET", "/user/tokens/" + encodeURIComponent(verified.id));
-  } catch {
-    throw new Error("Permission preflight cannot inspect this token's policy; grant API Tokens Read or API Tokens Write, then retry");
-  }
-  if (!Array.isArray(details?.policies)) throw new Error("Cloudflare token policy details are unavailable");
+  const token = await inspectCloudflareApiToken(config);
   const permissionNames = [...new Set(REQUIRED_PERMISSIONS.flatMap((item) => item.alternatives))];
-  const permissionIds = await loadAccountPermissionGroupIds(config, permissionNames);
+  const permissionIds = await loadAccountPermissionGroupIds(config, permissionNames, fetch, token.tokenType);
   const missing = REQUIRED_PERMISSIONS
     .filter((item) => !hasAccountPermission(
-      details.policies,
+      token.policies,
       item.alternatives.map((name) => permissionIds.get(name)).filter((id) => typeof id === "string"),
       config.accountId,
     ))
@@ -249,7 +287,7 @@ async function preflight(config) {
     existing.workers.some((item) => item.name === config.workerName),
   ].some(Boolean);
   if (collision) throw new Error("A resource with this exact staging run name already exists; refusing to overwrite it");
-  return { tokenId: verified.id, permissions: REQUIRED_PERMISSIONS.map((item) => item.label) };
+  return { tokenId: token.tokenId, tokenType: token.tokenType, permissions: REQUIRED_PERMISSIONS.map((item) => item.label) };
 }
 
 async function createResources(config, env = process.env) {
