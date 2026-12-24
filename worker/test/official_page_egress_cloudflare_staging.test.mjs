@@ -12,6 +12,8 @@ import {
   inspectCloudflareApiToken,
   validateStagingAccountIsolation,
   validateAccountOwnedTokenPolicyScope,
+  verifyStagingResourceIdentity,
+  readBoundedJsonResponse,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -287,6 +289,69 @@ test("Cloudflare permission preflight requires immutable IDs and exact account s
   assert.equal(hasAccountPermission([
     { ...policy, permission_groups: [{ name: "Connectivity Directory Admin" }] },
   ], [adminId], accountId), false);
+});
+
+test("Cloudflare cleanup verifies exact resource ID, name and critical configuration before deletion", () => {
+  const worker = { id: "1".repeat(32), name: "jarvis-official-page-egress-staging-123-1" };
+  assert.equal(verifyStagingResourceIdentity(worker, {
+    id: worker.id, name: worker.name,
+  }), true);
+  assert.throws(() => verifyStagingResourceIdentity({ ...worker, name: "unrelated-worker" }, {
+    id: worker.id, name: worker.name,
+  }), /identity does not match/i);
+  assert.throws(() => verifyStagingResourceIdentity({ ...worker, id: "2".repeat(32) }, {
+    id: worker.id, name: worker.name,
+  }), /identity does not match/i);
+  const service = {
+    service_id: "550e8400-e29b-41d4-a716-446655440000",
+    name: "jarvis-egress-staging-vpc-123-1",
+    type: "http",
+    host: { hostname: "localhost", resolver_network: { tunnel_id: "12345678-1234-4234-8234-123456789abc" } },
+    https_port: 8787,
+    tls_settings: {
+      cert_verification_mode: "verify_full",
+      certificate_authority: "22345678-1234-4234-8234-123456789abc",
+      client_certificate: "32345678-1234-4234-8234-123456789abc",
+    },
+  };
+  const expectedService = {
+    id: service.service_id,
+    idField: "service_id",
+    name: service.name,
+    additionalCheck: (item) => item.type === "http" &&
+      item.host?.resolver_network?.tunnel_id === service.host.resolver_network.tunnel_id &&
+      item.https_port === 8787 &&
+      item.tls_settings?.cert_verification_mode === "verify_full" &&
+      item.tls_settings?.certificate_authority === service.tls_settings.certificate_authority &&
+      item.tls_settings?.client_certificate === service.tls_settings.client_certificate,
+  };
+  assert.equal(verifyStagingResourceIdentity(service, expectedService), true);
+  assert.throws(() => verifyStagingResourceIdentity({
+    ...service, tls_settings: { ...service.tls_settings, cert_verification_mode: "disabled" },
+  }, expectedService), /identity does not match/i);
+});
+
+test("staging qualification accepts bounded JSON only and rejects invalid media types and oversized bodies", async () => {
+  const valid = new Response('{"passed":true}', {
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+  assert.deepEqual(await readBoundedJsonResponse(valid), { passed: true });
+  await assert.rejects(
+    readBoundedJsonResponse(new Response("<html>blocked</html>", {
+      headers: { "content-type": "text/html" },
+    })),
+    /unexpected content type/i,
+  );
+  await assert.rejects(
+    readBoundedJsonResponse(new Response('{"payload":"123456789"}'), 8),
+    /size limit/i,
+  );
+  await assert.rejects(
+    readBoundedJsonResponse(new Response("{invalid}", {
+      headers: { "content-type": "application/json" },
+    })),
+    /invalid JSON/i,
+  );
 });
 
 test("staging Worker URL requires workers.dev enabled and preview URLs disabled", () => {
