@@ -1,3 +1,5 @@
+> **Status (2026-12-24): deferred architecture.** This standalone Node.js 26 service is retained as a future, stronger resolver-pinned option. It is **not required** for the approved initial free-first Cloudflare Worker architecture, which uses `worker/src/official_page_worker_egress.ts`. Do not provision a VM, domain, Cloudflare Tunnel, or Access application for the initial path. The Worker path is platform-guarded, not caller-pinned: DNS preflight checks all A/AAAA answers, while deployed Cloudflare global Fetch enforces its own private/internal destination protections at connection time. The reader remains disabled by default. Only the exact Worker variable `OFFICIAL_PAGE_READER_EGRESS_QUALIFIED="true"` opts in after deployed negative qualification is reviewed; `worker/wrangler.toml` defaults it to `"false"`.
+
 # Official-page egress service deployment
 
 This is a dedicated, non-root Node.js service, not a general-purpose proxy. It must not be exposed directly to the public internet.
