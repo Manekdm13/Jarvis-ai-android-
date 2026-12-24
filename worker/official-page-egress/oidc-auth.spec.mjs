@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SignJWT, exportJWK, generateKeyPair, generateSecret } from "jose";
-import { createWorkerOidcVerifier } from "../official-page-egress/src/oidc-auth.mjs";
+import { createWorkerOidcVerifier } from "./src/oidc-auth.mjs";
 
 const issuer = "https://oidc.cloudflare.com/accounts/0123456789abcdef0123456789abcdef";
 const audience = "jarvis-official-page-egress-staging";

@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test ../test/official_page_egress_*.test.mjs ../test/official_page_pinned_fetch.test.mjs"
+    "test": "node --test ../test/official_page_egress_*.test.mjs ../test/official_page_pinned_fetch.test.mjs oidc-auth.spec.mjs"
   },
   "dependencies": {
     "jose": "6.3.1"
