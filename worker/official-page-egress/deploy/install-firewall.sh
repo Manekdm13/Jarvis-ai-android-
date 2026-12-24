@@ -2,25 +2,6 @@
 set -euo pipefail
 
 SERVICE_USER="${JARVIS_EGRESS_USER:-jarvis-egress}"
-DNS_SERVERS="${JARVIS_EGRESS_DNS_SERVERS:-1.1.1.1,1.0.0.1}"
-IFS=',' read -r -a DNS_RESOLVERS <<< "$DNS_SERVERS"
-if ((${#DNS_RESOLVERS[@]} < 1 || ${#DNS_RESOLVERS[@]} > 4)); then
-  echo "Configure one to four trusted IPv4 DNS resolvers." >&2
-  exit 1
-fi
-for resolver in "${DNS_RESOLVERS[@]}"; do
-  [[ "$resolver" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || {
-    echo "Invalid IPv4 DNS resolver: $resolver" >&2
-    exit 1
-  }
-  IFS='.' read -r -a octets <<< "$resolver"
-  for octet in "${octets[@]}"; do
-    ((10#$octet <= 255)) || {
-      echo "Invalid IPv4 DNS resolver: $resolver" >&2
-      exit 1
-    }
-  done
-done
 CHAIN4="JARVIS_EGRESS_OUT"
 CHAIN6="JARVIS_EGRESS6_OUT"
 

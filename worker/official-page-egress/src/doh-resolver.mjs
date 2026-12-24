@@ -114,11 +114,11 @@ function parseResponse(packet, query, hostname, type) {
       const address = recordType === 1
         ? [...packet.subarray(offset, end)].join(".")
         : formatIpv6(packet.subarray(offset, end));
-      records.push({ owner: owner.name, type: recordType, address });
+      if (i < anCount) records.push({ owner: owner.name, type: recordType, address });
     } else if (recordClass === 1 && recordType === 5) {
       const target = readName(packet, offset);
       if (target.nextOffset !== end) throw new Error("Malformed DNS CNAME record");
-      records.push({ owner: owner.name, type: 5, target: target.name });
+      if (i < anCount) records.push({ owner: owner.name, type: 5, target: target.name });
     }
     offset = end;
   }
@@ -232,10 +232,16 @@ function requestOnce({ hostname, type, query, bootstrapIp, requestImpl, timeoutM
           }
           chunks.push(bytes);
         });
-        response.on("end", () => finish(null, parseResponse(Buffer.concat(chunks, size), query, hostname, type)));
+        response.on("end", () => {
+          try { finish(null, parseResponse(Buffer.concat(chunks, size), query, hostname, type)); }
+          catch (error) { finish(error); }
+        });
         response.on("error", (error) => finish(error));
       });
-      request.on("error", (error) => finish(error));
+      request.on("error", (error) => {
+        if (!/timed out|cancelled/i.test(error?.message || "")) error.retryable = true;
+        finish(error);
+      });
       request.end(query.bytes);
     } catch (error) {
       finish(error);
@@ -263,7 +269,7 @@ export function createDohResolver({ requestImpl = https.request, timeoutMs = DEF
         });
       } catch (error) {
         lastError = error;
-        if (controller.signal.aborted || /timed out|cancelled/i.test(error?.message || "")) throw error;
+        if (controller.signal.aborted || !error?.retryable) throw error;
       }
     }
     throw new Error("Pinned DoH resolver failed closed", { cause: lastError });
