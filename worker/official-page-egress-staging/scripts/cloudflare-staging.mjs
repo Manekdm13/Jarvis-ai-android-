@@ -147,7 +147,8 @@ export async function listAllPages(config, path, {
     const url = new URL(base.href);
     url.searchParams.set("page", String(page));
     url.searchParams.set("per_page", String(perPage));
-    const result = await cloudflareApi(config, "GET", url.pathname + url.search, undefined, fetchImpl);
+    const requestPath = url.pathname.slice(apiOrigin.pathname.length) + url.search;
+    const result = await cloudflareApi(config, "GET", requestPath, undefined, fetchImpl);
     if (!Array.isArray(result) || result.length > perPage) {
       throw new Error("Cloudflare API returned an invalid paginated resource list");
     }
