@@ -18,8 +18,8 @@ test("ephemeral origin and client certificates have correct EKUs, SANs, trust ch
   assert.match(result.clientFingerprint, /^[a-f0-9]{64}$/);
   const originVerify = openssl(["verify", "-purpose", "sslserver", "-CAfile", resolve(directory, "origin-ca.crt"), resolve(directory, "origin.crt")]);
   const clientVerify = openssl(["verify", "-purpose", "sslclient", "-CAfile", resolve(directory, "client-ca.crt"), resolve(directory, "client.crt")]);
-  assert.match(originVerify, /origin\\.crt: OK/);
-  assert.match(clientVerify, /client\\.crt: OK/);
+  assert.ok(originVerify.includes("origin.crt: OK"));
+  assert.ok(clientVerify.includes("client.crt: OK"));
   assert.match(openssl(["x509", "-in", resolve(directory, "origin.crt"), "-noout", "-ext", "subjectAltName"]), /DNS:localhost/);
   assert.match(openssl(["x509", "-in", resolve(directory, "client.crt"), "-noout", "-ext", "extendedKeyUsage"]), /TLS Web Client Authentication/);
   assert.equal((await readFile(resolve(directory, "client-cert.sha256"), "utf8")).trim(), result.clientFingerprint);
