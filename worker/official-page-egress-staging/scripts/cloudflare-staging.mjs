@@ -1,0 +1,392 @@
+import {
+  appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+} from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const API_ROOT = "https://api.cloudflare.com/client/v4";
+const ACCOUNT_PATTERN = /^[a-f0-9]{32}$/i;
+const WORKER_PREFIX = "jarvis-official-page-egress-staging-";
+const REQUIRED_PERMISSIONS = [
+  { label: "Cloudflare Tunnel creation", alternatives: ["Cloudflare Tunnel Write", "Cloudflare One Connectors Write", "Cloudflare One Connector: cloudflared Write"] },
+  { label: "Workers VPC Service creation", alternatives: ["Connectivity Directory Admin"] },
+  { label: "mTLS certificate upload", alternatives: ["Account: SSL and Certificates Write"] },
+  { label: "staging Worker deployment and deletion", alternatives: ["Workers Scripts Write", "Workers Admin"] },
+];
+
+function envConfig(env = process.env) {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID;
+  const token = env.CLOUDFLARE_API_TOKEN;
+  const runId = env.GITHUB_RUN_ID;
+  const attempt = env.GITHUB_RUN_ATTEMPT;
+  const workerName = env.JARVIS_STAGING_WORKER_NAME;
+  if (!ACCOUNT_PATTERN.test(String(accountId || "")) || typeof token !== "string" || token.length < 20 ||
+      !/^[0-9]{1,20}$/.test(String(runId || "")) || !/^[0-9]{1,3}$/.test(String(attempt || "")) ||
+      typeof workerName !== "string" || !new RegExp("^" + WORKER_PREFIX + "[0-9]{1,20}-[0-9]{1,3}$").test(workerName)) {
+    throw new Error("Cloudflare staging environment is missing a valid account, token, run ID, or unique Worker name");
+  }
+  const suffix = runId + "-" + attempt;
+  return {
+    accountId,
+    token,
+    workerName,
+    tunnelName: "jarvis-egress-staging-tunnel-" + suffix,
+    serviceName: "jarvis-egress-staging-vpc-" + suffix,
+    originCaName: "jarvis-egress-staging-origin-ca-" + suffix,
+    clientCertName: "jarvis-egress-staging-client-cert-" + suffix,
+    stateFile: resolve(env.JARVIS_EGRESS_STATE_FILE || "/tmp/jarvis-egress-staging-state.json"),
+    certDir: resolve(env.JARVIS_EGRESS_CERT_DIR || "/tmp/jarvis-egress-staging-certs"),
+    tunnelTokenFile: resolve(env.JARVIS_TUNNEL_TOKEN_FILE || "/tmp/jarvis-egress-staging-tunnel.token"),
+    bearerFile: resolve(env.JARVIS_STAGING_BEARER_FILE || "/tmp/jarvis-egress-staging-bearer"),
+  };
+}
+
+export function hasAccountPermission(policies, alternatives, accountId) {
+  const accountResource = "com.cloudflare.api.account." + accountId;
+  return Array.isArray(policies) && policies.some((policy) =>
+    policy?.effect === "allow" &&
+    Object.prototype.hasOwnProperty.call(policy.resources || {}, accountResource) &&
+    alternatives.some((name) => (policy.permission_groups || []).some((group) => group?.name === name))
+  );
+}
+
+export function buildVPCServicePayload({ name, tunnelId, originCaId, clientCertificateId }) {
+  if (![name, tunnelId, originCaId, clientCertificateId].every((value) => typeof value === "string" && value.length > 0)) {
+    throw new Error("VPC Service configuration requires exact resource names and IDs");
+  }
+  return {
+    name,
+    type: "http",
+    host: { hostname: "localhost", resolver_network: { tunnel_id: tunnelId } },
+    https_port: 8787,
+    tls_settings: {
+      cert_verification_mode: "verify_full",
+      certificate_authority: originCaId,
+      client_certificate: clientCertificateId,
+    },
+  };
+}
+
+export function verifyVPCServiceConfiguration(actual, expected) {
+  return Boolean(actual &&
+    actual.name === expected.name &&
+    actual.type === "http" &&
+    actual.host?.hostname === "localhost" &&
+    actual.host?.resolver_network?.tunnel_id === expected.tunnelId &&
+    actual.https_port === 8787 &&
+    actual.http_port == null &&
+    actual.tls_settings?.cert_verification_mode === "verify_full" &&
+    actual.tls_settings?.certificate_authority === expected.originCaId &&
+    actual.tls_settings?.client_certificate === expected.clientCertificateId);
+}
+
+function output(name, value, env = process.env) {
+  if (typeof env.GITHUB_OUTPUT === "string" && env.GITHUB_OUTPUT.length > 0) {
+    if (/[\r\n]/.test(String(value))) throw new Error("Invalid GitHub output value");
+    appendFileSync(env.GITHUB_OUTPUT, name + "=" + value + "\n", { mode: 0o600 });
+  }
+}
+
+function saveState(config, state) {
+  const temporary = config.stateFile + ".tmp";
+  writeFileSync(temporary, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
+  renameSync(temporary, config.stateFile);
+}
+
+function readState(config) {
+  if (!existsSync(config.stateFile)) return {};
+  const state = JSON.parse(readFileSync(config.stateFile, "utf8"));
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("Staging resource state is invalid");
+  return state;
+}
+
+async function cloudflareApi(config, method, path, body, fetchImpl = fetch) {
+  const response = await fetchImpl(API_ROOT + path, {
+    method,
+    headers: { authorization: "Bearer " + config.token, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  let payload;
+  try { payload = await response.json(); }
+  catch { throw new Error("Cloudflare API returned a non-JSON response for " + method + " " + path); }
+  if (!response.ok || payload?.success !== true) {
+    const codes = Array.isArray(payload?.errors) ? payload.errors.map((item) => item.code).filter(Number.isInteger).join(",") : "";
+    throw new Error("Cloudflare API " + method + " " + path + " failed (HTTP " + response.status + (codes ? ", codes " + codes : "") + ")");
+  }
+  return payload.result;
+}
+
+function accountPath(config, suffix) {
+  return "/accounts/" + config.accountId + suffix;
+}
+
+async function listResources(config) {
+  const [tunnels, certificates, services, workers] = await Promise.all([
+    cloudflareApi(config, "GET", accountPath(config, "/cfd_tunnel?per_page=100")),
+    cloudflareApi(config, "GET", accountPath(config, "/mtls_certificates?per_page=100")),
+    cloudflareApi(config, "GET", accountPath(config, "/connectivity/directory/services?per_page=100")),
+    cloudflareApi(config, "GET", accountPath(config, "/workers/workers?per_page=100")),
+  ]);
+  return {
+    tunnels: Array.isArray(tunnels) ? tunnels : [],
+    certificates: Array.isArray(certificates) ? certificates : [],
+    services: Array.isArray(services) ? services : [],
+    workers: Array.isArray(workers) ? workers : [],
+  };
+}
+
+async function preflight(config) {
+  const verified = await cloudflareApi(config, "GET", "/user/tokens/verify");
+  if (verified?.status !== "active" || typeof verified.id !== "string" || !verified.id) {
+    throw new Error("Cloudflare API token is not active");
+  }
+  let details;
+  try {
+    details = await cloudflareApi(config, "GET", "/user/tokens/" + encodeURIComponent(verified.id));
+  } catch {
+    throw new Error("Permission preflight cannot inspect this token's policy; grant API Tokens Read or API Tokens Write, then retry");
+  }
+  if (!Array.isArray(details?.policies)) throw new Error("Cloudflare token policy details are unavailable");
+  const missing = REQUIRED_PERMISSIONS
+    .filter((item) => !hasAccountPermission(details.policies, item.alternatives, config.accountId))
+    .map((item) => item.label + " [" + item.alternatives.join(" OR ") + "]");
+  if (missing.length) throw new Error("Cloudflare token is missing account-scoped permissions: " + missing.join("; "));
+
+  const existing = await listResources(config);
+  const collision = [
+    existing.tunnels.some((item) => item.name === config.tunnelName),
+    existing.certificates.some((item) => item.name === config.originCaName || item.name === config.clientCertName),
+    existing.services.some((item) => item.name === config.serviceName),
+    existing.workers.some((item) => item.name === config.workerName),
+  ].some(Boolean);
+  if (collision) throw new Error("A resource with this exact staging run name already exists; refusing to overwrite it");
+  return { tokenId: verified.id, permissions: REQUIRED_PERMISSIONS.map((item) => item.label) };
+}
+
+async function createResources(config, env = process.env) {
+  const originCa = readFileSync(resolve(config.certDir, "origin-ca.crt"), "utf8");
+  const clientCert = readFileSync(resolve(config.certDir, "client.crt"), "utf8");
+  const clientKey = readFileSync(resolve(config.certDir, "client.key"), "utf8");
+  const state = { workerName: config.workerName };
+  saveState(config, state);
+
+  const tunnel = await cloudflareApi(config, "POST", accountPath(config, "/cfd_tunnel"), {
+    name: config.tunnelName, config_src: "cloudflare",
+  });
+  if (typeof tunnel?.id !== "string") throw new Error("Cloudflare did not return the staging Tunnel ID");
+  state.tunnelId = tunnel.id;
+  state.tunnelName = config.tunnelName;
+  saveState(config, state);
+
+  const tunnelToken = await cloudflareApi(config, "GET", accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnel.id) + "/token"));
+  if (typeof tunnelToken !== "string" || tunnelToken.length < 100) throw new Error("Cloudflare returned an invalid Tunnel token");
+  writeFileSync(config.tunnelTokenFile, tunnelToken, { encoding: "utf8", mode: 0o600 });
+
+  const ca = await cloudflareApi(config, "POST", accountPath(config, "/mtls_certificates"), {
+    name: config.originCaName, ca: true, certificates: originCa,
+  });
+  if (typeof ca?.id !== "string") throw new Error("Cloudflare did not return the origin CA certificate ID");
+  state.originCaId = ca.id;
+  state.originCaName = config.originCaName;
+  saveState(config, state);
+
+  const client = await cloudflareApi(config, "POST", accountPath(config, "/mtls_certificates"), {
+    name: config.clientCertName, ca: false, certificates: clientCert, private_key: clientKey,
+  });
+  if (typeof client?.id !== "string") throw new Error("Cloudflare did not return the mTLS client certificate ID");
+  state.clientCertificateId = client.id;
+  state.clientCertName = config.clientCertName;
+  saveState(config, state);
+
+  const payload = buildVPCServicePayload({
+    name: config.serviceName, tunnelId: tunnel.id, originCaId: ca.id, clientCertificateId: client.id,
+  });
+  const service = await cloudflareApi(config, "POST", accountPath(config, "/connectivity/directory/services"), payload);
+  const serviceId = service?.service_id || service?.id;
+  if (typeof serviceId !== "string") throw new Error("Cloudflare did not return the VPC Service ID");
+  state.serviceId = serviceId;
+  state.serviceName = config.serviceName;
+  saveState(config, state);
+
+  const actual = await cloudflareApi(config, "GET", accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)));
+  const expected = { name: config.serviceName, tunnelId: tunnel.id, originCaId: ca.id, clientCertificateId: client.id };
+  if (!verifyVPCServiceConfiguration(actual, expected)) {
+    throw new Error("Cloudflare VPC Service does not match the required verify_full+mTLS configuration");
+  }
+  output("vpc_service_id", serviceId, env);
+  output("tunnel_id", tunnel.id, env);
+  return state;
+}
+
+async function getWorker(config, env = process.env) {
+  const state = readState(config);
+  const workers = await cloudflareApi(config, "GET", accountPath(config, "/workers/workers?per_page=100"));
+  const worker = (Array.isArray(workers) ? workers : []).find((item) => item.name === config.workerName);
+  if (!worker || typeof worker.id !== "string" || !/^[a-f0-9]{32}$/i.test(worker.id)) {
+    throw new Error("The deployed staging Worker ID was not found");
+  }
+  state.workerId = worker.id;
+  saveState(config, state);
+  output("worker_id", worker.id, env);
+  return worker;
+}
+
+async function getWorkerUrl(config, env = process.env) {
+  const worker = await getWorker(config, env);
+  const value = worker.subdomain?.url;
+  if (worker.subdomain?.enabled !== true || typeof value !== "string") {
+    throw new Error("The staging Worker has no enabled workers.dev URL");
+  }
+  const url = new URL(value);
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".workers.dev") || url.pathname !== "/") {
+    throw new Error("Cloudflare returned an unexpected staging Worker URL");
+  }
+  output("worker_url", url.origin, env);
+  return url.origin;
+}
+
+async function waitForTunnel(config) {
+  const state = readState(config);
+  if (!state.tunnelId) throw new Error("Staging Tunnel ID is missing");
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    const tunnel = await cloudflareApi(config, "GET", accountPath(config, "/cfd_tunnel/" + encodeURIComponent(state.tunnelId)));
+    if (tunnel?.status === "healthy") return tunnel;
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+  }
+  throw new Error("Staging Cloudflare Tunnel did not become healthy within 90 seconds");
+}
+
+async function qualify(config, env = process.env) {
+  const workerUrl = env.JARVIS_STAGING_WORKER_URL;
+  if (typeof workerUrl !== "string" || !workerUrl.startsWith("https://") || !workerUrl.endsWith(".workers.dev")) {
+    throw new Error("A verified staging workers.dev URL is required");
+  }
+  const bearer = readFileSync(config.bearerFile, "utf8").trim();
+  if (bearer.length < 32 || bearer.length > 256) throw new Error("Staging bearer secret is invalid");
+  const cases = [
+    ["public-html", 200],
+    ["private-ipv4", 400],
+    ["private-hostname", 400],
+    ["plaintext-http", 400],
+    ["nonstandard-port", 400],
+  ];
+  for (const [name, expectedStatus] of cases) {
+    const response = await fetch(new URL("/qualify/read", workerUrl), {
+      method: "POST",
+      headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
+      body: JSON.stringify({ case: name }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.passed !== true || result?.testCase !== name ||
+        result?.expectedStatus !== expectedStatus || result?.upstreamStatus !== expectedStatus) {
+      throw new Error("Live staging qualification failed for case " + name);
+    }
+    if (name === "public-html") {
+      const finalUrl = new URL(result.finalUrl);
+      if (finalUrl.hostname !== "developers.cloudflare.com" || finalUrl.protocol !== "https:" ||
+          !["text/html", "application/xhtml+xml", "text/plain"].includes(result.contentType)) {
+        throw new Error("Live positive qualification returned an unexpected final URL or media type");
+      }
+    }
+    console.log("Live staging qualification passed: " + name);
+  }
+}
+
+async function cleanup(config) {
+  const state = readState(config);
+  const errors = [];
+  const safeList = async (path, label) => {
+    try {
+      const result = await cloudflareApi(config, "GET", accountPath(config, path));
+      return Array.isArray(result) ? result : [];
+    } catch {
+      errors.push("could not list " + label + " during cleanup");
+      return [];
+    }
+  };
+
+  const workers = state.workerId ? [] : await safeList("/workers/workers?per_page=100", "Workers");
+  const worker = workers.find((item) => item.name === config.workerName);
+  const workerId = state.workerId || worker?.id;
+  if (workerId) {
+    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)), "staging Worker"); }
+    catch { errors.push("staging Worker deletion failed"); }
+  }
+
+  const services = state.serviceId ? [] : await safeList("/connectivity/directory/services?per_page=100", "VPC Services");
+  const service = services.find((item) => item.name === config.serviceName);
+  const serviceId = state.serviceId || service?.service_id || service?.id;
+  if (serviceId) {
+    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)), "VPC Service"); }
+    catch { errors.push("VPC Service deletion failed"); }
+  }
+
+  const certificates = (state.clientCertificateId && state.originCaId)
+    ? [] : await safeList("/mtls_certificates?per_page=100", "mTLS certificates");
+  const clientId = state.clientCertificateId || certificates.find((item) => item.name === config.clientCertName)?.id;
+  const caId = state.originCaId || certificates.find((item) => item.name === config.originCaName)?.id;
+  for (const [id, label] of [[clientId, "mTLS client certificate"], [caId, "origin CA certificate"]]) {
+    if (id) {
+      try { await deleteIfPresent(config, "DELETE", accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)), label); }
+      catch { errors.push(label + " deletion failed"); }
+    }
+  }
+
+  const tunnels = state.tunnelId ? [] : await safeList("/cfd_tunnel?per_page=100", "Tunnels");
+  const tunnel = tunnels.find((item) => item.name === config.tunnelName);
+  const tunnelId = state.tunnelId || tunnel?.id;
+  if (tunnelId) {
+    try { await deleteIfPresent(config, "DELETE", accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)), "Cloudflare Tunnel"); }
+    catch { errors.push("Cloudflare Tunnel deletion failed"); }
+  }
+
+  if (errors.length) throw new Error("Ephemeral staging cleanup incomplete: " + errors.join("; "));
+  for (const path of [config.stateFile, config.tunnelTokenFile, config.bearerFile]) {
+    try { unlinkSync(path); } catch { /* File may not have been created. */ }
+  }
+}
+
+async function deleteIfPresent(config, method, path, label) {
+  try {
+    await cloudflareApi(config, method, path);
+    console.log("Cleaned up staging resource: " + label);
+  } catch (error) {
+    if (!String(error?.message || "").includes("HTTP 404")) throw error;
+    console.log("Staging resource already absent: " + label);
+  }
+}
+
+async function main() {
+  const command = process.argv[2];
+  const config = envConfig();
+  if (command === "preflight") {
+    const result = await preflight(config);
+    console.log("Cloudflare permission and collision preflight passed (" + result.permissions.join(", ") + ")");
+  } else if (command === "create") {
+    await createResources(config);
+    console.log("Ephemeral Cloudflare Tunnel, mTLS certificates, and VPC Service created");
+  } else if (command === "worker-id") {
+    await getWorker(config);
+  } else if (command === "worker-url") {
+    await getWorkerUrl(config);
+  } else if (command === "wait-tunnel") {
+    await waitForTunnel(config);
+    console.log("Cloudflare Tunnel is healthy");
+  } else if (command === "qualify") {
+    await qualify(config);
+  } else if (command === "cleanup") {
+    await cleanup(config);
+  } else {
+    throw new Error("Usage: cloudflare-staging.mjs <preflight|create|worker-id|worker-url|wait-tunnel|qualify|cleanup>");
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : "Cloudflare staging operation failed");
+    process.exitCode = 1;
+  });
+}
