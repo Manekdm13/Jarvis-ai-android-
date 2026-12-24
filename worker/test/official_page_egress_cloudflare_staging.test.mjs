@@ -9,6 +9,8 @@ import {
   resolveAccountPermissionIds,
   loadAccountPermissionGroupIds,
   inspectCloudflareApiToken,
+  validateStagingAccountIsolation,
+  validateAccountOwnedTokenPolicyScope,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -179,6 +181,35 @@ test("VPC Service read-back accepts only the exact reviewed mTLS configuration",
 
 test("VPC Service payload refuses missing resource identities", () => {
   assert.throws(() => buildVPCServicePayload({ name: expected.name, tunnelId: "", originCaId: expected.originCaId, clientCertificateId: expected.clientCertificateId }));
+});
+
+test("staging account isolation requires a distinct non-production Cloudflare account", () => {
+  assert.equal(validateStagingAccountIsolation("a".repeat(32), "b".repeat(32)), true);
+  assert.throws(() => validateStagingAccountIsolation("a".repeat(32), "a".repeat(32)), /production Cloudflare account/i);
+  assert.throws(() => validateStagingAccountIsolation("a".repeat(32), ""), /both be configured/i);
+  assert.throws(() => validateStagingAccountIsolation("invalid", "b".repeat(32)), /both be configured/i);
+});
+
+test("Cloudflare staging account token rejects user tokens, other accounts, wildcards and extra permissions", () => {
+  const account = "a".repeat(32);
+  const allowed = ["1".repeat(32), "2".repeat(32)];
+  const valid = [{
+    effect: "allow",
+    resources: { ["com.cloudflare.api.account." + account]: "*" },
+    permission_groups: [{ id: allowed[0] }, { id: allowed[1] }],
+  }];
+  assert.equal(validateAccountOwnedTokenPolicyScope(valid, account, allowed), true);
+  assert.throws(() => validateAccountOwnedTokenPolicyScope([
+    ...valid,
+    { effect: "allow", resources: { ["com.cloudflare.api.account." + "b".repeat(32)]: "*" }, permission_groups: [{ id: allowed[0] }] },
+  ], account, allowed), /unapproved account/i);
+  assert.throws(() => validateAccountOwnedTokenPolicyScope([
+    { effect: "allow", resources: { "com.cloudflare.api.account.*": "*" }, permission_groups: [{ id: allowed[0] }] },
+  ], account, allowed), /unapproved account/i);
+  assert.throws(() => validateAccountOwnedTokenPolicyScope([
+    { effect: "allow", resources: { ["com.cloudflare.api.account." + account]: "*" }, permission_groups: [{ id: "f".repeat(32) }] },
+  ], account, allowed), /unapproved account/i);
+  assert.throws(() => validateAccountOwnedTokenPolicyScope([], account, allowed), /no explicit allow/i);
 });
 
 test("Cloudflare permission preflight requires immutable IDs and exact account scope with deny precedence", () => {
