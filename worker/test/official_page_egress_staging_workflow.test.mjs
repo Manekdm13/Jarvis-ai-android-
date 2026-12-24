@@ -70,9 +70,9 @@ test("Cloudflare staging preflight uses an account-owned token and a distinct pr
   assert.match(workflow, /JARVIS_STAGING_CLOUDFLARE_API_TOKEN/);
   assert.match(workflow, /JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID/);
   assert.match(workflow, /JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID/);
-  assert.match(cloudflareScript, /token\\.tokenType !== "account"/);
-  assert.match(cloudflareScript, /validateStagingAccountIsolation\\(config\\.accountId, config\\.productionAccountId\\)/);
-  assert.match(cloudflareScript, /validateAccountOwnedTokenPolicyScope\\(token\\.policies, config\\.accountId, allowedPermissionIds\\)/);
+  assert.match(cloudflareScript, /token\.tokenType !== "account"/);
+  assert.match(cloudflareScript, /validateStagingAccountIsolation\(config\.accountId, config\.productionAccountId\)/);
+  assert.match(cloudflareScript, /validateAccountOwnedTokenPolicyScope\(token\.policies, config\.accountId, allowedPermissionIds\)/);
   assert.match(cloudflareScript, /Account API Tokens Read/);
 });
 
@@ -80,8 +80,12 @@ test("live qualification uses a separate Cloudflare staging account and dedicate
   assert.match(workflow, /secrets\.JARVIS_STAGING_CLOUDFLARE_API_TOKEN/);
   assert.match(workflow, /secrets\.JARVIS_STAGING_CLOUDFLARE_ACCOUNT_ID/);
   assert.match(workflow, /vars\.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID/);
-  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID|vars\.CLOUDFLARE_ACCOUNT_ID/);
-  assert.equal((workflow.match(/JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID/g) || []).length, 1);
+  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID|vars\.CLOUDFLARE_ACCOUNT_ID(?!\.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID)/);
+  const productionWorkflow = readFileSync(new URL("../../.github/workflows/deploy-worker-planning.yml", import.meta.url), "utf8");
+  const productionMatch = productionWorkflow.match(/CLOUDFLARE_ACCOUNT_ID:\s*([a-f0-9]{32})/i);
+  assert.ok(productionMatch, "mainline planning workflow must declare the production account ID");
+  assert.ok(workflow.includes("vars.JARVIS_PRODUCTION_CLOUDFLARE_ACCOUNT_ID || '" + productionMatch[1] + "'"),
+    "staging isolation must fall back to the same production account ID used by mainline");
   const stagingScript = readFileSync(new URL("../official-page-egress-staging/scripts/cloudflare-staging.mjs", import.meta.url), "utf8");
   assert.match(stagingScript, /validateStagingAccountIsolation\(config\.accountId, config\.productionAccountId\)/);
   assert.match(stagingScript, /token\.tokenType !== "account"/);
