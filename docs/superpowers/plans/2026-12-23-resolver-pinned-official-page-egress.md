@@ -1,3 +1,5 @@
+> **Superseded on 2026-12-24 for the initial release.** This plan is retained as a future dedicated-host reference only. The active plan is `docs/superpowers/plans/2026-12-24-worker-egress-hardening.md`. Do not execute this plan for the initial free-first Worker deployment.
+
 # Resolver-Pinned Official Page Egress Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
