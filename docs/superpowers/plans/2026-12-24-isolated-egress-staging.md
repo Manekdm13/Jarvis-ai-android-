@@ -59,8 +59,9 @@
 - Modify: `.github/workflows/income-research-validation.yml`
 
 **Interfaces:**
-- Add `verifyWorkerOidcRequest(request, { issuer, audience, workerId, jwks })`.
-- Require `iss`, `aud`, `sub`, `execution`, `exp`, and `nbf`; pin the accepted signing algorithm.
+- Add `createWorkerOidcVerifier({ issuer, audience, workerId, fetchImpl, clockTolerance })`, returning an async token verifier.
+- Add `createPinnedJwksFetcher({ issuer, fetchPinned })`, restricted to the exact account JWKS URL, GET only, bounded JSON, and no redirects.
+- Require `iss`, `aud`, `sub`, and `exp`; validate `nbf` when present; require `execution=deployed`; pin the accepted signing algorithm to ES256.
 - Preserve the JSON request schema but add a cryptographically random per-request nonce consumed before egress.
 - Use `jose@6.3.1`; fetch rotating JWKS through the pinned HTTPS transport from Task 3.
 
