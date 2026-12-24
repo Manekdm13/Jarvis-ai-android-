@@ -44,14 +44,21 @@ function envConfig(env = process.env, requireApiToken = true) {
 
 export function hasAccountPermission(policies, alternatives, accountId) {
   const accountResource = "com.cloudflare.api.account." + accountId;
-  const applies = (policy) =>
-    policy?.resources?.[accountResource] === "*" &&
-    alternatives.some((name) => (policy.permission_groups || []).some((group) => group?.name === name));
+  const applies = (policy, includeAllAccounts) => {
+    const resources = policy?.resources || {};
+    const scoped = resources[accountResource] === "*" ||
+      (includeAllAccounts && resources["com.cloudflare.api.account.*"] === "*");
+    return scoped &&
+      alternatives.some((name) => (policy.permission_groups || []).some((group) => group?.name === name));
+  };
   // Cloudflare evaluates explicit DENY policies before explicit ALLOW policies.
-  if (Array.isArray(policies) && policies.some((policy) => policy?.effect === "deny" && applies(policy))) {
+  // A deny scoped to every account overrides an otherwise account-specific allow.
+  if (Array.isArray(policies) && policies.some((policy) =>
+    policy?.effect === "deny" && applies(policy, true))) {
     return false;
   }
-  return Array.isArray(policies) && policies.some((policy) => policy?.effect === "allow" && applies(policy));
+  return Array.isArray(policies) && policies.some((policy) =>
+    policy?.effect === "allow" && applies(policy, false));
 }
 
 export function buildVPCServicePayload({ name, tunnelId, originCaId, clientCertificateId }) {
