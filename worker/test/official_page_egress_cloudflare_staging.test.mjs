@@ -98,9 +98,17 @@ test("Cloudflare preflight inspects an account-owned API token using account tok
 test("Cloudflare preflight reports the token-type-specific metadata-read permission", async () => {
   const config = { accountId, token: "cfat_" + "a".repeat(48) };
   await assert.rejects(
-    inspectCloudflareApiToken(config, async () => new Response(JSON.stringify({
-      success: true, result: { id: "c".repeat(32), status: "active" },
-    }), { status: 200, headers: { "content-type": "application/json" } })),
+    inspectCloudflareApiToken(config, async (input) => {
+      const url = new URL(input);
+      if (url.pathname === "/client/v4/accounts/" + accountId + "/tokens/verify") {
+        return new Response(JSON.stringify({ success: true, result: { id: "c".repeat(32), status: "active" } }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "Forbidden" }], result: null }), {
+        status: 403, headers: { "content-type": "application/json" },
+      });
+    }),
     /Account API Tokens Read or Account API Tokens Write/i,
   );
 });
