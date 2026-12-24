@@ -190,6 +190,7 @@ function workerHeaders(nonce = "c".repeat(32), token = TEST_WORKER_TOKEN) {
 
 async function withOidcServer(options, run) {
   const server = createEgressServer({
+    allowInsecureTestTransport: true,
     verifyWorkerToken: async (token) => {
       if (token !== TEST_WORKER_TOKEN) throw new Error("Invalid token");
       return { sub: "worker:" + TEST_WORKER_ID, execution: "deployed" };

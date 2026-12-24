@@ -19,6 +19,7 @@ function authHeaders({ nonce = randomBytes(16).toString("hex"), token = VALID_WO
 }
 async function withServer(options, run) {
   const server = createEgressServer({
+    allowInsecureTestTransport: true,
     verifyWorkerToken: async (token) => {
       if (token !== VALID_WORKER_TOKEN) throw new Error("Invalid Worker token");
       return { sub: "worker:test", execution: "deployed" };
