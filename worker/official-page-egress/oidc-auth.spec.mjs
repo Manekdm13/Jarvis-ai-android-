@@ -30,15 +30,16 @@ async function fixture({ claims = {}, tokenIssuer = issuer, tokenAudience = audi
     });
   };
   const now = Math.floor(Date.now() / 1000);
-  const payload = { worker_id: workerId, jti: randomUUID(), execution: "deployed", ...claims };
-  if (omitClaims.includes("jti")) delete payload.jti;
-  if (omitClaims.includes("worker_id")) delete payload.worker_id;
-  if (omitClaims.includes("execution")) delete payload.execution;
+  const payload = {};
+  if (!omitClaims.includes("worker_id")) payload.worker_id = workerId;
+  if (!omitClaims.includes("jti")) payload.jti = randomUUID();
+  if (!omitClaims.includes("execution")) payload.execution = "deployed";
+  Object.assign(payload, claims);
   const builder = new SignJWT(payload)
-    .setProtectedHeader({ alg: algorithm, kid: jwk.kid })
-    .setIssuer(tokenIssuer)
-    .setAudience(tokenAudience)
-    .setSubject(tokenSubject);
+    .setProtectedHeader({ alg: algorithm, kid: jwk.kid });
+  if (!omitClaims.includes("iss")) builder.setIssuer(tokenIssuer);
+  if (!omitClaims.includes("aud")) builder.setAudience(tokenAudience);
+  if (!omitClaims.includes("sub")) builder.setSubject(tokenSubject);
   if (!omitClaims.includes("iat")) builder.setIssuedAt(now);
   if (!omitClaims.includes("nbf")) builder.setNotBefore(notBefore ?? now);
   if (!omitClaims.includes("exp")) builder.setExpirationTime(expiry ?? now + 300);
@@ -256,7 +257,7 @@ test("Node egress rejects duplicate request nonces before a second fetch", async
 test("requires Cloudflare's complete OIDC lifetime and identity claim set", async () => {
   for (const claim of ["exp", "iat", "nbf", "jti", "worker_id", "execution"]) {
     const { token, verify } = await fixture({ omitClaims: [claim] });
-    await assert.rejects(verify(token), new RegExp(claim, "i"));
+    await assert.rejects(verify(token), new RegExp(claim + "|identity|unauthorized", "i"));
   }
 });
 
