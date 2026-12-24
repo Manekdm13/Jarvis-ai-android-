@@ -1,4 +1,7 @@
 import test from "node:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { SignJWT, exportJWK, generateKeyPair, generateSecret } from "jose";
@@ -188,6 +191,46 @@ test("nonce store atomically consumes request nonce and normalized OIDC jti", as
     assert.equal(await store.consume(freshNonce), "valid");
   } finally {
     await store.close();
+  }
+});
+
+test("durable replay store persists the request nonce and OIDC jti as one record across restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-jti-"));
+  const file = join(directory, "nonces.jsonl");
+  const requestNonce = "a".repeat(32);
+  const tokenJti = "b".repeat(32);
+  const freshNonce = "c".repeat(32);
+  try {
+    const first = await createNonceStore(file);
+    assert.equal(await first.consumeMany([requestNonce, tokenJti]), "valid");
+    await first.close();
+
+    const [line] = (await readFile(file, "utf8")).trim().split("\n");
+    const durableRecord = JSON.parse(line);
+    assert.deepEqual(Object.keys(durableRecord).sort(), ["expiry", "nonces"]);
+    assert.deepEqual(durableRecord.nonces, [requestNonce, tokenJti]);
+
+    const restarted = await createNonceStore(file);
+    try {
+      assert.equal(await restarted.consume(tokenJti), "replay");
+      assert.equal(await restarted.consumeMany([freshNonce, tokenJti]), "replay");
+      assert.equal(await restarted.consume(freshNonce), "valid");
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a torn durable multi-key replay record fails closed on restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "jarvis-egress-torn-jti-"));
+  const file = join(directory, "nonces.jsonl");
+  try {
+    await writeFile(file, '{"nonces":["' + "a".repeat(32) + '"],"expiry":', { mode: 0o600 });
+    await assert.rejects(createNonceStore(file), /malformed data/i);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
