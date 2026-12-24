@@ -175,6 +175,22 @@ test("pinned JWKS fetcher permits only the exact account JWKS GET and bounds the
   assert.equal(calls.length, 1);
 });
 
+test("nonce store atomically consumes request nonce and normalized OIDC jti", async () => {
+  const store = await createNonceStore();
+  const requestNonce = "a".repeat(32);
+  const tokenJti = "b".repeat(32);
+  const freshNonce = "c".repeat(32);
+  try {
+    assert.equal(await store.consumeMany([requestNonce, tokenJti]), "valid");
+    assert.equal(await store.consume(tokenJti), "replay");
+    assert.equal(await store.consumeMany([freshNonce, tokenJti]), "replay");
+    // A failed multi-key consume must not partially reserve its other key.
+    assert.equal(await store.consume(freshNonce), "valid");
+  } finally {
+    await store.close();
+  }
+});
+
 test("nonce entries remain retained for the five-minute OIDC token lifetime plus margin", async () => {
   let now = 1_700_000_000_000;
   const store = await createNonceStore(undefined, () => now);
@@ -204,7 +220,7 @@ async function withOidcServer(options, run) {
     allowInsecureTestTransport: true,
     verifyWorkerToken: async (token) => {
       if (token !== TEST_WORKER_TOKEN) throw new Error("Invalid token");
-      return { sub: "worker:" + TEST_WORKER_ID, execution: "deployed" };
+      return { sub: "worker:" + TEST_WORKER_ID, execution: "deployed", jti: "00000000-0000-4000-8000-000000000099" };
     },
     fetchPage: async (url) => ({
       finalUrl: url,
