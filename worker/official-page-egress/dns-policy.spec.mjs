@@ -212,3 +212,11 @@ test("DNS policy no longer imports the operating-system DNS resolver", () => {
   const source = readFileSync(new URL("./src/dns-policy.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(source, /node:dns|dns\.promises\.Resolver|setServers/);
 });
+
+test("DoH does not retry malformed DNS responses against the second bootstrap IP", async () => {
+  const fake = makeRequestImpl(() => ({ records: [] }), { responseOptions: { wrongId: true } });
+  const resolver = createDohResolver({ requestImpl: fake.requestImpl });
+  await assert.rejects(resolveValidatedAddresses(HOST, resolver), /DoH|DNS|response/i);
+  assert.equal(fake.calls.length, 2);
+  assert.ok(fake.calls.every((call) => call.pinnedIp === "1.1.1.1"));
+});
