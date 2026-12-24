@@ -55,10 +55,10 @@ export function resolveAccountPermissionIds(availableGroups, names) {
       Array.isArray(group.scopes) &&
       group.scopes.includes("com.cloudflare.api.account"));
     const ids = [...new Set(matches.map((group) => group.id))];
-    if (ids.length !== 1) {
-      throw new Error("Cloudflare account permission group is missing or ambiguous: " + name);
+    if (ids.length > 1) {
+      throw new Error("Cloudflare account permission group is ambiguous: " + name);
     }
-    resolved.set(name, ids[0]);
+    if (ids.length === 1) resolved.set(name, ids[0]);
   }
   return resolved;
 }
@@ -217,7 +217,7 @@ async function preflight(config) {
   const missing = REQUIRED_PERMISSIONS
     .filter((item) => !hasAccountPermission(
       details.policies,
-      item.alternatives.map((name) => permissionIds.get(name)),
+      item.alternatives.map((name) => permissionIds.get(name)).filter((id) => typeof id === "string"),
       config.accountId,
     ))
     .map((item) => item.label + " [" + item.alternatives.join(" OR ") + "]");
