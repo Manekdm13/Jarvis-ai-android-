@@ -179,7 +179,7 @@ jobs:
             CREDENTIALS_DIRECTORY="$credentials_dir" \
             OFFICIAL_PAGE_EGRESS_OIDC_ISSUER="https://oidc.cloudflare.com/accounts/$CLOUDFLARE_ACCOUNT_ID" \
             OFFICIAL_PAGE_EGRESS_OIDC_AUDIENCE="jarvis-official-page-egress-staging" \
-            OFFICIAL_PAGE_EGRESS_WORKER_ID="$WORKER_ID" \
+            OFFICIAL_PAGE_EGRESS_OIDC_WORKER_ID="$WORKER_ID" \
             OFFICIAL_PAGE_EGRESS_NONCE_STORE_FILE="$nonce_file" \
             "$JARVIS_NODE26_BIN" "$app_dir/src/server.mjs" \
             > "$RUNNER_TEMP/jarvis-egress-node.log" 2>&1 &
