@@ -32,7 +32,6 @@ export async function createNonceStore(filePath, clock = Date.now) {
   let writes = 0;
   if (filePath) {
     await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
-    await chmod(dirname(filePath), 0o700);
     try {
       const raw = await readFile(filePath, "utf8");
       for (const line of raw.split("\n")) {
