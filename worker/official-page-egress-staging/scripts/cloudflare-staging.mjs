@@ -662,12 +662,19 @@ export function removeSensitiveStagingCredentialFiles(config, unlinkFile = unlin
     throw new Error("Staging credential cleanup arguments are invalid");
   }
   const failures = [];
+  const recoveryStatePath = typeof config.stateFile === "string"
+    ? resolve(config.stateFile)
+    : null;
   for (const [file, label] of [
     [config.tunnelTokenFile, "Tunnel token"],
     [config.bearerFile, "staging bearer"],
   ]) {
     if (typeof file !== "string" || file.length === 0) {
       failures.push("staging " + label + " file path is invalid");
+      continue;
+    }
+    if (recoveryStatePath !== null && resolve(file) === recoveryStatePath) {
+      failures.push("staging " + label + " path aliases the ID-only recovery state file");
       continue;
     }
     try { unlinkFile(file); }
