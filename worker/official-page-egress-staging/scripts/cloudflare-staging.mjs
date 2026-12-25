@@ -532,6 +532,17 @@ async function qualify(config, env = process.env) {
     ["private-hostname", 400],
     ["plaintext-http", 400],
     ["nonstandard-port", 400],
+    ["private-ipv6-loopback", 400],
+    ["private-ipv6-linklocal", 400],
+    ["private-ipv6-ula", 400],
+    ["documentation-ipv6", 400],
+    ["ipv4-mapped-ipv6", 400],
+    ["shared-ipv4", 400],
+    ["documentation-ipv4", 400],
+    ["multicast-ipv4", 400],
+    ["limited-broadcast-ipv4", 400],
+    ["reserved-hostname", 400],
+    ["invalid-oidc-signature", 401],
   ];
   for (const [name, expectedStatus] of cases) {
     const response = await fetch(new URL("/qualify/read", workerUrl), {
