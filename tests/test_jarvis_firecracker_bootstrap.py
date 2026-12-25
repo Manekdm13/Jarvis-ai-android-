@@ -78,7 +78,7 @@ class FirecrackerBootstrapTests(unittest.TestCase):
 
     def test_rejects_a_different_guest_revocation_journal(self):
         self.backend.credential_authority.revocation_journal = object()
-        with self.assertRaisesRegex(FirecrackerBootstrapError, "same durable attempt ledger"):
+        with self.assertRaisesRegex(FirecrackerBootstrapError, "exact shared durable attempt ledger"):
             configure_firecracker_validation(
                 supervisor=self.supervisor,
                 attempt_ledger=self.ledger,
