@@ -657,101 +657,134 @@ export async function readBoundedJsonResponse(response, maxBytes = 16 * 1024) {
 }
 
 
-async function cleanup(config) {
-  const state = readState(config);
-  const errors = [];
-  const safeList = async (path, label, perPage) => {
-    try {
-      return await listAllPages(config, accountPath(config, path), { perPage });
-    } catch {
-      errors.push("could not list " + label + " during cleanup");
-      return [];
-    }
-  };
-  const attemptDelete = async (label, action) => {
-    try { await action(); }
-    catch { errors.push(label + " deletion failed or resource identity could not be verified"); }
-  };
-
-  const workers = state.workerId ? [] : await safeList("/workers/workers?order_by=created_on&order=desc", "Workers", 100);
-  const worker = workers.find((item) => item.name === config.workerName);
-  const workerId = state.workerId || worker?.id;
-  if (workerId) {
-    await attemptDelete("staging Worker", () => deleteVerifiedResource(config, {
-      id: workerId,
-      name: config.workerName,
-      label: "staging Worker",
-      getPath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
-      deletePath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
-    }));
+export function removeSensitiveStagingCredentialFiles(config, unlinkFile = unlinkSync) {
+  if (!config || typeof config !== "object" || typeof unlinkFile !== "function") {
+    throw new Error("Staging credential cleanup arguments are invalid");
   }
-
-  const services = state.serviceId ? [] : await safeList("/connectivity/directory/services", "VPC Services", 1000);
-  const service = services.find((item) => item.name === config.serviceName);
-  const serviceId = state.serviceId || service?.service_id || service?.id;
-  if (serviceId) {
-    await attemptDelete("VPC Service", () => deleteVerifiedResource(config, {
-      id: serviceId,
-      idField: "service_id",
-      name: config.serviceName,
-      label: "VPC Service",
-      getPath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
-      deletePath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
-      additionalCheck: (resource) =>
-        resource.type === "http" &&
-        resource.host?.hostname === "localhost" &&
-        resource.host?.resolver_network?.tunnel_id === state.tunnelId &&
-        resource.https_port === 8787 &&
-        resource.tls_settings?.cert_verification_mode === "verify_full" &&
-        resource.tls_settings?.certificate_authority === state.originCaId &&
-        resource.tls_settings?.client_certificate === state.clientCertificateId,
-    }));
-  }
-
-  const certificates = (state.clientCertificateId && state.originCaId)
-    ? [] : await safeList("/mtls_certificates", "mTLS certificates", 1000);
-  const clientId = state.clientCertificateId || certificates.find((item) => item.name === config.clientCertName)?.id;
-  const caId = state.originCaId || certificates.find((item) => item.name === config.originCaName)?.id;
-  for (const [id, name, label, isCa] of [
-    [clientId, config.clientCertName, "mTLS client certificate", false],
-    [caId, config.originCaName, "origin CA certificate", true],
+  const failures = [];
+  for (const [file, label] of [
+    [config.tunnelTokenFile, "Tunnel token"],
+    [config.bearerFile, "staging bearer"],
   ]) {
-    if (id) {
-      await attemptDelete(label, () => deleteVerifiedResource(config, {
-        id,
-        name,
-        label,
-        getPath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
-        deletePath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
-        additionalCheck: (resource) => resource.ca === isCa && resource.type === "custom",
+    if (typeof file !== "string" || file.length === 0) {
+      failures.push("staging " + label + " file path is invalid");
+      continue;
+    }
+    try { unlinkFile(file); }
+    catch (error) {
+      if (error?.code !== "ENOENT") failures.push("could not remove sensitive " + label + " file");
+    }
+  }
+  return failures;
+}
+
+async function cleanup(config) {
+  const errors = [];
+  try {
+    const state = readState(config);
+    const safeList = async (path, label, perPage) => {
+      try {
+        return await listAllPages(config, accountPath(config, path), { perPage });
+      } catch {
+        errors.push("could not list " + label + " during cleanup");
+        return [];
+      }
+    };
+    const attemptDelete = async (label, action) => {
+      try { await action(); }
+      catch { errors.push(label + " deletion failed or resource identity could not be verified"); }
+    };
+
+    const workers = state.workerId ? [] : await safeList("/workers/workers?order_by=created_on&order=desc", "Workers", 100);
+    const worker = workers.find((item) => item.name === config.workerName);
+    const workerId = state.workerId || worker?.id;
+    if (workerId) {
+      await attemptDelete("staging Worker", () => deleteVerifiedResource(config, {
+        id: workerId,
+        name: config.workerName,
+        label: "staging Worker",
+        getPath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
+        deletePath: accountPath(config, "/workers/workers/" + encodeURIComponent(workerId)),
       }));
     }
-  }
 
-  const tunnels = state.tunnelId ? [] : await safeList("/cfd_tunnel?is_deleted=false", "Tunnels", 1000);
-  const tunnel = tunnels.find((item) => item.name === config.tunnelName);
-  const tunnelId = state.tunnelId || tunnel?.id;
-  if (tunnelId) {
-    await attemptDelete("Cloudflare Tunnel", () => deleteVerifiedResource(config, {
-      id: tunnelId,
-      name: config.tunnelName,
-      label: "Cloudflare Tunnel",
-      getPath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
-      deletePath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
-      additionalCheck: (resource) => resource.config_src === "cloudflare" && resource.tun_type === "cfd_tunnel",
-    }));
-  }
+    const services = state.serviceId ? [] : await safeList("/connectivity/directory/services", "VPC Services", 1000);
+    const service = services.find((item) => item.name === config.serviceName);
+    const serviceId = state.serviceId || service?.service_id || service?.id;
+    if (serviceId) {
+      await attemptDelete("VPC Service", () => deleteVerifiedResource(config, {
+        id: serviceId,
+        idField: "service_id",
+        name: config.serviceName,
+        label: "VPC Service",
+        getPath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
+        deletePath: accountPath(config, "/connectivity/directory/services/" + encodeURIComponent(serviceId)),
+        additionalCheck: (resource) =>
+          resource.type === "http" &&
+          resource.host?.hostname === "localhost" &&
+          resource.host?.resolver_network?.tunnel_id === state.tunnelId &&
+          resource.https_port === 8787 &&
+          resource.tls_settings?.cert_verification_mode === "verify_full" &&
+          resource.tls_settings?.certificate_authority === state.originCaId &&
+          resource.tls_settings?.client_certificate === state.clientCertificateId,
+      }));
+    }
 
-  try {
-    await verifyNoStagingResources(config);
+    const certificates = (state.clientCertificateId && state.originCaId)
+      ? [] : await safeList("/mtls_certificates", "mTLS certificates", 1000);
+    const clientId = state.clientCertificateId || certificates.find((item) => item.name === config.clientCertName)?.id;
+    const caId = state.originCaId || certificates.find((item) => item.name === config.originCaName)?.id;
+    for (const [id, name, label, isCa] of [
+      [clientId, config.clientCertName, "mTLS client certificate", false],
+      [caId, config.originCaName, "origin CA certificate", true],
+    ]) {
+      if (id) {
+        await attemptDelete(label, () => deleteVerifiedResource(config, {
+          id,
+          name,
+          label,
+          getPath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
+          deletePath: accountPath(config, "/mtls_certificates/" + encodeURIComponent(id)),
+          additionalCheck: (resource) => resource.ca === isCa && resource.type === "custom",
+        }));
+      }
+    }
+
+    const tunnels = state.tunnelId ? [] : await safeList("/cfd_tunnel?is_deleted=false", "Tunnels", 1000);
+    const tunnel = tunnels.find((item) => item.name === config.tunnelName);
+    const tunnelId = state.tunnelId || tunnel?.id;
+    if (tunnelId) {
+      await attemptDelete("Cloudflare Tunnel", () => deleteVerifiedResource(config, {
+        id: tunnelId,
+        name: config.tunnelName,
+        label: "Cloudflare Tunnel",
+        getPath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
+        deletePath: accountPath(config, "/cfd_tunnel/" + encodeURIComponent(tunnelId)),
+        additionalCheck: (resource) => resource.config_src === "cloudflare" && resource.tun_type === "cfd_tunnel",
+      }));
+    }
+
+    try {
+      await verifyNoStagingResources(config);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "post-cleanup resource inventory verification failed");
+    }
   } catch (error) {
-    errors.push(error instanceof Error ? error.message : "post-cleanup resource inventory verification failed");
+    errors.push(error instanceof Error ? error.message : "staging cleanup failed unexpectedly");
   }
+
+  // Secret-bearing files are disposable and must be removed even when Cloudflare
+  // deletion or inventory verification fails. Only the ID-only recovery state remains.
+  errors.push(...removeSensitiveStagingCredentialFiles(config));
   if (errors.length) throw new Error("Ephemeral staging cleanup incomplete: " + errors.join("; "));
-  for (const path of [config.stateFile, config.tunnelTokenFile, config.bearerFile]) {
-    try { unlinkSync(path); } catch { /* File may not have been created. */ }
+  try { unlinkSync(config.stateFile); }
+  catch (error) {
+    if (error?.code !== "ENOENT") {
+      throw new Error("Staging resources were cleaned but the recovery state file could not be removed");
+    }
   }
 }
+
 
 async function deleteIfPresent(config, method, path, label) {
   try {
