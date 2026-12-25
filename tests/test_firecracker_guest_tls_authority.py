@@ -9,6 +9,7 @@ from unittest.mock import patch
 from sandbox.firecracker_host.guest_tls_authority import (
     GuestTLSAuthorityError, PerAttemptGuestTLSAuthority,
 )
+from sandbox.firecracker_host.ledger import AttemptLedger
 
 
 _CERT = b"-----BEGIN CERTIFICATE-----\nY2VydA==\n-----END CERTIFICATE-----\n"
@@ -33,6 +34,48 @@ class _FakeTransport:
     def run(self, **kwargs):
         self.calls.append((self.config, kwargs))
         return {"schema_version": 1, "attempt_id": kwargs["request"]["attempt_id"]}
+
+
+
+
+class _MemoryRevocationJournal:
+    def __init__(self):
+        self.records = {}
+
+    def record_pending_guest_revocation(self, attempt_id, workspace_digest, certificate):
+        value = (workspace_digest, certificate)
+        existing = self.records.get(attempt_id)
+        if existing is not None and existing != value:
+            raise RuntimeError("attempt already has different pending revocation material")
+        self.records[attempt_id] = value
+
+    def get_pending_guest_revocation(self, attempt_id, workspace_digest):
+        existing = self.records.get(attempt_id)
+        if existing is None:
+            return None
+        if existing[0] != workspace_digest:
+            raise RuntimeError("pending revocation workspace mismatch")
+        return existing[1]
+
+    def list_pending_guest_revocations(self):
+        import hashlib
+        return [
+            {
+                "attempt_id": attempt_id,
+                "workspace_digest": workspace_digest,
+                "certificate_sha256": hashlib.sha256(certificate).hexdigest(),
+            }
+            for attempt_id, (workspace_digest, certificate) in self.records.items()
+        ]
+
+    def clear_pending_guest_revocation(self, attempt_id, workspace_digest, certificate_sha256):
+        import hashlib
+        existing = self.records.get(attempt_id)
+        if existing is None or existing[0] != workspace_digest:
+            raise RuntimeError("pending revocation record is missing or mismatched")
+        if hashlib.sha256(existing[1]).hexdigest() != certificate_sha256:
+            raise RuntimeError("pending revocation certificate digest mismatch")
+        del self.records[attempt_id]
 
 
 class GuestTLSAuthorityTests(unittest.TestCase):
@@ -68,6 +111,7 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         return PerAttemptGuestTLSAuthority(
             issuer=issuer or self.issuer,
             revoker=lambda request, cert: self.revoked.append((request.attempt_id, cert)),
+            revocation_journal=_MemoryRevocationJournal(),
             host_ca_cert_path=str(self.ca),
             host_client_cert_path=str(self.host_cert),
             host_client_key_path=str(self.host_key),
@@ -82,6 +126,7 @@ class GuestTLSAuthorityTests(unittest.TestCase):
                     PerAttemptGuestTLSAuthority(
                         issuer=self.issuer,
                         revoker=lambda _request, _cert: None,
+                        revocation_journal=_MemoryRevocationJournal(),
                         host_ca_cert_path=str(self.ca),
                         host_client_cert_path=str(self.host_cert),
                         host_client_key_path=str(self.host_key),
@@ -205,6 +250,96 @@ class GuestTLSAuthorityTests(unittest.TestCase):
             ("attempt-revoke-retry", _CERT),
         ], revocation_calls)
         self.assertNotIn("attempt-revoke-retry", authority._issued)
+
+    def test_pending_revocation_survives_authority_restart_and_retries_before_acceptance(self):
+        database_path = str(self.root / "attempt-ledger.sqlite3")
+        clock = lambda: 1_000_000
+        ledger = AttemptLedger(database_path, clock_ms=clock)
+        ledger.register_verified_approval(
+            attempt_id="attempt-restart-revoke",
+            task_id="task-restart-revoke",
+            approval_scope_digest="a" * 64,
+            fencing_token="b" * 64,
+            workspace_digest="c" * 64,
+        )
+        ledger.claim_attempt(
+            attempt_id="attempt-restart-revoke",
+            task_id="task-restart-revoke",
+            approval_scope_digest="a" * 64,
+            fencing_token="b" * 64,
+            workspace_digest="c" * 64,
+        )
+        request = SimpleNamespace(
+            attempt_id="attempt-restart-revoke",
+            workspace_digest="c" * 64,
+            command_profile="python-tests",
+            limits={
+                "cpu_millis": 1000,
+                "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024,
+                "pids": 32,
+                "wall_clock_ms": 30_000,
+                "output_bytes": 65_536,
+            },
+        )
+        first = PerAttemptGuestTLSAuthority(
+            issuer=self.issuer,
+            revoker=lambda _request, _cert: None,
+            revocation_journal=ledger,
+            host_ca_cert_path=str(self.ca),
+            host_client_cert_path=str(self.host_cert),
+            host_client_key_path=str(self.host_key),
+            expected_owner_uid=os.geteuid(),
+            transport_factory=_FakeTransport,
+        )
+        first._material(request)
+        ledger.close()
+
+        restarted_ledger = AttemptLedger(database_path, clock_ms=clock)
+        self.addCleanup(restarted_ledger.close)
+        calls = []
+
+        def fail_once_then_revoke(revocation_request, certificate):
+            calls.append((revocation_request.attempt_id, certificate))
+            if len(calls) == 1:
+                raise RuntimeError("transient CA revocation outage")
+
+        def issuer_must_not_run(_request):
+            raise AssertionError("recovery must revoke the persisted certificate, not issue a new one")
+
+        second = PerAttemptGuestTLSAuthority(
+            issuer=issuer_must_not_run,
+            revoker=fail_once_then_revoke,
+            revocation_journal=restarted_ledger,
+            host_ca_cert_path=str(self.ca),
+            host_client_cert_path=str(self.host_cert),
+            host_client_key_path=str(self.host_key),
+            expected_owner_uid=os.geteuid(),
+            transport_factory=_FakeTransport,
+        )
+        with self.assertRaises(GuestTLSAuthorityError):
+            second.recover_pending_revocations()
+
+        pending = restarted_ledger.list_pending_guest_revocations()
+        self.assertEqual(1, len(pending))
+        self.assertEqual("attempt-restart-revoke", pending[0]["attempt_id"])
+
+        third = PerAttemptGuestTLSAuthority(
+            issuer=issuer_must_not_run,
+            revoker=fail_once_then_revoke,
+            revocation_journal=restarted_ledger,
+            host_ca_cert_path=str(self.ca),
+            host_client_cert_path=str(self.host_cert),
+            host_client_key_path=str(self.host_key),
+            expected_owner_uid=os.geteuid(),
+            transport_factory=_FakeTransport,
+        )
+        self.assertEqual(1, third.recover_pending_revocations())
+        self.assertEqual([
+            ("attempt-restart-revoke", _CERT),
+            ("attempt-restart-revoke", _CERT),
+        ], calls)
+        self.assertEqual([], restarted_ledger.list_pending_guest_revocations())
 
     def test_issuer_cannot_replace_host_ca_or_host_client_identity(self):
         def bad_issuer(_request):
