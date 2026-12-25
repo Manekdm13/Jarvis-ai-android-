@@ -786,6 +786,10 @@ async function cleanup(config) {
 }
 
 
+export async function cleanupStagingResources(config) {
+  return cleanup(config);
+}
+
 async function deleteIfPresent(config, method, path, label) {
   try {
     await cloudflareApi(config, method, path);
