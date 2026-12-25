@@ -10,7 +10,7 @@ import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
-import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
+import { installTrustedOfficialPageRequestGuard, isAllowedOfficialSourceRequest, registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
@@ -147,6 +147,8 @@ async function readPublicOfficialPage(
   try {
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(18_000);
+    // Every navigation, redirect and subresource is checked before Chromium fetches it.
+    await installTrustedOfficialPageRequestGuard(page, target.href);
     const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
     if (signal.aborted) throw new Error("Official source read was cancelled.");
     const extracted = await page.evaluate(() => {
@@ -158,9 +160,8 @@ async function readPublicOfficialPage(
       return { title, text };
     });
     const finalUrl = page.url();
-    const final = new URL(finalUrl);
-    if (final.protocol !== "https:" || final.username || final.password) {
-      throw new Error("Official source redirected to an unsafe URL.");
+    if (!isAllowedOfficialSourceRequest(target.href, finalUrl)) {
+      throw new Error("Official source redirected outside its approved HTTPS provider domain.");
     }
     return {
       finalUrl,

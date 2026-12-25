@@ -56,11 +56,15 @@ const KNOWN_PROVIDER_DOMAINS = [
   "ko-fi.com", "peopleperhour.com",
 ];
 
-function isKnownProviderDomain(value: string): boolean {
+function knownProviderRootDomain(value: string): string | null {
   try {
     const host = normalizedHost(new URL(value).hostname);
-    return KNOWN_PROVIDER_DOMAINS.some((domain) => host === domain || host.endsWith("." + domain));
-  } catch { return false; }
+    return KNOWN_PROVIDER_DOMAINS.find((domain) => host === domain || host.endsWith("." + domain)) || null;
+  } catch { return null; }
+}
+
+function isKnownProviderDomain(value: string): boolean {
+  return knownProviderRootDomain(value) !== null;
 }
 
 function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
@@ -71,6 +75,60 @@ function sameProviderDomain(candidateUrl: string, sourceUrl: string): boolean {
       sourceHost.endsWith("." + candidateHost) ||
       candidateHost.endsWith("." + sourceHost);
   } catch { return false; }
+}
+
+/**
+ * Allow only HTTPS requests to the exact official source host, its provider
+ * root, or that root's www host. This is checked before Chromium issues each
+ * navigation, redirect, or subresource request; post-navigation URL checks
+ * remain as a separate verification layer.
+ */
+export function isAllowedOfficialSourceRequest(sourceUrl: string, requestUrl: string): boolean {
+  try {
+    const source = new URL(sourceUrl);
+    const request = new URL(requestUrl);
+    const host = normalizedHost(request.hostname);
+    const sourceHost = normalizedHost(source.hostname);
+    const ipv4Parts = host.split(".");
+    const isIpv4Literal = ipv4Parts.length === 4 &&
+      ipv4Parts.every((part) => /^[0-9]{1,3}$/.test(part) && Number(part) <= 255);
+    const isIpLiteral = isIpv4Literal || host.includes(":");
+    const isLocalHost = host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test");
+    const sourceRoot = knownProviderRootDomain(source.href);
+    const requestRoot = knownProviderRootDomain(request.href);
+    const allowedHosts = sourceRoot ? [sourceHost, sourceRoot, "www." + sourceRoot] : [];
+    return source.protocol === "https:" && !source.username && !source.password &&
+      !source.port && sourceRoot !== null &&
+      request.protocol === "https:" && !request.username && !request.password &&
+      !request.port && host.includes(".") && !isIpLiteral && !isLocalHost &&
+      requestRoot === sourceRoot && allowedHosts.includes(host);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Install a fail-closed Puppeteer network boundary before page.goto(). Every
+ * browser request is explicitly continued only when it stays within the
+ * approved provider host set; all other requests are aborted.
+ */
+export async function installTrustedOfficialPageRequestGuard(page: any, sourceUrl: string): Promise<void> {
+  if (!isAllowedOfficialSourceRequest(sourceUrl, sourceUrl)) {
+    throw new Error("Official source request guard requires a public HTTPS provider URL.");
+  }
+  await page.setRequestInterception(true);
+  page.on("request", (request: any) => {
+    const permitted = isAllowedOfficialSourceRequest(sourceUrl, request.url());
+    try {
+      const resolution = permitted ? request.continue() : request.abort("blockedbyclient");
+      return Promise.resolve(resolution).catch(() => undefined);
+    } catch {
+      // Never retry a rejected request without interception. Leaving it stalled
+      // fails closed and lets the bounded navigation deadline terminate the read.
+      return undefined;
+    }
+  });
 }
 
 type VerificationSourceCandidate = Pick<VerificationSource, "title" | "url" | "snippet">;
@@ -177,6 +235,7 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
           "A human/account owner must confirm country eligibility, age requirements, supported payout methods, fees and current terms before external commitments.",
           "A provider domain match does not prove that a specific listing, client, recruiter or earning claim is genuine.",
           "No account was created, application submitted, customer contacted, advertisement published, contract accepted or money moved.",
+          "Browser interception restricts hostnames but does not pin DNS or prove private-address isolation; deployment must retain network egress controls that block private, loopback and link-local destinations.",
         ],
       };
     },
@@ -212,6 +271,6 @@ export function registerIncomeSourceVerificationTool(registry: ToolRegistry, sea
             } catch { return false; }
           });
       }) &&
-      output.limitations.length === 5,
+      output.limitations.length === 6,
   });
 }
