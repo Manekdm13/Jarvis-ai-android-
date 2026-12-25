@@ -12,7 +12,7 @@ import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails, isOfficialPageReaderEgressQualified } from "./official_page_network_policy.ts";
-import { readOfficialPageWithWorkerEgress } from "./official_page_worker_egress.ts";
+import { readOfficialPageWithPinnedEgress, type PinnedOfficialPageEgressBindings } from "./official_page_worker_egress.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
@@ -44,6 +44,8 @@ export interface Env {
   JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
   BROWSER?: any;
   OFFICIAL_PAGE_READER_EGRESS_QUALIFIED?: string;
+  OFFICIAL_PAGE_EGRESS?: PinnedOfficialPageEgressBindings["egress"];
+  OFFICIAL_PAGE_EGRESS_OIDC?: PinnedOfficialPageEgressBindings["oidc"];
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
@@ -138,12 +140,15 @@ async function readPublicOfficialPage(
   signal: AbortSignal,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
   if (!isOfficialPageReaderEgressQualified(env.OFFICIAL_PAGE_READER_EGRESS_QUALIFIED)) {
-    throw new Error("Official page reading remains disabled until deployed Worker egress has passed live security qualification.");
+    throw new Error("Official page reading remains disabled until the resolver-pinned VPC path has passed live security qualification.");
   }
-  // Initial production architecture is the free-first Cloudflare Worker path.
-  // The dedicated resolver-pinned host remains deferred and is not selected by
-  // environment variables until it receives its own deployment qualification.
-  return readOfficialPageWithWorkerEgress(sourceUrl, signal);
+  if (!env.OFFICIAL_PAGE_EGRESS || !env.OFFICIAL_PAGE_EGRESS_OIDC) {
+    throw new Error("Resolver-pinned official-page egress is not configured; the request was not sent through a fallback transport.");
+  }
+  return readOfficialPageWithPinnedEgress(sourceUrl, signal, {
+    egress: env.OFFICIAL_PAGE_EGRESS,
+    oidc: env.OFFICIAL_PAGE_EGRESS_OIDC,
+  });
 }
 
 
