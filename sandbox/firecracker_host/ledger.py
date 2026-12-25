@@ -263,8 +263,12 @@ class AttemptLedger:
             ).fetchone()
             if attempt is None or attempt[0] != workspace_digest:
                 raise LedgerError("No exact persisted attempt matches the guest revocation workspace.")
-            if attempt[1] in (AttemptState.RECEIVED.value, AttemptState.VERIFIED.value):
-                raise LedgerError("Guest revocation cannot be added before claim or after verification.")
+            if attempt[1] in (
+                AttemptState.RECEIVED.value,
+                AttemptState.VERIFIED.value,
+                AttemptState.QUARANTINED.value,
+            ):
+                raise LedgerError("Guest revocation cannot be added before claim or after a terminal attempt state.")
             existing = self._db.execute(
                 """SELECT workspace_digest, certificate_pem, certificate_sha256
                    FROM pending_guest_revocations WHERE attempt_id=?""",
