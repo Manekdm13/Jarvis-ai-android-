@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildVPCServicePayload,
   hasAccountPermission,
@@ -16,6 +19,8 @@ import {
   readBoundedJsonResponse,
   findRemainingStagingResources,
   verifyNoStagingResources,
+  removeSensitiveStagingCredentialFiles,
+  cleanupStagingResources,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -399,6 +404,91 @@ test("Cloudflare resource inventory follows every page and refuses excess pagina
   );
 });
 
+
+test("sensitive staging files are removed independently of ID-only recovery state", () => {
+  const removed = [];
+  const failures = removeSensitiveStagingCredentialFiles({
+    tunnelTokenFile: "/tmp/jarvis-tunnel-token",
+    bearerFile: "/tmp/jarvis-staging-bearer",
+    stateFile: "/tmp/jarvis-staging-state.json",
+  }, (file) => removed.push(file));
+  assert.deepEqual(removed, ["/tmp/jarvis-tunnel-token", "/tmp/jarvis-staging-bearer"]);
+  assert.deepEqual(failures, []);
+  assert.equal(removed.includes("/tmp/jarvis-staging-state.json"), false);
+});
+
+test("sensitive staging file deletion failures are reported without hiding them", () => {
+  const failures = removeSensitiveStagingCredentialFiles({
+    tunnelTokenFile: "/tmp/jarvis-tunnel-token",
+    bearerFile: "/tmp/jarvis-staging-bearer",
+  }, (file) => {
+    if (file.endsWith("token")) {
+      const error = new Error("permission denied");
+      error.code = "EACCES";
+      throw error;
+    }
+    const missing = new Error("already gone");
+    missing.code = "ENOENT";
+    throw missing;
+  });
+  assert.deepEqual(failures, ["could not remove sensitive Tunnel token file"]);
+});
+
+test("cleanup removes bearer and tunnel token files but preserves ID state when Cloudflare deletion fails", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "jarvis-egress-cleanup-"));
+  const stateFile = join(directory, "state.json");
+  const tunnelTokenFile = join(directory, "tunnel.token");
+  const bearerFile = join(directory, "bearer.token");
+  const config = {
+    accountId,
+    token: "test-token",
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+    stateFile,
+    tunnelTokenFile,
+    bearerFile,
+  };
+  writeFileSync(stateFile, JSON.stringify({ workerId: "worker-123" }), { mode: 0o600 });
+  writeFileSync(tunnelTokenFile, "sensitive tunnel token", { mode: 0o600 });
+  writeFileSync(bearerFile, "sensitive bearer", { mode: 0o600 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input);
+    const method = init.method || "GET";
+    if (url.pathname.endsWith("/workers/workers/worker-123") && method === "GET") {
+      return new Response(JSON.stringify({
+        success: true,
+        result: { id: "worker-123", name: config.workerName },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.pathname.endsWith("/workers/workers/worker-123") && method === "DELETE") {
+      return new Response(JSON.stringify({
+        success: false,
+        errors: [{ code: 10000 }],
+        result: null,
+      }), { status: 403, headers: { "content-type": "application/json" } });
+    }
+    const result = url.pathname.endsWith("/workers/workers")
+      ? [{ id: "worker-123", name: config.workerName }]
+      : [];
+    return new Response(JSON.stringify({ success: true, result }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await assert.rejects(cleanupStagingResources(config), /cleanup incomplete/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    assert.equal(existsSync(tunnelTokenFile), false);
+    assert.equal(existsSync(bearerFile), false);
+    assert.equal(existsSync(stateFile), true);
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("cleanup inventory identifies any surviving run-scoped Worker, VPC Service, Tunnel, or certificate", () => {
   const config = {
