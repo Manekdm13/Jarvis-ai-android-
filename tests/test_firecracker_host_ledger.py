@@ -142,6 +142,7 @@ class AttemptLedgerTests(unittest.TestCase):
     def test_guest_certificate_revocation_record_survives_ledger_restart(self):
         values = self.register()
         self.claim(values)
+        self.ledger.begin_guest_revocation(values["attempt_id"], values["workspace_digest"])
         certificate = (
             b"-----BEGIN CERTIFICATE-----\n"
             b"cGVyc2lzdGVudC1ndWVzdC1jZXJ0\n"
@@ -178,6 +179,7 @@ class AttemptLedgerTests(unittest.TestCase):
     def test_guest_certificate_revocation_record_is_bound_to_attempt_workspace_and_digest(self):
         values = self.register()
         self.claim(values)
+        self.ledger.begin_guest_revocation(values["attempt_id"], values["workspace_digest"])
         certificate = b"-----BEGIN CERTIFICATE-----\nY2VydA==\n-----END CERTIFICATE-----\n"
         digest = hashlib.sha256(certificate).hexdigest()
         self.ledger.record_pending_guest_revocation(
