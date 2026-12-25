@@ -43,12 +43,22 @@ class _MemoryRevocationJournal:
     def __init__(self):
         self.records = {}
 
-    def record_pending_guest_revocation(self, attempt_id, workspace_digest, certificate):
-        value = (workspace_digest, certificate)
+    def begin_guest_revocation(self, attempt_id, workspace_digest):
         existing = self.records.get(attempt_id)
-        if existing is not None and existing != value:
-            raise RuntimeError("attempt already has different pending revocation material")
-        self.records[attempt_id] = value
+        if existing is not None and existing[0] != workspace_digest:
+            raise RuntimeError("pending revocation workspace mismatch")
+        if existing is None:
+            self.records[attempt_id] = (workspace_digest, "issuing", None)
+
+    def record_pending_guest_revocation(self, attempt_id, workspace_digest, certificate):
+        existing = self.records.get(attempt_id)
+        if existing is None or existing[0] != workspace_digest:
+            raise RuntimeError("attempt has no matching issuance intent")
+        if existing[1] == "revoking":
+            if existing[2] != certificate:
+                raise RuntimeError("attempt already has different pending revocation material")
+            return
+        self.records[attempt_id] = (workspace_digest, "revoking", certificate)
 
     def get_pending_guest_revocation(self, attempt_id, workspace_digest):
         existing = self.records.get(attempt_id)
@@ -56,25 +66,28 @@ class _MemoryRevocationJournal:
             return None
         if existing[0] != workspace_digest:
             raise RuntimeError("pending revocation workspace mismatch")
-        return existing[1]
+        if existing[1] == "issuing":
+            raise RuntimeError("issuance is not complete")
+        return existing[2]
 
     def list_pending_guest_revocations(self):
-        import hashlib
         return [
             {
                 "attempt_id": attempt_id,
                 "workspace_digest": workspace_digest,
-                "certificate_sha256": hashlib.sha256(certificate).hexdigest(),
+                "revocation_state": state,
+                "certificate_sha256": (
+                    hashlib.sha256(certificate).hexdigest() if certificate is not None else None
+                ),
             }
-            for attempt_id, (workspace_digest, certificate) in self.records.items()
+            for attempt_id, (workspace_digest, state, certificate) in self.records.items()
         ]
 
     def clear_pending_guest_revocation(self, attempt_id, workspace_digest, certificate_sha256):
-        import hashlib
         existing = self.records.get(attempt_id)
-        if existing is None or existing[0] != workspace_digest:
+        if existing is None or existing[0] != workspace_digest or existing[1] != "revoking":
             raise RuntimeError("pending revocation record is missing or mismatched")
-        if hashlib.sha256(existing[1]).hexdigest() != certificate_sha256:
+        if hashlib.sha256(existing[2]).hexdigest() != certificate_sha256:
             raise RuntimeError("pending revocation certificate digest mismatch")
         del self.records[attempt_id]
 
