@@ -216,6 +216,7 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         authority = PerAttemptGuestTLSAuthority(
             issuer=issuer,
             revoker=revoker,
+            revocation_journal=_MemoryRevocationJournal(),
             host_ca_cert_path=str(self.ca),
             host_client_cert_path=str(self.host_cert),
             host_client_key_path=str(self.host_key),
