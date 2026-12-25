@@ -103,6 +103,77 @@ test("fails closed when OIDC token acquisition fails", async () => {
   assert.equal(bindings.calls.length, 0);
 });
 
+test("requires both VPC and OIDC bindings before any request is sent", async (t) => {
+  await t.test("missing VPC binding", async () => {
+    let tokenCalls = 0;
+    await assert.rejects(
+      readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, {
+        oidc: { async getToken() { tokenCalls++; return OIDC_TOKEN; } },
+      }),
+      /VPC and OIDC bindings/i,
+    );
+    assert.equal(tokenCalls, 0);
+  });
+  await t.test("missing OIDC binding", async () => {
+    let vpcCalls = 0;
+    await assert.rejects(
+      readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, {
+        egress: { async fetch() { vpcCalls++; return createResponse(); } },
+      }),
+      /VPC and OIDC bindings/i,
+    );
+    assert.equal(vpcCalls, 0);
+  });
+});
+
+test("bounds OIDC token acquisition and VPC response waits with one total deadline", async (t) => {
+  await t.test("OIDC token acquisition", async () => {
+    let vpcCalls = 0;
+    await assert.rejects(
+      readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, {
+        oidc: { getToken: () => new Promise(() => {}) },
+        egress: { async fetch() { vpcCalls++; return createResponse(); } },
+      }, 5),
+      /timed out/i,
+    );
+    assert.equal(vpcCalls, 0);
+  });
+  await t.test("VPC response", async () => {
+    let requestSignal;
+    await assert.rejects(
+      readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, {
+        oidc: { async getToken() { return OIDC_TOKEN; } },
+        egress: {
+          fetch(_input, init) {
+            requestSignal = init.signal;
+            return new Promise(() => {});
+          },
+        },
+      }, 5),
+      /timed out/i,
+    );
+    assert.ok(requestSignal instanceof AbortSignal);
+    assert.equal(requestSignal.aborted, true);
+  });
+});
+
+test("rejects final URLs that leave the original hostname or use an unapproved transport", async (t) => {
+  for (const finalUrl of [
+    "https://attacker.example/redirected",
+    "http://developers.cloudflare.com/",
+    "https://developers.cloudflare.com:8443/",
+    "https://user:pass@developers.cloudflare.com/",
+  ]) {
+    await t.test(finalUrl, async () => {
+      const bindings = createBindings(createResponse({ finalUrl }));
+      await assert.rejects(
+        readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, bindings),
+        /final URL/i,
+      );
+    });
+  }
+});
+
 test("rejects malformed OIDC tokens before private egress", async () => {
   const bindings = createBindings(createResponse(), { token: "not-a-jwt" });
   await assert.rejects(
