@@ -691,7 +691,7 @@ private fun JarvisApp(
                 val rawApproval = question.substringAfter("approve tool ").trim()
                 val separator = rawApproval.indexOf(' ')
                 if (separator <= 0) {
-                    record(question, "Use: approve tool <registered.tool.name> <exact JSON input>. JARVIS will show the complete action before requesting biometrics.")
+                    record(question, "Use: approve tool <registered.tool.name> <exact JSON input>. JARVIS will show the complete action before requesting your device screen-lock credential (PIN, pattern, or password).")
                 } else {
                     val toolName = rawApproval.substring(0, separator).trim()
                     val inputJson = rawApproval.substring(separator + 1).trim()
@@ -1897,8 +1897,8 @@ private fun JarvisApp(
                         ),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("This signature expires in two minutes and authorizes this tool and input only. Android biometrics are required.")
-                    if (isExecutingOwnerApproval) Text("Waiting for biometric confirmation or Worker verification…")
+                    Text("This signature expires in two minutes and authorizes this tool and input only. Your Android screen-lock credential is required (PIN, pattern, or password configured on the phone).")
+                    if (isExecutingOwnerApproval) Text("Waiting for device-credential confirmation or Worker verification…")
                 }
             },
             confirmButton = {
@@ -1908,11 +1908,11 @@ private fun JarvisApp(
                         val activity = context as? ComponentActivity
                         if (activity == null) {
                             pendingOwnerApproval = null
-                            record("Owner approval for $toolName", "This Android screen cannot start biometric authentication. No action was sent.")
+                            record("Owner approval for $toolName", "This Android screen cannot start device-credential authentication. No action was sent.")
                         } else {
                             isExecutingOwnerApproval = true
                             AiGatewayClient.configure(context)
-                            JarvisOwnerApprovalSigner().signToolActionWithBiometric(
+                            JarvisOwnerApprovalSigner().signToolActionWithDevicePin(
                                 activity = activity,
                                 toolName = toolName,
                                 input = actionInput,
