@@ -64,9 +64,9 @@ test("uses only the fixed VPC origin with a short-lived OIDC bearer and a fresh 
   assert.equal(call.input, "https://localhost/v1/read");
   assert.equal(call.init.method, "POST");
   assert.equal(call.init.redirect, "manual");
-  assert.equal(call.init.headers.get("authorization"), "Bearer " + OIDC_TOKEN);
-  assert.equal(call.init.headers.get("content-type"), "application/json");
-  assert.match(call.init.headers.get("x-jarvis-request-nonce"), /^[a-f0-9]{32}$/);
+  assert.equal(call.init.headers.authorization, "Bearer " + OIDC_TOKEN);
+  assert.equal(call.init.headers["content-type"], "application/json");
+  assert.match(call.init.headers["x-jarvis-request-nonce"], /^[a-f0-9]{32}$/);
   assert.deepEqual(JSON.parse(call.init.body), { url: SOURCE_URL });
   assert.ok(call.init.signal instanceof AbortSignal);
 });
@@ -107,7 +107,7 @@ test("rejects malformed OIDC tokens before private egress", async () => {
   const bindings = createBindings(createResponse(), { token: "not-a-jwt" });
   await assert.rejects(
     readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, bindings),
-    /OIDC token/i,
+    /invalid token/i,
   );
   assert.equal(bindings.calls.length, 0);
 });
