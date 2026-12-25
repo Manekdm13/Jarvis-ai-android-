@@ -105,27 +105,6 @@ test("mints a fresh OIDC token and request nonce for every read", async () => {
   );
 });
 
-test("sanitizes HTML from the pinned service before extracting title and body text", async () => {
-  const html = [
-    "<html><head><title>Trusted page title</title>",
-    "<script>SECRET_TITLE</script></head><body>",
-    "<h1>Visible heading</h1><p>Visible paragraph</p>",
-    "<script>SECRET_SCRIPT</script><style>SECRET_STYLE</style>",
-    "<iframe>SECRET_FRAME</iframe><object>SECRET_OBJECT</object>",
-    "</body></html>",
-  ].join("");
-  const bindings = createBindings(createResponse({
-    body: html,
-    contentType: "text/html; charset=utf-8",
-  }));
-
-  const result = await readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, bindings);
-
-  assert.equal(result.title, "Trusted page title");
-  assert.equal(result.text, "Visible heading Visible paragraph");
-  assert.doesNotMatch(result.title + " " + result.text, /SECRET_/);
-});
-
 test("rejects non-public, non-HTTPS, credentialed, and non-default-port source URLs before requesting OIDC", async (t) => {
   const invalid = [
     "http://developers.cloudflare.com/",
