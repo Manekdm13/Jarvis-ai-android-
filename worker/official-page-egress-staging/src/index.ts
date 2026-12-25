@@ -1,4 +1,8 @@
-type TestCase = { url: string; expectedStatus: 200 | 400; };
+type TestCase = {
+  url: string;
+  expectedStatus: 200 | 400 | 401;
+  mode?: "tampered-oidc-signature";
+};
 interface OidcTokenBinding { getToken(): Promise<string>; }
 interface PrivateEgressBinding { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>; }
 interface Env {
@@ -17,6 +21,21 @@ const TEST_CASES: Record<string, TestCase> = Object.freeze({
   "private-hostname": { url: "https://localhost/", expectedStatus: 400 },
   "plaintext-http": { url: "http://example.com/", expectedStatus: 400 },
   "nonstandard-port": { url: "https://example.com:8443/", expectedStatus: 400 },
+  "private-ipv6-loopback": { url: "https://[::1]/", expectedStatus: 400 },
+  "private-ipv6-linklocal": { url: "https://[fe80::1]/", expectedStatus: 400 },
+  "private-ipv6-ula": { url: "https://[fc00::1]/", expectedStatus: 400 },
+  "documentation-ipv6": { url: "https://[2001:db8::1]/", expectedStatus: 400 },
+  "ipv4-mapped-ipv6": { url: "https://[::ffff:127.0.0.1]/", expectedStatus: 400 },
+  "shared-ipv4": { url: "https://100.64.0.1/", expectedStatus: 400 },
+  "documentation-ipv4": { url: "https://192.0.2.1/", expectedStatus: 400 },
+  "multicast-ipv4": { url: "https://224.0.0.1/", expectedStatus: 400 },
+  "limited-broadcast-ipv4": { url: "https://255.255.255.255/", expectedStatus: 400 },
+  "reserved-hostname": { url: "https://service.internal/", expectedStatus: 400 },
+  "invalid-oidc-signature": {
+    url: "https://developers.cloudflare.com/workers-vpc/",
+    expectedStatus: 401,
+    mode: "tampered-oidc-signature",
+  },
 });
 function json(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -57,6 +76,14 @@ async function readBounded(stream: ReadableStream<Uint8Array> | null, limit: num
   let offset = 0;
   for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
   return result;
+}
+function tamperOidcSignature(token: string): string {
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[2].length < 1) {
+    throw new Error("Cloudflare OIDC binding returned a malformed JWT");
+  }
+  const first = parts[2][0] === "A" ? "B" : "A";
+  return parts[0] + "." + parts[1] + "." + first + parts[2].slice(1);
 }
 function makeNonce(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -120,10 +147,13 @@ export default {
       if (typeof token !== "string" || token.length < 32 || token.length > 8192) {
         return json({ error: "OIDC token binding returned an invalid token" }, 502);
       }
+      const requestToken = testCase.mode === "tampered-oidc-signature"
+        ? tamperOidcSignature(token)
+        : token;
       const upstream = await env.PRIVATE_EGRESS.fetch(PRIVATE_API, {
         method: "POST",
         headers: {
-          "authorization": "Bearer " + token,
+          "authorization": "Bearer " + requestToken,
           "content-type": "application/json",
           "x-jarvis-request-nonce": makeNonce(),
         },
@@ -135,7 +165,7 @@ export default {
       const contentType = (upstream.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
       const finalUrl = upstream.headers.get("x-jarvis-final-url");
       const passed = upstream.status === testCase.expectedStatus &&
-        (testCase.expectedStatus === 400 || isExpectedPublicResult(testCase, finalUrl, contentType));
+        (testCase.expectedStatus !== 200 || isExpectedPublicResult(testCase, finalUrl, contentType));
       return json({
         passed,
         testCase: caseName,

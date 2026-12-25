@@ -11,6 +11,17 @@ const CASES = {
   "private-hostname": { url: "https://localhost/", expectedStatus: 400 },
   "plaintext-http": { url: "http://example.com/", expectedStatus: 400 },
   "nonstandard-port": { url: "https://example.com:8443/", expectedStatus: 400 },
+  "private-ipv6-loopback": { url: "https://[::1]/", expectedStatus: 400 },
+  "private-ipv6-linklocal": { url: "https://[fe80::1]/", expectedStatus: 400 },
+  "private-ipv6-ula": { url: "https://[fc00::1]/", expectedStatus: 400 },
+  "documentation-ipv6": { url: "https://[2001:db8::1]/", expectedStatus: 400 },
+  "ipv4-mapped-ipv6": { url: "https://[::ffff:127.0.0.1]/", expectedStatus: 400 },
+  "shared-ipv4": { url: "https://100.64.0.1/", expectedStatus: 400 },
+  "documentation-ipv4": { url: "https://192.0.2.1/", expectedStatus: 400 },
+  "multicast-ipv4": { url: "https://224.0.0.1/", expectedStatus: 400 },
+  "limited-broadcast-ipv4": { url: "https://255.255.255.255/", expectedStatus: 400 },
+  "reserved-hostname": { url: "https://service.internal/", expectedStatus: 400 },
+  "invalid-oidc-signature": { url: "https://developers.cloudflare.com/workers-vpc/", expectedStatus: 401 },
 };
 
 function createEnv({ upstreamStatus = 200, upstreamHeaders = {}, upstreamBody = "<html>qualification ok</html>" } = {}) {
@@ -21,14 +32,16 @@ function createEnv({ upstreamStatus = 200, upstreamHeaders = {}, upstreamBody = 
     EGRESS_OIDC: {
       getToken: async () => {
         tokenCalls++;
-        return "header.payload.signature.staging-oidc-test-token";
+        return "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIifQ.c2lnbmF0dXJlLXN0YWdpbmctdGVzdC10b2tlbg";
       },
     },
     PRIVATE_EGRESS: {
       fetch: async (input, init) => {
         calls.push({ input: String(input), init });
         const testUrl = JSON.parse(String(init.body)).url;
-        const expectedStatus = Object.values(CASES).find(item => item.url === testUrl)?.expectedStatus ?? 400;
+        const expectedStatus = init.headers.authorization === "Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIifQ.c2lnbmF0dXJlLXN0YWdpbmctdGVzdC10b2tlbg"
+          ? (Object.values(CASES).find(item => item.url === testUrl)?.expectedStatus ?? 400)
+          : 401;
         return new Response(upstreamBody, {
           status: upstreamStatus === 200 ? expectedStatus : upstreamStatus,
           headers: {
@@ -71,7 +84,7 @@ test("only the fixed public HTML qualification case reaches the private VPC serv
   assert.equal(call.input, "https://localhost/v1/read");
   assert.equal(call.init.method, "POST");
   assert.equal(call.init.redirect, "manual");
-  assert.equal(call.init.headers.authorization, "Bearer header.payload.signature.staging-oidc-test-token");
+  assert.equal(call.init.headers.authorization, "Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIifQ.c2lnbmF0dXJlLXN0YWdpbmctdGVzdC10b2tlbg");
   assert.match(call.init.headers["x-jarvis-request-nonce"], /^[a-f0-9]{32}$/);
   assert.deepEqual(JSON.parse(call.init.body), { url: CASES["public-html"].url });
 });

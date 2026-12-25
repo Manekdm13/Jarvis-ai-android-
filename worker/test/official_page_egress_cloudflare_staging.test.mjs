@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildVPCServicePayload,
   hasAccountPermission,
@@ -14,6 +17,10 @@ import {
   validateAccountOwnedTokenPolicyScope,
   verifyStagingResourceIdentity,
   readBoundedJsonResponse,
+  findRemainingStagingResources,
+  verifyNoStagingResources,
+  removeSensitiveStagingCredentialFiles,
+  cleanupStagingResources,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -394,5 +401,189 @@ test("Cloudflare resource inventory follows every page and refuses excess pagina
         success: true, result: [{ id: "full-page" }],
       }), { status: 200, headers: { "content-type": "application/json" } }) }),
     /pagination exceeded/i,
+  );
+});
+
+
+test("sensitive staging files are removed independently of ID-only recovery state", () => {
+  const removed = [];
+  const failures = removeSensitiveStagingCredentialFiles({
+    tunnelTokenFile: "/tmp/jarvis-tunnel-token",
+    bearerFile: "/tmp/jarvis-staging-bearer",
+    stateFile: "/tmp/jarvis-staging-state.json",
+  }, (file) => removed.push(file));
+  assert.deepEqual(removed, ["/tmp/jarvis-tunnel-token", "/tmp/jarvis-staging-bearer"]);
+  assert.deepEqual(failures, []);
+  assert.equal(removed.includes("/tmp/jarvis-staging-state.json"), false);
+});
+
+test("sensitive-file cleanup refuses to unlink the ID-only recovery state path", () => {
+  const attempted = [];
+  const sharedPath = "/tmp/jarvis-staging-state.json";
+  const failures = removeSensitiveStagingCredentialFiles({
+    tunnelTokenFile: sharedPath,
+    bearerFile: "/tmp/jarvis-staging-bearer",
+    stateFile: sharedPath,
+  }, (file) => attempted.push(file));
+  assert.deepEqual(attempted, ["/tmp/jarvis-staging-bearer"]);
+  assert.deepEqual(failures, [
+    "staging Tunnel token path aliases the ID-only recovery state file",
+  ]);
+});
+
+test("sensitive staging file deletion failures are reported without hiding them", () => {
+  const failures = removeSensitiveStagingCredentialFiles({
+    tunnelTokenFile: "/tmp/jarvis-tunnel-token",
+    bearerFile: "/tmp/jarvis-staging-bearer",
+  }, (file) => {
+    if (file.endsWith("token")) {
+      const error = new Error("permission denied");
+      error.code = "EACCES";
+      throw error;
+    }
+    const missing = new Error("already gone");
+    missing.code = "ENOENT";
+    throw missing;
+  });
+  assert.deepEqual(failures, ["could not remove sensitive Tunnel token file"]);
+});
+
+test("cleanup removes bearer and tunnel token files but preserves ID state when Cloudflare deletion fails", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "jarvis-egress-cleanup-"));
+  const stateFile = join(directory, "state.json");
+  const tunnelTokenFile = join(directory, "tunnel.token");
+  const bearerFile = join(directory, "bearer.token");
+  const config = {
+    accountId,
+    token: "test-token",
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+    stateFile,
+    tunnelTokenFile,
+    bearerFile,
+  };
+  writeFileSync(stateFile, JSON.stringify({ workerId: "worker-123" }), { mode: 0o600 });
+  writeFileSync(tunnelTokenFile, "sensitive tunnel token", { mode: 0o600 });
+  writeFileSync(bearerFile, "sensitive bearer", { mode: 0o600 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input);
+    const method = init.method || "GET";
+    if (url.pathname.endsWith("/workers/workers/worker-123") && method === "GET") {
+      return new Response(JSON.stringify({
+        success: true,
+        result: { id: "worker-123", name: config.workerName },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.pathname.endsWith("/workers/workers/worker-123") && method === "DELETE") {
+      return new Response(JSON.stringify({
+        success: false,
+        errors: [{ code: 10000 }],
+        result: null,
+      }), { status: 403, headers: { "content-type": "application/json" } });
+    }
+    const result = url.pathname.endsWith("/workers/workers")
+      ? [{ id: "worker-123", name: config.workerName }]
+      : [];
+    return new Response(JSON.stringify({ success: true, result }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await assert.rejects(cleanupStagingResources(config), /cleanup incomplete/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+    assert.equal(existsSync(tunnelTokenFile), false);
+    assert.equal(existsSync(bearerFile), false);
+    assert.equal(existsSync(stateFile), true);
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("cleanup inventory identifies any surviving run-scoped Worker, VPC Service, Tunnel, or certificate", () => {
+  const config = {
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+  };
+  const resources = {
+    workers: [{ name: config.workerName }],
+    services: [{ name: config.serviceName }],
+    tunnels: [{ name: "unrelated-tunnel" }],
+    certificates: [{ name: config.clientCertName }],
+  };
+  assert.deepEqual(
+    findRemainingStagingResources(resources, config),
+    ["Worker", "VPC Service", "mTLS client certificate"],
+  );
+  assert.deepEqual(
+    findRemainingStagingResources({ workers: [], services: [], tunnels: [], certificates: [] }, config),
+    [],
+  );
+});
+
+test("cleanup verification re-lists all resource types and retries eventual consistency", async () => {
+  const config = {
+    accountId,
+    token: "test-token",
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+  };
+  const paths = [];
+  let inventoryCalls = 0;
+  const fetchImpl = async (input, init) => {
+    const url = new URL(input);
+    paths.push(url.pathname);
+    const currentInventory = inventoryCalls === 0;
+    if (url.searchParams.get("page") === "1" && url.pathname.includes("/workers/workers")) {
+      inventoryCalls++;
+      return new Response(JSON.stringify({
+        success: true,
+        result: currentInventory ? [{ name: config.workerName }] : [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ success: true, result: [] }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  await verifyNoStagingResources(config, fetchImpl, { maxAttempts: 2, retryDelayMs: 0 });
+  assert.equal(inventoryCalls, 2);
+  assert.equal(paths.filter(path => path.includes("/workers/workers")).length, 2);
+  assert.ok(paths.some(path => path.includes("/connectivity/directory/services")));
+  assert.ok(paths.some(path => path.includes("/cfd_tunnel")));
+  assert.ok(paths.some(path => path.includes("/mtls_certificates")));
+});
+
+test("cleanup verification fails when a run-scoped resource remains after the retry budget", async () => {
+  const config = {
+    accountId,
+    token: "test-token",
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+  };
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    const result = url.pathname.includes("/workers/workers")
+      ? [{ name: config.workerName }]
+      : [];
+    return new Response(JSON.stringify({ success: true, result }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  await assert.rejects(
+    verifyNoStagingResources(config, fetchImpl, { maxAttempts: 1, retryDelayMs: 0 }),
+    /staging cleanup verification found remaining resources.*Worker/i,
   );
 });
