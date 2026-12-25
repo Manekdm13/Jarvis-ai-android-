@@ -60,6 +60,17 @@ class HostServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_host_service_unit_uses_volatile_runtime_directory_and_kills_guest_cgroup(self):
+        unit_path = (
+            Path(__file__).resolve().parents[1]
+            / "sandbox/firecracker_host/systemd/jarvis-firecracker-host.service"
+        )
+        unit = unit_path.read_text(encoding="utf-8")
+        self.assertIn("RuntimeDirectory=jarvis-host", unit)
+        self.assertIn("RuntimeDirectoryMode=0700", unit)
+        self.assertIn("RuntimeDirectoryPreserve=no", unit)
+        self.assertIn("KillMode=control-group", unit)
+
     def _write_manifest(self):
         if self.manifest_path.exists():
             self.manifest_path.chmod(0o600)
