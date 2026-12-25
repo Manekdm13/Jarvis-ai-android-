@@ -11,8 +11,8 @@ import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
 import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
-import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails, isOfficialPageReaderEgressQualified } from "./official_page_network_policy.ts";
-import { readOfficialPageWithPinnedEgress, type PinnedOfficialPageEgressBindings } from "./official_page_worker_egress.ts";
+import { installOfficialPageRequestPolicy, officialPageBrowserGuardrails } from "./official_page_network_policy.ts";
+import { readQualifiedOfficialPage, type QualifiedOfficialPageReaderEnv } from "./official_page_gateway_reader.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
 import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.ts";
@@ -31,7 +31,7 @@ import {
   type ProviderHealthName,
 } from "./provider_health.ts";
 
-export interface Env {
+export interface Env extends QualifiedOfficialPageReaderEnv {
   DEVICE_DB?: D1Like;
   MISSION_WORKFLOW?: { create(options: { id: string; params: { missionId: string; ownerDeviceId: string } }): Promise<{ id: string }>; get(id: string): Promise<unknown> };
   JARVIS_DEVICE_TOKEN?: string;
@@ -43,9 +43,6 @@ export interface Env {
   JARVIS_OWNER_APPROVAL_OWNER_ID?: string;
   JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
   BROWSER?: any;
-  OFFICIAL_PAGE_READER_EGRESS_QUALIFIED?: string;
-  OFFICIAL_PAGE_EGRESS?: PinnedOfficialPageEgressBindings["egress"];
-  OFFICIAL_PAGE_EGRESS_OIDC?: PinnedOfficialPageEgressBindings["oidc"];
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
@@ -139,18 +136,8 @@ async function readPublicOfficialPage(
   sourceUrl: string,
   signal: AbortSignal,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
-  if (!isOfficialPageReaderEgressQualified(env.OFFICIAL_PAGE_READER_EGRESS_QUALIFIED)) {
-    throw new Error("Official page reading remains disabled until the resolver-pinned VPC path has passed live security qualification.");
-  }
-  if (!env.OFFICIAL_PAGE_EGRESS || !env.OFFICIAL_PAGE_EGRESS_OIDC) {
-    throw new Error("Resolver-pinned official-page egress is not configured; the request was not sent through a fallback transport.");
-  }
-  return readOfficialPageWithPinnedEgress(sourceUrl, signal, {
-    egress: env.OFFICIAL_PAGE_EGRESS,
-    oidc: env.OFFICIAL_PAGE_EGRESS_OIDC,
-  });
+  return readQualifiedOfficialPage(env, sourceUrl, signal);
 }
-
 
 
 type D1StatementLike = {
