@@ -110,13 +110,20 @@ class PerAttemptGuestTLSAuthority:
             raise GuestTLSAuthorityError("Issuer host CA differs from the pinned host trust root.")
         if not hmac.compare_digest(material["host-client.crt"], self._host_client_cert_bytes):
             raise GuestTLSAuthorityError("Issuer host client certificate differs from the host TLS identity.")
-        if not material["guest.crt"].lstrip().startswith(b"-----BEGIN CERTIFICATE-----"):
+        certificate = material["guest.crt"].lstrip()
+        if (not certificate.startswith(b"-----BEGIN CERTIFICATE-----")
+                or b"-----END CERTIFICATE-----" not in certificate):
             raise GuestTLSAuthorityError("Issuer guest certificate is not PEM encoded.")
-        if not material["guest.key"].lstrip().startswith((
-            b"-----BEGIN PRIVATE KEY-----",
-            b"-----BEGIN RSA PRIVATE KEY-----",
-            b"-----BEGIN EC PRIVATE KEY-----",
-        )):
+        private_key = material["guest.key"].lstrip()
+        valid_private_key_pem = any(
+            private_key.startswith(begin) and end in private_key
+            for begin, end in (
+                (b"-----BEGIN PRIVATE KEY-----", b"-----END PRIVATE KEY-----"),
+                (b"-----BEGIN RSA PRIVATE KEY-----", b"-----END RSA PRIVATE KEY-----"),
+                (b"-----BEGIN EC PRIVATE KEY-----", b"-----END EC PRIVATE KEY-----"),
+            )
+        )
+        if not valid_private_key_pem:
             raise GuestTLSAuthorityError("Issuer guest private key is not PEM encoded.")
         return material
 
@@ -125,27 +132,9 @@ class PerAttemptGuestTLSAuthority:
             supplied = self.issuer(request)
         except Exception as exc:
             raise GuestTLSAuthorityError("Trusted guest certificate issuer failed.") from exc
-        if not isinstance(supplied, Mapping) or set(supplied) != _REQUIRED:
-            raise GuestTLSAuthorityError("Guest issuer returned a non-canonical credential set.")
-        material: dict[str, bytes] = {}
-        for name, value in supplied.items():
-            if not isinstance(value, bytes) or not 1 <= len(value) <= _MAX_CERT_BYTES or b"\\x00" in value:
-                raise GuestTLSAuthorityError("Guest issuer returned empty, oversized, or invalid credential bytes.")
-            material[name] = value
-        if not hmac.compare_digest(material["host-ca.crt"], self._host_ca_bytes):
-            raise GuestTLSAuthorityError("Issuer host CA differs from the pinned host trust root.")
-        if not hmac.compare_digest(material["host-client.crt"], self._host_client_cert_bytes):
-            raise GuestTLSAuthorityError("Issuer host client certificate differs from the host TLS identity.")
-        if (not material["guest.crt"].lstrip().startswith(b"-----BEGIN CERTIFICATE-----")
-                or b"-----END CERTIFICATE-----" not in material["guest.crt"]):
-            raise GuestTLSAuthorityError("Issuer guest certificate is not PEM encoded.")
-        if not material["guest.key"].lstrip().startswith((
-            b"-----BEGIN PRIVATE KEY-----",
-            b"-----BEGIN RSA PRIVATE KEY-----",
-            b"-----BEGIN EC PRIVATE KEY-----",
-        )):
-            raise GuestTLSAuthorityError("Issuer guest private key is not PEM encoded.")
-        return material
+        # Share the same byte, NUL, pinning, and PEM checks with every other
+        # credential-validation path. Duplicated validators can drift.
+        return self._validated_material(supplied)
 
     def _material(self, request: Any) -> dict[str, bytes]:
         attempt_id = self._field(request, "attempt_id")
