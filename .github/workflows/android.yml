@@ -36,6 +36,8 @@ jobs:
         run: python3 -m pip install --user cryptography==45.0.7
       - name: Test Termux agent retry policy
         run: python3 -m unittest discover -s tests -p 'test_termux_agent*.py' -v
+      - name: Test APK-bundled Python runtime request and calculator safety
+        run: python3 -m unittest discover -s tests -p 'test_jarvis_local_python_runtime.py' -v
       - name: Test autonomous pre-test patch review gate
         run: python3 -m unittest discover -s tests -p 'test_jarvis_patch_review.py' -v
       - name: Test self-improvement validation subprocess runner
