@@ -95,6 +95,50 @@ class AttemptLedgerTests(unittest.TestCase):
             workspace_digest=values["workspace_digest"],
         )
 
+    def test_guest_certificate_issuance_intent_survives_restart_before_ca_response(self):
+        values = self.register()
+        self.claim(values)
+        self.ledger.begin_guest_revocation(
+            values["attempt_id"], values["workspace_digest"],
+        )
+        self.ledger.close()
+
+        restarted = AttemptLedger(self.path, clock_ms=self.clock)
+        self.addCleanup(restarted.close)
+        pending = restarted.list_pending_guest_revocations()
+        self.assertEqual(1, len(pending))
+        self.assertEqual("issuing", pending[0]["revocation_state"])
+        self.assertIsNone(pending[0]["certificate_sha256"])
+        with self.assertRaisesRegex(LedgerError, "issuance is not complete"):
+            restarted.get_pending_guest_revocation(
+                values["attempt_id"], values["workspace_digest"],
+            )
+
+    def test_guest_certificate_issuance_intent_transitions_once_to_revocation(self):
+        values = self.register()
+        self.claim(values)
+        self.ledger.begin_guest_revocation(
+            values["attempt_id"], values["workspace_digest"],
+        )
+        certificate = b"-----BEGIN CERTIFICATE-----\nY2VydA==\n-----END CERTIFICATE-----\n"
+        self.ledger.record_pending_guest_revocation(
+            values["attempt_id"], values["workspace_digest"], certificate,
+        )
+        record = self.ledger.list_pending_guest_revocations()[0]
+        self.assertEqual("revoking", record["revocation_state"])
+        self.assertEqual(hashlib.sha256(certificate).hexdigest(), record["certificate_sha256"])
+        self.assertEqual(
+            certificate,
+            self.ledger.get_pending_guest_revocation(
+                values["attempt_id"], values["workspace_digest"],
+            ),
+        )
+        with self.assertRaisesRegex(LedgerError, "already exists|different"):
+            self.ledger.record_pending_guest_revocation(
+                values["attempt_id"], values["workspace_digest"],
+                b"-----BEGIN CERTIFICATE-----\nb3RoZXI=\n-----END CERTIFICATE-----\n",
+            )
+
     def test_guest_certificate_revocation_record_survives_ledger_restart(self):
         values = self.register()
         self.claim(values)
