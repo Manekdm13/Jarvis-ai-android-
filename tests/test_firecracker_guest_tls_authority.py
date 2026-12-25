@@ -155,6 +155,57 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         with self.assertRaises(GuestTLSAuthorityError):
             authority._material(changed)
 
+    def test_failed_revocation_remains_pending_and_can_be_retried(self):
+        issuer_calls = []
+        revocation_calls = []
+
+        def issuer(request):
+            issuer_calls.append(request.attempt_id)
+            return self.issuer(request)
+
+        def revoker(request, certificate):
+            revocation_calls.append((request.attempt_id, certificate))
+            if len(revocation_calls) == 1:
+                raise RuntimeError("temporary revocation backend failure")
+
+        authority = PerAttemptGuestTLSAuthority(
+            issuer=issuer,
+            revoker=revoker,
+            host_ca_cert_path=str(self.ca),
+            host_client_cert_path=str(self.host_cert),
+            host_client_key_path=str(self.host_key),
+            expected_owner_uid=os.geteuid(),
+            transport_factory=_FakeTransport,
+        )
+        request = SimpleNamespace(
+            attempt_id="attempt-revoke-retry",
+            workspace_digest="d" * 64,
+            command_profile="python-tests",
+            limits={
+                "cpu_millis": 1000,
+                "memory_bytes": 512 * 1024 * 1024,
+                "disk_bytes": 1024 * 1024 * 1024,
+                "pids": 32,
+                "wall_clock_ms": 30_000,
+                "output_bytes": 65_536,
+            },
+        )
+        authority._material(request)
+
+        with self.assertRaises(GuestTLSAuthorityError):
+            authority.release(request)
+
+        # A failed revocation is still pending. Retrying must use the exact
+        # original certificate, not silently succeed or issue a replacement.
+        authority.release(request)
+
+        self.assertEqual(["attempt-revoke-retry"], issuer_calls)
+        self.assertEqual([
+            ("attempt-revoke-retry", _CERT),
+            ("attempt-revoke-retry", _CERT),
+        ], revocation_calls)
+        self.assertNotIn("attempt-revoke-retry", authority._issued)
+
     def test_issuer_cannot_replace_host_ca_or_host_client_identity(self):
         def bad_issuer(_request):
             return {

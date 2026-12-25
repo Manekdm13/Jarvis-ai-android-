@@ -183,6 +183,8 @@ class PerAttemptGuestTLSAuthority:
         try:
             self.revoker(request, material["guest.crt"])
         except Exception as exc:
+            # Keep the exact original certificate material registered so the
+            # trusted revoker can be retried. Removing it on failure would turn
+            # a second release attempt into a silent no-op.
             raise GuestTLSAuthorityError("Guest certificate revocation failed; attempt must remain quarantined.") from exc
-        finally:
-            self._issued.pop(attempt_id, None)
+        self._issued.pop(attempt_id, None)
