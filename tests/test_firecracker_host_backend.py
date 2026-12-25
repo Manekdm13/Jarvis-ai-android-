@@ -1,13 +1,15 @@
 import base64
 import hashlib
 import stat
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sandbox.firecracker_host.host_backend import FirecrackerHostBackend, HostBackendError, validate_guest_response
+from sandbox.firecracker_host.host_backend import (
+    FirecrackerHostBackend, HostBackendError, _require_volatile_staging_root,
+    validate_guest_response,
+)
 
 
 
@@ -33,52 +35,60 @@ class _StartupAuthority:
 
 class HostStartupRevocationGateTests(unittest.TestCase):
     def test_host_backend_refuses_start_when_pending_revocation_recovery_fails(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            authority = _StartupAuthority(fail_recovery=True)
-            credential_disk_builder = SimpleNamespace(
-                build=lambda *_args, **_kwargs: None,
-                credential_provider=authority._material,
-            )
-            cid_registry = SimpleNamespace(
-                reserve=lambda _attempt_id: 10,
-                release_after_verified_teardown=lambda _attempt_id: None,
-            )
-            original_is_dir = Path.is_dir
-            original_stat = Path.stat
+        root = Path("/run/jarvis-host/staging")
+        authority = _StartupAuthority(fail_recovery=True)
+        credential_disk_builder = SimpleNamespace(
+            build=lambda *_args, **_kwargs: None,
+            credential_provider=authority._material,
+        )
+        cid_registry = SimpleNamespace(
+            reserve=lambda _attempt_id: 10,
+            release_after_verified_teardown=lambda _attempt_id: None,
+        )
+        original_is_dir = Path.is_dir
+        original_stat = Path.stat
 
-            def checked_is_dir(path):
-                return True if path == root else original_is_dir(path)
+        def checked_is_dir(path):
+            return True if path == root else original_is_dir(path)
 
-            def checked_stat(path, *args, **kwargs):
-                if path == root:
-                    return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=0)
-                return original_stat(path, *args, **kwargs)
+        def checked_stat(path, *args, **kwargs):
+            if path == root:
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=0)
+            return original_stat(path, *args, **kwargs)
 
-            with (
-                patch("sandbox.firecracker_host.host_backend.os.geteuid", return_value=0),
-                patch.object(Path, "is_dir", checked_is_dir),
-                patch.object(Path, "stat", checked_stat),
-            ):
-                with self.assertRaisesRegex(HostBackendError, "startup is blocked"):
-                    FirecrackerHostBackend(
-                        staging_root=str(root),
-                        resource_manager=object(),
-                        jailer_config_factory=lambda *_args: None,
-                        allowed_paths=lambda _request: ["/workspace"],
-                        claim_attempt_once=lambda _request: None,
-                        guest_runner=authority.guest_runner,
-                        guest_credential_disk_builder=credential_disk_builder,
-                        credential_releaser=authority.release,
-                        output_quarantiner=lambda *_args: {},
-                        teardown_observer=lambda *_args: ({}, {}),
-                        verify_observer_attestation=lambda *_args: True,
-                        receipt_signer=lambda *_args: {},
-                        receipt_verifier=lambda *_args: True,
-                        quarantine=lambda *_args: None,
-                        guest_cid_registry=cid_registry,
-                    )
-            self.assertEqual(1, authority.recovery_calls)
+        with (
+            patch("sandbox.firecracker_host.host_backend.os.geteuid", return_value=0),
+            patch.object(Path, "is_dir", checked_is_dir),
+            patch.object(Path, "stat", checked_stat),
+        ):
+            with self.assertRaisesRegex(HostBackendError, "startup is blocked"):
+                FirecrackerHostBackend(
+                    staging_root=str(root),
+                    resource_manager=object(),
+                    jailer_config_factory=lambda *_args: None,
+                    allowed_paths=lambda _request: ["/workspace"],
+                    claim_attempt_once=lambda _request: None,
+                    guest_runner=authority.guest_runner,
+                    guest_credential_disk_builder=credential_disk_builder,
+                    credential_releaser=authority.release,
+                    output_quarantiner=lambda *_args: {},
+                    teardown_observer=lambda *_args: ({}, {}),
+                    verify_observer_attestation=lambda *_args: True,
+                    receipt_signer=lambda *_args: {},
+                    receipt_verifier=lambda *_args: True,
+                    quarantine=lambda *_args: None,
+                    guest_cid_registry=cid_registry,
+                )
+        self.assertEqual(1, authority.recovery_calls)
+
+    def test_persistent_staging_root_is_rejected(self):
+        with self.assertRaisesRegex(HostBackendError, "volatile /run/jarvis-host"):
+            _require_volatile_staging_root("/srv/jarvis-host/staging")
+
+    def test_runtime_root_itself_is_not_accepted_as_staging_root(self):
+        with self.assertRaisesRegex(HostBackendError, "dedicated child"):
+            _require_volatile_staging_root("/run/jarvis-host")
+
 
 class GuestResponseValidationTests(unittest.TestCase):
     def response(self, payload=b"guest result"):
