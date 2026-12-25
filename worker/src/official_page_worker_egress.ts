@@ -402,3 +402,175 @@ export async function readOfficialPageWithWorkerEgress(
     signal.removeEventListener("abort", abortFromParent);
   }
 }
+
+
+export type PinnedOfficialPageEgressBindings = {
+  egress: {
+    fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  };
+  oidc: {
+    getToken(): Promise<string>;
+  };
+};
+
+function createOfficialPageRequestNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Read through the dedicated resolver-pinned Node service over Workers VPC.
+ * This path intentionally has no global-Fetch fallback: an unavailable or
+ * misconfigured VPC/OIDC binding must fail closed.
+ */
+export async function readOfficialPageWithPinnedEgress(
+  sourceUrl: string,
+  signal: AbortSignal,
+  bindings: PinnedOfficialPageEgressBindings,
+  timeoutMs = 12_000,
+): Promise<{ finalUrl: string; httpStatus: number; title: string; text: string }> {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 12_000) {
+    throw new Error("Official-page request timeout is invalid.");
+  }
+  if (!bindings || !bindings.egress || typeof bindings.egress.fetch !== "function" ||
+      !bindings.oidc || typeof bindings.oidc.getToken !== "function") {
+    throw new Error("Resolver-pinned VPC and OIDC bindings are required.");
+  }
+
+  const initial = validatePublicHttpsUrl(sourceUrl);
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort(
+    signal.reason || new Error("Official-page read was cancelled."),
+  );
+  if (signal.aborted) abortFromParent();
+  else signal.addEventListener("abort", abortFromParent, { once: true });
+  const timeout = setTimeout(
+    () => controller.abort(new Error("Official-page request timed out.")),
+    timeoutMs,
+  );
+  const requestSignal = controller.signal;
+  let rejectAbort: (reason: Error) => void = () => {};
+  const abortPromise = new Promise<never>((_, reject) => { rejectAbort = reject; });
+  const onAbort = () => rejectAbort(
+    requestSignal.reason instanceof Error
+      ? requestSignal.reason
+      : new Error("Official-page read was cancelled."),
+  );
+  requestSignal.addEventListener("abort", onAbort, { once: true });
+  if (requestSignal.aborted) onAbort();
+
+  try {
+    const token = await Promise.race([bindings.oidc.getToken(), abortPromise]);
+    if (typeof token !== "string" || token.length < 32 || token.length > 8_192 ||
+        !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(token)) {
+      throw new Error("Cloudflare OIDC binding returned an invalid token.");
+    }
+    if (requestSignal.aborted) onAbort();
+
+    let response: Response;
+    try {
+      response = await Promise.race([
+        bindings.egress.fetch("https://localhost/v1/read", {
+          method: "POST",
+          redirect: "manual",
+          signal: requestSignal,
+          headers: {
+            "authorization": "Bearer " + token,
+            "content-type": "application/json",
+            "x-jarvis-request-nonce": createOfficialPageRequestNonce(),
+          },
+          body: JSON.stringify({ url: initial.href }),
+        }),
+        abortPromise,
+      ]);
+    } catch (error) {
+      if (requestSignal.aborted) onAbort();
+      throw error;
+    }
+
+    if (!(response instanceof Response)) {
+      throw new Error("Resolver-pinned VPC returned an invalid response.");
+    }
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      throw new Error("Resolver-pinned VPC request failed.");
+    }
+
+    const contentType = String(response.headers.get("content-type") || "")
+      .split(";", 1)[0].trim().toLowerCase();
+    if (!ALLOWED_MEDIA_TYPES.has(contentType)) {
+      await response.body?.cancel();
+      throw new Error("Resolver-pinned VPC returned an unsupported content type.");
+    }
+    if (response.headers.get("x-jarvis-http-status") !== "200") {
+      await response.body?.cancel();
+      throw new Error("Resolver-pinned VPC reported a non-success upstream status.");
+    }
+
+    const finalUrlHeader = response.headers.get("x-jarvis-final-url");
+    if (typeof finalUrlHeader !== "string" || finalUrlHeader.length < 1 || finalUrlHeader.length > 2048) {
+      await response.body?.cancel();
+      throw new Error("Resolver-pinned VPC final URL metadata is missing or invalid.");
+    }
+    let finalUrl: URL;
+    try {
+      finalUrl = validatePublicHttpsUrl(finalUrlHeader, initial.hostname);
+    } catch {
+      await response.body?.cancel();
+      throw new Error("Resolver-pinned VPC final URL does not match the original public hostname.");
+    }
+
+    let bytes: Uint8Array;
+    try {
+      bytes = await Promise.race([readBoundedBody(response), abortPromise]);
+    } catch (error) {
+      try { await response.body?.cancel(); } catch { /* Best-effort stream cancellation. */ }
+      if (requestSignal.aborted) onAbort();
+      throw error;
+    }
+    const raw = new TextDecoder("utf-8").decode(bytes);
+    if (contentType === "text/plain") {
+      return {
+        finalUrl: finalUrl.href,
+        httpStatus: 200,
+        title: "",
+        text: normalizeExtractedText(raw, MAX_TEXT_LENGTH),
+      };
+    }
+
+    const sanitized = new HTMLRewriter()
+      .on("script,style,noscript,svg,template,iframe,object,embed", {
+        element(element) { element.remove(); },
+      })
+      .transform(new Response(raw, {
+        headers: { "content-type": contentType },
+      }));
+
+    let title = "";
+    let text = "";
+    const extracted = new HTMLRewriter()
+      .on("title", {
+        text(chunk) {
+          if (title.length < MAX_TITLE_LENGTH) title += chunk.text;
+        },
+      })
+      .on("body", {
+        text(chunk) {
+          if (text.length < MAX_TEXT_LENGTH) text += chunk.text;
+        },
+      })
+      .transform(sanitized);
+    await Promise.race([extracted.text(), abortPromise]);
+
+    return {
+      finalUrl: finalUrl.href,
+      httpStatus: 200,
+      title: normalizeExtractedText(title, MAX_TITLE_LENGTH),
+      text: normalizeExtractedText(text, MAX_TEXT_LENGTH),
+    };
+  } finally {
+    clearTimeout(timeout);
+    requestSignal.removeEventListener("abort", onAbort);
+    signal.removeEventListener("abort", abortFromParent);
+  }
+}
