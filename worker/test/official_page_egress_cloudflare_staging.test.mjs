@@ -417,6 +417,20 @@ test("sensitive staging files are removed independently of ID-only recovery stat
   assert.equal(removed.includes("/tmp/jarvis-staging-state.json"), false);
 });
 
+test("sensitive-file cleanup refuses to unlink the ID-only recovery state path", () => {
+  const attempted = [];
+  const sharedPath = "/tmp/jarvis-staging-state.json";
+  const failures = removeSensitiveStagingCredentialFiles({
+    tunnelTokenFile: sharedPath,
+    bearerFile: "/tmp/jarvis-staging-bearer",
+    stateFile: sharedPath,
+  }, (file) => attempted.push(file));
+  assert.deepEqual(attempted, ["/tmp/jarvis-staging-bearer"]);
+  assert.deepEqual(failures, [
+    "staging Tunnel token path aliases the ID-only recovery state file",
+  ]);
+});
+
 test("sensitive staging file deletion failures are reported without hiding them", () => {
   const failures = removeSensitiveStagingCredentialFiles({
     tunnelTokenFile: "/tmp/jarvis-tunnel-token",
