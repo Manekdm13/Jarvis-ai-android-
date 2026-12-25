@@ -329,6 +329,51 @@ export async function listResources(config, fetchImpl = fetch) {
   return { tunnels, certificates, services, workers };
 }
 
+export function findRemainingStagingResources(resources, config) {
+  if (!resources || !Array.isArray(resources.workers) ||
+      !Array.isArray(resources.services) || !Array.isArray(resources.tunnels) ||
+      !Array.isArray(resources.certificates) || !config ||
+      [config.workerName, config.serviceName, config.tunnelName, config.originCaName, config.clientCertName]
+        .some((value) => typeof value !== "string" || value.length < 1)) {
+    throw new Error("Staging cleanup inventory or expected identities are invalid");
+  }
+  const remaining = [];
+  if (resources.workers.some((item) => item?.name === config.workerName)) remaining.push("Worker");
+  if (resources.services.some((item) => item?.name === config.serviceName)) remaining.push("VPC Service");
+  if (resources.tunnels.some((item) => item?.name === config.tunnelName)) remaining.push("Cloudflare Tunnel");
+  if (resources.certificates.some((item) => item?.name === config.originCaName)) {
+    remaining.push("origin CA certificate");
+  }
+  if (resources.certificates.some((item) => item?.name === config.clientCertName)) {
+    remaining.push("mTLS client certificate");
+  }
+  return remaining;
+}
+
+export async function verifyNoStagingResources(config, fetchImpl = fetch, {
+  maxAttempts = 3,
+  retryDelayMs = 2_000,
+} = {}) {
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5 ||
+      !Number.isSafeInteger(retryDelayMs) || retryDelayMs < 0 || retryDelayMs > 10_000 ||
+      typeof fetchImpl !== "function") {
+    throw new Error("Staging cleanup verification retry policy is invalid");
+  }
+  let remaining = [];
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const inventory = await listResources(config, fetchImpl);
+    remaining = findRemainingStagingResources(inventory, config);
+    if (remaining.length === 0) {
+      console.log("Staging cleanup inventory verified: no run-scoped Worker, VPC Service, Tunnel, or certificate remains");
+      return;
+    }
+    if (attempt + 1 < maxAttempts && retryDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+  throw new Error("Staging cleanup verification found remaining resources: " + remaining.join(", "));
+}
+
 async function preflight(config) {
   validateStagingAccountIsolation(config.accountId, config.productionAccountId);
   const token = await inspectCloudflareApiToken(config);
@@ -686,6 +731,11 @@ async function cleanup(config) {
     }));
   }
 
+  try {
+    await verifyNoStagingResources(config);
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "post-cleanup resource inventory verification failed");
+  }
   if (errors.length) throw new Error("Ephemeral staging cleanup incomplete: " + errors.join("; "));
   for (const path of [config.stateFile, config.tunnelTokenFile, config.bearerFile]) {
     try { unlinkSync(path); } catch { /* File may not have been created. */ }
