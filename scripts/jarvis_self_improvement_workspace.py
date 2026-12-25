@@ -499,6 +499,7 @@ def _execute_evaluated_specialist_cycle(request: dict, mission: dict, root_recor
         "validation_attempt_id": result.get("validation_attempt_id"),
         "validation_receipt_sha256": result.get("validation_receipt_sha256"),
         "validation_workspace_digest": result.get("validation_workspace_digest"),
+        "validation_file_sha256": result.get("validation_file_sha256"),
         "summary": title,
         "specialist_target_id": str(target_id),
         "error": result.get("error"),
@@ -1218,6 +1219,34 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     attempt_id = result.get("attempt_id")
     if not isinstance(attempt_id, str) or not MISSION_ID.fullmatch(attempt_id):
         raise WorkspaceError("Secure validation result has no valid attempt identity.")
+    approval = mission.get("execution_approval")
+    if not isinstance(approval, dict):
+        raise WorkspaceError("Receipt-bound workspace manifest has no persisted owner approval context.")
+    if approval.get("workspace_digest") != workspace_digest:
+        raise WorkspaceError("Verified workspace digest is not bound to the persisted owner execution approval.")
+    try:
+        from sandbox.firecracker_host.approval import approval_scope_digest
+        from sandbox.firecracker_host.protocol import validate_workspace_manifest
+        limits = approval.get("resource_limits")
+        workspace_manifest = result.get("workspace_manifest")
+        validated_manifest = validate_workspace_manifest(
+            workspace_manifest,
+            expected_attempt_id=attempt_id,
+            expected_task_id=approval.get("task_id"),
+            expected_approval_scope_digest=approval_scope_digest(approval),
+            expected_fencing_token=approval.get("fencing_token"),
+            allowed_paths=approval.get("allowed_paths"),
+            max_total_bytes=limits.get("disk_bytes") if isinstance(limits, dict) else 0,
+        )
+    except Exception as exc:
+        raise WorkspaceError(
+            "Receipt-bound workspace file manifest failed owner-scope or canonical digest verification."
+        ) from exc
+    if validated_manifest["workspace_digest"] != workspace_digest:
+        raise WorkspaceError("Receipt-bound file manifest does not match the signed workspace digest.")
+    workspace_file_sha256 = {
+        item["path"]: item["sha256"] for item in validated_manifest["files"]
+    }
     results = result.get("results")
     if not isinstance(results, list) or not results:
         raise WorkspaceError("Secure validation result contains no test evidence.")
@@ -1250,8 +1279,9 @@ def _validate_secure_executor_result(result, mission, checks, expected_revision)
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
             "attempt_id": attempt_id, "revision": revision,
             "workspace_digest": workspace_digest, "results": results,
+            "workspace_file_sha256": workspace_file_sha256,
             "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
-            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt and independent teardown proof."}
+            "evidence": "Fixed validation commands passed inside the independently attested Firecracker guest; AttemptSupervisor verified the signed receipt, exact staged file manifest and independent teardown proof."}
 
 
 def attach_execution_approval_operation(request: dict, mission: dict) -> dict:
@@ -1369,7 +1399,7 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
                     "results": [], "error": "Secure Firecracker attempt failed: " + str(exc)[:500],
                     "evidence": "No local fallback was attempted after secure executor failure."}
         try:
-            return _validate_secure_executor_result(guest_result, mission, checks, base_revision)
+            return _validate_secure_executor_result(guest_result, secure_mission, checks, base_revision)
         except WorkspaceError as exc:
             return {"ok": False, "blocked": True, "operation": "validate", "mission_id": mission["id"],
                     "results": [], "error": str(exc),
@@ -1428,8 +1458,27 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
             if result.returncode:
                 return {"ok": False, "operation": "validate", "mission_id": mission["id"],
                         "results": results, "evidence": "Validation failed; no success state was reported."}
+    # The private test-only local runner exposes hashes so orchestration fixtures
+    # exercise the same exact-byte packaging contract as the qualified guest path.
+    test_changed = sorted(set(
+        git(target, "diff", "--name-only", "HEAD").splitlines()
+        + git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+    ))
+    test_file_sha256 = {}
+    root = target.resolve(strict=True)
+    for relative in test_changed:
+        path = target / relative
+        if path.is_symlink() or not path.is_file():
+            raise WorkspaceError("Test-only validation cannot hash a non-regular changed file.")
+        try:
+            resolved = path.resolve(strict=True)
+            resolved.relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise WorkspaceError("Test-only validation file escaped its workspace.") from exc
+        test_file_sha256[relative] = hashlib.sha256(resolved.read_bytes()).hexdigest()
     return {"ok": True, "operation": "validate", "mission_id": mission["id"],
             "revision": git(target, "rev-parse", "HEAD"), "results": results,
+            "workspace_file_sha256": test_file_sha256,
             "evidence": "Every requested allowlisted validation command exited successfully."}
 
 
@@ -1665,35 +1714,122 @@ def parse_ai_patch(reply):
     return summary, patch
 
 
-def commit_isolated_changes(target, mission, summary):
-    tracked_changes = git(target, "diff", "--name-only").splitlines()
-    untracked_changes = git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+def commit_isolated_changes(target, mission, summary, expected_file_sha256):
+    """Commit only the immutable Git tree whose blobs match the verified guest manifest."""
+    if not isinstance(expected_file_sha256, dict) or not expected_file_sha256:
+        raise WorkspaceError("Verified workspace file hashes are required before committing.")
+
+    env = _safe_subprocess_environment()
+
+    def raw_git(*args, input_bytes=None, timeout=30):
+        try:
+            completed = subprocess.run(
+                ["git", *args], cwd=target, env=env, input=input_bytes,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                timeout=timeout, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise WorkspaceError("Could not inspect the exact validated Git tree.") from exc
+        if completed.returncode:
+            output = completed.stdout.decode("utf-8", errors="replace") if completed.stdout else ""
+            raise WorkspaceError("Git snapshot operation failed: " + output[-1200:])
+        return completed.stdout
+
+    def nul_paths(raw):
+        try:
+            return [item.decode("utf-8", errors="strict")
+                    for item in raw.split(bytes([0])) if item]
+        except UnicodeError as exc:
+            raise WorkspaceError("Changed workspace paths are not valid UTF-8.") from exc
+
+    # Include staged, unstaged and untracked paths. Never stage the entire
+    # allowlist: only the files validated for this exact attempt may enter.
+    tracked_changes = nul_paths(raw_git("diff", "--name-only", "-z", "HEAD"))
+    untracked_changes = nul_paths(raw_git("ls-files", "--others", "--exclude-standard", "-z"))
     changed = sorted(set(tracked_changes + untracked_changes))
     if not changed:
         raise WorkspaceError("No isolated changes exist to commit.")
+    if len(changed) > mission.get("max_changed_files", 500):
+        raise WorkspaceError("Validated changes exceed the approved mission file budget.")
+
     for relative in changed:
-        if not allowed_path(relative, mission["allowed_paths"]) or PROTECTED.search(relative):
-            raise WorkspaceError("Refusing to commit a path outside the approved self-improvement scope.")
-    git(target, "add", "--", *mission["allowed_paths"])
-    # Keep the commit subprocess under the same credential-minimizing policy as
-    # validation commands. Disable repository-configured hooks and signing too:
-    # a worktree shares Git configuration, and hooks are executable code.
-    env = _safe_subprocess_environment()
-    env["GIT_AUTHOR_NAME"] = "JARVIS Self-Improvement"
+        if (not relative or relative.startswith("/") or chr(92) in relative
+                or any(part in ("", ".", "..") for part in relative.split("/"))
+                or Path(relative).as_posix() != relative
+                or not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)):
+            raise WorkspaceError("Refusing to commit a non-canonical or out-of-scope workspace path.")
+        digest = expected_file_sha256.get(relative)
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise WorkspaceError("Verified workspace manifest omitted a valid hash for " + relative + ".")
+
+    parent = git(target, "rev-parse", "HEAD")
+    branch_ref = git(target, "symbolic-ref", "--quiet", "HEAD")
+    expected_ref = "refs/heads/jarvis/self-improve/" + mission["id"]
+    if branch_ref != expected_ref:
+        raise WorkspaceError("Isolated worktree is not on the expected mission branch.")
+
+    git(target, "add", "--", *changed)
+    tree_sha = git(target, "write-tree")
+    if not re.fullmatch(r"[0-9a-f]{40}", tree_sha):
+        raise WorkspaceError("Git did not return a valid immutable tree identity.")
+
+    # Validate the staged tree objects, not the mutable working-tree paths.
+    tree_entries = {}
+    for entry in raw_git("ls-tree", "-r", "-z", tree_sha).split(bytes([0])):
+        if not entry:
+            continue
+        try:
+            metadata, raw_path = entry.split(bytes([9]), 1)
+            mode, object_type, object_id = metadata.decode("ascii").split(" ", 2)
+            relative = raw_path.decode("utf-8", errors="strict")
+        except (ValueError, UnicodeError) as exc:
+            raise WorkspaceError("Staged Git tree contains a malformed entry.") from exc
+        tree_entries[relative] = (mode, object_type, object_id)
+
+    for relative in changed:
+        entry = tree_entries.get(relative)
+        if entry is None:
+            raise WorkspaceError("Validated manifest does not authorize deleting " + relative + ".")
+        mode, object_type, object_id = entry
+        if mode not in ("100644", "100755") or object_type != "blob":
+            raise WorkspaceError("Refusing to commit a non-regular staged file: " + relative + ".")
+        actual_digest = hashlib.sha256(raw_git("cat-file", "blob", object_id, timeout=60)).hexdigest()
+        if actual_digest != expected_file_sha256[relative]:
+            raise WorkspaceError(
+                "Staged Git blob differs from the guest-validated file hash: " + relative + "."
+            )
+
+    # Commit the verified tree object directly. A subsequent worktree/index race
+    # cannot change this immutable tree; update-ref's old-value check prevents a
+    # concurrent branch advance from being overwritten.
+    author_name = "JARVIS Self-Improvement"
+    env["GIT_AUTHOR_NAME"] = author_name
     env["GIT_AUTHOR_EMAIL"] = "jarvis-self-improvement@local.invalid"
-    env["GIT_COMMITTER_NAME"] = env["GIT_AUTHOR_NAME"]
+    env["GIT_COMMITTER_NAME"] = author_name
     env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_EMAIL"]
     message = "JARVIS self-improvement: " + re.sub(r"\s+", " ", summary).strip()[:100]
-    result = subprocess.run(
-        ["git", "-c", "core.hooksPath=" + os.devnull,
-         "-c", "commit.gpgsign=false", "commit", "-m", message],
-        cwd=target, env=env, text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, timeout=120, check=False
+    commit_output = raw_git(
+        "-c", "core.hooksPath=" + os.devnull,
+        "-c", "commit.gpgsign=false",
+        "commit-tree", tree_sha, "-p", parent, "-m", message, timeout=30,
     )
-    if result.returncode:
-        raise WorkspaceError("Could not create the local isolated improvement commit: " + result.stdout[-1800:])
-    return changed, git(target, "rev-parse", "HEAD")
+    try:
+        revision = commit_output.decode("ascii", errors="strict").strip()
+    except UnicodeError as exc:
+        raise WorkspaceError("Git returned an invalid commit identity.") from exc
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise WorkspaceError("Git did not return a valid commit identity.")
 
+    # Compare-and-swap: do not overwrite a concurrent update to the mission ref.
+    git(target, "update-ref", branch_ref, revision, parent)
+    if git(target, "rev-parse", "HEAD") != revision:
+        raise WorkspaceError("Mission branch did not advance to the validated commit.")
+    if raw_git("status", "--porcelain", "--untracked-files=all"):
+        raise WorkspaceError(
+            "Workspace changed after the validated commit snapshot; mission remains blocked."
+        )
+    return changed, revision
 
 def autonomous_improve(request, mission):
     base = request.get("base_revision")
@@ -1877,7 +2013,9 @@ def autonomous_improve(request, mission):
                            "workspace_revision": git(target, "rev-parse", "HEAD")},
                           {"passed": bool(result.get("ok")), "results": result.get("results", [])})
         if result.get("ok"):
-            changed_files, commit_revision = commit_isolated_changes(target, mission, summary)
+            changed_files, commit_revision = commit_isolated_changes(
+                target, mission, summary, result.get("workspace_file_sha256")
+            )
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
                 "receipt_sha256": result.get("receipt_sha256"),
@@ -1886,6 +2024,7 @@ def autonomous_improve(request, mission):
             record_validation_evidence(
                 target, mission, summary, checks, result.get("results", []),
                 commit_revision, base, supervisor_evidence=supervisor_evidence,
+                workspace_file_sha256=result.get("workspace_file_sha256"),
             )
             ledger_finish(mission["id"], "completed",
                           {"phase": "committed_and_validated", "revision": commit_revision,
@@ -1899,6 +2038,11 @@ def autonomous_improve(request, mission):
                     "validation_attempt_id": supervisor_evidence["attempt_id"],
                     "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
                     "validation_workspace_digest": supervisor_evidence["workspace_digest"],
+                    "validation_file_sha256": {
+                        path: result.get("workspace_file_sha256", {})[path]
+                        for path in changed_files
+                        if path in result.get("workspace_file_sha256", {})
+                    },
                     "evidence": "AI-generated scoped patch passed the applicable validation checks (" + ", ".join(checks) + "), then was committed locally in the isolated worktree. It was not pushed, merged or deployed."}
         failure = json.dumps(result.get("results", []), ensure_ascii=False)[-4500:]
     ledger_finish(mission["id"], "failed",
@@ -2157,7 +2301,25 @@ def execute_next_task(request, mission):
                       "checks": checks, "results": result.get("results", [])},
         )
         if result.get("ok"):
-            changed, revision = commit_isolated_changes(target, mission, summary)
+            validated_hashes = result.get("workspace_file_sha256")
+            if not isinstance(validated_hashes, dict) or any(
+                path not in validated_hashes for path in applied["paths"]
+            ):
+                record = _task_transition(
+                    mission_id, task["id"], "blocked",
+                    checkpoint={"phase": "validated_file_manifest_incomplete", "attempt": attempt},
+                    evidence={"passed": False, "attempt": attempt,
+                              "error": "Verified workspace manifest omitted one or more changed-file hashes."},
+                )
+                return {
+                    "ok": False, "operation": "execute_next_task", "mission_id": mission_id,
+                    "task_id": task["id"], "status": "blocked", "attempts": attempts,
+                    "error": "Verified workspace manifest omitted one or more changed-file hashes.",
+                    "next_task": _LEDGER.next_ready_task(record),
+                }
+            changed, revision = commit_isolated_changes(
+                target, mission, summary, validated_hashes
+            )
             supervisor_evidence = {
                 "attempt_id": result.get("attempt_id"),
                 "workspace_digest": result.get("workspace_digest"),
@@ -2166,6 +2328,7 @@ def execute_next_task(request, mission):
             record_validation_evidence(
                 target, mission, summary, checks, result["results"], revision, base,
                 supervisor_evidence=supervisor_evidence,
+                workspace_file_sha256=validated_hashes,
             )
             record = _task_transition(
                 mission_id, task["id"], "completed",
@@ -2181,6 +2344,11 @@ def execute_next_task(request, mission):
                 "validation_attempt_id": supervisor_evidence["attempt_id"],
                 "validation_receipt_sha256": supervisor_evidence["receipt_sha256"],
                 "validation_workspace_digest": supervisor_evidence["workspace_digest"],
+                "validation_file_sha256": {
+                    path: result["workspace_file_sha256"][path]
+                    for path in changed
+                    if path in result.get("workspace_file_sha256", {})
+                },
                 "next_task": _LEDGER.next_ready_task(record),
                 "evidence": "One specialist task was implemented in an isolated worktree, passed the applicable checks (" + ", ".join(checks) + "), and was committed locally. Nothing was pushed, merged, or deployed.",
             }
@@ -2265,7 +2433,7 @@ def validation_report_path(mission):
 
 
 def record_validation_evidence(target, mission, summary, checks, results, revision, base_revision,
-                               *, supervisor_evidence=None):
+                               *, supervisor_evidence=None, workspace_file_sha256=None):
     if (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision)
             or not isinstance(base_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", base_revision)):
         raise WorkspaceError("Validation evidence must be bound to full immutable source revisions.")
@@ -2289,12 +2457,27 @@ def record_validation_evidence(target, mission, summary, checks, results, revisi
             or not isinstance(workspace_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", workspace_digest)
             or not isinstance(receipt_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", receipt_sha256)):
         raise WorkspaceError("Supervisor evidence must include a valid attempt ID, workspace digest, and signed receipt digest.")
+    if (not isinstance(workspace_file_sha256, dict) or not workspace_file_sha256
+            or len(workspace_file_sha256) > 500):
+        raise WorkspaceError("Verified per-file hashes are required for durable validation provenance.")
+    canonical_file_hashes = {}
+    for relative, digest in workspace_file_sha256.items():
+        if (not isinstance(relative, str) or not relative or relative.startswith("/")
+                or chr(92) in relative
+                or any(part in ("", ".", "..") for part in relative.split("/"))
+                or Path(relative).as_posix() != relative
+                or not allowed_path(relative, mission["allowed_paths"])
+                or PROTECTED.search(relative)
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise WorkspaceError("Verified per-file validation manifest contains an unsafe path or invalid digest.")
+        canonical_file_hashes[relative] = digest
     report = {
         "mission_id": mission["id"], "base_revision": base_revision,
         "revision": revision, "summary": summary[:500],
         "checks": checks,
         "results": results,
         "workspace_digest": workspace_digest,
+        "validated_file_sha256": canonical_file_hashes,
         "supervisor_evidence": {
             "attempt_id": attempt_id,
             "workspace_digest": workspace_digest,

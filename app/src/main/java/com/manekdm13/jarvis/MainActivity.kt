@@ -1929,8 +1929,29 @@ private fun JarvisApp(
                                             "Owner-approved action: $toolName",
                                             result.fold(
                                                 onSuccess = { response ->
+                                                    val rawResult = response.optJSONObject("result")?.toString()
+                                                        ?: "No result details returned."
+                                                    val missionMirrorNote = if (toolName == "income.operator.improvement.create") {
+                                                        runCatching {
+                                                            val mirror = requireNotNull(
+                                                                JarvisIncomeImprovementMissionMirror.fromOwnerActionResponse(
+                                                    JarvisOwnerApprovalCanonicalizer.toPlainObject(response)
+                                                )
+                                                            ) { "The Worker response did not contain a canonical income mission." }
+                                                            val store = JarvisSelfImprovementMissionStore(context)
+                                                            check(store.loadError == null) {
+                                                                store.loadError ?: "The encrypted mission ledger is unavailable."
+                                                            }
+                                                            store.save(mirror)
+                                                            " The canonical income mission is also mirrored in the encrypted Android ledger and remains WAITING_FOR_DEDICATED_HOST. No source execution or marketplace action was started."
+                                                        }.getOrElse { error ->
+                                                            " The canonical Worker mission was created, but its encrypted Android mirror could not be saved: ${error.message ?: "unknown error"}. No source execution was started."
+                                                        }
+                                                    } else {
+                                                        ""
+                                                    }
                                                     "Worker confirmed the exact owner-approved action. Result: " +
-                                                        (response.optJSONObject("result")?.toString() ?: "No result details returned.")
+                                                        rawResult + missionMirrorNote
                                                 },
                                                 onFailure = { error ->
                                                     "Owner-approved action was not confirmed: ${error.message ?: "unknown error"}. Check the Worker result before retrying."

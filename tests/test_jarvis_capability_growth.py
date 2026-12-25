@@ -106,6 +106,121 @@ class CapabilityGrowthTests(unittest.TestCase):
         self.assertEqual("not_required_no_external_scopes", promoted["promotion"]["approved_scope_reference"])
 
 
+    def test_candidate_packaging_rejects_path_traversal_gap_id_before_writing_artifact(self):
+        workspace = self.root.parent / "validated-workspace"
+        (workspace / "scripts").mkdir(parents=True)
+        (workspace / "tests").mkdir()
+        source = workspace / "scripts" / "specialist.py"
+        test_file = workspace / "tests" / "test_specialist.py"
+        source.write_text("def run(): return 'validated'\\n", encoding="utf-8")
+        test_file.write_text("def test_run(): assert True\\n", encoding="utf-8")
+        files = ["scripts/specialist.py", "tests/test_specialist.py"]
+        validated = {
+            relative: hashlib.sha256((workspace / relative).read_bytes()).hexdigest()
+            for relative in files
+        }
+        manifest = {
+            "name": "specialist-path-bound",
+            "version": "1.0.0",
+            "description": "Candidate identifier must be validated before filesystem writes.",
+            "required_scopes": [],
+        }
+        escaped_artifact = self.root.parent / "escaped-capability-artifact.zip"
+        with self.assertRaisesRegex(growth.CapabilityGrowthError, "gap identifier is invalid"):
+            self.engine.package_candidate(
+                "../../escaped-capability-artifact", manifest=manifest, workspace=workspace,
+                changed_files=files, expected_file_digests=validated,
+            )
+        self.assertFalse(escaped_artifact.exists())
+        self.assertEqual([], self.engine.list_records())
+        self.assertEqual([], list((self.root / "artifacts").glob("*.zip")))
+
+    def test_candidate_retry_cannot_overwrite_a_previously_bound_artifact(self):
+        gap = self.engine.identify_gap({
+            "evaluation_id": "candidate-retry-integrity-001",
+            "decision_type": "targeted_repair_or_quality_improvement",
+            "objective": "Build and validate a bounded specialist capability.",
+            "selected": {"target_id": "specialist-retry", "target": "Specialist retry"},
+        })
+        workspace = self.root.parent / "retry-workspace"
+        (workspace / "scripts").mkdir(parents=True)
+        (workspace / "tests").mkdir()
+        source = workspace / "scripts" / "specialist.py"
+        test_file = workspace / "tests" / "test_specialist.py"
+        source.write_text("def run(): return 'original'\\n", encoding="utf-8")
+        test_file.write_text("def test_run(): assert True\\n", encoding="utf-8")
+        files = ["scripts/specialist.py", "tests/test_specialist.py"]
+        validated = {
+            relative: hashlib.sha256((workspace / relative).read_bytes()).hexdigest()
+            for relative in files
+        }
+        manifest = {
+            "name": "specialist-retry-integrity",
+            "version": "1.0.0",
+            "description": "A retry must preserve the original validated candidate artifact.",
+            "required_scopes": [],
+        }
+
+        first = self.engine.package_candidate(
+            gap["gap_id"], manifest=manifest, workspace=workspace,
+            changed_files=files, expected_file_digests=validated,
+        )
+        artifact = self.root / "artifacts" / (gap["gap_id"] + ".zip")
+        original_digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        self.assertEqual(original_digest, first["capability"]["artifact_sha256"])
+
+        source.write_text("def run(): return 'changed-after-binding'\\n", encoding="utf-8")
+        changed_digests = {
+            relative: hashlib.sha256((workspace / relative).read_bytes()).hexdigest()
+            for relative in files
+        }
+        with self.assertRaisesRegex(
+            growth.CapabilityGrowthError, "already exists with different validated bytes"
+        ):
+            self.engine.package_candidate(
+                gap["gap_id"], manifest=manifest, workspace=workspace,
+                changed_files=files, expected_file_digests=changed_digests,
+            )
+
+        self.assertEqual(original_digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
+        self.assertEqual(original_digest, self.engine._read("specialist-retry-integrity")["artifact_sha256"])
+
+    def test_candidate_packaging_rejects_bytes_not_present_in_validated_file_manifest(self):
+        gap = self.engine.identify_gap({
+            "evaluation_id": "candidate-byte-binding-001",
+            "decision_type": "targeted_repair_or_quality_improvement",
+            "objective": "Build and validate a bounded specialist capability.",
+            "selected": {"target_id": "specialist", "target": "Specialist"},
+        })
+        workspace = self.root.parent / "validated-workspace"
+        (workspace / "scripts").mkdir(parents=True)
+        (workspace / "tests").mkdir()
+        source = workspace / "scripts" / "specialist.py"
+        test_file = workspace / "tests" / "test_specialist.py"
+        source.write_text("def run(): return 'validated'\\n", encoding="utf-8")
+        test_file.write_text("def test_run(): assert True\\n", encoding="utf-8")
+        files = ["scripts/specialist.py", "tests/test_specialist.py"]
+        validated = {
+            relative: hashlib.sha256((workspace / relative).read_bytes()).hexdigest()
+            for relative in files
+        }
+        manifest = {
+            "name": "specialist-byte-bound",
+            "version": "1.0.0",
+            "description": "Candidate must package the exact bytes that passed validation.",
+            "required_scopes": [],
+        }
+        source.write_text("def run(): return 'changed-after-validation'\\n", encoding="utf-8")
+        with self.assertRaisesRegex(
+            growth.CapabilityGrowthError, "differ from the independently validated workspace snapshot"
+        ):
+            self.engine.package_candidate(
+                gap["gap_id"], manifest=manifest, workspace=workspace,
+                changed_files=files, expected_file_digests=validated,
+            )
+        self.assertEqual([], self.engine.list_records())
+        self.assertEqual("identified", self.engine.list_gaps()[0]["status"])
+
     def test_candidate_binding_requires_real_artifact_inside_approved_workspace(self):
         gap = self.engine.identify_gap({
             "evaluation_id": "candidate-test-001",

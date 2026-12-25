@@ -3,6 +3,7 @@
 The fixture verifies command dispatch and failure propagation, not real Worker or
 Android test execution; those remain covered by the repository CI jobs.
 """
+import hashlib
 import importlib.util
 import os
 import shlex
@@ -12,10 +13,52 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from sandbox.firecracker_host.approval import approval_scope_digest
+from sandbox.firecracker_host.protocol import workspace_manifest_digest
+
+
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_self_improvement_workspace.py"
 SPEC = importlib.util.spec_from_file_location("jarvis_validation_runner_acceptance", MODULE_PATH)
 workspace = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(workspace)
+
+
+def _verified_workspace_fixture(attempt_id):
+    approval = {
+        "schema_version": 1,
+        "owner_id": "owner-1",
+        "mission_id": "validation-runner",
+        "attempt_id": attempt_id,
+        "task_id": "specialist-voice",
+        "workspace_digest": "0" * 64,
+        "fencing_token": "b" * 64,
+        "command_profile": "python-tests",
+        "allowed_paths": ["scripts", "tests"],
+        "resource_limits": {
+            "cpu_millis": 1000, "memory_bytes": 512 * 1024 * 1024,
+            "disk_bytes": 1024 * 1024 * 1024, "pids": 32,
+            "wall_clock_ms": 60_000, "output_bytes": 65_536,
+        },
+        "network_policy": "deny_all",
+        "issued_at_ms": 1_000, "expires_at_ms": 2_000,
+        "signing_key_id": "owner-key-1", "signature": "owner-signed-grant",
+    }
+    payload = b"verified source snapshot"
+    manifest = {
+        "schema_version": 1,
+        "attempt_id": attempt_id,
+        "task_id": "specialist-voice",
+        "approval_scope_digest": approval_scope_digest(approval),
+        "fencing_token": approval["fencing_token"],
+        "files": [{
+            "path": "scripts/validated.py", "size": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(), "mode": 0o644,
+        }],
+    }
+    manifest["workspace_digest"] = workspace_manifest_digest(manifest)
+    approval["workspace_digest"] = manifest["workspace_digest"]
+    return approval, manifest
+
 
 
 class RealValidationRunnerTests(unittest.TestCase):
@@ -176,21 +219,24 @@ class RealValidationRunnerTests(unittest.TestCase):
         base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.target,
                               check=True, text=True, capture_output=True).stdout.strip()
         calls = []
+        approval, manifest = _verified_workspace_fixture("attempt-validation-001")
         def executor(**kwargs):
             calls.append(kwargs)
             return {
                 "state": "verified", "mission_id": self.mission["id"],
                 "attempt_id": "attempt-validation-001", "base_revision": base,
-                "revision": base, "workspace_digest": "f" * 64, "checks": ["python_tests"],
+                "revision": base, "workspace_digest": manifest["workspace_digest"],
+                "workspace_manifest": manifest, "checks": ["python_tests"],
                 "results": [{"check": "python_tests", "profile": "python-tests",
                              "exit_code": 0, "output": "Ran 1 test"}],
-                "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "f" * 64},
+                "receipt": {"signature": "supervisor-verified-receipt",
+                            "workspace_digest": manifest["workspace_digest"]},
             }
         workspace.configure_secure_validation_executor(executor)
         try:
             with patch.object(
                 workspace._LEDGER, "load_mission",
-                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-001", "task_id": "specialist-voice", "command_profile": "python-tests"},
+                return_value={"execution_approval": approval,
                               "tasks": [{"id": "specialist-voice", "status": "running"}]},
             ):
                 result = workspace.validate({"checks": ["python_tests"]}, self.mission)
@@ -205,24 +251,30 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertEqual("specialist-voice", calls[0]["mission"]["execution_approval"]["task_id"])
         self.assertEqual("specialist-voice", calls[0]["mission"]["tasks"][0]["id"])
         self.assertRegex(result["receipt_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            {"scripts/validated.py": manifest["files"][0]["sha256"]},
+            result["workspace_file_sha256"],
+        )
 
     def test_configured_supervisor_adapter_rejects_unverified_or_wrong_revision_evidence(self):
         base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.target,
                               check=True, text=True, capture_output=True).stdout.strip()
+        approval, manifest = _verified_workspace_fixture("attempt-validation-002")
         payload = {
             "state": "verified", "mission_id": self.mission["id"],
             "attempt_id": "attempt-validation-002", "base_revision": base,
-            "revision": "f" * 40, "workspace_digest": "a" * 64,
-            "checks": ["python_tests"],
+            "revision": "f" * 40, "workspace_digest": manifest["workspace_digest"],
+            "workspace_manifest": manifest, "checks": ["python_tests"],
             "results": [{"check": "python_tests", "profile": "python-tests",
                          "exit_code": 0, "output": "Ran 1 test"}],
-            "receipt": {"signature": "supervisor-verified-receipt", "workspace_digest": "a" * 64},
+            "receipt": {"signature": "supervisor-verified-receipt",
+                        "workspace_digest": manifest["workspace_digest"]},
         }
         workspace.configure_secure_validation_executor(lambda **_kwargs: payload)
         try:
             with patch.object(
                 workspace._LEDGER, "load_mission",
-                return_value={"execution_approval": {"mission_id": self.mission["id"], "attempt_id": "attempt-validation-002", "task_id": "specialist-voice", "command_profile": "python-tests"},
+                return_value={"execution_approval": approval,
                               "tasks": [{"id": "specialist-voice", "status": "running"}]},
             ):
                 result = workspace.validate({"checks": ["python_tests"]}, self.mission)

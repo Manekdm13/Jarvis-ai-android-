@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ToolRegistry } from "../src/tool_registry.ts";
 import { registerCoreTools } from "../src/core_tools.ts";
 import { BrainToolRouter } from "../src/tool_router.ts";
+import { registerPeoplePerHourTools } from "../src/peopleperhour_tools.ts";
 
 function createRouter(webSearch) {
   const registry = new ToolRegistry();
@@ -498,6 +499,39 @@ test("Freelance proposal drafting rejects missing listing details", async () => 
   }
 });
 
+
+
+test("capability assessment recognizes registered PeoplePerHour tools without calling the provider", async () => {
+  const registry = new ToolRegistry();
+  registerCoreTools(registry);
+  assert.equal(registerPeoplePerHourTools(
+    registry,
+    { PPH_SANDBOX_ENABLED: "true" },
+    fetch,
+    async () => null,
+  ), true);
+  const router = new BrainToolRouter(registry, registry.list().map(tool => tool.name));
+  const result = await router.route({
+    tool: "capabilities.assess",
+    input: { goal: "Find freelance clients, prepare a proposal, deliver work and receive payout" },
+  }, { grantedScopes: [], requestId: "capability-pph-wired-1" });
+
+  assert.equal(result.routed, true);
+  assert.equal(result.result.ok, true);
+  const gaps = result.result.data.capabilityGaps;
+  const marketplace = gaps.find(item => item.capability === "Freelance marketplace workflow");
+  const delivery = gaps.find(item => item.capability === "External deliverable submission");
+  const payout = gaps.find(item => item.capability === "Financial account and payout workflow");
+  assert.equal(marketplace.status, "wired_unqualified");
+  assert.ok(marketplace.registeredTools.includes("marketplace.peopleperhour.projects.search"));
+  assert.equal(marketplace.missingTools.length, 0);
+  assert.equal(delivery.status, "wired_unqualified");
+  assert.ok(delivery.registeredTools.includes("marketplace.peopleperhour.deliverables.submit"));
+  assert.equal(payout.status, "partially_implemented");
+  assert.ok(payout.registeredTools.includes("marketplace.peopleperhour.earnings.read"));
+  assert.ok(payout.missingTools.includes("payout.adapter.withdrawal.submit"));
+  assert.ok(payout.missingTools.includes("payout.destination.verify"));
+});
 
 test("capability assessment keeps the incomplete marketplace workflow visible when proposal drafting exists", async () => {
   const router = createRouter();
