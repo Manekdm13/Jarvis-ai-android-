@@ -165,7 +165,7 @@ export default {
       const contentType = (upstream.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
       const finalUrl = upstream.headers.get("x-jarvis-final-url");
       const passed = upstream.status === testCase.expectedStatus &&
-        (testCase.expectedStatus === 400 || isExpectedPublicResult(testCase, finalUrl, contentType));
+        (testCase.expectedStatus !== 200 || isExpectedPublicResult(testCase, finalUrl, contentType));
       return json({
         passed,
         testCase: caseName,
