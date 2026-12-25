@@ -57,7 +57,6 @@ class PerAttemptGuestTLSAuthority:
             raise ValueError("A trusted per-attempt issuer and revoker are mandatory.")
         journal_methods = (
             "begin_guest_revocation",
-            "begin_guest_revocation",
             "record_pending_guest_revocation",
             "get_pending_guest_revocation",
             "list_pending_guest_revocations",
