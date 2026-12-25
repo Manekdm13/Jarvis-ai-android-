@@ -45,6 +45,23 @@ class _Runtime:
     guest_cid: int | None = None
 
 
+def _require_volatile_staging_root(value: str) -> Path:
+    """Require all staged workspaces and guest credential images to live on /run tmpfs."""
+    root = Path(value)
+    runtime_root = Path("/run/jarvis-host")
+    if not root.is_absolute() or root.is_symlink():
+        raise HostBackendError("Staging root must be an absolute non-symlink path.")
+    try:
+        relative = root.relative_to(runtime_root)
+    except ValueError as exc:
+        raise HostBackendError(
+            "Staging root must be beneath the systemd-managed volatile /run/jarvis-host directory."
+        ) from exc
+    if not relative.parts or any(part in {"", ".", ".."} for part in relative.parts):
+        raise HostBackendError("Staging root must be a dedicated child of the volatile runtime directory.")
+    return root
+
+
 def validate_guest_response(result: dict[str, Any], expected_attempt_id: str) -> dict[str, Any]:
     """Validate the bounded guest-init response before it reaches output quarantine."""
     required = {"schema_version", "attempt_id", "exit_code", "output_bytes", "output_sha256", "output_b64"}
@@ -100,9 +117,9 @@ class FirecrackerHostBackend:
     ):
         if os.geteuid() != 0:
             raise HostBackendError("Firecracker host backend must run as its dedicated root service.")
-        root = Path(staging_root)
-        if not root.is_absolute() or root.is_symlink() or not root.is_dir():
-            raise HostBackendError("Staging root must be an existing absolute host directory.")
+        root = _require_volatile_staging_root(staging_root)
+        if not root.is_dir():
+            raise HostBackendError("Volatile staging root must be an existing directory under /run/jarvis-host.")
         info = root.stat(follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o077:
             raise HostBackendError("Staging root must be root-owned and mode 0700 or stricter.")
