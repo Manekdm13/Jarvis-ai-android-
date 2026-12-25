@@ -39,6 +39,17 @@ def configure_firecracker_validation(
     if getattr(ledger_bound, "_ledger", None) is not attempt_ledger:
         raise FirecrackerBootstrapError("Request builder and supervisor must share the exact attempt ledger.")
     host_backend = getattr(ledger_bound, "_backend", None)
+    credential_provider = getattr(
+        getattr(host_backend, "guest_credential_disk_builder", None),
+        "credential_provider",
+        None,
+    )
+    credential_authority = getattr(credential_provider, "__self__", None)
+    if (credential_authority is None
+            or getattr(credential_authority, "revocation_journal", None) is not attempt_ledger):
+        raise FirecrackerBootstrapError(
+            "Guest certificate revocation journal must be the exact shared durable attempt ledger."
+        )
     if getattr(host_backend, "output_quarantiner", None) is not output_quarantiner:
         raise FirecrackerBootstrapError("Supervisor and workspace decoder must share one output quarantine.")
     if not callable(getattr(output_quarantiner, "decode_for_workspace", None)):

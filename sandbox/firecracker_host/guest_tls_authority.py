@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 import hmac
 import os
 import ssl
@@ -21,6 +22,14 @@ class GuestTLSAuthorityError(RuntimeError):
     """Per-attempt guest TLS authority could not issue or use credentials."""
 
 
+@dataclass(frozen=True)
+class GuestRevocationContext:
+    """Minimal immutable identity needed to retry CA revocation after restart."""
+
+    attempt_id: str
+    workspace_digest: str
+
+
 class PerAttemptGuestTLSAuthority:
     """Bind one issuer response to both the read-only guest disk and host mTLS runner.
 
@@ -36,6 +45,7 @@ class PerAttemptGuestTLSAuthority:
         *,
         issuer: Callable[[Any], Mapping[str, bytes]],
         revoker: Callable[[Any, bytes], None],
+        revocation_journal: Any,
         host_ca_cert_path: str,
         host_client_cert_path: str,
         host_client_key_path: str,
@@ -45,6 +55,15 @@ class PerAttemptGuestTLSAuthority:
     ):
         if not callable(issuer) or not callable(revoker):
             raise ValueError("A trusted per-attempt issuer and revoker are mandatory.")
+        journal_methods = (
+            "begin_guest_revocation",
+            "record_pending_guest_revocation",
+            "get_pending_guest_revocation",
+            "list_pending_guest_revocations",
+            "clear_pending_guest_revocation",
+        )
+        if any(not callable(getattr(revocation_journal, name, None)) for name in journal_methods):
+            raise ValueError("A durable guest certificate revocation journal is mandatory.")
         if (isinstance(expected_owner_uid, bool) or not isinstance(expected_owner_uid, int)
                 or expected_owner_uid < 0):
             raise ValueError("Expected host TLS material owner UID must be a non-negative integer.")
@@ -57,6 +76,7 @@ class PerAttemptGuestTLSAuthority:
         self.guest_server_name = guest_server_name
         self.issuer = issuer
         self.revoker = revoker
+        self.revocation_journal = revocation_journal
         self.transport_factory = transport_factory
         self._host_ca_bytes = Path(self.host_ca_cert_path).read_bytes()
         self._host_client_cert_bytes = Path(self.host_client_cert_path).read_bytes()
@@ -78,6 +98,44 @@ class PerAttemptGuestTLSAuthority:
             return request.get(name)
         return getattr(request, name, None)
 
+    def _validated_material(self, supplied: Any) -> dict[str, bytes]:
+        if not isinstance(supplied, Mapping) or set(supplied) != _REQUIRED:
+            raise GuestTLSAuthorityError("Guest issuer returned a non-canonical credential set.")
+        material: dict[str, bytes] = {}
+        for name, value in supplied.items():
+            if not isinstance(value, bytes) or not 1 <= len(value) <= _MAX_CERT_BYTES or b"\x00" in value:
+                raise GuestTLSAuthorityError("Guest issuer returned empty, oversized, or invalid credential bytes.")
+            material[name] = value
+        if not hmac.compare_digest(material["host-ca.crt"], self._host_ca_bytes):
+            raise GuestTLSAuthorityError("Issuer host CA differs from the pinned host trust root.")
+        if not hmac.compare_digest(material["host-client.crt"], self._host_client_cert_bytes):
+            raise GuestTLSAuthorityError("Issuer host client certificate differs from the host TLS identity.")
+        certificate = material["guest.crt"].lstrip()
+        if (not certificate.startswith(b"-----BEGIN CERTIFICATE-----")
+                or b"-----END CERTIFICATE-----" not in certificate):
+            raise GuestTLSAuthorityError("Issuer guest certificate is not PEM encoded.")
+        private_key = material["guest.key"].lstrip()
+        valid_private_key_pem = any(
+            private_key.startswith(begin) and end in private_key
+            for begin, end in (
+                (b"-----BEGIN PRIVATE KEY-----", b"-----END PRIVATE KEY-----"),
+                (b"-----BEGIN RSA PRIVATE KEY-----", b"-----END RSA PRIVATE KEY-----"),
+                (b"-----BEGIN EC PRIVATE KEY-----", b"-----END EC PRIVATE KEY-----"),
+            )
+        )
+        if not valid_private_key_pem:
+            raise GuestTLSAuthorityError("Issuer guest private key is not PEM encoded.")
+        return material
+
+    def _validated_issued_material(self, request: Any) -> dict[str, bytes]:
+        try:
+            supplied = self.issuer(request)
+        except Exception as exc:
+            raise GuestTLSAuthorityError("Trusted guest certificate issuer failed.") from exc
+        # Share the same byte, NUL, pinning, and PEM checks with every other
+        # credential-validation path. Duplicated validators can drift.
+        return self._validated_material(supplied)
+
     def _material(self, request: Any) -> dict[str, bytes]:
         attempt_id = self._field(request, "attempt_id")
         workspace_digest = self._field(request, "workspace_digest")
@@ -90,28 +148,35 @@ class PerAttemptGuestTLSAuthority:
                 raise GuestTLSAuthorityError("Attempt identity was reused for a different workspace digest.")
             return cached[1]
         try:
-            supplied = self.issuer(request)
+            pending_certificate = self.revocation_journal.get_pending_guest_revocation(
+                attempt_id, workspace_digest,
+            )
         except Exception as exc:
-            raise GuestTLSAuthorityError("Trusted guest certificate issuer failed.") from exc
-        if not isinstance(supplied, Mapping) or set(supplied) != _REQUIRED:
-            raise GuestTLSAuthorityError("Guest issuer returned a non-canonical credential set.")
-        material: dict[str, bytes] = {}
-        for name, value in supplied.items():
-            if not isinstance(value, bytes) or not 1 <= len(value) <= _MAX_CERT_BYTES or b"\x00" in value:
-                raise GuestTLSAuthorityError("Guest issuer returned empty, oversized, or invalid credential bytes.")
-            material[name] = value
-        if not hmac.compare_digest(material["host-ca.crt"], self._host_ca_bytes):
-            raise GuestTLSAuthorityError("Issuer host CA differs from the pinned host trust root.")
-        if not hmac.compare_digest(material["host-client.crt"], self._host_client_cert_bytes):
-            raise GuestTLSAuthorityError("Issuer host client certificate differs from the host TLS identity.")
-        if not material["guest.crt"].lstrip().startswith(b"-----BEGIN CERTIFICATE-----"):
-            raise GuestTLSAuthorityError("Issuer guest certificate is not PEM encoded.")
-        if not material["guest.key"].lstrip().startswith((
-            b"-----BEGIN PRIVATE KEY-----",
-            b"-----BEGIN RSA PRIVATE KEY-----",
-            b"-----BEGIN EC PRIVATE KEY-----",
-        )):
-            raise GuestTLSAuthorityError("Issuer guest private key is not PEM encoded.")
+            raise GuestTLSAuthorityError(
+                "Could not inspect durable guest revocation state; startup reconciliation is required."
+            ) from exc
+        if pending_certificate is not None:
+            raise GuestTLSAuthorityError(
+                "Attempt has a pending guest certificate revocation; startup recovery must complete before credential issuance."
+            )
+        try:
+            self.revocation_journal.begin_guest_revocation(attempt_id, workspace_digest)
+        except Exception as exc:
+            raise GuestTLSAuthorityError("Could not durably record guest certificate issuance intent.") from exc
+        # The CA issuer MUST be idempotent by attempt_id and return the same
+        # certificate/key pair on retries. Persist intent before calling CA so
+        # a lost response can be reconciled after process restart.
+        material = self._validated_issued_material(request)
+        try:
+            self.revocation_journal.record_pending_guest_revocation(
+                attempt_id, workspace_digest, material["guest.crt"],
+            )
+        except Exception as exc:
+            # Keep the 'issuing' intent. Startup will re-query the same CA
+            # issuance and persist its public certificate before revocation.
+            raise GuestTLSAuthorityError(
+                "Could not persist guest revocation state; attempt remains quarantined for startup reconciliation."
+            ) from exc
         self._issued[attempt_id] = (workspace_digest, material)
         return material
 
@@ -176,15 +241,79 @@ class PerAttemptGuestTLSAuthority:
 
     def release(self, request: Any) -> None:
         attempt_id = self._field(request, "attempt_id")
-        cached = self._issued.get(attempt_id) if isinstance(attempt_id, str) else None
-        if cached is None:
-            return
-        material = cached[1]
+        workspace_digest = self._field(request, "workspace_digest")
+        if (not isinstance(attempt_id, str) or not attempt_id
+                or not isinstance(workspace_digest, str) or len(workspace_digest) != 64):
+            raise GuestTLSAuthorityError("Revocation request lacks a bound attempt and workspace identity.")
+
+        cached = self._issued.get(attempt_id)
+        if cached is not None:
+            if cached[0] != workspace_digest:
+                raise GuestTLSAuthorityError("Revocation attempt identity was reused for a different workspace.")
+            certificate = cached[1]["guest.crt"]
+        else:
+            try:
+                certificate = self.revocation_journal.get_pending_guest_revocation(
+                    attempt_id, workspace_digest,
+                )
+            except Exception as exc:
+                raise GuestTLSAuthorityError("Could not load durable guest certificate revocation state.") from exc
+            if certificate is None:
+                return
+
         try:
-            self.revoker(request, material["guest.crt"])
+            self.revoker(request, certificate)
         except Exception as exc:
-            # Keep the exact original certificate material registered so the
-            # trusted revoker can be retried. Removing it on failure would turn
-            # a second release attempt into a silent no-op.
+            # Keep the durable record. The CA revoker must be idempotent for
+            # the exact (attempt_id, certificate) pair to tolerate lost replies.
             raise GuestTLSAuthorityError("Guest certificate revocation failed; attempt must remain quarantined.") from exc
+
+        certificate_sha256 = hashlib.sha256(certificate).hexdigest()
+        try:
+            self.revocation_journal.clear_pending_guest_revocation(
+                attempt_id, workspace_digest, certificate_sha256,
+            )
+        except Exception as exc:
+            # CA success followed by local clear failure is handled by safely
+            # retrying the same idempotent revocation after restart.
+            raise GuestTLSAuthorityError(
+                "Guest certificate was revoked but its durable journal could not be cleared; retry is required."
+            ) from exc
         self._issued.pop(attempt_id, None)
+
+    def recover_pending_revocations(self) -> int:
+        """Recover interrupted CA issuance and revoke all pending certificates before startup."""
+        try:
+            pending = self.revocation_journal.list_pending_guest_revocations()
+        except Exception as exc:
+            raise GuestTLSAuthorityError("Could not enumerate durable guest revocations at startup.") from exc
+        recovered = 0
+        for record in pending:
+            if not isinstance(record, dict):
+                raise GuestTLSAuthorityError("Durable guest revocation journal returned malformed metadata.")
+            attempt_id = record.get("attempt_id")
+            workspace_digest = record.get("workspace_digest")
+            state = record.get("revocation_state")
+            if (not isinstance(attempt_id, str) or not attempt_id
+                    or not isinstance(workspace_digest, str) or len(workspace_digest) != 64
+                    or any(ch not in "0123456789abcdef" for ch in workspace_digest)):
+                raise GuestTLSAuthorityError("Durable guest revocation journal contains an invalid attempt identity.")
+            context = GuestRevocationContext(attempt_id, workspace_digest)
+            if state == "issuing":
+                # The previous process may have lost the CA response after it
+                # committed issuance. Re-query the idempotent CA by attempt ID,
+                # validate trust material, and persist only the public cert.
+                material = self._validated_issued_material(context)
+                try:
+                    self.revocation_journal.record_pending_guest_revocation(
+                        attempt_id, workspace_digest, material["guest.crt"],
+                    )
+                except Exception as exc:
+                    raise GuestTLSAuthorityError(
+                        "Could not persist recovered guest certificate; host startup remains blocked."
+                    ) from exc
+            elif state != "revoking":
+                raise GuestTLSAuthorityError("Durable guest revocation journal has an unknown state.")
+            self.release(context)
+            recovered += 1
+        return recovered

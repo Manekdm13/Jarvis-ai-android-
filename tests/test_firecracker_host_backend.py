@@ -1,9 +1,84 @@
 import base64
 import hashlib
+import stat
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from sandbox.firecracker_host.host_backend import HostBackendError, validate_guest_response
+from sandbox.firecracker_host.host_backend import FirecrackerHostBackend, HostBackendError, validate_guest_response
 
+
+
+class _StartupAuthority:
+    def __init__(self, fail_recovery):
+        self.fail_recovery = fail_recovery
+        self.recovery_calls = 0
+
+    def _material(self, _request):
+        return {}
+
+    def guest_runner(self, _request, _vm):
+        return {}
+
+    def release(self, _request):
+        return None
+
+    def recover_pending_revocations(self):
+        self.recovery_calls += 1
+        if self.fail_recovery:
+            raise RuntimeError("CA revocation is unavailable")
+
+
+class HostStartupRevocationGateTests(unittest.TestCase):
+    def test_host_backend_refuses_start_when_pending_revocation_recovery_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            authority = _StartupAuthority(fail_recovery=True)
+            credential_disk_builder = SimpleNamespace(
+                build=lambda *_args, **_kwargs: None,
+                credential_provider=authority._material,
+            )
+            cid_registry = SimpleNamespace(
+                reserve=lambda _attempt_id: 10,
+                release_after_verified_teardown=lambda _attempt_id: None,
+            )
+            original_is_dir = Path.is_dir
+            original_stat = Path.stat
+
+            def checked_is_dir(path):
+                return True if path == root else original_is_dir(path)
+
+            def checked_stat(path, *args, **kwargs):
+                if path == root:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=0)
+                return original_stat(path, *args, **kwargs)
+
+            with (
+                patch("sandbox.firecracker_host.host_backend.os.geteuid", return_value=0),
+                patch.object(Path, "is_dir", checked_is_dir),
+                patch.object(Path, "stat", checked_stat),
+            ):
+                with self.assertRaisesRegex(HostBackendError, "startup is blocked"):
+                    FirecrackerHostBackend(
+                        staging_root=str(root),
+                        resource_manager=object(),
+                        jailer_config_factory=lambda *_args: None,
+                        allowed_paths=lambda _request: ["/workspace"],
+                        claim_attempt_once=lambda _request: None,
+                        guest_runner=authority.guest_runner,
+                        guest_credential_disk_builder=credential_disk_builder,
+                        credential_releaser=authority.release,
+                        output_quarantiner=lambda *_args: {},
+                        teardown_observer=lambda *_args: ({}, {}),
+                        verify_observer_attestation=lambda *_args: True,
+                        receipt_signer=lambda *_args: {},
+                        receipt_verifier=lambda *_args: True,
+                        quarantine=lambda *_args: None,
+                        guest_cid_registry=cid_registry,
+                    )
+            self.assertEqual(1, authority.recovery_calls)
 
 class GuestResponseValidationTests(unittest.TestCase):
     def response(self, payload=b"guest result"):
