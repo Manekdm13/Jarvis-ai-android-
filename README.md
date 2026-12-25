@@ -12,6 +12,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Direct-provider model routing keeps provider credentials exclusively in Cloudflare Worker secrets. Chat, browser, TTS and food-calculation POST routes require replay-protected Android Keystore signatures from a paired enrolled device.
 - Gateway connection test in the app. It checks HTTPS reachability and provider/browser binding availability; this is not an authentication test.
 - Device-local conversation history encrypted with Android Keystore, with a searchable **Remember** screen.
+- APK-bundled Python 3.13 runtime for bounded local tools (currently a safe arithmetic calculator), using ARM64 for the Redmi target and x86_64 for CI; no Termux or network connection is needed for these Python operations.
 - Opt-in encrypted personal profile. The suggested profile is display-only until the owner explicitly saves it; only the saved profile is included in online chat context. It can be edited or cleared.
 - User-directed, read-only web research through the Cloudflare Browser Run binding. The endpoint requires a replay-protected signature from the paired Android device.
 - User-enabled Android Accessibility Service for explicit screen-text inspection, scrolling, Back/Home navigation, and text-matched taps gated by a one-time in-app approval. This is a limited UI-control bridge, not unrestricted device administration.
@@ -23,7 +24,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 
 ## Current limitations / not implemented on main
 
-- **Offline on-device AI:** not implemented. Cloudflare Workers AI is an online service and is not an offline fallback. The Redmi Note 13 4G model/runtime plan is still in draft PR [#19](https://github.com/Manekdm13/Jarvis-ai-android-/pull/19).
+- **Offline on-device conversational AI:** not implemented yet. The phone-local Python runtime foundation adds bounded local computation, not a language model. Cloudflare Workers AI is an online service and is not an offline fallback. A compatible on-device model and inference backend still need separate qualification for the Redmi Note 13 4G.
 - **Full phone control:** limited accessibility actions are implemented (screen text, scroll, Back/Home, approved text-matched taps). General autonomous multi-step app workflows, robust typing, gesture automation, and per-app integrations are not yet implemented.
 - Wake-word / always-listening service.
 - Notification summarisation is currently a local digest; AI-powered contextual notification reasoning and reply workflows are not yet implemented.
