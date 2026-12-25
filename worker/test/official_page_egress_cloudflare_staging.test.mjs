@@ -14,6 +14,8 @@ import {
   validateAccountOwnedTokenPolicyScope,
   verifyStagingResourceIdentity,
   readBoundedJsonResponse,
+  findRemainingStagingResources,
+  verifyNoStagingResources,
 } from "../official-page-egress-staging/scripts/cloudflare-staging.mjs";
 
 const accountId = "a".repeat(32);
@@ -394,5 +396,90 @@ test("Cloudflare resource inventory follows every page and refuses excess pagina
         success: true, result: [{ id: "full-page" }],
       }), { status: 200, headers: { "content-type": "application/json" } }) }),
     /pagination exceeded/i,
+  );
+});
+
+
+test("cleanup inventory identifies any surviving run-scoped Worker, VPC Service, Tunnel, or certificate", () => {
+  const config = {
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+  };
+  const resources = {
+    workers: [{ name: config.workerName }],
+    services: [{ name: config.serviceName }],
+    tunnels: [{ name: "unrelated-tunnel" }],
+    certificates: [{ name: config.clientCertName }],
+  };
+  assert.deepEqual(
+    findRemainingStagingResources(resources, config),
+    ["Worker", "VPC Service", "mTLS client certificate"],
+  );
+  assert.deepEqual(
+    findRemainingStagingResources({ workers: [], services: [], tunnels: [], certificates: [] }, config),
+    [],
+  );
+});
+
+test("cleanup verification re-lists all resource types and retries eventual consistency", async () => {
+  const config = {
+    accountId,
+    token: "test-token",
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+  };
+  const paths = [];
+  let inventoryCalls = 0;
+  const fetchImpl = async (input, init) => {
+    const url = new URL(input);
+    paths.push(url.pathname);
+    const currentInventory = inventoryCalls < 4;
+    if (url.searchParams.get("page") === "1" && url.pathname.includes("/workers/workers")) {
+      inventoryCalls++;
+      return new Response(JSON.stringify({
+        success: true,
+        result: currentInventory ? [{ name: config.workerName }] : [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ success: true, result: [] }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  await verifyNoStagingResources(config, fetchImpl, { maxAttempts: 2, retryDelayMs: 0 });
+  assert.equal(inventoryCalls, 2);
+  assert.equal(paths.filter(path => path.includes("/workers/workers")).length, 2);
+  assert.ok(paths.some(path => path.includes("/connectivity/directory/services")));
+  assert.ok(paths.some(path => path.includes("/cfd_tunnel")));
+  assert.ok(paths.some(path => path.includes("/mtls_certificates")));
+});
+
+test("cleanup verification fails when a run-scoped resource remains after the retry budget", async () => {
+  const config = {
+    accountId,
+    token: "test-token",
+    workerName: "jarvis-official-page-egress-staging-123-1",
+    serviceName: "jarvis-egress-staging-vpc-123-1",
+    tunnelName: "jarvis-egress-staging-tunnel-123-1",
+    originCaName: "jarvis-egress-staging-origin-ca-123-1",
+    clientCertName: "jarvis-egress-staging-client-cert-123-1",
+  };
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    const result = url.pathname.includes("/workers/workers")
+      ? [{ name: config.workerName }]
+      : [];
+    return new Response(JSON.stringify({ success: true, result }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  await assert.rejects(
+    verifyNoStagingResources(config, fetchImpl, { maxAttempts: 1, retryDelayMs: 0 }),
+    /staging cleanup verification found remaining resources.*Worker/i,
   );
 });
