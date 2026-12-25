@@ -122,6 +122,10 @@ class FirecrackerHostBackend:
             raise HostBackendError(
                 "Guest disk issuance, mTLS execution, and revocation must share one per-attempt TLS authority."
             )
+        if not callable(getattr(credential_authority, "recover_pending_revocations", None)):
+            raise HostBackendError(
+                "A restart-recoverable guest certificate revocation authority is mandatory."
+            )
         dependencies = (
             resource_manager, jailer_config_factory, allowed_paths, claim_attempt_once,
             guest_runner, credential_releaser, output_quarantiner, teardown_observer,
@@ -132,6 +136,16 @@ class FirecrackerHostBackend:
         if (not callable(getattr(guest_cid_registry, "reserve", None))
                 or not callable(getattr(guest_cid_registry, "release_after_verified_teardown", None))):
             raise HostBackendError("A durable guest-CID registry is mandatory; in-memory CID allocation is forbidden.")
+        # Reconcile durable guest certificate revocations before the host
+        # backend can accept another execution. Any unavailable CA or corrupt
+        # journal fails host initialization closed; pending records remain for
+        # the next restart/retry.
+        try:
+            credential_authority.recover_pending_revocations()
+        except Exception as exc:
+            raise HostBackendError(
+                "Pending guest certificate revocations could not be reconciled; host startup is blocked."
+            ) from exc
         self.staging_root = root
         if any(isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 10 * 1024**3
                for value in (io_read_bps, io_write_bps)):
