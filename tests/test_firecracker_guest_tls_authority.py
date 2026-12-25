@@ -186,6 +186,35 @@ class GuestTLSAuthorityTests(unittest.TestCase):
         authority._material(request)
         self.assertEqual(2, len(self.issued))
 
+    def test_issuer_rejects_nul_bytes_in_every_guest_credential_field(self):
+        request = SimpleNamespace(
+            attempt_id="attempt-nul-credential",
+            workspace_digest="a" * 64,
+            command_profile="python-tests",
+            limits={},
+        )
+        for name in ("guest.crt", "guest.key", "host-ca.crt", "host-client.crt"):
+            with self.subTest(field=name):
+                malformed = self.issuer(request)
+                value = malformed[name]
+                malformed[name] = value[:4] + b"\x00" + value[4:]
+                authority = self.make_authority(lambda _request, supplied=malformed: supplied)
+                with self.assertRaises(GuestTLSAuthorityError):
+                    authority._material(request)
+
+    def test_issuer_rejects_guest_private_key_without_matching_pem_footer(self):
+        request = SimpleNamespace(
+            attempt_id="attempt-malformed-key-footer",
+            workspace_digest="b" * 64,
+            command_profile="python-tests",
+            limits={},
+        )
+        malformed = self.issuer(request)
+        malformed["guest.key"] = b"-----BEGIN PRIVATE KEY-----\nZHVtbXkta2V5\n"
+        authority = self.make_authority(lambda _request: malformed)
+        with self.assertRaises(GuestTLSAuthorityError):
+            authority._material(request)
+
     def test_attempt_identity_cannot_be_reused_for_another_workspace(self):
         authority = self.make_authority()
         request = SimpleNamespace(
