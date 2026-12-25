@@ -309,14 +309,14 @@ class AttemptLedger:
         workspace_digest: str,
         certificate_pem: bytes,
     ) -> None:
-        """Durably retain the exact public guest certificate until CA revocation succeeds."""
+        """Attach public certificate bytes to a durable issuance intent."""
         if not isinstance(attempt_id, str) or not 1 <= len(attempt_id) <= 128:
             raise LedgerError("Guest revocation attempt identity is invalid.")
         if (not isinstance(workspace_digest, str) or len(workspace_digest) != 64
                 or any(ch not in "0123456789abcdef" for ch in workspace_digest)):
             raise LedgerError("Guest revocation workspace digest is invalid.")
         if (not isinstance(certificate_pem, bytes) or
-                not 1 <= len(certificate_pem) <= 64 * 1024 or b"\\x00" in certificate_pem or
+                not 1 <= len(certificate_pem) <= 64 * 1024 or b"\x00" in certificate_pem or
                 not certificate_pem.lstrip().startswith(b"-----BEGIN CERTIFICATE-----") or
                 b"-----END CERTIFICATE-----" not in certificate_pem):
             raise LedgerError("Guest revocation certificate must be bounded PEM certificate bytes.")
@@ -326,41 +326,32 @@ class AttemptLedger:
             raise LedgerError("Trusted host clock returned an invalid timestamp.")
         try:
             self._db.execute("BEGIN IMMEDIATE")
-            attempt = self._db.execute(
-                "SELECT workspace_digest, state FROM approved_attempts WHERE attempt_id=?",
-                (attempt_id,),
-            ).fetchone()
-            if attempt is None or attempt[0] != workspace_digest:
-                raise LedgerError("No exact persisted attempt matches the guest revocation workspace.")
-            if attempt[1] not in (
-                AttemptState.CLAIMED.value,
-                AttemptState.STAGED.value,
-                AttemptState.CONFINED.value,
-                AttemptState.RUNNING.value,
-            ):
-                raise LedgerError("Guest revocation may be recorded only during an active claimed attempt.")
-            existing = self._db.execute(
-                """SELECT workspace_digest, certificate_pem, certificate_sha256
+            row = self._db.execute(
+                """SELECT workspace_digest, revocation_state, certificate_pem, certificate_sha256
                    FROM pending_guest_revocations WHERE attempt_id=?""",
                 (attempt_id,),
             ).fetchone()
-            if existing is not None:
+            if row is None or row[0] != workspace_digest:
+                raise LedgerError("No matching durable guest certificate issuance intent exists.")
+            if row[1] == "revoking":
                 same_record = (
-                    existing[0] == workspace_digest
-                    and bytes(existing[1]) == certificate_pem
-                    and hmac.compare_digest(existing[2], certificate_sha256)
+                    bytes(row[2]) == certificate_pem
+                    and hmac.compare_digest(row[3], certificate_sha256)
                 )
                 if not same_record:
                     raise LedgerError("Attempt already has different pending guest revocation material.")
                 self._db.execute("COMMIT")
                 return
-            self._db.execute(
-                """INSERT INTO pending_guest_revocations
-                   (attempt_id, workspace_digest, certificate_pem, certificate_sha256, created_at_ms)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (attempt_id, workspace_digest, sqlite3.Binary(certificate_pem),
-                 certificate_sha256, now),
-            )
+            if row[1] != "issuing":
+                raise LedgerError("Guest certificate issuance state is invalid.")
+            changed = self._db.execute(
+                """UPDATE pending_guest_revocations
+                   SET revocation_state='revoking', certificate_pem=?, certificate_sha256=?, created_at_ms=?
+                   WHERE attempt_id=? AND workspace_digest=? AND revocation_state='issuing'""",
+                (sqlite3.Binary(certificate_pem), certificate_sha256, now, attempt_id, workspace_digest),
+            ).rowcount
+            if changed != 1:
+                raise LedgerError("Guest certificate issuance intent changed concurrently.")
             self._db.execute("COMMIT")
         except LedgerError:
             if self._db.in_transaction:
@@ -373,10 +364,10 @@ class AttemptLedger:
 
     @_serialized
     def get_pending_guest_revocation(self, attempt_id: str, workspace_digest: str) -> bytes | None:
-        """Load a pending public certificate only for its original attempt/workspace."""
+        """Load a certificate only after its issuance intent has reached revoking."""
         try:
             row = self._db.execute(
-                """SELECT workspace_digest, certificate_pem, certificate_sha256
+                """SELECT workspace_digest, revocation_state, certificate_pem, certificate_sha256
                    FROM pending_guest_revocations WHERE attempt_id=?""",
                 (attempt_id,),
             ).fetchone()
@@ -386,11 +377,15 @@ class AttemptLedger:
             return None
         if row[0] != workspace_digest:
             raise LedgerError("Pending guest certificate revocation workspace mismatch.")
-        certificate = bytes(row[1])
+        if row[1] == "issuing":
+            raise LedgerError("Guest certificate issuance is not complete; startup reconciliation is required.")
+        if row[1] != "revoking" or row[2] is None or row[3] is None:
+            raise LedgerError("Pending guest certificate revocation state is malformed.")
+        certificate = bytes(row[2])
         actual_digest = hashlib.sha256(certificate).hexdigest()
-        if not hmac.compare_digest(row[2], actual_digest):
+        if not hmac.compare_digest(row[3], actual_digest):
             raise LedgerError("Pending guest certificate revocation digest is corrupt.")
-        if (not 1 <= len(certificate) <= 64 * 1024 or b"\\x00" in certificate
+        if (not 1 <= len(certificate) <= 64 * 1024 or b"\x00" in certificate
                 or not certificate.lstrip().startswith(b"-----BEGIN CERTIFICATE-----")
                 or b"-----END CERTIFICATE-----" not in certificate):
             raise LedgerError("Pending guest certificate revocation PEM is malformed.")
@@ -401,7 +396,7 @@ class AttemptLedger:
         """List pending revocation identities without returning certificate contents."""
         try:
             rows = self._db.execute(
-                """SELECT attempt_id, workspace_digest, certificate_sha256
+                """SELECT attempt_id, workspace_digest, revocation_state, certificate_sha256
                    FROM pending_guest_revocations ORDER BY created_at_ms, attempt_id"""
             ).fetchall()
         except sqlite3.Error as exc:
@@ -410,7 +405,8 @@ class AttemptLedger:
             {
                 "attempt_id": row[0],
                 "workspace_digest": row[1],
-                "certificate_sha256": row[2],
+                "revocation_state": row[2],
+                "certificate_sha256": row[3],
             }
             for row in rows
         ]
@@ -429,13 +425,15 @@ class AttemptLedger:
         try:
             self._db.execute("BEGIN IMMEDIATE")
             row = self._db.execute(
-                """SELECT workspace_digest, certificate_sha256
+                """SELECT workspace_digest, revocation_state, certificate_sha256
                    FROM pending_guest_revocations WHERE attempt_id=?""",
                 (attempt_id,),
             ).fetchone()
             if row is None or row[0] != workspace_digest:
                 raise LedgerError("Pending guest revocation record is missing or workspace-mismatched.")
-            if not hmac.compare_digest(row[1], certificate_sha256):
+            if row[1] != "revoking" or row[2] is None:
+                raise LedgerError("Pending guest revocation has no issued certificate to clear.")
+            if not hmac.compare_digest(row[2], certificate_sha256):
                 raise LedgerError("Pending guest revocation certificate digest mismatch.")
             changed = self._db.execute(
                 "DELETE FROM pending_guest_revocations WHERE attempt_id=?",
