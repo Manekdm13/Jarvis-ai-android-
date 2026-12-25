@@ -368,6 +368,15 @@ export async function readOfficialPageWithWorkerEgress(
       .on("script,style,noscript,svg,template,iframe,object,embed", {
         element(element) { element.remove(); },
       })
+      // Preserve human-readable separation between block-level text nodes.
+      // HTMLRewriter streams text chunks without adding layout whitespace;
+      // insert literal spaces at structural boundaries before extraction.
+      .on("address,article,aside,blockquote,br,dd,div,dl,dt,fieldset,figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,tbody,td,tfoot,th,thead,tr,ul", {
+        element(element) {
+          element.before(" ", { html: false });
+          element.after(" ", { html: false });
+        },
+      })
       .transform(new Response(raw, {
         headers: { "content-type": contentType },
       }));
