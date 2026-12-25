@@ -439,7 +439,7 @@ test("cleanup verification re-lists all resource types and retries eventual cons
   const fetchImpl = async (input, init) => {
     const url = new URL(input);
     paths.push(url.pathname);
-    const currentInventory = inventoryCalls < 4;
+    const currentInventory = inventoryCalls === 0;
     if (url.searchParams.get("page") === "1" && url.pathname.includes("/workers/workers")) {
       inventoryCalls++;
       return new Response(JSON.stringify({
