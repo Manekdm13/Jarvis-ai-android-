@@ -69,7 +69,7 @@ class EmbeddedPythonRuntimeTests(unittest.TestCase):
 
     def test_large_or_deep_expressions_are_bounded(self):
         self.assertFalse(self.request("calculate", {"expression": "1" * 300})["ok"])
-        self.assertFalse(self.request("calculate", {"expression": "(" * 20 + "1" + ")" * 20})["ok"])
+        self.assertFalse(self.request("calculate", {"expression": "-" * 20 + "1"})["ok"])
 
 
 if __name__ == "__main__":
