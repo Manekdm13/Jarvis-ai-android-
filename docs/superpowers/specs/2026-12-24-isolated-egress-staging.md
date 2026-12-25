@@ -45,3 +45,31 @@ The initial qualification host is ephemeral CI infrastructure, not a permanent V
 The live qualification workflow is manual-only and staging-only. It must preflight required Cloudflare API permissions before creating resources, use a unique temporary tunnel and VPC Service, deploy only the dedicated staging Worker, capture redacted test evidence, and clean up in an unconditional finalizer. If the current Cloudflare token lacks the required Tunnel Write, Connectivity Directory Admin, Workers Scripts/Secrets Write, or SSL and Certificates Write permissions, the workflow must stop before resource creation and report the missing permission. The workflow must generate separate ephemeral origin and client CAs, upload only the origin CA and client certificate/key to Cloudflare, and delete both certificate resources in cleanup. No credential values may appear in logs.
 
 The workflow's ephemeral host is a qualification fixture. It does not qualify a persistent production host. Production remains disabled until a persistent host, firewall, ingress, OIDC identity, and all live negative cases are independently inspected.
+
+
+## Qualification evidence matrix (2026-12-25)
+
+The manual staging workflow now exercises these fixed live request cases through the deployed staging Worker, OIDC binding, VPC Service, and Node origin:
+
+- Positive public HTTPS HTML read to `developers.cloudflare.com`.
+- IPv4 loopback, localhost, plaintext HTTP, and non-default port.
+- IPv6 loopback, link-local, ULA, documentation, and IPv4-mapped IPv6.
+- IPv4 shared-use, documentation, multicast, and limited-broadcast addresses.
+- Reserved `.internal` hostname.
+- A tampered ES256 OIDC signature, which must be rejected before any page egress.
+
+The cleanup finalizer additionally performs bounded post-deletion inventory reads for the exact run-scoped Worker, VPC Service, Tunnel, and both mTLS certificate resources. Any surviving resource or inventory-read failure makes cleanup fail and retains the recovery state.
+
+**These cases do not complete the full acceptance matrix by themselves.** The following still require explicit live end-to-end evidence (unit tests or Workerd fixtures are not substitutes):
+
+- Wrong issuer, audience, subject, Worker ID, Preview execution, expired/not-yet-valid OIDC claims, and unsupported signature algorithm.
+- Duplicate request nonce and OIDC `jti` replay across calls and after service restart.
+- Mixed A/AAAA RRsets and resolver rebinding while proving the actual socket remains pinned.
+- TLS hostname/CA/protocol failures and mTLS missing/untrusted-client failures.
+- Cross-host, HTTP, non-default-port, and private-address redirect attempts through the complete deployed VPC path.
+- Oversized/compressed/unsupported responses, slow DNS/connect, timeouts, and client disconnects through live transport.
+- Public-interface ingress denial and proof that only the VPC Service reaches the loopback origin.
+
+Evidence must be reported by layer: unit tests, Workerd/local fixtures, live isolated Cloudflare staging, and persistent-host operational qualification. A passing layer must never be presented as proof of a stronger layer.
+
+The ephemeral GitHub runner is a temporary qualification fixture only. It does not qualify a long-lived production host, restart/patch/monitoring policy, durable replay state across replacement, backups, or incident recovery. Production remains disabled until all relevant evidence is independently reviewed.
