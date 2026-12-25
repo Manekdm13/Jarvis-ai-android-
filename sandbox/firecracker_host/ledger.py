@@ -39,9 +39,15 @@ CREATE INDEX IF NOT EXISTS approved_attempts_task_idx
 CREATE TABLE IF NOT EXISTS pending_guest_revocations (
     attempt_id TEXT PRIMARY KEY REFERENCES approved_attempts(attempt_id) ON DELETE RESTRICT,
     workspace_digest TEXT NOT NULL,
-    certificate_pem BLOB NOT NULL,
-    certificate_sha256 TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL
+    revocation_state TEXT NOT NULL CHECK (revocation_state IN ('issuing', 'revoking')),
+    certificate_pem BLOB,
+    certificate_sha256 TEXT,
+    created_at_ms INTEGER NOT NULL,
+    CHECK (
+        (revocation_state = 'issuing' AND certificate_pem IS NULL AND certificate_sha256 IS NULL)
+        OR
+        (revocation_state = 'revoking' AND certificate_pem IS NOT NULL AND certificate_sha256 IS NOT NULL)
+    )
 );
 """
 
@@ -234,6 +240,67 @@ class AttemptLedger:
                 raise LedgerError("Unknown or terminal attempt cannot be quarantined.")
         except sqlite3.Error as exc:
             raise LedgerError("Could not persist quarantine state.") from exc
+
+    @_serialized
+    def begin_guest_revocation(self, attempt_id: str, workspace_digest: str) -> None:
+        """Persist issuance intent before calling the external certificate authority.
+
+        The issuer must be idempotent by attempt_id: after a crash with this row
+        still in 'issuing', startup recovery calls it again to retrieve the same
+        certificate, then revokes it. This closes the CA-commit/host-response-loss
+        window without persisting private key material.
+        """
+        if not isinstance(attempt_id, str) or not 1 <= len(attempt_id) <= 128:
+            raise LedgerError("Guest revocation attempt identity is invalid.")
+        if (not isinstance(workspace_digest, str) or len(workspace_digest) != 64
+                or any(ch not in "0123456789abcdef" for ch in workspace_digest)):
+            raise LedgerError("Guest revocation workspace digest is invalid.")
+        now = self._clock_ms()
+        if isinstance(now, bool) or not isinstance(now, int) or now < 0:
+            raise LedgerError("Trusted host clock returned an invalid timestamp.")
+        try:
+            self._db.execute("BEGIN IMMEDIATE")
+            attempt = self._db.execute(
+                "SELECT workspace_digest, state FROM approved_attempts WHERE attempt_id=?",
+                (attempt_id,),
+            ).fetchone()
+            if attempt is None or attempt[0] != workspace_digest:
+                raise LedgerError("No exact persisted attempt matches the guest revocation workspace.")
+            if attempt[1] not in (
+                AttemptState.CLAIMED.value,
+                AttemptState.STAGED.value,
+                AttemptState.CONFINED.value,
+                AttemptState.RUNNING.value,
+            ):
+                raise LedgerError("Guest certificate issuance may begin only during an active attempt.")
+            existing = self._db.execute(
+                """SELECT workspace_digest, revocation_state
+                   FROM pending_guest_revocations WHERE attempt_id=?""",
+                (attempt_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != workspace_digest:
+                    raise LedgerError("Pending guest revocation workspace mismatch.")
+                if existing[1] == "issuing":
+                    self._db.execute("COMMIT")
+                    return
+                raise LedgerError("Attempt already has a certificate pending revocation.")
+            self._db.execute(
+                """INSERT INTO pending_guest_revocations
+                   (attempt_id, workspace_digest, revocation_state,
+                    certificate_pem, certificate_sha256, created_at_ms)
+                   VALUES (?, ?, 'issuing', NULL, NULL, ?)""",
+                (attempt_id, workspace_digest, now),
+            )
+            self._db.execute("COMMIT")
+        except LedgerError:
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+            raise
+        except sqlite3.Error as exc:
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+            raise LedgerError("Could not persist guest certificate issuance intent.") from exc
 
     @_serialized
     def record_pending_guest_revocation(
