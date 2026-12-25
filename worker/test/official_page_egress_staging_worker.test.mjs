@@ -32,14 +32,14 @@ function createEnv({ upstreamStatus = 200, upstreamHeaders = {}, upstreamBody = 
     EGRESS_OIDC: {
       getToken: async () => {
         tokenCalls++;
-        return "header.payload.signature";
+        return "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIifQ.c2lnbmF0dXJlLXN0YWdpbmctdGVzdC10b2tlbg";
       },
     },
     PRIVATE_EGRESS: {
       fetch: async (input, init) => {
         calls.push({ input: String(input), init });
         const testUrl = JSON.parse(String(init.body)).url;
-        const expectedStatus = init.headers.authorization === "Bearer header.payload.signature"
+        const expectedStatus = init.headers.authorization === "Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIifQ.c2lnbmF0dXJlLXN0YWdpbmctdGVzdC10b2tlbg"
           ? (Object.values(CASES).find(item => item.url === testUrl)?.expectedStatus ?? 400)
           : 401;
         return new Response(upstreamBody, {
@@ -84,7 +84,7 @@ test("only the fixed public HTML qualification case reaches the private VPC serv
   assert.equal(call.input, "https://localhost/v1/read");
   assert.equal(call.init.method, "POST");
   assert.equal(call.init.redirect, "manual");
-  assert.equal(call.init.headers.authorization, "Bearer header.payload.signature");
+  assert.equal(call.init.headers.authorization, "Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIifQ.c2lnbmF0dXJlLXN0YWdpbmctdGVzdC10b2tlbg");
   assert.match(call.init.headers["x-jarvis-request-nonce"], /^[a-f0-9]{32}$/);
   assert.deepEqual(JSON.parse(call.init.body), { url: CASES["public-html"].url });
 });
