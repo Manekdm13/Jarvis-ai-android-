@@ -392,8 +392,8 @@ class AttemptLedger:
         return certificate
 
     @_serialized
-    def list_pending_guest_revocations(self) -> list[dict[str, str]]:
-        """List pending revocation identities without returning certificate contents."""
+    def list_pending_guest_revocations(self) -> list[dict[str, str | None]]:
+        """List pending intent identities without returning certificate contents."""
         try:
             rows = self._db.execute(
                 """SELECT attempt_id, workspace_digest, revocation_state, certificate_sha256
