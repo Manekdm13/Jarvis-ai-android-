@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.chaquo.python")
 }
 
 android {
@@ -20,6 +21,10 @@ android {
             (versionParts.getOrElse(2) { "0" }.toIntOrNull() ?: 0)
         versionName = versionParts.joinToString(".")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            // The owner target is ARM64; x86_64 keeps the CI emulator supported.
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
     }
 
     signingConfigs {
@@ -55,6 +60,13 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        // Python is bundled in the APK; use only the standard library in this foundation.
+        version = "3.13"
     }
 }
 
