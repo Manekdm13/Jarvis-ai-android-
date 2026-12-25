@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
  */
 internal class JarvisSpecialistToolset(
     private val browserResearch: (gatewayUrl: String, targetUrl: String, goal: String) -> String,
+    private val localPythonRuntime: JarvisLocalPythonRuntime? = null,
     private val executor: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, "jarvis-specialist-tools").apply { isDaemon = true }
     }
@@ -56,6 +57,56 @@ internal class JarvisSpecialistToolset(
                     source = target
                 )
             }
+        )
+
+        localPythonRuntime?.let { runtime ->
+            registry.register(
+                JarvisToolDefinition(
+                    id = "local.calculate",
+                    description = "Evaluate a bounded arithmetic expression on this Android device using embedded Python.",
+                    actionKind = JarvisAgentActionKind.RUN_VALIDATION,
+                    inputSchema = mapOf("expression" to JarvisToolValueType.STRING),
+                    requiredFields = setOf("expression"),
+                    timeoutMillis = 5_000,
+                    maxCallsPerWindow = 30,
+                    rateLimitWindowMillis = 60_000
+                ) { input ->
+                    val result = runtime.calculate(input.getString("expression"))
+                    JarvisToolExecution(
+                        output = JSONObject()
+                            .put("value", result.optString("value"))
+                            .put("resultType", result.optString("result_type"))
+                            .put("engine", result.optString("engine")),
+                        source = result.optString("engine", "embedded-python")
+                    )
+                }
+            )
+        }
+    }
+
+    fun calculate(expression: String, nowMillis: Long = System.currentTimeMillis()): JarvisToolResult {
+        val cleanExpression = expression.trim()
+        if (cleanExpression.isBlank()) return JarvisToolResult(ok = false, error = "Calculation expression cannot be blank.")
+        if (cleanExpression.length > 256) return JarvisToolResult(ok = false, error = "Calculation expression is too long.")
+        if (localPythonRuntime == null) return JarvisToolResult(ok = false, error = "Embedded Python runtime is not configured.")
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(cleanExpression.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return registry.invoke(
+            toolId = "local.calculate",
+            input = JSONObject().put("expression", cleanExpression),
+            invocation = JarvisToolInvocation(
+                mission = JarvisAgentMissionScope(
+                    missionId = "local-computation-$digest",
+                    approved = true,
+                    allowedToolIds = setOf("local.calculate"),
+                    expiresAtMillis = nowMillis + 30_000
+                ),
+                taskId = "calculation-$digest",
+                idempotencyKey = digest,
+                actionFingerprint = "sha256:$digest",
+                nowMillis = nowMillis
+            )
         )
     }
 
