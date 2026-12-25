@@ -462,7 +462,7 @@ export async function readOfficialPageWithPinnedEgress(
   try {
     const token = await Promise.race([bindings.oidc.getToken(), abortPromise]);
     if (typeof token !== "string" || token.length < 32 || token.length > 8_192 ||
-        !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(token)) {
+        !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
       throw new Error("Cloudflare OIDC binding returned an invalid token.");
     }
     if (requestSignal.aborted) onAbort();
