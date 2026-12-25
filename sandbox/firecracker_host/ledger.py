@@ -109,7 +109,9 @@ class AttemptLedger:
 
     @_serialized
     def close(self) -> None:
-        self._db.close()
+        if self._db is not None:
+            self._db.close()
+            self._db = None
 
     @_serialized
     def register_verified_approval(
@@ -263,12 +265,13 @@ class AttemptLedger:
             ).fetchone()
             if attempt is None or attempt[0] != workspace_digest:
                 raise LedgerError("No exact persisted attempt matches the guest revocation workspace.")
-            if attempt[1] in (
-                AttemptState.RECEIVED.value,
-                AttemptState.VERIFIED.value,
-                AttemptState.QUARANTINED.value,
+            if attempt[1] not in (
+                AttemptState.CLAIMED.value,
+                AttemptState.STAGED.value,
+                AttemptState.CONFINED.value,
+                AttemptState.RUNNING.value,
             ):
-                raise LedgerError("Guest revocation cannot be added before claim or after a terminal attempt state.")
+                raise LedgerError("Guest revocation may be recorded only during an active claimed attempt.")
             existing = self._db.execute(
                 """SELECT workspace_digest, certificate_pem, certificate_sha256
                    FROM pending_guest_revocations WHERE attempt_id=?""",
