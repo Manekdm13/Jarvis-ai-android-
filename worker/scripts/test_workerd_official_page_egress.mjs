@@ -73,7 +73,19 @@ try {
       body.text.includes("must not leak")) {
     throw new Error(`Workerd returned an unexpected egress-helper result: ${JSON.stringify(body)}`);
   }
-  process.stdout.write("Workerd egress helper + DoH parsing + HTML extraction runtime smoke passed.\\n");
+  const pinnedResponse = await fetch(origin + "/smoke-pinned?target=https%3A%2F%2Fexample.com%2F", {
+    signal: AbortSignal.timeout(20_000),
+  });
+  const pinnedBody = await pinnedResponse.json();
+  if (!pinnedResponse.ok ||
+      pinnedBody.finalUrl !== "https://example.com/" ||
+      pinnedBody.httpStatus !== 200 ||
+      pinnedBody.title !== "Trusted pinned title" ||
+      pinnedBody.text !== "Visible pinned heading Visible pinned paragraph" ||
+      /SECRET_/.test(String(pinnedBody.title) + " " + String(pinnedBody.text))) {
+    throw new Error(`Workerd returned an unexpected pinned egress HTML result: ${JSON.stringify(pinnedBody)}\\n${logs}`);
+  }
+  process.stdout.write("Workerd egress helper + pinned VPC client + OIDC/nonce request + HTML sanitization passed.\\n");
 } finally {
   const hasExited = () => child.exitCode !== null || child.signalCode !== null;
   const waitForExit = () => hasExited()
