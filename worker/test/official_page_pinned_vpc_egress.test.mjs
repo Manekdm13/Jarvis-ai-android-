@@ -71,6 +71,61 @@ test("uses only the fixed VPC origin with a short-lived OIDC bearer and a fresh 
   assert.ok(call.init.signal instanceof AbortSignal);
 });
 
+test("mints a fresh OIDC token and request nonce for every read", async () => {
+  const tokens = [
+    "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIxIn0.signature",
+    "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ3b3JrZXIyIn0.signature",
+  ];
+  let tokenIndex = 0;
+  const calls = [];
+  const bindings = {
+    oidc: {
+      async getToken() {
+        const token = tokens[tokenIndex++];
+        return token;
+      },
+    },
+    egress: {
+      async fetch(input, init) {
+        calls.push({ input: String(input), init });
+        return createResponse();
+      },
+    },
+  };
+
+  await readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, bindings);
+  await readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, bindings);
+
+  assert.equal(tokenIndex, 2);
+  assert.equal(calls.length, 2);
+  assert.notEqual(calls[0].init.headers.authorization, calls[1].init.headers.authorization);
+  assert.notEqual(
+    calls[0].init.headers["x-jarvis-request-nonce"],
+    calls[1].init.headers["x-jarvis-request-nonce"],
+  );
+});
+
+test("sanitizes HTML from the pinned service before extracting title and body text", async () => {
+  const html = [
+    "<html><head><title>Trusted page title</title>",
+    "<script>SECRET_TITLE</script></head><body>",
+    "<h1>Visible heading</h1><p>Visible paragraph</p>",
+    "<script>SECRET_SCRIPT</script><style>SECRET_STYLE</style>",
+    "<iframe>SECRET_FRAME</iframe><object>SECRET_OBJECT</object>",
+    "</body></html>",
+  ].join("");
+  const bindings = createBindings(createResponse({
+    body: html,
+    contentType: "text/html; charset=utf-8",
+  }));
+
+  const result = await readOfficialPageWithPinnedEgress(SOURCE_URL, new AbortController().signal, bindings);
+
+  assert.equal(result.title, "Trusted page title");
+  assert.equal(result.text, "Visible heading Visible paragraph");
+  assert.doesNotMatch(result.title + " " + result.text, /SECRET_/);
+});
+
 test("rejects non-public, non-HTTPS, credentialed, and non-default-port source URLs before requesting OIDC", async (t) => {
   const invalid = [
     "http://developers.cloudflare.com/",
