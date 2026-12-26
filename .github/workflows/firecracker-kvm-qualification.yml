@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - main
-      - feat/jarvis-direct-provider-routing-20261219
+
   pull_request:
     # Stacked fix PRs must run the same host qualification suite as feature branches.
     branches:
@@ -35,8 +35,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep active guest-image and KVM acceptance runs alive; do not cancel them on follow-up commits.
-  group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref }}
+  # Preserve active guest-image and KVM qualification; do not cancel on follow-up commits.
+  group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref_name }}
+  queue: max
   cancel-in-progress: false
 
 jobs:

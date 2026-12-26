@@ -10,7 +10,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.util.UUID
 
 data class JarvisUpdate(val versionName: String, val apkUrl: String)
 
@@ -18,7 +20,8 @@ object AppUpdater {
     private const val RELEASE_API =
         "https://api.github.com/repos/Manekdm13/Jarvis-ai-android-/releases/latest"
 
-    suspend fun check(): JarvisUpdate? = withContext(Dispatchers.IO) {
+    suspend fun check(context: Context): JarvisUpdate? = withContext(Dispatchers.IO) {
+        JarvisAiModePreferences.requireNetworkAllowed(context, "Application update checks")
         val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 12_000
@@ -27,7 +30,7 @@ object AppUpdater {
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         }
         try {
-            if (connection.responseCode !in 200..299) return@withContext null
+            if (!JarvisAiModePreferences.withNetworkAllowed(context, "Application update checks") { connection.responseCode in 200..299 }) return@withContext null
             val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             val version = release.optString("tag_name").removePrefix("v")
             val assets = release.optJSONArray("assets") ?: return@withContext null
@@ -42,6 +45,12 @@ object AppUpdater {
             if (apkUrl.isNullOrBlank() || compareVersions(version, BuildConfig.VERSION_NAME) <= 0) {
                 null
             } else {
+                check(isSafeVersionName(version)) {
+                    "The GitHub release tag contains characters that are unsafe for an update filename."
+                }
+                check(isTrustedReleaseAssetUrl(apkUrl)) {
+                    "The latest GitHub release points to an APK outside JARVIS's official release asset path."
+                }
                 JarvisUpdate(version, apkUrl)
             }
         } finally {
@@ -51,44 +60,242 @@ object AppUpdater {
 
     suspend fun downloadAndInstall(context: Context, update: JarvisUpdate) =
         withContext(Dispatchers.IO) {
+            JarvisAiModePreferences.requireNetworkAllowed(context, "Application update downloads")
+            require(isSafeVersionName(update.versionName)) {
+                "The update version contains characters that are unsafe for an update filename."
+            }
+            require(isTrustedReleaseAssetUrl(update.apkUrl)) {
+                "JARVIS updates must use an APK asset from the official GitHub repository release path."
+            }
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val request = DownloadManager.Request(Uri.parse(update.apkUrl))
-                .setTitle("JARVIS update ${update.versionName}")
-                .setDescription("Downloading the latest JARVIS update")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(
-                    context,
-                    Environment.DIRECTORY_DOWNLOADS,
-                    "jarvis-update-${update.versionName}.apk"
-                )
-            val downloadId = manager.enqueue(request)
-            var completedUri: Uri? = null
-            for (attempt in 0 until 600) {
-                val query = DownloadManager.Query().setFilterById(downloadId)
-                manager.query(query)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
-                            DownloadManager.STATUS_SUCCESSFUL -> {
-                                completedUri = manager.getUriForDownloadedFile(downloadId)
-                            }
-                            DownloadManager.STATUS_FAILED -> {
-                                throw IllegalStateException("Android could not download the update.")
+            // Serialize the mode check, pre-enqueue recovery marker, enqueue and
+            // numeric-ID persistence against Offline-only cancellation. If the
+            // app dies at any point, either the marker or the ID remains durable.
+            val downloadId = synchronized(DOWNLOAD_LOCK) {
+                JarvisAiModePreferences.withNetworkAllowed(context, "Application update downloads") {
+                    val recoveryToken = UUID.randomUUID().toString()
+                    check(trackPendingDownloadToken(context, recoveryToken)) {
+                        "Could not persist the JARVIS update recovery token; no download was started."
+                    }
+                    val request = DownloadManager.Request(Uri.parse(update.apkUrl))
+                        .setTitle("JARVIS update ${update.versionName} [JARVIS_TOKEN:$recoveryToken]")
+                        .setDescription("Downloading the latest JARVIS update")
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalFilesDir(
+                            context,
+                            Environment.DIRECTORY_DOWNLOADS,
+                            "jarvis-update-${update.versionName}.apk"
+                        )
+                    val id = manager.enqueue(request)
+                    check(trackDownloadId(context, id, recoveryToken)) {
+                        manager.remove(id)
+                        "Could not persist the JARVIS update download ID; the download was cancelled."
+                    }
+                    id
+                }
+            }
+
+            var downloadTerminal = false
+            try {
+                // Close the race where Offline-only is selected between the initial
+                // policy check and DownloadManager accepting the request.
+                JarvisAiModePreferences.requireNetworkAllowed(context, "Application update downloads")
+                var completedUri: Uri? = null
+                for (attempt in 0 until 600) {
+                    JarvisAiModePreferences.requireNetworkAllowed(context, "Application update downloads")
+                    val query = DownloadManager.Query().setFilterById(downloadId)
+                    manager.query(query)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                                DownloadManager.STATUS_SUCCESSFUL -> {
+                                    downloadTerminal = true
+                                    completedUri = manager.getUriForDownloadedFile(downloadId)
+                                }
+                                DownloadManager.STATUS_FAILED -> {
+                                    downloadTerminal = true
+                                    throw IllegalStateException("Android could not download the update.")
+                                }
                             }
                         }
                     }
+                    if (completedUri != null) break
+                    delay(500)
                 }
-                if (completedUri != null) break
-                delay(500)
-            }
-            val apkUri = completedUri ?: throw IllegalStateException("The update download timed out.")
-            withContext(Dispatchers.Main) {
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(apkUri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val apkUri = completedUri ?: throw IllegalStateException("The update download timed out.")
+                JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
+                withContext(Dispatchers.Main) {
+                    JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(installIntent)
                 }
-                context.startActivity(installIntent)
+            } catch (error: Throwable) {
+                // Keep the durable ID unless DownloadManager confirms that it
+                // removed the transfer. Offline-only startup can retry otherwise.
+                downloadTerminal = runCatching { manager.remove(downloadId) > 0 }.getOrDefault(false) ||
+                    downloadTerminal
+                throw error
+            } finally {
+                if (downloadTerminal) forgetDownloadId(context, downloadId)
             }
         }
+
+    /**
+     * Cancel every app-updater transfer, including the enqueue-before-ID-persist
+     * crash window. A recovery token is committed before enqueue and embedded in
+     * the DownloadManager title; after process death we can query our own rows and
+     * recover the numeric ID without touching another app's downloads.
+     *
+     * Both callbacks are injectable so instrumentation can test crash recovery
+     * without starting real external downloads.
+     */
+    internal fun cancelPending(
+        context: Context,
+        cancelDownload: (Long) -> Boolean = { id ->
+            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val removed = manager.remove(id) > 0
+            if (removed) {
+                true
+            } else {
+                // A zero removal count is not automatically success: the transfer may
+                // still be active. Only forget it when the provider confirms the row
+                // is gone or already terminal.
+                manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
+                    if (!cursor.moveToFirst()) {
+                        true
+                    } else {
+                        val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                        status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED
+                    }
+                } ?: false
+            }
+        },
+        findPendingDownloads: (Set<String>) -> Map<String, Set<Long>> = { tokens ->
+            findDownloadsByRecoveryToken(context, tokens)
+        }
+    ): Set<Long> {
+        check(JarvisAiModePreferences.isOfflineOnly(context)) {
+            "Pending updater downloads may only be cancelled through the Offline-only boundary."
+        }
+        val tokens = synchronized(DOWNLOAD_LOCK) { pendingDownloadTokens(context) }
+        // If querying DownloadManager fails, keep every token so a later startup
+        // can retry. Never silently discard the only recovery handle.
+        val recovered = findPendingDownloads(tokens)
+        val ids = synchronized(DOWNLOAD_LOCK) {
+            trackedDownloadIds(context) + recovered.values.flatten()
+        }
+        val cancelled = mutableSetOf<Long>()
+        ids.forEach { id ->
+            if (runCatching { cancelDownload(id) }.getOrDefault(false)) cancelled += id
+        }
+        synchronized(DOWNLOAD_LOCK) {
+            val remainingIds = trackedDownloadIds(context) - cancelled
+            val clearedTokens = tokens.filter { token ->
+                val recoveredIds = recovered[token].orEmpty()
+                recoveredIds.isEmpty() || recoveredIds.all { it in cancelled }
+            }.toSet()
+            val remainingTokens = pendingDownloadTokens(context) - clearedTokens
+            val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
+            check(
+                preferences.edit()
+                    .putStringSet(DOWNLOAD_IDS_KEY, remainingIds.map { it.toString() }.toSet())
+                    .putStringSet(DOWNLOAD_TOKENS_KEY, remainingTokens)
+                    .commit()
+            ) {
+                "Could not persist the remaining JARVIS updater downloads after cancellation."
+            }
+        }
+        return ids - cancelled
+    }
+
+    private fun findDownloadsByRecoveryToken(
+        context: Context,
+        tokens: Set<String>
+    ): Map<String, Set<Long>> {
+        if (tokens.isEmpty()) return emptyMap()
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val matches = tokens.associateWith { mutableSetOf<Long>() }
+        manager.query(DownloadManager.Query())?.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+            val titleColumn = cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idColumn)
+                val title = cursor.getString(titleColumn).orEmpty()
+                tokens.forEach { token ->
+                    if (title.contains("[JARVIS_TOKEN:$token]")) matches[token]?.add(id)
+                }
+            }
+        } ?: error("Android could not inspect pending JARVIS updater downloads.")
+        return matches.mapValues { (_, ids) -> ids.toSet() }
+    }
+
+    internal fun trackedDownloadIds(context: Context): Set<Long> {
+        val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
+        return preferences.getStringSet(DOWNLOAD_IDS_KEY, emptySet())
+            .orEmpty()
+            .mapNotNull { it.toLongOrNull() }
+            .toSet()
+    }
+
+    internal fun pendingDownloadTokens(context: Context): Set<String> {
+        val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
+        return preferences.getStringSet(DOWNLOAD_TOKENS_KEY, emptySet()).orEmpty().toSet()
+    }
+
+    internal fun trackPendingDownloadToken(context: Context, token: String): Boolean = synchronized(DOWNLOAD_LOCK) {
+        require(token.isNotBlank())
+        val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
+        preferences.edit().putStringSet(DOWNLOAD_TOKENS_KEY, pendingDownloadTokens(context) + token).commit()
+    }
+
+    internal fun trackDownloadId(context: Context, id: Long, recoveryToken: String? = null): Boolean =
+        synchronized(DOWNLOAD_LOCK) {
+            val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
+            val updatedIds = trackedDownloadIds(context) + id
+            val editor = preferences.edit()
+                .putStringSet(DOWNLOAD_IDS_KEY, updatedIds.map { it.toString() }.toSet())
+            if (recoveryToken != null) {
+                editor.putStringSet(DOWNLOAD_TOKENS_KEY, pendingDownloadTokens(context) - recoveryToken)
+            }
+            editor.commit()
+        }
+
+    private fun forgetDownloadId(context: Context, id: Long) = synchronized(DOWNLOAD_LOCK) {
+        val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
+        val updated = trackedDownloadIds(context) - id
+        check(preferences.edit().putStringSet(DOWNLOAD_IDS_KEY, updated.map { it.toString() }.toSet()).commit()) {
+            "Could not clear the completed JARVIS updater download ID."
+        }
+    }
+
+
+    internal fun isSafeVersionName(version: String): Boolean =
+        version.matches(Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}"))
+
+    internal fun isTrustedReleaseAssetUrl(value: String): Boolean = runCatching {
+        val uri = URI(value)
+        val segments = uri.path.split('/').filter { it.isNotEmpty() }
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("github.com", ignoreCase = true) &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443) &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null &&
+            segments.size == 6 &&
+            segments[0] == "Manekdm13" &&
+            segments[1] == "Jarvis-ai-android-" &&
+            segments[2] == "releases" &&
+            segments[3] == "download" &&
+            segments[4].isNotBlank() &&
+            segments[5].endsWith(".apk", ignoreCase = true)
+    }.getOrDefault(false)
+
+    private const val DOWNLOAD_PREFERENCES = "jarvis_update_downloads"
+    private const val DOWNLOAD_IDS_KEY = "active_download_ids"
+    private const val DOWNLOAD_TOKENS_KEY = "pending_download_tokens"
+    private val DOWNLOAD_LOCK = Any()
 
     private fun compareVersions(first: String, second: String): Int {
         val a = first.split(".").map { it.toIntOrNull() ?: 0 }

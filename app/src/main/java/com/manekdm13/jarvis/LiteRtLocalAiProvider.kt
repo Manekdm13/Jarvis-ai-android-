@@ -1,0 +1,487 @@
+package com.manekdm13.jarvis
+
+import android.app.ActivityManager
+import android.content.Context
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Channel
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.Role
+import com.google.ai.edge.litertlm.ThinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.io.File
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+internal object LiteRtLmInferenceThread {
+    // Process-wide single-thread owner: Mutex alone serializes callers but does
+    // not guarantee that coroutine resumptions use the same native thread.
+    val dispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "jarvis-litertlm-native").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+}
+
+/**
+ * Native on-device conversational model provider.
+ *
+ * LiteRT-LM owns inference in Kotlin/native code. Python remains the bounded
+ * local tools/orchestration runtime; it is deliberately not used to run LLM
+ * inference. This provider tries the Adreno/OpenCL GPU path first, then falls
+ * back to CPU only when Android reports enough physical memory headroom.
+ */
+@OptIn(ExperimentalApi::class)
+internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
+    private val appContext = context.applicationContext
+    private val lock = Mutex()
+    private val inferenceDispatcher = LiteRtLmInferenceThread.dispatcher
+
+    @Volatile private var engine: Engine? = null
+    @Volatile private var activeBackend: String? = null
+    @Volatile private var currentStatus: LocalModelStatus =
+        if (JarvisLocalModelManager.isInstalled(appContext)) LocalModelStatus.READY
+        else LocalModelStatus.NOT_DOWNLOADED
+    @Volatile private var modelIntegrityVerified = false
+    @Volatile private var latestDecodedTokenCount: Int? = null
+    @Volatile private var pendingConversation: Conversation? = null
+    @Volatile private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
+
+    override val status: LocalModelStatus
+        get() = JarvisLocalModelPolicy.effectiveStatus(
+            current = currentStatus,
+            modelInstalled = JarvisLocalModelManager.isInstalled(appContext),
+            modelIntegrityVerified = modelIntegrityVerified
+        )
+
+    fun isModelInstalled(): Boolean = JarvisLocalModelManager.isInstalled(appContext)
+
+    fun backendDescription(): String = activeBackend ?: "Not loaded"
+
+    /** Number of tokens decoded by the latest completed local turn, when available. */
+    fun lastDecodedTokenCountForDiagnostics(): Int? = latestDecodedTokenCount
+
+    suspend fun installModel(onProgress: (JarvisLocalModelManager.Progress) -> Unit = {}): File {
+        lock.withLock {
+            check(engine == null) { "Close the local model before replacing its model file." }
+            currentStatus = LocalModelStatus.DOWNLOADING
+            try {
+                val file = JarvisLocalModelManager.download(appContext, onProgress)
+                // download() returns only after an exact size + pinned SHA-256 pass.
+                modelIntegrityVerified = true
+                currentStatus = LocalModelStatus.READY
+                return file
+            } catch (cancelled: CancellationException) {
+                // A size-matching file may still be corrupt. Keep the repair path
+                // available; a subsequent retry will hash-check and reuse a valid file.
+                currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
+                    LocalModelStatus.FAILED
+                } else {
+                    LocalModelStatus.NOT_DOWNLOADED
+                }
+                throw cancelled
+            } catch (error: Throwable) {
+                // Keep the status recoverable even for native/runtime errors. The
+                // next explicit attempt still re-checks the full artifact hash.
+                currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
+                    LocalModelStatus.FAILED
+                } else {
+                    LocalModelStatus.NOT_DOWNLOADED
+                }
+                throw error
+            }
+        }
+    }
+
+    override suspend fun generate(prompt: String): String {
+        require(prompt.isNotBlank()) { "Prompt must not be blank." }
+        require(prompt.length <= MAX_PROMPT_CHARS) {
+            "The offline prompt is too long. Start a shorter request or reduce the conversation context."
+        }
+
+        return lock.withLock {
+            currentStatus = if (engine == null) LocalModelStatus.LOADING else LocalModelStatus.BUSY
+            try {
+                val answer = withContext(inferenceDispatcher) {
+                    closeCompletedPendingConversation()
+                    // Hash the 1.75 GB model once per process, not before every chat turn.
+                    val modelFile = if (engine == null) {
+                        JarvisLocalModelManager.verifyInstalled(appContext).also {
+                            // Retry after a native inference error is safe only
+                            // after the installed artifact passed its pinned hash.
+                            modelIntegrityVerified = true
+                        }
+                    } else {
+                        JarvisLocalModelManager.modelFile(appContext)
+                    }
+                    val activeEngine = engine ?: createEngine(modelFile).also { engine = it }
+                    currentStatus = LocalModelStatus.BUSY
+
+                    try {
+                        runConversation(activeEngine, prompt)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (responseRejected: IncompleteLocalModelResponseException) {
+                        // An incomplete answer is a response-quality failure, not
+                        // evidence that the GPU backend is unhealthy. Do not rerun
+                        // the same turn automatically on CPU.
+                        throw responseRejected
+                    } catch (gpuFailure: OutOfMemoryError) {
+                        retryCpuAfterGpuFailure(activeEngine, modelFile, prompt, gpuFailure)
+                    } catch (gpuFailure: LinkageError) {
+                        retryCpuAfterGpuFailure(activeEngine, modelFile, prompt, gpuFailure)
+                    } catch (gpuFailure: Exception) {
+                        retryCpuAfterGpuFailure(activeEngine, modelFile, prompt, gpuFailure)
+                    }
+                }
+                currentStatus = LocalModelStatus.READY
+                answer
+            } catch (cancelled: CancellationException) {
+                currentStatus = if (engine != null && pendingConversation == null) LocalModelStatus.READY else LocalModelStatus.FAILED
+                throw cancelled
+            } catch (error: OutOfMemoryError) {
+                currentStatus = LocalModelStatus.FAILED
+                throw IllegalStateException(
+                    "Android ran out of memory while running the offline model. Close memory-heavy apps and try again; no phone action was performed.",
+                    error
+                )
+            } catch (error: LinkageError) {
+                currentStatus = LocalModelStatus.FAILED
+                throw IllegalStateException(
+                    "The local inference runtime could not load a required native library on this device. No phone action was performed.",
+                    error
+                )
+            } catch (error: Exception) {
+                currentStatus = if (engine != null) LocalModelStatus.READY else LocalModelStatus.FAILED
+                throw error
+            } catch (error: Error) {
+                currentStatus = LocalModelStatus.FAILED
+                throw error
+            }
+        }
+    }
+
+    private suspend fun retryCpuAfterGpuFailure(
+        gpuEngine: Engine,
+        modelFile: File,
+        prompt: String,
+        gpuFailure: Throwable
+    ): String {
+        if (activeBackend != GPU_BACKEND) throw gpuFailure
+
+        // Release delegated GPU state before refreshing available memory and retrying once.
+        gpuEngine.close()
+        engine = null
+        activeBackend = null
+
+        return try {
+            val cpuEngine = createEngine(modelFile, allowGpu = false)
+            engine = cpuEngine
+            runConversation(cpuEngine, prompt)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (responseRejected: IncompleteLocalModelResponseException) {
+            throw responseRejected
+        } catch (error: OutOfMemoryError) {
+            releaseFailedEngine()
+            throw IllegalStateException(
+                "The GPU path failed and Android did not have enough memory for the CPU fallback. " +
+                    "Close memory-heavy apps, then retry. The verified model remains installed.",
+                error
+            )
+        } catch (error: LinkageError) {
+            releaseFailedEngine()
+            throw IllegalStateException(
+                "A native inference library required for the CPU fallback is unavailable on this device.",
+                error
+            )
+        } catch (error: Exception) {
+            releaseFailedEngine()
+            throw IllegalStateException(
+                "The Adreno GPU path failed and the CPU fallback could not complete: ${error.message ?: "local inference failed"}",
+                error
+            )
+        }
+    }
+
+    private fun releaseFailedEngine() {
+        val failedEngine = engine ?: return
+        failedEngine.close()
+        engine = null
+        activeBackend = null
+    }
+
+    private suspend fun runConversation(activeEngine: Engine, prompt: String): String {
+        latestDecodedTokenCount = null
+        val conversationConfig = ConversationConfig(
+            systemInstruction = Contents.of(JarvisCoreCharter.systemInstruction(prompt)),
+            initialMessages = emptyList(),
+            maxOutputToken = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS,
+            // Keep Qwen3's reasoning channel enabled, but cap the budget so this
+            // device can finish a useful answer without an unbounded decode.
+            channels = listOf(
+                Channel(
+                    channelName = JarvisLocalModelPolicy.QWEN3_THOUGHT_CHANNEL_NAME,
+                    start = JarvisLocalModelPolicy.QWEN3_THOUGHT_CHANNEL_START,
+                    end = JarvisLocalModelPolicy.QWEN3_THOUGHT_CHANNEL_END
+                )
+            ),
+            thinkingConfig = ThinkingConfig(enableThinking = true, thinkingTokenBudget = THINKING_TOKEN_BUDGET),
+            prefillPrefaceOnInit = false
+        )
+        val conversation = activeEngine.createConversation(conversationConfig)
+        val callbackFinished = CompletableDeferred<Unit>()
+        val response = StringBuilder()
+        var finishReason: String? = null
+        var ownershipTransferred = false
+
+        try {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                if (!continuation.isActive) {
+                    callbackFinished.complete(Unit)
+                    return@suspendCancellableCoroutine
+                }
+                try {
+                    // Use the callback API directly. The upstream Flow adapter's
+                    // awaitClose cleanup is empty in LiteRT-LM 0.21.0, so cancelling
+                    // collect() alone does not cancel native inference.
+                    conversation.sendMessageStream(prompt, object : MessageCallback {
+                        override fun onMessage(message: Message) {
+                            if (!continuation.isActive) return
+                            message.finishReason?.let { finishReason = it }
+                            if (message.role == Role.MODEL) {
+                                response.append(message.toString())
+                            }
+                        }
+
+                        override fun onDone() {
+                            callbackFinished.complete(Unit)
+                            if (continuation.isActive) continuation.resume(Unit)
+                        }
+
+                        override fun onError(throwable: Throwable) {
+                            callbackFinished.complete(Unit)
+                            if (continuation.isActive) continuation.resumeWithException(throwable)
+                        }
+                    })
+                } catch (error: Throwable) {
+                    callbackFinished.complete(Unit)
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                }
+            }
+
+            check(callbackFinished.isCompleted) {
+                "LiteRT-LM returned before its native completion callback."
+            }
+            // v0.21.0 uses "stop" for both natural EOS and maxOutputToken exhaustion.
+            // BenchmarkInfo is the supported Kotlin API which reports the decode-token count.
+            val decodedTokenCount = conversation.getBenchmarkInfo().lastDecodeTokenCount
+            latestDecodedTokenCount = decodedTokenCount
+            JarvisLocalModelPolicy.requireCompleteTurn(
+                finishReason = finishReason,
+                decodedTokenCount = decodedTokenCount,
+                maxOutputTokens = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS
+            )
+            return response.toString().trim().also { answer ->
+                check(answer.isNotBlank()) { "The local model returned an empty response." }
+            }
+        } catch (cancelled: CancellationException) {
+            // Cancellation must reach the native runtime, and the conversation
+            // must remain alive until its terminal callback confirms the stream ended.
+            val completed = withContext(NonCancellable + inferenceDispatcher) {
+                runCatching { conversation.cancelProcess() }
+                withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
+                    callbackFinished.await()
+                    true
+                } ?: false
+            }
+            if (!completed) {
+                // Keep ownership so neither a new turn nor Engine.close() can race
+                // a native stream whose cancellation has not been acknowledged.
+                pendingConversation = conversation
+                pendingConversationCompletion = callbackFinished
+                ownershipTransferred = true
+            }
+            throw cancelled
+        } finally {
+            if (!ownershipTransferred) {
+                check(callbackFinished.isCompleted) {
+                    "Refusing to close a LiteRT-LM conversation before native inference has stopped."
+                }
+                conversation.close()
+            }
+        }
+    }
+
+    private fun closeCompletedPendingConversation() {
+        val pending = pendingConversation ?: return
+        val completion = pendingConversationCompletion
+        check(completion?.isCompleted == true) {
+            "A previous offline inference is still stopping. JARVIS will not start another turn until native cancellation completes."
+        }
+        pending.close()
+        pendingConversation = null
+        pendingConversationCompletion = null
+    }
+
+    suspend fun shutdown() {
+        lock.withLock {
+            withContext(inferenceDispatcher) {
+                val pending = pendingConversation
+                if (pending != null) {
+                    val completion = checkNotNull(pendingConversationCompletion)
+                    if (!completion.isCompleted) {
+                        pending.cancelProcess()
+                        val completed = withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
+                            completion.await()
+                            true
+                        } ?: false
+                        check(completed) {
+                            "Native inference cancellation is not yet confirmed. The local engine remains open to avoid unsafe cleanup."
+                        }
+                    }
+                    pending.close()
+                    pendingConversation = null
+                    pendingConversationCompletion = null
+                }
+
+                val currentEngine = engine
+                currentEngine?.close()
+                engine = null
+                activeBackend = null
+                currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
+                    LocalModelStatus.READY
+                } else {
+                    LocalModelStatus.NOT_DOWNLOADED
+                }
+            }
+        }
+    }
+
+    private suspend fun createEngine(modelFile: File, allowGpu: Boolean = true): Engine {
+        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memory = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
+        val choice = JarvisLocalModelPolicy.chooseBackend(
+            totalRamBytes = memory.totalMem,
+            availableRamBytes = memory.availMem,
+            lowMemory = memory.lowMemory,
+            allowGpu = allowGpu
+        )
+
+        return when (choice) {
+            JarvisLocalModelPolicy.BackendChoice.GPU -> {
+                try {
+                    createEngineWithBackend(
+                        modelFile = modelFile,
+                        backend = Backend.GPU(),
+                        backendName = GPU_BACKEND
+                    )
+                } catch (gpuInitializationFailure: OutOfMemoryError) {
+                    createCpuFallbackAfterGpuInitializationFailure(modelFile, activityManager, gpuInitializationFailure)
+                } catch (gpuInitializationFailure: LinkageError) {
+                    createCpuFallbackAfterGpuInitializationFailure(modelFile, activityManager, gpuInitializationFailure)
+                } catch (gpuInitializationFailure: Exception) {
+                    createCpuFallbackAfterGpuInitializationFailure(modelFile, activityManager, gpuInitializationFailure)
+                }
+            }
+            JarvisLocalModelPolicy.BackendChoice.CPU ->
+                createEngineWithBackend(
+                    modelFile = modelFile,
+                    backend = Backend.CPU(threadCount = CPU_THREADS),
+                    backendName = CPU_BACKEND
+                )
+            JarvisLocalModelPolicy.BackendChoice.REJECT ->
+                error(
+                    "JARVIS needs sufficient Android-reported memory to load the high-quality Qwen3 1.7B model. " +
+                        "The GPU path requires at least 2 GiB Android-reported available RAM; CPU fallback requires 4 GiB. " +
+                        "Close memory-heavy apps and retry. Memory extension is not counted toward the device's total system RAM."
+                )
+        }
+    }
+
+    private suspend fun createCpuFallbackAfterGpuInitializationFailure(
+        modelFile: File,
+        activityManager: ActivityManager,
+        gpuFailure: Throwable
+    ): Engine {
+        val refreshedMemory = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
+        return when (JarvisLocalModelPolicy.chooseBackend(
+            totalRamBytes = refreshedMemory.totalMem,
+            availableRamBytes = refreshedMemory.availMem,
+            lowMemory = refreshedMemory.lowMemory,
+            allowGpu = false
+        )) {
+            JarvisLocalModelPolicy.BackendChoice.CPU ->
+                createEngineWithBackend(
+                    modelFile = modelFile,
+                    backend = Backend.CPU(threadCount = CPU_THREADS),
+                    backendName = CPU_BACKEND
+                )
+            else -> throw IllegalStateException(
+                "The Adreno GPU backend could not initialize, and Android reports insufficient available RAM for the CPU fallback. " +
+                    "Close memory-heavy apps and retry.",
+                gpuFailure
+            )
+        }
+    }
+
+    private suspend fun createEngineWithBackend(
+        modelFile: File,
+        backend: Backend,
+        backendName: String
+    ): Engine {
+        val cacheDirectory = File(appContext.cacheDir, "litertlm-cache")
+        check(cacheDirectory.mkdirs() || cacheDirectory.isDirectory) {
+            "Could not create the LiteRT-LM cache directory."
+        }
+        val created = Engine(
+            EngineConfig(
+                modelPath = modelFile.absolutePath,
+                backend = backend,
+                maxNumTokens = MAX_CONTEXT_TOKENS,
+                cacheDir = cacheDirectory.absolutePath
+            )
+        )
+        // LiteRT-LM's v0.21.0 BenchmarkInfo exposes the decoded-token count
+        // needed to distinguish natural "stop" from output-budget exhaustion.
+        // enableBenchmark is process-global and is read synchronously by initialize().
+        // JARVIS owns all of its LiteRT-LM Engine construction on the same serial
+        // inference dispatcher, so scope the flag to this initialization only.
+        val previousBenchmarkSetting = ExperimentalFlags.enableBenchmark
+        try {
+            ExperimentalFlags.enableBenchmark = true
+            // Engine.close() is invalid when initialize() throws. Publish the
+            // engine only after initialization succeeds and never close a failed init.
+            created.initialize()
+        } finally {
+            ExperimentalFlags.enableBenchmark = previousBenchmarkSetting
+        }
+        activeBackend = backendName
+        return created
+    }
+
+    private companion object {
+        private const val CPU_THREADS = 4
+        private const val MAX_CONTEXT_TOKENS = 2_048
+        private const val THINKING_TOKEN_BUDGET = 128
+        private const val CANCEL_WAIT_TIMEOUT_MS = 15_000L
+        private const val MAX_PROMPT_CHARS = 6_000
+        private const val GPU_BACKEND = "GPU (Adreno/OpenCL)"
+        private const val CPU_BACKEND = "CPU (XNNPACK)"
+
+    }
+}

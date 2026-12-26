@@ -1,0 +1,52 @@
+package com.manekdm13.jarvis
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class LiteRtLocalAiProviderTest {
+    private class IsolatedAppContext(
+        base: Context,
+        private val isolatedFilesDir: File
+    ) : ContextWrapper(base) {
+        override fun getApplicationContext(): Context = this
+        override fun getFilesDir(): File = isolatedFilesDir
+    }
+
+    @Test
+    fun offlineProviderReportsMissingModelWithoutStartingRuntimeOrNetwork() = runBlocking {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val isolatedFilesDir = File(base.cacheDir, "local-ai-provider-test-${System.nanoTime()}")
+        assertTrue(isolatedFilesDir.mkdirs())
+        val context = IsolatedAppContext(base, isolatedFilesDir)
+        val provider = LiteRtLocalAiProvider(context)
+        try {
+            assertFalse(provider.isModelInstalled())
+            assertEquals(LocalModelStatus.NOT_DOWNLOADED, provider.status)
+
+            val failure = runCatching { provider.generate("Hello, JARVIS.") }.exceptionOrNull()
+            assertTrue(failure?.message.orEmpty(), failure is IllegalStateException)
+            assertTrue(failure?.message.orEmpty().contains("not installed"))
+            assertEquals(LocalModelStatus.FAILED, provider.status)
+        } finally {
+            provider.shutdown()
+            isolatedFilesDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun modelCatalogHasBoundedPinnedArtifactMetadata() {
+        assertEquals("Qwen3 1.7B (INT8)", JarvisLocalModelManager.MODEL_DISPLAY_NAME)
+        assertEquals("1.63 GiB", JarvisLocalModelManager.MODEL_SIZE_LABEL)
+        assertEquals(1_754_890_240L, JarvisLocalModelManager.EXPECTED_BYTES)
+    }
+}

@@ -10,14 +10,22 @@ JARVIS remains one Android application. The embedded Python interpreter is packa
 - CI installs Python 3.13 in both the APK build and Android emulator jobs. Chaquopy source bytecode compilation is required rather than silently falling back to on-device compilation, so a missing or mismatched build interpreter fails the build early.
 - This build-time Python requirement does not add a Termux or Python installation requirement to the owner's phone. The Python runtime remains bundled inside the APK.
 
-## Trust boundary
+## Trust model — in-process trusted code, not a sandbox
 
-- Kotlin owns Android APIs, app permissions, Accessibility, Notification Listener access, Android Keystore, encrypted task/memory storage, and consequential-action approvals.
-- Python is an in-process local computation/orchestration engine. Its input and output are bounded JSON messages with schema version and request ID.
-- The initial Python module uses only the standard library and exposes a fixed operation allowlist: `health` and a bounded arithmetic `calculate` operation.
-- The calculator parses Python's AST and interprets only numeric literals, parentheses, unary plus/minus, and a small set of arithmetic operators. It never uses `eval`, `exec`, arbitrary imports, shell commands, filesystem access, or network requests.
-- The Kotlin bridge refuses to run on Android's main thread, serializes access to the embedded interpreter, checks input/output size, and validates response schema and request identity.
-- The calculator is registered as a non-consequential local tool in JARVIS's existing specialist tool registry. It does not grant new Android permissions or perform phone actions.
+Chaquopy explicitly runs Python inside the Android app process; it is not a separate security principal. Its documented bridge can call Java APIs, and its Python runtime can read bundled data files and write to its app-private home directory. Therefore Python shares the app's process identity and must be treated as trusted first-party code. The Kotlin/Python JSON contract is an interface and code-review boundary, not OS-level isolation.
+
+Official references:
+- Chaquopy FAQ (in-process execution, interruption limits, file access): https://www.chaquo.com/chaquopy/doc/current/faq.html
+- Chaquopy Python API (Java classes and Python-to-Java interop): https://www.chaquo.com/chaquopy/doc/current/python.html
+- Chaquopy Java API (calling Python from Kotlin/Java): https://www.chaquo.com/chaquopy/doc/current/java.html
+
+Current restrictions and guarantees:
+- Kotlin is the sole intended owner of Android API usage, app permissions, Accessibility, Notification Listener access, Android Keystore, encrypted task/memory storage, and consequential-action approvals. This is an architectural rule enforced by reviewed first-party code; it is not a sandbox against malicious or compromised Python code.
+- Python receives bounded JSON messages with schema version and request ID. The Kotlin bridge enforces an operation allowlist, request/response byte limits, a background-thread requirement, response schema and request identity.
+- The current bundled Python module exposes only `health` and bounded arithmetic `calculate`. It imports a reviewed standard-library subset, parses arithmetic with Python's AST, and interprets only numeric literals, parentheses, unary plus/minus and a small set of arithmetic operators.
+- The current module source itself performs no network I/O, filesystem operations, subprocess execution, dynamic imports, `eval`, or `exec`. A host-side AST regression test guards the import list and rejects dangerous dynamic/file-execution calls. These checks keep the shipped first-party module narrow; they do not remove Python's underlying process privileges.
+- Never pass user-supplied or model-generated Python source to this interpreter, load modules from writable storage, add unreviewed third-party packages, or rely on the JSON allowlist to contain hostile Python code.
+- Genuinely untrusted code must run in a separately isolated execution environment with an independent security principal and explicit resource/egress limits, not in the embedded app interpreter. The calculator remains a non-consequential local tool and does not itself perform phone actions.
 
 ## Current limits
 

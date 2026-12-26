@@ -224,6 +224,85 @@ test("paired-device chat sends helpful answer guidance and applies device rate l
   } finally { globalThis.fetch = original; }
 });
 
+test("technical debugging requests prefer the configured OpenAI Responses provider", async () => {
+  const original = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedHeaders;
+  let capturedBody;
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedHeaders = new Headers(init?.headers);
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({
+      id: "resp_jarvis_test",
+      model: "gpt-6.3-astra",
+      status: "completed",
+      output: [{
+        id: "msg_jarvis_test",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "I found the Kotlin defect and prepared a safe diagnosis." }]
+      }]
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({
+      message: "Please debug this Kotlin coroutine and inspect the stack trace.",
+      history: "Previous debugging context."
+    }), env({ OPENAI_API_KEY: "test-openai-key", OPENAI_MODEL: "gpt-6.3-astra" }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(data.model, "gpt-6.3-astra");
+    assert.match(data.reply, /Kotlin defect/);
+    assert.equal(capturedUrl, "https://api.openai.com/v1/responses");
+    assert.equal(capturedHeaders.get("Authorization"), "Bearer test-openai-key");
+    assert.equal(capturedBody.store, false);
+    assert.equal(capturedBody.instructions.includes("Faizan"), true);
+    assert.match(capturedBody.input, /Previous debugging context/);
+    assert.match(capturedBody.input, /stack trace/);
+  } finally { globalThis.fetch = original; }
+});
+
+test("OpenAI defaults to the lower-cost GPT-6.2 Sol model when no model override is configured", async () => {
+  const original = globalThis.fetch;
+  let capturedBody;
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({
+      id: "resp_openai_default_model_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output: [{
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Default model is configured." }]
+      }]
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({
+      message: "Please debug this Android Kotlin stack trace."
+    }), env({ OPENAI_API_KEY: "test-openai-key", OPENAI_MODEL: undefined }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(capturedBody.model, "gpt-6.2-sol");
+  } finally { globalThis.fetch = original; }
+});
+
+test("OpenAI provider health is visible only as configuration and never exposes its key", async () => {
+  const res = await gatewayFetch(new Request("https://jarvis.example/v1/health"), env({
+    OPENAI_API_KEY: "test-openai-key",
+    OPENAI_MODEL: "gpt-6.3-astra"
+  }));
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.providers.openai, true);
+  assert.equal(JSON.stringify(data).includes("test-openai-key"), false);
+  assert.ok(data.providerHealth.some(item => item.provider === "openai"));
+});
+
 test("chat is throttled by paired-device identity", async () => {
   const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "device:android-ci-device" ? false : true }) } });
   const res = await gatewayFetch(request({ message: "hello" }), limitedEnv);

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">JARVIS</string>
-    <string name="jarvis_accessibility_description">Allows JARVIS to read visible screen text and carry out explicit user-requested navigation actions. JARVIS does not run hidden actions.</string>
+    <string name="jarvis_accessibility_description">Allows JARVIS to read visible, non-password screen text only when you explicitly ask, and to perform approved navigation actions. Generic taps that could send, submit, delete, pay or publish are blocked.</string>
 </resources>

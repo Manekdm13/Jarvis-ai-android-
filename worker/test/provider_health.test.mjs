@@ -153,3 +153,20 @@ test("isolate fallback wins over a stale readable D1 row after a failed write", 
     allowed: false, reason: "provider credentials or configuration need attention",
   });
 });
+
+
+test("OpenAI provider health is isolated by model and credential fingerprint", async () => {
+  const db = memoryDb();
+  const secret = "test-openai-secret-never-log";
+  const fingerprint = await providerConfigFingerprint("openai", "gpt-6.3-astra", secret);
+  await recordProviderFailure(db, "openai", fingerprint, new Error("OpenAI HTTP 429: rate limit"), 20_000);
+  assert.equal((await providerCanAttempt(db, "openai", fingerprint, 20_001)).allowed, false);
+  const summary = await providerHealthSummary(db, ["openai"], { openai: fingerprint }, 20_002);
+  assert.equal(summary[0].provider, "openai");
+  assert.equal(summary[0].status, "cooldown");
+  assert.equal(JSON.stringify(summary).includes(secret), false);
+  await recordProviderSuccess(db, "openai", fingerprint, 145, 80_001);
+  const recovered = await providerHealthSummary(db, ["openai"], { openai: fingerprint }, 80_002);
+  assert.equal(recovered[0].status, "healthy");
+  assert.equal(recovered[0].lastLatencyMs, 145);
+});
