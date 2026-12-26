@@ -4,12 +4,7 @@ on:
   push:
     branches:
       - "main"
-      - "integration/**"
-      - "feat/**"
-      - "fix/**"
-      - "docs/**"
-      - "test/**"
-      - "ci/**"
+
   pull_request:
     branches:
       - "main"
@@ -24,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-income-research-validation-${{ github.ref }}
+  group: jarvis-income-research-validation-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
