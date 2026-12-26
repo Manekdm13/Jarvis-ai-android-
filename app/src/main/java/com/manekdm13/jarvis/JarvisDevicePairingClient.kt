@@ -187,7 +187,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             }
             return result
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -295,7 +295,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             }
             return result
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -501,7 +501,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             }
             return result
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
