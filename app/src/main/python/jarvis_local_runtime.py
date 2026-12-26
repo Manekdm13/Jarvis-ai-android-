@@ -1,8 +1,13 @@
-"""Bounded, phone-local JARVIS tools.
+"""Bounded, first-party phone-local JARVIS tools.
 
-This module deliberately has no network, filesystem, subprocess, dynamic import,
-or arbitrary-code execution interface. Android remains the authority for all
-permissions, approvals, storage, and device actions.
+This source currently performs only bounded arithmetic and runtime-health
+operations. It does not itself perform network I/O, filesystem operations,
+subprocess execution, dynamic imports, or arbitrary-code execution.
+
+IMPORTANT: Chaquopy runs inside the Android app process. This module is trusted
+app code, not a sandbox or privilege boundary. Never execute user-supplied or
+model-generated Python source here. Android permission checks still apply to
+the app UID, and Python/Java interop must not be mistaken for isolation.
 """
 from __future__ import annotations
 
