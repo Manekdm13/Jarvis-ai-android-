@@ -76,6 +76,38 @@ For every material defect, design decision or new capability:
 
 **Regression obligations:** Fixed prompt suite, cold and warm turns, at least ten repeated turns, long-session thermal/battery run, and frame metrics around initialization. Do not infer success from model load alone.
 
+### JR-LITERT-GPU-007 — Adreno UI stalls and the limits of the public Kotlin API
+
+**Sources (checked against the pinned runtime and dated upstream reports):**
+- LiteRT-LM issue #4315, Android GPU initialization/frame stalls: https://github.com/google-ai-edge/LiteRT-LM/issues/4315
+- LiteRT-LM issue #3992, request for Kotlin GPU context priority: https://github.com/google-ai-edge/LiteRT-LM/issues/3992
+- LiteRT-LM v0.21.0 release: https://github.com/google-ai-edge/LiteRT-LM/releases/tag/v0.21.0
+- Exact v0.21.0 Kotlin API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Config.kt
+- Google AI Edge Gallery Android sample (Apache-2.0): https://github.com/google-ai-edge/gallery/blob/8f9a716bf518fd67a0dc288293e71fbc55cdb625/Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/llmchat/LlmChatModelHelper.kt
+
+**Finding:** Issue #4315 remained open at its 2026-12-03 update. Its reports on Adreno 830 and Adreno 740 used LiteRT-LM 0.18.0–0.19.1 and recorded severe frame gaps during GPU engine initialization; a later report also described system-wide GPU waits. Issue #3992 remained open at its 2026-12-22 update. It reports a low-priority JNI patch substantially reducing UI stalls in one Gemma test, but another contributor reports GPU initialization failures while low priority was enabled for Qwen 3.5 2B. A separate report describes an Adreno 740 production ANR using 0.17.1. These are valuable failure reports, not proof that the same defect occurs on Redmi's Adreno 610.
+
+LiteRT-LM v0.21.0 (released 2026-12-17) includes GPU memory/initialization improvements and callback/cancellation stability fixes. Its release notes do not explicitly state that issue #4315's RenderThread stall is resolved. The pinned v0.21.0 `Config.kt` confirms `Backend.GPU` is a parameterless Kotlin class; the native `gpu_context_low_priority` and `convert_weights_on_gpu` advanced settings are not exposed through the public Kotlin `EngineConfig` API. A private JNI/AAR patch would add a forked native supply-chain surface and can behave differently by model/backend.
+
+Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock around cancel/close because native cancellation racing close can crash. It also calls `cancelProcess()` before conversation close. JARVIS already applies the relevant lifecycle principle using a process-wide serial native dispatcher, explicit cancellation and terminal-callback confirmation. The sample was reviewed as a reference; no source file was copied wholesale.
+
+**JARVIS application:** Keep LiteRT-LM 0.21.0 pinned. Do not add private JNI changes or set undocumented GPU flags. Keep the device-only `FrameMetrics` probe and use Perfetto when it reports a gap above 50 ms. On the Redmi Note 13 4G, record actual backend, cold initialization, frame gaps, system-wide jank, PSS, available RAM, latency, thermal state and battery impact. If GPU behavior fails acceptance, make an evidence-based backend/activation decision; do not claim the model is device-qualified merely because it loads.
+
+**Regression obligations:** Run the cold-init frame probe and repeated warm inference on the physical Redmi, distinguish app frame stalls from system-wide GPU waits, compare GPU and CPU paths under the same prompt suite, and capture Perfetto evidence for every gap above the target. Re-check this upstream issue and release notes before changing the pinned runtime.
+
+### JR-LITERT-OUTPUT-008 — The `stop` finish reason is ambiguous at the output-token limit
+
+**Sources:**
+- LiteRT-LM v0.21.0 Message API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Message.kt
+- LiteRT-LM v0.21.0 Conversation API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Conversation.kt
+- LiteRT-LM v0.21.0 Benchmark API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Benchmark.kt
+
+**Finding:** The upstream API documents `finishReason = "stop"` as either natural completion or reaching `maxOutputToken`; `"max_tokens"` separately means the engine context window was filled. JARVIS currently rejects a missing reason and `max_tokens`, but a `stop` result alone cannot prove that a 384-token output budget was not exhausted. The experimental `Conversation.getBenchmarkInfo()` exposes decoded-token counts only when the engine was created with the experimental benchmark flag. That flag is process-global and must not be enabled casually without a concurrency/overhead assessment.
+
+**JARVIS application:** Treat output-budget exhaustion detection as an unresolved response-quality issue. Do not claim the current finish-reason check proves every response is complete. Evaluate a version-pinned, measured token-count strategy or a supported upstream API; do not infer completeness from character count or silently enable a global experimental flag.
+
+**Regression obligations:** Add a policy test for natural stop, context cutoff, and output-budget exhaustion once a reliable signal is chosen. Confirm that incomplete answers are surfaced as truncated/retryable rather than presented as complete.
+
 ### JR-PYTHON-CHAQUOPY-005 — Python/Kotlin bridge, cancellation and threading
 
 **Sources:**
@@ -113,7 +145,8 @@ For every material defect, design decision or new capability:
 
 ## Research gaps to keep active
 
-- Physical Redmi GPU initialization and frame pacing on Adreno 610.
+- Physical Redmi GPU initialization and frame pacing on Adreno 610; upstream low-priority settings are not yet a safe public Kotlin workaround.
+- Reliable distinction between natural `stop` and output-token-limit completion in LiteRT-LM v0.21.0.
 - LiteRT-LM conversation cancellation and native resource cleanup under lifecycle changes.
 - Model downloader redirect policy, timeouts, storage exhaustion and atomic-install crash recovery.
 - Offline-only race tests across every network-owning subsystem.
@@ -123,4 +156,5 @@ For every material defect, design decision or new capability:
 
 ## Change log
 
+- 2026-12-26: Added version-pinned GPU issue research (#4315/#3992), reviewed the Apache-2.0 Google AI Edge Gallery lifecycle sample, documented why private JNI GPU workarounds are not accepted, and recorded the unresolved LiteRT-LM output-limit finish-reason ambiguity.
 - 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor, failed-initialization close correction, and native cancelProcess/terminal-callback handling in the offline provider, with executor-confinement tests. Added task-scoped runtime research cards for LiteRT-LM, GitHub Actions concurrency, Android profiling, Chaquopy/Python bridge and Android process lifecycle, with relevance/trust tests. Added model-delivery and broader evidence cards to this playbook and the research-to-code protocol to JARVIS's core charter.
