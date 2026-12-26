@@ -60,6 +60,99 @@ class JarvisOfflineNetworkBoundaryTest {
 
 
     @Test
+    fun offlineModeSwitchDoesNotWaitForAndCancelsAnInFlightSocketConnect() {
+        val preferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val connectEntered = CountDownLatch(1)
+        val releaseConnect = CountDownLatch(1)
+        val disconnectCalled = CountDownLatch(1)
+        val modeSaveFinished = CountDownLatch(1)
+        val workerFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val connection = BlockingConnectConnection(
+            URL("https://example.invalid/"),
+            connectEntered,
+            releaseConnect,
+            disconnectCalled
+        )
+        try {
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
+            val requestThread = Thread {
+                try {
+                    JarvisAiModePreferences.connectAdmittedNetworkRequest(
+                        context,
+                        "Gateway request",
+                        connection
+                    )
+                } catch (error: Throwable) {
+                    workerFailure.set(error)
+                }
+            }
+            requestThread.start()
+            assertTrue("The simulated socket connect did not start.", connectEntered.await(5, TimeUnit.SECONDS))
+
+            val modeSwitchThread = Thread {
+                try {
+                    JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+                } catch (error: Throwable) {
+                    workerFailure.compareAndSet(null, error)
+                } finally {
+                    modeSaveFinished.countDown()
+                }
+            }
+            modeSwitchThread.start()
+
+            assertTrue(
+                "Offline-only mode waited for blocking socket connection establishment.",
+                modeSaveFinished.await(2, TimeUnit.SECONDS)
+            )
+            assertTrue(
+                "Offline-only did not disconnect the admitted socket.",
+                disconnectCalled.await(1, TimeUnit.SECONDS)
+            )
+            requestThread.join(5_000)
+            modeSwitchThread.join(5_000)
+            assertTrue("The cancelled request thread did not finish.", !requestThread.isAlive)
+            val failure = workerFailure.get()
+            assertTrue(
+                "The cancelled request was not rejected before returning to its caller: $failure",
+                failure is IllegalStateException && failure.message.orEmpty().contains("Offline-only")
+            )
+        } finally {
+            releaseConnect.countDown()
+            val editor = preferences.edit()
+            if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
+            editor.commit()
+        }
+    }
+
+    private class BlockingConnectConnection(
+        url: URL,
+        private val connectEntered: CountDownLatch,
+        private val releaseConnect: CountDownLatch,
+        private val disconnectCalled: CountDownLatch
+    ) : HttpURLConnection(url) {
+        override fun connect() {
+            connectEntered.countDown()
+            check(releaseConnect.await(5, TimeUnit.SECONDS)) {
+                "Test did not release the simulated socket connection."
+            }
+            connected = true
+        }
+
+        override fun disconnect() {
+            connected = false
+            disconnectCalled.countDown()
+            releaseConnect.countDown()
+        }
+
+        override fun usingProxy(): Boolean = false
+    }
+
+    @Test
     fun offlineModeSwitchDoesNotWaitForAnAdmittedGatewayResponse() {
         val preferences = context.getSharedPreferences(
             JarvisAiModePreferences.PREFERENCES_NAME,
