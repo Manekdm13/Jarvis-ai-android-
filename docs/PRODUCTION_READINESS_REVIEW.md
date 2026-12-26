@@ -176,15 +176,17 @@ Every confirmed finding must record:
 - **Evidence:** pinned LiteRT-LM v0.21.0 `Message.kt` documents `finishReason`; `max_tokens` specifically means the context window cut off the response. The terminal stream message carries the finish reason. `Message.toString()` returns primary contents, while auxiliary channels such as `thought` are exposed separately through `Message.channels`.
 - **Correction:** collect the terminal finish reason; reject missing completion markers and `max_tokens` truncation. Preserve the existing primary-content-only rendering so the auxiliary thought channel is not included in the visible answer.
 - **Correction commits:** `662f4d116a68c451c8d4fec56e65663c0b560c7e` and `a916be73bda24b127410b8bbafb82996b7c004fe`; regression tests in `e8c551faed05b799f2fb6e0ebb4cf61ca6113de6`.
-- **Acceptance tests:** `contextWindowTruncationIsNotAcceptedAsACompleteAnswer`, `missingTerminalFinishReasonFailsClosed`, and `normalAndFutureTerminalReasonsRemainAccepted`. Added; awaiting CI.
+- **Residual gap:** v0.21.0 `Message.kt` documents `finishReason="stop"` as either natural completion or reaching `maxOutputToken`. JARVIS currently accepts `stop`, so its current terminal check does not prove that a 384-token output budget was not exhausted. The upstream `Conversation.getBenchmarkInfo()` can expose decoded-token counts only when the process-global experimental benchmark flag was enabled at engine creation. That global flag has not been enabled because its concurrency and overhead implications have not been qualified. This is an unresolved response-quality risk, not a completed acceptance criterion.
+- **Acceptance tests:** `contextWindowTruncationIsNotAcceptedAsACompleteAnswer`, `missingTerminalFinishReasonFailsClosed`, and `normalAndFutureTerminalReasonsRemainAccepted` are present. The last test only confirms the current policy's acceptance of `stop`; it does not resolve the output-budget ambiguity. Exact-head CI is pending.
 
-### Latest exact-head state
+### Latest exact-head state — 2026-12-26
 
-- PR #377 current source/test head before this ledger update: `e8c551faed05b799f2fb6e0ebb4cf61ca6113de6`; the PR remains open/draft and stacked on PR #376 head `22f99fe9ed76bf5f0389bbb9c837355e546c002e`.
-- The updater process-death recovery test, atomic Offline-only admission test, model integrity readiness tests, and model stream completion tests are now present. None is yet claimed CI-verified on this exact head.
-- Android workflow 6141 (run `51927018050`) was queued for the prior documentation head `02e29454ed0783c7a6c3466dbe3dccab9de9da97`; this does not validate subsequent code changes. A new workflow for the exact latest code must complete.
-- Previous workflow 6113 completed build, Worker type-check and live integration successfully, but its emulator smoke test remained in progress at the last poll. It predates all new updater/model corrections.
-- Both PRs remain drafts. No merge, deployment, release, paid activation, production access or device installation was performed.
+- PR #377 is open and draft, targeting `main`, at exact head `1f2f33b67eb0fd0b078268ec285a0c8cc2f76356`. PR #376 (`22f99fe9ed76bf5f0389bbb9c837355e546c002e`) is closed and merged.
+- The current PR includes the pinned-model downloader URL restriction, Offline-only exception tests, model integrity readiness tests, LiteRT-LM stream lifecycle tests, GPU frame probe, and updated upstream research/production review. The exception now connects only to the exact immutable Hugging Face model path; an alternate host is rejected before connection.
+- Exact-head GitHub Actions at this snapshot: Android run `51959551708` pending; Firecracker run `51959551652` pending; Income Worker run `51959551662` queued. No exact-head pass is claimed and no combined status checks have been reported yet.
+- Earlier Firecracker run `51958196452` completed all three jobs successfully on older commit `cffdd5556c32b8442ecd50c068bda03e43d66fc7`; it is not evidence for the current exact head.
+- Physical Redmi Note 13 4G inference, Adreno frame pacing, thermal/battery behavior, speech-language-pack support and HyperOS lifecycle are not yet qualified.
+- No merge, deployment, release, paid activation, production access or device installation was performed.
 
 
 
