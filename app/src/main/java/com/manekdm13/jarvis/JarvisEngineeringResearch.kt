@@ -58,8 +58,9 @@ internal object JarvisEngineeringResearch {
                         "interrupt arbitrary Python code. CPython's GIL limits simultaneous Python-bytecode " +
                         "execution, so avoid multiplying CPU-bound Python threads. Keep Android permissions and " +
                         "device actions in Kotlin, pass bounded typed data across the bridge, and break cross-language " +
-                        "reference cycles. Non-Java/non-Python-created threads which call Java APIs must detach " +
-                        "from the JVM before exit. Sources: https://www.chaquo.com/chaquopy/doc/current/faq.html ; " +
+                        "reference cycles. Never treat embedded Python as a sandbox: model-generated or " +
+                        "otherwise untrusted source must run only in the separately constrained guest. " +
+                        "Non-Java/non-Python-created threads which call Java APIs must detach from the JVM before exit. Sources: https://www.chaquo.com/chaquopy/doc/current/faq.html ; " +
                         "https://www.chaquo.com/chaquopy/doc/current/cross.html ; " +
                         "https://www.chaquo.com/chaquopy/doc/current/python.html"
                 )
