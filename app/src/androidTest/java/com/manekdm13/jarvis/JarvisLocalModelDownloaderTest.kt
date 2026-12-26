@@ -200,6 +200,48 @@ class JarvisLocalModelDownloaderTest {
         }
     }
 
+    @Test
+    fun oversizedStreamIsRejectedAndNeverInstalled() = runBlocking {
+        withFixture { context ->
+            val bytes = "expected-model".toByteArray()
+            val oversized = bytes + byteArrayOf(0x7f)
+            val connection = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_OK,
+                oversized,
+                declaredLength = -1L
+            )
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { connection })
+            }.exceptionOrNull()
+            assertNotNull(error)
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+            assertFalse(partialFile(context).exists())
+        }
+    }
+
+    @Test
+    fun corruptedResumePrefixIsCaughtByTheFinalArtifactHash() = runBlocking {
+        withFixture { context ->
+            val bytes = "trusted-prefix-and-server-suffix".toByteArray()
+            val prefixLength = 7
+            val corruptPrefix = bytes.copyOfRange(0, prefixLength).also { it[0] = (it[0].toInt() xor 0x01).toByte() }
+            val partial = partialFile(context).apply { writeBytes(corruptPrefix) }
+            val connection = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_PARTIAL,
+                bytes.copyOfRange(prefixLength, bytes.size),
+                headers = mapOf("Content-Range" to "bytes $prefixLength-${bytes.size - 1}/${bytes.size}")
+            )
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { connection })
+            }.exceptionOrNull()
+            assertNotNull(error)
+            assertFalse(partial.exists())
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+        }
+    }
+
     private suspend fun withFixture(block: suspend (Context) -> Unit) {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(base.cacheDir, "model-downloader-test-${System.nanoTime()}")
