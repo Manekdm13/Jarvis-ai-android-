@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -56,6 +58,100 @@ class JarvisOfflineNetworkBoundaryTest {
         }
     }
 
+
+    @Test
+    fun offlineModeSwitchDoesNotWaitForAnAdmittedGatewayResponse() {
+        val preferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val connectEntered = CountDownLatch(1)
+        val responseEntered = CountDownLatch(1)
+        val releaseResponse = CountDownLatch(1)
+        val modeSaveFinished = CountDownLatch(1)
+        val workerFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val connection = BlockingResponseConnection(
+            URL("https://example.invalid/"),
+            connectEntered,
+            responseEntered,
+            releaseResponse
+        )
+        try {
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
+            val requestThread = Thread {
+                try {
+                    JarvisAiModePreferences.connectAdmittedNetworkRequest(
+                        context,
+                        "Gateway request",
+                        connection
+                    )
+                    // Simulate a slow remote server after the socket is established.
+                    connection.responseCode
+                } catch (error: Throwable) {
+                    workerFailure.compareAndSet(null, error)
+                }
+            }
+            requestThread.start()
+            assertTrue("Socket admission did not connect.", connectEntered.await(5, TimeUnit.SECONDS))
+            assertTrue("The simulated response did not start.", responseEntered.await(5, TimeUnit.SECONDS))
+
+            val modeSwitchThread = Thread {
+                try {
+                    JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+                } catch (error: Throwable) {
+                    workerFailure.compareAndSet(null, error)
+                } finally {
+                    modeSaveFinished.countDown()
+                }
+            }
+            modeSwitchThread.start()
+
+            assertTrue(
+                "Offline-only mode waited for a remote response after socket admission.",
+                modeSaveFinished.await(2, TimeUnit.SECONDS)
+            )
+            assertTrue("The remote response should still be blocked for this assertion.", releaseResponse.count == 1L)
+
+            releaseResponse.countDown()
+            requestThread.join(5_000)
+            modeSwitchThread.join(5_000)
+            assertTrue("The request thread did not finish.", !requestThread.isAlive)
+            workerFailure.get()?.let { throw AssertionError("Network worker failed.", it) }
+        } finally {
+            releaseResponse.countDown()
+            val editor = preferences.edit()
+            if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
+            editor.commit()
+        }
+    }
+
+    private class BlockingResponseConnection(
+        url: URL,
+        private val connectEntered: CountDownLatch,
+        private val responseEntered: CountDownLatch,
+        private val releaseResponse: CountDownLatch
+    ) : HttpURLConnection(url) {
+        override fun connect() {
+            connectEntered.countDown()
+            connected = true
+        }
+
+        override fun getResponseCode(): Int {
+            responseEntered.countDown()
+            check(releaseResponse.await(5, TimeUnit.SECONDS)) {
+                "Test did not release the simulated remote response."
+            }
+            return HttpURLConnection.HTTP_OK
+        }
+
+        override fun disconnect() {
+            connected = false
+        }
+
+        override fun usingProxy(): Boolean = false
+    }
 
     @Test
     fun offlineModeSwitchWaitsForAnAdmittedGatewayNetworkStartToFinish() {
