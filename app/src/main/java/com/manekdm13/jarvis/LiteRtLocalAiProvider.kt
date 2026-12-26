@@ -20,7 +20,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import java.io.File
 import java.util.concurrent.Executors
 
-private object LiteRtLmInferenceThread {
+internal object LiteRtLmInferenceThread {
     // Process-wide single-thread owner: Mutex alone serializes callers but does
     // not guarantee that coroutine resumptions use the same native thread.
     val dispatcher = Executors.newSingleThreadExecutor { runnable ->
