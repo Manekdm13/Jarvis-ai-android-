@@ -81,6 +81,19 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
+    fun explicitOwnerStartedModelDownloadIsAllowedInOfflineOnly() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "explicit-offline-model-download".toByteArray()
+            val connection = FakeConnection(URL(TEST_URL), HttpURLConnection.HTTP_OK, bytes)
+            val installed = JarvisLocalModelManager.downloadArtifact(
+                context, spec(bytes), { connection }
+            )
+            assertTrue(connection.wasConnected)
+            assertArrayEquals(bytes, installed.readBytes())
+        }
+    }
+
+    @Test
     fun validRangeResponseResumesTheExistingPrefix() = runBlocking {
         withFixture { context ->
             val bytes = "jarvis-resumable-test-payload".toByteArray()
@@ -313,7 +326,10 @@ class JarvisLocalModelDownloaderTest {
         }
     }
 
-    private suspend fun withFixture(block: suspend (Context) -> Unit) {
+    private suspend fun withFixture(
+        mode: AiMode = AiMode.AUTO,
+        block: suspend (Context) -> Unit
+    ) {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(base.cacheDir, "model-downloader-test-${System.nanoTime()}")
         assertTrue(root.mkdirs())
@@ -324,7 +340,7 @@ class JarvisLocalModelDownloaderTest {
         val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
         val context = IsolatedContext(base, root)
         try {
-            check(preferences.edit().putString(JarvisAiModePreferences.MODE_KEY, AiMode.AUTO.name).commit())
+            check(preferences.edit().putString(JarvisAiModePreferences.MODE_KEY, mode.name).commit())
             block(context)
         } finally {
             val editor = preferences.edit()
