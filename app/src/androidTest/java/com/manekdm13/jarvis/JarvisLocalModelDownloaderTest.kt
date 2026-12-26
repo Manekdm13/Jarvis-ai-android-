@@ -165,6 +165,69 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
+    fun rangeHeaderIsPreservedAcrossAnApprovedCdnRedirect() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "resume-across-cdn-redirect".toByteArray()
+            val prefixLength = 7
+            partialFile(context).writeBytes(bytes.copyOfRange(0, prefixLength))
+            val cdnUrl = URL("https://transfer.xethub.hf.co/storage/chunk?signature=test")
+            val redirect = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_MOVED_TEMP,
+                byteArrayOf(),
+                headers = mapOf("Location" to cdnUrl.toExternalForm())
+            )
+            val cdn = FakeConnection(
+                cdnUrl,
+                HttpURLConnection.HTTP_PARTIAL,
+                bytes.copyOfRange(prefixLength, bytes.size),
+                headers = mapOf("Content-Range" to "bytes $prefixLength-${bytes.size - 1}/${bytes.size}")
+            )
+            val installed = JarvisLocalModelManager.downloadArtifact(
+                context,
+                spec(bytes),
+                { url ->
+                    when (url.toExternalForm()) {
+                        TEST_URL -> redirect
+                        cdnUrl.toExternalForm() -> cdn
+                        else -> error("Unexpected download URL: $url")
+                    }
+                }
+            )
+
+            assertEquals("bytes=$prefixLength-", redirect.getRequestProperty("Range"))
+            assertEquals("bytes=$prefixLength-", cdn.getRequestProperty("Range"))
+            assertArrayEquals(bytes, installed.readBytes())
+        }
+    }
+
+    @Test
+    fun modelDownloadAllowlistUsesExactHttpsHostsAndRejectsCredentialsOrCustomPorts() {
+        assertTrue(JarvisLocalModelManager.isAllowedModelDownloadUrl(URL(TEST_URL)))
+        assertTrue(JarvisLocalModelManager.isAllowedModelDownloadUrl(
+            URL("https://cas-server.xethub.hf.co/model/payload")
+        ))
+        assertFalse(JarvisLocalModelManager.isAllowedModelDownloadUrl(
+            URL("https://huggingface.co.evil.com/litert-community/model/resolve/revision/file?download=true")
+        ))
+        assertFalse(JarvisLocalModelManager.isAllowedModelDownloadUrl(
+            URL("https://cdn-lfs-us-1.hf.co.evil.com/model/payload")
+        ))
+        assertFalse(JarvisLocalModelManager.isAllowedModelDownloadUrl(
+            URL("http://cdn-lfs-us-1.hf.co/model/payload")
+        ))
+        assertFalse(JarvisLocalModelManager.isAllowedModelDownloadUrl(
+            URL("https://user@cdn-lfs-us-1.hf.co/model/payload")
+        ))
+        assertFalse(JarvisLocalModelManager.isAllowedModelDownloadUrl(
+            URL("https://cdn-lfs-us-1.hf.co:444/model/payload")
+        ))
+        assertFalse(JarvisLocalModelManager.isAllowedModelDownloadUrl(
+            URL("https://huggingface.co/other-repository/file?download=true")
+        ))
+    }
+
+    @Test
     fun redirectToUnapprovedHostIsRejectedBeforeOpeningSecondSocket() = runBlocking {
         withFixture(AiMode.OFFLINE_ONLY) { context ->
             val bytes = "must-not-download".toByteArray()
