@@ -29,6 +29,9 @@ internal object JarvisLocalModelManager {
     private const val EXPECTED_SHA256 = "e40599625f3e446d6522674586a40566d6a3a117af608f6e9ea46ac86d326461"
     private const val DOWNLOAD_URL =
         "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm?download=true"
+    private const val MODEL_DOWNLOAD_HOST = "huggingface.co"
+    private const val MODEL_DOWNLOAD_PATH =
+        "/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm"
     private const val CONNECT_TIMEOUT_MS = 20_000
     private const val READ_TIMEOUT_MS = 45_000
     private const val MIN_FREE_BYTES_AFTER_DOWNLOAD = 256L * 1024L * 1024L
@@ -43,8 +46,20 @@ internal object JarvisLocalModelManager {
      * Start the one owner-requested model download. This is the documented
      * setup exception to Offline-only; all other JARVIS network entry points
      * continue to use the ordinary network policy.
+     *
+     * Keep this helper private and bind the exception to the exact immutable
+     * model URL. Redirected CDN responses remain protected by the pinned
+     * length and SHA-256 checks before installation.
      */
-    internal fun connectForDownload(context: Context, connection: HttpURLConnection) {
+    private fun connectForDownload(connection: HttpURLConnection) {
+        val url = connection.url
+        require(
+            url.protocol.equals("https", ignoreCase = true) &&
+                url.host.equals(MODEL_DOWNLOAD_HOST, ignoreCase = true) &&
+                url.path == MODEL_DOWNLOAD_PATH
+        ) {
+            "The Offline-only model-download exception is restricted to the pinned JARVIS model artifact."
+        }
         JarvisAiModePreferences.withOwnerInitiatedModelDownload {
             connection.connect()
         }
@@ -170,7 +185,7 @@ internal object JarvisLocalModelManager {
                     setRequestProperty("Range", "bytes=$downloadedBytes-")
                 }
             }
-            connectForDownload(appContext, connection)
+            connectForDownload(connection)
             val responseCode = connection.responseCode
 
             if (downloadedBytes > 0L && responseCode == HTTP_RANGE_NOT_SATISFIABLE) {
