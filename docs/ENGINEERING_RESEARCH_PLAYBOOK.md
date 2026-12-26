@@ -8,7 +8,7 @@ Applies to: Android/Kotlin, LiteRT-LM, Python runtime, Worker, CI, sandboxing, s
 
 External engineering research is a continuous input to JARVIS development. The goal is not to collect links or copy code indiscriminately. The goal is to find evidence-backed improvements, adapt them to this repository's architecture and constraints, and prove the result with regression tests.
 
-This document is durable project knowledge. It does not mean the local model's weights have been trained or fine-tuned. Compact rules in JarvisCoreCharter.kt and a small set of task-scoped evidence cards in JarvisEngineeringResearch.kt are included in JARVIS's on-device instruction context when relevant LiteRT-LM, GitHub Actions or Android performance topics are detected. The full evidence cards remain developer/self-improvement reference material; expanding runtime retrieval requires separate relevance, token-budget and trust-boundary tests.
+This document is durable project knowledge. It does not mean the local model's weights have been trained or fine-tuned. Compact rules in JarvisCoreCharter.kt and a small set of task-scoped evidence cards in JarvisEngineeringResearch.kt are included in JARVIS's on-device instruction context when relevant LiteRT-LM, GitHub Actions, Android performance, Chaquopy/Python bridge or Android process-lifecycle topics are detected. The full evidence cards remain developer/self-improvement reference material; expanding runtime retrieval requires separate relevance, token-budget and trust-boundary tests.
 
 ## Research-to-code protocol
 
