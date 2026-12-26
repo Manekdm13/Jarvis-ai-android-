@@ -324,7 +324,7 @@ class JarvisLocalModelDownloaderTest {
         val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
         val context = IsolatedContext(base, root)
         try {
-            JarvisAiModePreferences.save(context, AiMode.AUTO)
+            check(preferences.edit().putString(JarvisAiModePreferences.MODE_KEY, AiMode.AUTO.name).commit())
             block(context)
         } finally {
             val editor = preferences.edit()
