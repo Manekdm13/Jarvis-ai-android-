@@ -215,8 +215,11 @@ internal object JarvisLocalModelManager {
                         val count = input.read(buffer)
                         if (count < 0) break
                         downloadedBytes += count
-                        check(downloadedBytes <= spec.expectedBytes) {
-                            "The downloaded model is larger than expected."
+                        if (downloadedBytes > spec.expectedBytes) {
+                            check(partial.delete() || !partial.exists()) {
+                                "The downloaded model was oversized, and its partial file could not be removed."
+                            }
+                            error("The downloaded model is larger than expected.")
                         }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
