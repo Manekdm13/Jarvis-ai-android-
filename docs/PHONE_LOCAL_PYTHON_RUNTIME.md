@@ -4,6 +4,12 @@
 
 JARVIS remains one Android application. The embedded Python interpreter is packaged inside the existing APK using Chaquopy; Termux is not required for everyday runtime use. The current implementation selects Python 3.13 and bundles the `arm64-v8a` ABI for the Redmi Note 13 4G target and `x86_64` for the CI emulator.
 
+## Build prerequisites
+
+- Android builds require a host Python 3.13 interpreter on PATH; Gradle is configured to use python3.13 explicitly for Chaquopy bytecode compilation.
+- CI installs Python 3.13 in both the APK build and Android emulator jobs. Chaquopy source bytecode compilation is required rather than silently falling back to on-device compilation, so a missing or mismatched build interpreter fails the build early.
+- This build-time Python requirement does not add a Termux or Python installation requirement to the owner's phone. The Python runtime remains bundled inside the APK.
+
 ## Trust boundary
 
 - Kotlin owns Android APIs, app permissions, Accessibility, Notification Listener access, Android Keystore, encrypted task/memory storage, and consequential-action approvals.
