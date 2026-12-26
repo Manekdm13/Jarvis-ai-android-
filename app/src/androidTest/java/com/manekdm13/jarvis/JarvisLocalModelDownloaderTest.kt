@@ -94,11 +94,9 @@ class JarvisLocalModelDownloaderTest {
                 )
             )
             val installed = JarvisLocalModelManager.downloadArtifact(
-                context, spec(bytes), { url ->
-                    assertEquals("bytes=$prefixLength-", connection.getRequestProperty("Range"))
-                    connection
-                }
+                context, spec(bytes), { connection }
             )
+            assertEquals("bytes=$prefixLength-", connection.getRequestProperty("Range"))
             assertArrayEquals(bytes, installed.readBytes())
             assertFalse(partial.exists())
         }
@@ -145,7 +143,7 @@ class JarvisLocalModelDownloaderTest {
             val partial = partialFile(context).apply { writeBytes(bytes.copyOfRange(0, 5)) }
             val connection = FakeConnection(
                 URL(TEST_URL),
-                HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE,
+                416,
                 byteArrayOf()
             )
             val error = runCatching {
