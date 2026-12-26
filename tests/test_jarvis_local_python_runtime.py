@@ -1,6 +1,7 @@
 """Regression tests for the APK-bundled JARVIS Python runtime."""
 from __future__ import annotations
 
+import ast
 import json
 import sys
 import unittest
