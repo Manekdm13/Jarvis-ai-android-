@@ -203,7 +203,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
 
     private suspend fun runConversation(activeEngine: Engine, prompt: String): String {
         val conversationConfig = ConversationConfig(
-            systemInstruction = Contents.of(JarvisCoreCharter.systemInstruction()),
+            systemInstruction = Contents.of(JarvisCoreCharter.systemInstruction(prompt)),
             initialMessages = emptyList(),
             maxOutputToken = MAX_OUTPUT_TOKENS,
             // Keep Qwen3's reasoning channel enabled, but cap the budget so this
