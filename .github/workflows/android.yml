@@ -21,6 +21,7 @@ permissions:
 concurrency:
   # Preserve active acceptance evidence; serialize follow-up runs per PR without cancellation.
   group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
