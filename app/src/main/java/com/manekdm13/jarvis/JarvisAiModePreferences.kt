@@ -47,9 +47,14 @@ internal object JarvisAiModePreferences {
         }
 
     /**
-     * Admit and establish a socket while serialized with Offline-only mode changes.
-     * The connect timeout bounds this critical section; request bodies and response
-     * reads must happen after this method returns, never under MODE_LOCK.
+     * Atomically admit and register a request, then perform blocking socket I/O
+     * without MODE_LOCK. Offline-only commits first and disconnects every registered
+     * request; a request cancelled during connect is rejected before its caller can
+     * write a body or consume a response.
+     *
+     * Admission is the linearization point: a request admitted while online is an
+     * in-flight request which Offline-only may cancel. No request can be admitted
+     * after the Offline-only preference commit.
      */
     fun connectAdmittedNetworkRequest(
         context: Context,
@@ -58,13 +63,22 @@ internal object JarvisAiModePreferences {
     ) {
         synchronized(MODE_LOCK) {
             requireNetworkAllowed(context, operation)
-            try {
-                connection.connect()
-                ACTIVE_NETWORK_CONNECTIONS.add(connection)
-            } catch (error: Throwable) {
-                connection.disconnect()
-                throw error
+            ACTIVE_NETWORK_CONNECTIONS.add(connection)
+        }
+        try {
+            connection.connect()
+            val stillAdmitted = synchronized(MODE_LOCK) {
+                ACTIVE_NETWORK_CONNECTIONS.contains(connection) && allowsNetwork(context)
             }
+            check(stillAdmitted) {
+                "$operation was cancelled because Offline-only mode was enabled."
+            }
+        } catch (error: Throwable) {
+            synchronized(MODE_LOCK) {
+                ACTIVE_NETWORK_CONNECTIONS.remove(connection)
+            }
+            runCatching { connection.disconnect() }
+            throw error
         }
     }
 
