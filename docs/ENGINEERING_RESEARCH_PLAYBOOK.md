@@ -39,9 +39,9 @@ For every material defect, design decision or new capability:
 
 **Source:** Google-maintained Android LiteRT-LM skill and upstream LiteRT-LM Kotlin API.
 - Android integration guide: https://github.com/android/skills/blob/main/device-ai/litert/litert-lm/SKILL.md
-- Upstream Kotlin API guide: https://github.com/google-ai-edge/LiteRT-LM/blob/main/docs/api/kotlin/getting_started.md
-- Upstream Engine source: https://github.com/google-ai-edge/LiteRT-LM/blob/main/kotlin/java/com/google/ai/edge/litertlm/Engine.kt
-- Upstream Conversation source: https://github.com/google-ai-edge/LiteRT-LM/blob/main/kotlin/java/com/google/ai/edge/litertlm/Conversation.kt
+- Upstream Kotlin API guide: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/docs/api/kotlin/getting_started.md
+- Upstream Engine source: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Engine.kt
+- Upstream Conversation source: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Conversation.kt
 
 **Finding:** The current Android integration guidance assigns Engine and Conversation creation, streaming, cancellation and close to one single-thread executor. Engine initialization is blocking and belongs off the UI thread. Conversations must close before their Engine; each object is closed once. The guide warns that closing an Engine after initialize() throws is invalid. The upstream Conversation source also rejects a second close.
 
@@ -49,7 +49,7 @@ For every material defect, design decision or new capability:
 
 **Regression obligations:** Android build and instrumentation; exercise normal response, cancellation, GPU failure/CPU fallback, shutdown during/after a turn, repeated turns, and initialization failure. The unit test LiteRtLmInferenceThreadTest asserts one OS thread and no overlapping synchronous native operations. Confirm that close errors are not silently converted into success.
 
-**Version note:** JARVIS pins LiteRT-LM Android 0.21.0. The Google skill may show a different version in its examples; API assumptions must be checked against 0.21.0 before adoption.
+**Version note:** JARVIS pins LiteRT-LM Android 0.21.0. The Android skill example may show a different version; the lifecycle contract was independently checked against the exact v0.21.0 source: Engine.kt blob ed56d517d44cc50f5b19913c0e76eadd28771c37 and Conversation.kt blob aa4a9d38b06014f15c185fdb28ab6323ccf381c1.
 
 ### JR-ANDROID-LITERTLM-002 — Model delivery and offline boundary
 
