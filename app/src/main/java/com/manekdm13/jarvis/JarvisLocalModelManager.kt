@@ -153,7 +153,7 @@ internal object JarvisLocalModelManager {
 
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(spec.url).openConnection() as HttpURLConnection).apply {
+            connection = connectionFactory(URL(spec.url)).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
