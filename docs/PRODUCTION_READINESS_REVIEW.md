@@ -212,3 +212,15 @@ Every confirmed finding must record:
 ## Definition of production-ready
 
 JARVIS is production-ready only when every mandatory gate has recorded evidence on the exact release candidate, Critical and High findings are zero, Medium findings are resolved or explicitly accepted by the owner, recovery and security invariants are independently tested, and the target Redmi device passes physical qualification. CI green, an installable APK, or a successful demo alone never satisfies this definition.
+
+
+### F-OFFLINE-NETWORK-ADMISSION-002 — High — gateway and paired-device requests had a mode-switch admission race
+
+- **Exact locations:** `app/src/main/java/com/manekdm13/jarvis/AiGatewayClient.kt`; `app/src/main/java/com/manekdm13/jarvis/JarvisDevicePairingClient.kt`; `JarvisAiModePreferences.withNetworkAllowed()`.
+- **Trigger:** the clients checked Offline-only before constructing a connection, then started the socket later at `responseCode` or `outputStream`. A concurrent mode switch could commit between the check and the first network operation, allowing a request to start after Offline-only was saved.
+- **Impact:** the prior check alone did not enforce the documented no-new-request-after-mode-change guarantee for gateway chat/research/TTS/mission actions and paired-device requests.
+- **Correction:** serialize each first socket operation with mode changes using the shared `withNetworkAllowed` lock. The lock covers only request admission/body start, not response waiting or long-running I/O. Applied to all gateway HTTP paths and pairing, dispatch, readiness, status and reconciliation paths.
+- **Regression coverage:** renamed and generalized `offlineModeSwitchWaitsForAnAdmittedGatewayNetworkStartToFinish` in `JarvisOfflineNetworkBoundaryTest`; it verifies an admitted request start finishes before Offline-only commits and all later admissions are rejected. Existing API boundary tests verify Offline-only rejects every entry point before socket creation.
+- **Correction commits:** `ea11bbb7626042254511149a487a8e371dba1719`, `108ea4a5037560f84a722b86231dc0474baef173`, `3b57a543f7d1936580fb59378318349a7d70b769`.
+- **Validation:** awaiting exact-head Android build, JVM and instrumentation CI. This finding is not considered closed until those checks pass.
+- **Residual limit:** a request whose socket admission completed before Offline-only commits cannot be recalled; the owner-facing guarantee is that no later JARVIS request begins after the mode change.
