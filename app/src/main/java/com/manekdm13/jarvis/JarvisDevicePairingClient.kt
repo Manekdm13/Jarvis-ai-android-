@@ -25,6 +25,10 @@ internal class JarvisDevicePairingClient(context: Context) {
     private val app = context.applicationContext
     private val preferences = JarvisEncryptedPreferences(app, PREFERENCES, STORAGE_KEY_ALIAS)
 
+    /** Serialize the first socket operation with Offline-only mode changes. */
+    private fun <T> admitNetworkRequest(operation: String, block: () -> T): T =
+        JarvisAiModePreferences.withNetworkAllowed(app, operation, block)
+
     fun pair(baseUrl: String, deviceId: String, pairingCode: String): String {
         JarvisAiModePreferences.requireNetworkAllowed(app, "Termux device pairing")
         require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid Termux device ID." }
@@ -167,8 +171,8 @@ internal class JarvisDevicePairingClient(context: Context) {
             signedHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
+            admitNetworkRequest("Paired-device request", { connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) } })
+            val status = admitNetworkRequest("Paired-device request", { connection.responseCode })
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
             val result = runCatching { JSONObject(text) }.getOrElse {
@@ -270,7 +274,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             setRequestProperty("Accept", "application/json")
         }
         try {
-            val status = connection.responseCode
+            val status = admitNetworkRequest("Paired-device request", { connection.responseCode })
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
             val result = runCatching { JSONObject(text) }.getOrElse {
@@ -481,8 +485,8 @@ internal class JarvisDevicePairingClient(context: Context) {
             setRequestProperty("Accept", "application/json")
         }
         try {
-            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
+            admitNetworkRequest("Paired-device request", { connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) } })
+            val status = admitNetworkRequest("Paired-device request", { connection.responseCode })
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_PAIRING_RESPONSE_BYTES)
             val result = runCatching { JSONObject(text) }.getOrElse {
