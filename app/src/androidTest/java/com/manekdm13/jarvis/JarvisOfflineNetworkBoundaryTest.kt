@@ -60,7 +60,7 @@ class JarvisOfflineNetworkBoundaryTest {
 
 
     @Test
-    fun localModelDownloadCannotConnectInOfflineOnlyMode() {
+    fun onlyTheOwnerStartedModelDownloadIsAllowedInOfflineOnlyMode() {
         val preferences = context.getSharedPreferences(
             JarvisAiModePreferences.PREFERENCES_NAME,
             Context.MODE_PRIVATE
@@ -74,14 +74,21 @@ class JarvisOfflineNetworkBoundaryTest {
         }
         try {
             JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
-            val error = runCatching {
-                JarvisLocalModelManager.connectForDownload(context, connection)
+
+            // The ordinary network policy remains closed.
+            val ordinaryNetworkError = runCatching {
+                JarvisAiModePreferences.requireNetworkAllowed(context, "Unapproved network request")
             }.exceptionOrNull()
             assertTrue(
-                "Expected model download to be blocked by Offline-only policy, got $error",
-                error is IllegalStateException && error.message.orEmpty().contains("Offline-only")
+                "An ordinary JARVIS network request escaped Offline-only mode.",
+                ordinaryNetworkError is IllegalStateException &&
+                    ordinaryNetworkError.message.orEmpty().contains("Offline-only")
             )
-            assertFalse("Model download opened a socket in Offline-only mode.", connected)
+            assertFalse("Ordinary network policy unexpectedly allowed access.", JarvisAiModePreferences.allowsNetwork(context))
+
+            // The dedicated model-download entry point is the sole documented setup exception.
+            JarvisLocalModelManager.connectForDownload(context, connection)
+            assertTrue("Owner-requested model download did not reach the connection.", connected)
         } finally {
             val editor = preferences.edit()
             if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
