@@ -74,7 +74,7 @@ class JarvisLocalModelPolicyTest {
 
     @Test
     fun contextWindowTruncationIsNotAcceptedAsACompleteAnswer() {
-        val error = assertThrows(IllegalStateException::class.java) {
+        val error = assertThrows(IncompleteLocalModelResponseException::class.java) {
             JarvisLocalModelPolicy.requireCompleteTurn("max_tokens", decodedTokenCount = 100)
         }
         assertEquals(true, error.message.orEmpty().contains("context window"))
@@ -82,7 +82,7 @@ class JarvisLocalModelPolicyTest {
 
     @Test
     fun missingTerminalFinishReasonFailsClosed() {
-        val error = assertThrows(IllegalStateException::class.java) {
+        val error = assertThrows(IncompleteLocalModelResponseException::class.java) {
             JarvisLocalModelPolicy.requireCompleteTurn(null, decodedTokenCount = 100)
         }
         assertEquals(true, error.message.orEmpty().contains("completion marker"))
@@ -106,7 +106,7 @@ class JarvisLocalModelPolicyTest {
 
     @Test
     fun stopAtOutputBudgetIsRejectedAsPotentiallyTruncated() {
-        val error = assertThrows(IllegalStateException::class.java) {
+        val error = assertThrows(IncompleteLocalModelResponseException::class.java) {
             JarvisLocalModelPolicy.requireCompleteTurn(
                 "stop",
                 decodedTokenCount = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS
@@ -117,7 +117,7 @@ class JarvisLocalModelPolicyTest {
 
     @Test
     fun unknownTerminalReasonAtOutputBudgetIsAlsoRejected() {
-        val error = assertThrows(IllegalStateException::class.java) {
+        val error = assertThrows(IncompleteLocalModelResponseException::class.java) {
             JarvisLocalModelPolicy.requireCompleteTurn(
                 "future_terminal_reason",
                 decodedTokenCount = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS
@@ -128,7 +128,7 @@ class JarvisLocalModelPolicyTest {
 
     @Test
     fun zeroDecodedTokensFailsClosed() {
-        val error = assertThrows(IllegalStateException::class.java) {
+        val error = assertThrows(IncompleteLocalModelResponseException::class.java) {
             JarvisLocalModelPolicy.requireCompleteTurn("stop", decodedTokenCount = 0)
         }
         assertEquals(true, error.message.orEmpty().contains("output-token budget"))
