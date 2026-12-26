@@ -224,3 +224,13 @@ JARVIS is production-ready only when every mandatory gate has recorded evidence 
 - **Correction commits:** `ea11bbb7626042254511149a487a8e371dba1719`, `108ea4a5037560f84a722b86231dc0474baef173`, `3b57a543f7d1936580fb59378318349a7d70b769`.
 - **Validation:** awaiting exact-head Android build, JVM and instrumentation CI. This finding is not considered closed until those checks pass.
 - **Residual limit:** a request whose socket admission completed before Offline-only commits cannot be recalled; the owner-facing guarantee is that no later JARVIS request begins after the mode change.
+
+
+### F-OFFLINE-UPDATER-ADMISSION-003 — High — release metadata check could start after Offline-only commit
+
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/AppUpdater.kt`, release metadata `responseCode` access in `check()`.
+- **Trigger:** updater checked the mode before creating the HTTP connection but did not serialize the first socket operation with a concurrent mode save.
+- **Impact:** an update metadata GET could begin after Offline-only had committed, despite the earlier policy check.
+- **Correction:** wrap the first `responseCode` operation in `JarvisAiModePreferences.withNetworkAllowed`. DownloadManager enqueue already uses the same atomic admission helper and persists its recovery token inside the critical section.
+- **Validation:** awaiting exact-head Android and instrumentation CI. Existing Offline-only updater boundary test remains in place; the new shared admission concurrency test covers the lock ordering.
+- **Correction commit:** `68260265474c520a2eb0ce91b9539cd8eddeaf83`.
