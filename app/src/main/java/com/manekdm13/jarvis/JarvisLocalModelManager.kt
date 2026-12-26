@@ -30,7 +30,7 @@ internal object JarvisLocalModelManager {
     internal const val MODEL_DOWNLOAD_HOST = "huggingface.co"
     internal const val MODEL_DOWNLOAD_PATH =
         "/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm"
-    private const val MAX_DOWNLOAD_REDIRECTS = 5
+    internal const val MAX_DOWNLOAD_REDIRECTS = 5
     private val MODEL_DOWNLOAD_CDN_HOSTS = setOf(
         "cas-server.xethub.hf.co",
         "cas-server.xethub-eu.hf.co",
