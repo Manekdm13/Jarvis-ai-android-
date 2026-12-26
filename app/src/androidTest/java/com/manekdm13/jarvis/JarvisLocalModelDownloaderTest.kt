@@ -5,7 +5,9 @@ import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -197,16 +199,19 @@ class JarvisLocalModelDownloaderTest {
                 firstChunk,
                 declaredLength = bytes.size.toLong()
             )
-            val cancelled = runCatching {
-                JarvisLocalModelManager.downloadArtifact(
-                    context,
-                    spec(bytes),
-                    { first },
-                    onProgress = { progress ->
-                        if (progress.downloadedBytes > 0L) throw CancellationException("test cancellation")
-                    }
-                )
-            }.exceptionOrNull()
+            val cancelled = supervisorScope {
+                val attempt = async {
+                    JarvisLocalModelManager.downloadArtifact(
+                        context,
+                        spec(bytes),
+                        { first },
+                        onProgress = { progress ->
+                            if (progress.downloadedBytes > 0L) throw CancellationException("test cancellation")
+                        }
+                    )
+                }
+                runCatching { attempt.await() }.exceptionOrNull()
+            }
             assertTrue(cancelled is CancellationException)
             assertEquals(firstChunk.size.toLong(), partialFile(context).length())
             assertFalse(JarvisLocalModelManager.modelFile(context).exists())
