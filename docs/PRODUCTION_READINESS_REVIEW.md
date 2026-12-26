@@ -255,3 +255,14 @@ JARVIS is production-ready only when every mandatory gate has recorded evidence 
 - **Evidence after correction:** latest head `db1894114acc687e55e3a792b4e3925780e51b79` created one PR run per workflow; Firecracker advanced from pending/no jobs to queued unit-test and guest-image jobs. Android and Worker exact-head jobs are queued.
 - **Validation:** exact-head workflows remain queued; no pass is claimed. GitHub Actions runner scheduling remains external to this repository and cannot be forced from the available GitHub read/write surface.
 - **Correction commit:** `db1894114acc687e55e3a792b4e3925780e51b79`.
+
+
+### F-OFFLINE-VOICE-SESSION-006 — Critical — active network speech recognizer survived a switch to Offline-only
+
+- **Exact locations:** `JarvisVoiceSessionService.startRecognition()`, its recognizer lifecycle, and `JarvisAiModePreferences.save()`.
+- **Trigger:** voice recognition selected the system/network recognizer when a session began in Auto mode without on-device recognition. A later mode change only affected future recognition-plan calculations; the already-created recognizer remained alive and could continue network-backed transcription.
+- **Impact:** Offline-only could be selected while an existing voice session still held a network-capable recognizer, violating the live-session privacy boundary.
+- **Correction:** mode commits now send a package-scoped internal broadcast. The foreground voice service listens for it, tracks whether its current recognizer is network-capable, cancels/destroys that recognizer when Offline-only is committed, and immediately starts only the on-device recognizer. If on-device recognition is unavailable, the existing fail-closed path stops the session and reports that typed input is required. On-device recognizers are not unnecessarily restarted.
+- **Regression coverage:** `JarvisVoiceRecognitionPolicyTest.switchingToOfflineOnlyReplacesAnAlreadyCreatedNetworkRecognizer` verifies the replacement decision for offline, online and already-local recognizers.
+- **Correction commit:** `356fd5e0355ec1928fa04af29bceb5b2d702051c` (with lifecycle cleanup follow-up).
+- **Validation:** awaiting exact-head Android unit and emulator instrumentation CI. The integration behavior is not claimed as device-verified.

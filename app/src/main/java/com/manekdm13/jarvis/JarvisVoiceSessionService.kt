@@ -388,6 +388,7 @@ class JarvisVoiceSessionService : Service() {
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
         recognizer = null
+        recognizerUsesNetwork = false
         releaseAudioFocus()
         super.onDestroy()
     }
