@@ -30,6 +30,24 @@ internal object JarvisLocalModelManager {
     internal const val MODEL_DOWNLOAD_HOST = "huggingface.co"
     internal const val MODEL_DOWNLOAD_PATH =
         "/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm"
+    private const val MAX_DOWNLOAD_REDIRECTS = 5
+    private val MODEL_DOWNLOAD_CDN_HOSTS = setOf(
+        "cas-server.xethub.hf.co",
+        "cas-server.xethub-eu.hf.co",
+        "transfer.xethub.hf.co",
+        "transfer.xethub-eu.hf.co",
+        "us.aws.cdn.hf.co",
+        "us.gcp.cdn.hf.co",
+        "cdn-lfs-us-1.hf.co",
+        "cdn-lfs-eu-1.hf.co"
+    )
+    private val REDIRECT_STATUS_CODES = setOf(
+        HttpURLConnection.HTTP_MOVED_PERM,
+        HttpURLConnection.HTTP_MOVED_TEMP,
+        HttpURLConnection.HTTP_SEE_OTHER,
+        307,
+        308
+    )
     private const val DOWNLOAD_URL =
         "https://$MODEL_DOWNLOAD_HOST$MODEL_DOWNLOAD_PATH?download=true"
     private const val CONNECT_TIMEOUT_MS = 20_000
@@ -53,6 +71,92 @@ internal object JarvisLocalModelManager {
      */
     private fun connectForDownload(connection: HttpURLConnection) {
         JarvisAiModePreferences.connectOwnerInitiatedModelDownload(connection)
+    }
+
+    /**
+     * Hugging Face serves model bytes from a documented, separate CDN/Xet host set.
+     * Disable HttpURLConnection's automatic redirects so every HTTPS hop is checked
+     * before its socket is opened. Never forward Authorization/Cookie headers.
+     */
+    internal fun isAllowedModelDownloadUrl(url: URL): Boolean {
+        if (!url.protocol.equals("https", ignoreCase = true) ||
+            url.port !in listOf(-1, 443) ||
+            !url.userInfo.isNullOrEmpty() ||
+            !url.ref.isNullOrEmpty()
+        ) {
+            return false
+        }
+
+        val host = url.host.lowercase(Locale.ROOT)
+        return when {
+            host == MODEL_DOWNLOAD_HOST ->
+                url.path == MODEL_DOWNLOAD_PATH && url.query == "download=true"
+            host in MODEL_DOWNLOAD_CDN_HOSTS -> true
+            else -> false
+        }
+    }
+
+    private fun newDownloadConnection(
+        url: URL,
+        downloadedBytes: Long,
+        connectionFactory: (URL) -> HttpURLConnection
+    ): HttpURLConnection {
+        return connectionFactory(url).apply {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            useCaches = false
+            setRequestProperty("Accept", "application/octet-stream")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("User-Agent", "JARVIS-Android/LocalModelManager")
+            if (downloadedBytes > 0L) {
+                setRequestProperty("Range", "bytes=$downloadedBytes-")
+            }
+        }
+    }
+
+    private fun openModelDownloadResponse(
+        initialUrl: URL,
+        downloadedBytes: Long,
+        connectionFactory: (URL) -> HttpURLConnection
+    ): HttpURLConnection {
+        require(isAllowedModelDownloadUrl(initialUrl)) {
+            "The model download URL is not an approved HTTPS Hugging Face artifact/CDN URL."
+        }
+
+        var currentUrl = initialUrl
+        var redirectCount = 0
+        while (true) {
+            val current = newDownloadConnection(currentUrl, downloadedBytes, connectionFactory)
+            try {
+                connectForDownload(current)
+                val status = current.responseCode
+                if (status !in REDIRECT_STATUS_CODES) {
+                    return current
+                }
+
+                check(redirectCount < MAX_DOWNLOAD_REDIRECTS) {
+                    "The model server exceeded the maximum allowed redirect count."
+                }
+                val location = current.getHeaderField("Location")
+                check(!location.isNullOrBlank()) {
+                    "The model server returned a redirect without a Location header."
+                }
+
+                val nextUrl = URL(currentUrl, location)
+                require(isAllowedModelDownloadUrl(nextUrl)) {
+                    "The model server redirected to an unapproved host or non-HTTPS URL."
+                }
+
+                current.disconnect()
+                currentUrl = nextUrl
+                redirectCount++
+            } catch (error: Throwable) {
+                current.disconnect()
+                throw error
+            }
+        }
     }
 
     fun modelFile(context: Context): File =
@@ -162,20 +266,11 @@ internal object JarvisLocalModelManager {
 
         var connection: HttpURLConnection? = null
         try {
-            connection = connectionFactory(URL(spec.url)).apply {
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                useCaches = false
-                setRequestProperty("Accept", "application/octet-stream")
-                setRequestProperty("Accept-Encoding", "identity")
-                setRequestProperty("User-Agent", "JARVIS-Android/LocalModelManager")
-                if (downloadedBytes > 0L) {
-                    setRequestProperty("Range", "bytes=$downloadedBytes-")
-                }
-            }
-            connectForDownload(connection)
+            connection = openModelDownloadResponse(
+                initialUrl = URL(spec.url),
+                downloadedBytes = downloadedBytes,
+                connectionFactory = connectionFactory
+            )
             val responseCode = connection.responseCode
 
             if (downloadedBytes > 0L && responseCode == HTTP_RANGE_NOT_SATISFIABLE) {
