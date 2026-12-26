@@ -19,10 +19,11 @@ permissions:
   contents: read
 
 concurrency:
-  # Android acceptance is authoritative for the latest PR head; cancel stale builds/emulators
-  # so obsolete commits cannot consume runners or delay current-head qualification.
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  # Preserve active acceptance evidence; serialize follow-up runs per PR without cancellation.
+  # Isolate acceptance per commit: an older emulator run must not queue ahead of the current head.
+  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}-${{ github.sha }}
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   worker-typecheck:
