@@ -75,7 +75,7 @@ class JarvisLocalModelPolicyTest {
     @Test
     fun contextWindowTruncationIsNotAcceptedAsACompleteAnswer() {
         val error = assertThrows(IllegalStateException::class.java) {
-            JarvisLocalModelPolicy.requireCompleteTurn("max_tokens")
+            JarvisLocalModelPolicy.requireCompleteTurn("max_tokens", decodedTokenCount = 100)
         }
         assertEquals(true, error.message.orEmpty().contains("context window"))
     }
@@ -83,15 +83,66 @@ class JarvisLocalModelPolicyTest {
     @Test
     fun missingTerminalFinishReasonFailsClosed() {
         val error = assertThrows(IllegalStateException::class.java) {
-            JarvisLocalModelPolicy.requireCompleteTurn(null)
+            JarvisLocalModelPolicy.requireCompleteTurn(null, decodedTokenCount = 100)
         }
         assertEquals(true, error.message.orEmpty().contains("completion marker"))
     }
 
     @Test
-    fun normalAndFutureTerminalReasonsRemainAccepted() {
-        JarvisLocalModelPolicy.requireCompleteTurn("stop")
-        JarvisLocalModelPolicy.requireCompleteTurn("future_terminal_reason")
+    fun naturalStopBelowOutputBudgetIsAccepted() {
+        JarvisLocalModelPolicy.requireCompleteTurn(
+            "stop",
+            decodedTokenCount = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS - 1
+        )
+    }
+
+    @Test
+    fun futureTerminalReasonBelowOutputBudgetRemainsAccepted() {
+        JarvisLocalModelPolicy.requireCompleteTurn(
+            "future_terminal_reason",
+            decodedTokenCount = 100
+        )
+    }
+
+    @Test
+    fun stopAtOutputBudgetIsRejectedAsPotentiallyTruncated() {
+        val error = assertThrows(IllegalStateException::class.java) {
+            JarvisLocalModelPolicy.requireCompleteTurn(
+                "stop",
+                decodedTokenCount = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS
+            )
+        }
+        assertEquals(true, error.message.orEmpty().contains("output-token budget"))
+    }
+
+    @Test
+    fun unknownTerminalReasonAtOutputBudgetIsAlsoRejected() {
+        val error = assertThrows(IllegalStateException::class.java) {
+            JarvisLocalModelPolicy.requireCompleteTurn(
+                "future_terminal_reason",
+                decodedTokenCount = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS
+            )
+        }
+        assertEquals(true, error.message.orEmpty().contains("output-token budget"))
+    }
+
+    @Test
+    fun zeroDecodedTokensFailsClosed() {
+        val error = assertThrows(IllegalStateException::class.java) {
+            JarvisLocalModelPolicy.requireCompleteTurn("stop", decodedTokenCount = 0)
+        }
+        assertEquals(true, error.message.orEmpty().contains("output-token budget"))
+    }
+
+    @Test
+    fun invalidOutputBudgetIsRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            JarvisLocalModelPolicy.requireCompleteTurn(
+                "stop",
+                decodedTokenCount = 10,
+                maxOutputTokens = 0
+            )
+        }
     }
 
     @Test
