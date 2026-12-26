@@ -234,3 +234,14 @@ JARVIS is production-ready only when every mandatory gate has recorded evidence 
 - **Correction:** wrap the first `responseCode` operation in `JarvisAiModePreferences.withNetworkAllowed`. DownloadManager enqueue already uses the same atomic admission helper and persists its recovery token inside the critical section.
 - **Validation:** awaiting exact-head Android and instrumentation CI. Existing Offline-only updater boundary test remains in place; the new shared admission concurrency test covers the lock ordering.
 - **Correction commit:** `68260265474c520a2eb0ce91b9539cd8eddeaf83`.
+
+
+### F-OFFLINE-MODEL-DOWNLOAD-004 — Critical — LiteRT-LM model download bypassed Offline-only network admission
+
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/JarvisLocalModelManager.kt`, `download()` connection start and streaming loop.
+- **Trigger:** model installation created and connected a Hugging Face `HttpURLConnection` directly. Unlike gateway, pairing and updater requests, this path did not consult `JarvisAiModePreferences` before opening the socket.
+- **Impact:** selecting Offline-only did not reliably prevent a missing or incomplete local model from initiating a multi-gigabyte download. This violated the core Offline-only promise.
+- **Correction:** introduced `connectForDownload()`, which serializes the actual socket connection with Offline-only mode commits through `withNetworkAllowed`. The download loop also checks the mode before each subsequent read, stopping further model consumption after a mode switch. A verified model already present locally remains usable without network access.
+- **Regression test:** `localModelDownloadCannotConnectInOfflineOnlyMode` injects a recording `HttpURLConnection` and proves that Offline-only throws before `connect()` is called.
+- **Correction commits:** `d32e63843ffd311b47d1367c525a772bbcd220da`, `abc54759cdf529d6e5d9c8e06c1bf3da87582166`.
+- **Validation:** awaiting exact-head Android build, unit and emulator instrumentation results. Finding remains open until those checks pass.
