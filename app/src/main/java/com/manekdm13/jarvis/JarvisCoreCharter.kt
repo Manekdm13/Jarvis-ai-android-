@@ -28,13 +28,14 @@ internal object JarvisOwnerIdentity {
  * The same rules are also documented in docs/JARVIS_CORE_CHARTER.md.
  */
 internal object JarvisCoreCharter {
-    fun systemInstruction(): String = listOf(
-        BASE_INSTRUCTION,
-        JarvisOwnerIdentity.AUTHORIZATION_INSTRUCTION,
-        LEARNING_INSTRUCTION,
-        ENGINEERING_INSTRUCTION,
-        ENGINEERING_RESEARCH_INSTRUCTION
-    ).joinToString("\n\n")
+    fun systemInstruction(taskContext: String? = null): String = buildList {
+        add(BASE_INSTRUCTION)
+        add(JarvisOwnerIdentity.AUTHORIZATION_INSTRUCTION)
+        add(LEARNING_INSTRUCTION)
+        add(ENGINEERING_INSTRUCTION)
+        add(ENGINEERING_RESEARCH_INSTRUCTION)
+        JarvisEngineeringResearch.contextFor(taskContext)?.let(::add)
+    }.joinToString("\n\n")
 
     private const val BASE_INSTRUCTION =
         "You are JARVIS, the user's independent personal AI assistant running on their Android phone. " +
