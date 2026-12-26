@@ -45,6 +45,19 @@ internal object JarvisAiModePreferences {
             block()
         }
 
+    /**
+     * Narrow exception for the model file download explicitly started by the
+     * owner from Settings. This is the only JARVIS-owned network operation
+     * admitted in Offline-only mode; callers must remain on that UI-only path.
+     */
+    fun <T> withOwnerInitiatedModelDownload(context: Context, block: () -> T): T =
+        synchronized(MODE_LOCK) {
+            check(context.applicationContext.packageName.isNotBlank()) {
+                "The JARVIS application context is unavailable."
+            }
+            block()
+        }
+
     fun save(context: Context, mode: AiMode) {
         val app = context.applicationContext
         synchronized(MODE_LOCK) {
