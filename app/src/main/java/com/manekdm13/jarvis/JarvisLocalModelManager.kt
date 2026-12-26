@@ -39,6 +39,13 @@ internal object JarvisLocalModelManager {
             get() = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
     }
 
+    /** Start the model-download socket only while Online/Auto mode is still committed. */
+    internal fun connectForDownload(context: Context, connection: HttpURLConnection) {
+        JarvisAiModePreferences.withNetworkAllowed(context, "Local model download") {
+            connection.connect()
+        }
+    }
+
     fun modelFile(context: Context): File =
         File(File(context.applicationContext.filesDir, "models"), "qwen3-1.7b-int8.litertlm")
 
@@ -133,7 +140,7 @@ internal object JarvisLocalModelManager {
                     setRequestProperty("Range", "bytes=$downloadedBytes-")
                 }
             }
-            connection.connect()
+            connectForDownload(appContext, connection)
             val responseCode = connection.responseCode
 
             if (downloadedBytes > 0L && responseCode == HTTP_RANGE_NOT_SATISFIABLE) {
@@ -176,6 +183,7 @@ internal object JarvisLocalModelManager {
                     val buffer = ByteArray(128 * 1024)
                     while (true) {
                         currentCoroutineContext().ensureActive()
+                        JarvisAiModePreferences.requireNetworkAllowed(appContext, "Local model download")
                         val count = input.read(buffer)
                         if (count < 0) break
                         downloadedBytes += count
