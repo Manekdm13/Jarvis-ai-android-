@@ -12,12 +12,21 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Role
 import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.asCoroutineDispatcher
 import java.io.File
+import java.util.concurrent.Executors
+
+private object LiteRtLmInferenceThread {
+    // Process-wide single-thread owner: Mutex alone serializes callers but does
+    // not guarantee that coroutine resumptions use the same native thread.
+    val dispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "jarvis-litertlm-native").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+}
 
 /**
  * Native on-device conversational model provider.
@@ -30,6 +39,7 @@ import java.io.File
 internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     private val appContext = context.applicationContext
     private val lock = Mutex()
+    private val inferenceDispatcher = LiteRtLmInferenceThread.dispatcher
 
     @Volatile private var engine: Engine? = null
     @Volatile private var activeBackend: String? = null
@@ -90,7 +100,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         return lock.withLock {
             currentStatus = if (engine == null) LocalModelStatus.LOADING else LocalModelStatus.BUSY
             try {
-                val answer = withContext(Dispatchers.IO) {
+                val answer = withContext(inferenceDispatcher) {
                     // Hash the 1.75 GB model once per process, not before every chat turn.
                     val modelFile = if (engine == null) {
                         JarvisLocalModelManager.verifyInstalled(appContext).also {
@@ -152,7 +162,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         if (activeBackend != GPU_BACKEND) throw gpuFailure
 
         // Release delegated GPU state before refreshing available memory and retrying once.
-        runCatching { gpuEngine.close() }
+        gpuEngine.close()
         engine = null
         activeBackend = null
 
@@ -185,7 +195,8 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     }
 
     private fun releaseFailedEngine() {
-        runCatching { engine?.close() }
+        val failedEngine = engine ?: return
+        failedEngine.close()
         engine = null
         activeBackend = null
     }
@@ -234,8 +245,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
 
     suspend fun shutdown() {
         lock.withLock {
-            withContext(Dispatchers.IO) {
-                runCatching { engine?.close() }
+            withContext(inferenceDispatcher) {
+                val currentEngine = engine
+                currentEngine?.close()
                 engine = null
                 activeBackend = null
                 currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
@@ -331,14 +343,11 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 cacheDir = cacheDirectory.absolutePath
             )
         )
-        try {
-            created.initialize()
-            activeBackend = backendName
-            return created
-        } catch (error: Throwable) {
-            runCatching { created.close() }
-            throw error
-        }
+        // LiteRT-LM Engine.close() is invalid when initialize() throws. Publish
+        // the engine only after initialization succeeds and never close a failed init.
+        created.initialize()
+        activeBackend = backendName
+        return created
     }
 
     private companion object {
