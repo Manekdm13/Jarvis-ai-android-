@@ -140,6 +140,32 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
+    fun mismatchedContentLengthDiscardsTheSavedPrefix() = runBlocking {
+        withFixture { context ->
+            val bytes = "content-length-validation".toByteArray()
+            val prefixLength = 6
+            val partial = partialFile(context).apply {
+                writeBytes(bytes.copyOfRange(0, prefixLength))
+            }
+            val suffix = bytes.copyOfRange(prefixLength, bytes.size)
+            val connection = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_PARTIAL,
+                suffix,
+                declaredLength = suffix.size.toLong() - 1L,
+                headers = mapOf(
+                    "Content-Range" to "bytes $prefixLength-${bytes.size - 1}/${bytes.size}"
+                )
+            )
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { connection })
+            }.exceptionOrNull()
+            assertNotNull(error)
+            assertFalse(partial.exists())
+        }
+    }
+
+    @Test
     fun rangeNotSatisfiableDiscardsThePartialAndFailsClosed() = runBlocking {
         withFixture { context ->
             val bytes = "range-not-satisfiable".toByteArray()
