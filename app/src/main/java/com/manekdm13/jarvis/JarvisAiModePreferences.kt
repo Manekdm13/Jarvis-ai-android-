@@ -50,11 +50,8 @@ internal object JarvisAiModePreferences {
      * owner from Settings. This is the only JARVIS-owned network operation
      * admitted in Offline-only mode; callers must remain on that UI-only path.
      */
-    fun <T> withOwnerInitiatedModelDownload(context: Context, block: () -> T): T =
+    fun <T> withOwnerInitiatedModelDownload(block: () -> T): T =
         synchronized(MODE_LOCK) {
-            check(context.applicationContext.packageName.isNotBlank()) {
-                "The JARVIS application context is unavailable."
-            }
             block()
         }
 
