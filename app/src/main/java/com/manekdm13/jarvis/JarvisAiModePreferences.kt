@@ -54,13 +54,8 @@ internal object JarvisAiModePreferences {
      */
     fun connectOwnerInitiatedModelDownload(connection: HttpURLConnection) {
         synchronized(MODE_LOCK) {
-            val url = connection.url
-            require(
-                url.protocol.equals("https", ignoreCase = true) &&
-                    url.host.equals(JarvisLocalModelManager.MODEL_DOWNLOAD_HOST, ignoreCase = true) &&
-                    url.path == JarvisLocalModelManager.MODEL_DOWNLOAD_PATH
-            ) {
-                "The Offline-only model-download exception is restricted to the pinned JARVIS model artifact."
+            require(JarvisLocalModelManager.isAllowedModelDownloadUrl(connection.url)) {
+                "The Offline-only model-download exception is restricted to the pinned JARVIS artifact and approved Hugging Face CDN hosts."
             }
             connection.connect()
         }
