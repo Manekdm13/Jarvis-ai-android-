@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,6 +60,38 @@ class JarvisOfflineNetworkBoundaryTest {
 
 
     @Test
+    fun localModelDownloadCannotConnectInOfflineOnlyMode() {
+        val preferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        var connected = false
+        val connection = object : HttpURLConnection(URL("https://example.com/model")) {
+            override fun connect() { connected = true }
+            override fun disconnect() = Unit
+            override fun usingProxy(): Boolean = false
+        }
+        try {
+            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+            val error = runCatching {
+                JarvisLocalModelManager.connectForDownload(context, connection)
+            }.exceptionOrNull()
+            assertTrue(
+                "Expected model download to be blocked by Offline-only policy, got $error",
+                error is IllegalStateException && error.message.orEmpty().contains("Offline-only")
+            )
+            assertFalse("Model download opened a socket in Offline-only mode.", connected)
+        } finally {
+            val editor = preferences.edit()
+            if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
+            editor.commit()
+            connection.disconnect()
+        }
+    }
+
+    @Test
     fun offlineModeSwitchWaitsForAnAdmittedGatewayNetworkStartToFinish() {
         val preferences = context.getSharedPreferences(
             JarvisAiModePreferences.PREFERENCES_NAME,
@@ -77,7 +112,7 @@ class JarvisOfflineNetworkBoundaryTest {
                     ) {
                         admissionEntered.countDown()
                         check(releaseAdmission.await(5, TimeUnit.SECONDS)) {
-                            "Test did not release the updater admission gate."
+                            "Test did not release the gateway request admission gate."
                         }
                     }
                 } catch (error: Throwable) {
@@ -85,7 +120,7 @@ class JarvisOfflineNetworkBoundaryTest {
                 }
             }
             admissionThread.start()
-            assertTrue("Updater admission did not start.", admissionEntered.await(5, TimeUnit.SECONDS))
+            assertTrue("Gateway request admission did not start.", admissionEntered.await(5, TimeUnit.SECONDS))
 
             val modeSwitchThread = Thread {
                 try {
@@ -101,7 +136,7 @@ class JarvisOfflineNetworkBoundaryTest {
             // The mode change cannot commit while the request-admission critical
             // section is open. Once it commits, later admissions must be rejected.
             assertTrue(
-                "Offline-only mode changed while updater admission was still open.",
+                "Offline-only mode changed while gateway request admission was still open.",
                 !modeSaveFinished.await(150, TimeUnit.MILLISECONDS)
             )
             releaseAdmission.countDown()
@@ -114,7 +149,7 @@ class JarvisOfflineNetworkBoundaryTest {
                 JarvisAiModePreferences.withNetworkAllowed(context, "Updater admission") { true }
             }.exceptionOrNull()
             assertTrue(
-                "A new updater admission was allowed after Offline-only committed.",
+                "A new gateway request admission was allowed after Offline-only committed.",
                 rejected is IllegalStateException && rejected.message.orEmpty().contains("Offline-only")
             )
         } finally {
