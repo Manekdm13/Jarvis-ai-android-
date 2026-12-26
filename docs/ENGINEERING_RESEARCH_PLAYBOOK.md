@@ -76,6 +76,31 @@ For every material defect, design decision or new capability:
 
 **Regression obligations:** Fixed prompt suite, cold and warm turns, at least ten repeated turns, long-session thermal/battery run, and frame metrics around initialization. Do not infer success from model load alone.
 
+### JR-PYTHON-CHAQUOPY-005 — Python/Kotlin bridge, cancellation and threading
+
+**Sources:**
+- https://www.chaquo.com/chaquopy/doc/current/faq.html
+- https://www.chaquo.com/chaquopy/doc/current/cross.html
+- https://www.chaquo.com/chaquopy/doc/current/python.html
+
+**Finding:** Chaquopy runs Python inside the Android app process by default, not in a separate process. Python calls must cooperate with cancellation; arbitrary running Python code cannot simply be assumed interruptible from Kotlin. CPython's GIL limits simultaneous Python-bytecode execution. Cross-language reference cycles can leak, and non-Java/non-Python-created threads that call Java APIs must detach before exit.
+
+**JARVIS application:** Keep Python as a bounded local execution/orchestration runtime, not a security boundary or isolated sandbox. Define typed, size-limited Kotlin/Python contracts; keep permissions and device actions in Kotlin; propagate cancellation tokens and deadlines; avoid CPU-bound thread fan-out; break cross-language object cycles; and use a separate isolated process/guest for genuinely untrusted code.
+
+**Regression obligations:** Cancellation at every long-running tool boundary, malformed/oversized bridge payloads, repeated calls and memory leak checks, thread ownership, app process death/restart, and proof that Python cannot bypass Kotlin permission/approval gates.
+
+### JR-ANDROID-LIFECYCLE-006 — Process death and durable mission recovery
+
+**Sources:**
+- https://developer.android.com/guide/components/activities/process-lifecycle
+- https://developer.android.com/topic/performance/tracing
+
+**Finding:** Android controls app-process lifetime and may reclaim it under memory pressure. In-memory model engines, Python state, callbacks, locks and coroutine jobs are volatile. System traces help distinguish app scheduling, frame jank, CPU contention, memory pressure and power problems.
+
+**JARVIS application:** Persist mission checkpoints, attempt/fencing IDs and idempotency receipts before long operations. On process restart, rebuild local engines, reverify model integrity and revalidate AI mode, permissions, approvals and external state before resuming. Do not treat an in-memory task or a running coroutine as durable work.
+
+**Regression obligations:** Force-stop/process-death recovery, interrupted downloads, engine reinitialization, stale-approval rejection, no duplicate side effects, and Perfetto-based investigation for device performance regressions.
+
 ### JR-CI-CONCURRENCY-004 — Preserve acceptance evidence
 
 **Source:** https://docs.github.com/en/actions/using-jobs/using-concurrency
@@ -98,4 +123,4 @@ For every material defect, design decision or new capability:
 
 ## Change log
 
-- 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor and failed-initialization close correction in the offline provider, with executor-confinement tests. Added task-scoped runtime research cards for LiteRT-LM, GitHub Actions concurrency and Android profiling, with relevance/trust tests. Added model-delivery and broader evidence cards to this playbook and the research-to-code protocol to JARVIS's core charter.
+- 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor and failed-initialization close correction in the offline provider, with executor-confinement tests. Added task-scoped runtime research cards for LiteRT-LM, GitHub Actions concurrency, Android profiling, Chaquopy/Python bridge and Android process lifecycle, with relevance/trust tests. Added model-delivery and broader evidence cards to this playbook and the research-to-code protocol to JARVIS's core charter.
