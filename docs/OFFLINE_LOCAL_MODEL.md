@@ -64,6 +64,25 @@ The pinned artifact's current model card says it carries the official Qwen3 conf
 
 JARVIS Settings also exposes an **Run on-device model test** action after installation. It makes two local-only requests: a cold-start marker response and a warm arithmetic check. The report records which backend actually ran, cold and warm elapsed time, process PSS before/after, Android-reported total RAM and available RAM before/after, and Android's low-memory flag. It does not contact the gateway. This is intended to collect the first Redmi measurements before deciding whether the current GPU/CPU thresholds need device-specific tuning.
 
+## Research findings: GPU startup and repeated-session stability
+
+The upstream LiteRT-LM issue tracker contains a reproducible Android GPU startup/rendering problem: [LiteRT-LM issue #4315](https://github.com/google-ai-edge/LiteRT-LM/issues/4315) reports that `Engine.initialize()` can stall rendered frames for roughly 0.57–0.58 seconds on Adreno devices even when initialization runs off the main thread. The report tested 0.18.0 and 0.19.0; it attributes the stall to GPU delegate setup/weight conversion. The issue remained open in the research snapshot. The v0.21.0 release notes list several GPU and stability changes but do not explicitly claim this rendering stall is fixed. Therefore, we must not assume that moving initialization to `Dispatchers.IO` alone guarantees a responsive UI.
+
+The issue author tested native advanced settings (`gpu_context_low_priority` and `convert_weights_on_gpu=false`) through custom C API additions. Those controls are not exposed by the published Kotlin API in the issue report, and the measurements show trade-offs: lower GPU priority lengthened load time, while CPU weight conversion substantially lengthened initialization. JARVIS will not copy an unsupported native patch or silently change the backend based on results from a different phone. We will keep the runtime pinned and make the Redmi's measured behavior the deciding evidence.
+
+The same model card reports approximately 3.25–3.27 GiB peak CPU RSS on Pixel 8a and 3.41–3.46 GiB on Galaxy S26 for its stated prompt/cache benchmark. Those figures make CPU fallback a real memory-admission decision, not a free safety net. The model card confirms that the pinned INT8 artifact supports CPU and GPU paths, but does not establish compatibility or performance on Adreno 610.
+
+Additional acceptance gates before device approval:
+- Measure frame gaps during first GPU initialization and warm engine reload; target no app-visible stall above 50 ms, and record any system-wide GPU wait separately.
+- Capture a Perfetto trace if frame gaps exceed the target; distinguish GPU delegate/weight-conversion stalls from main-thread work.
+- Run at least 10 short warm turns while tracking PSS, available RAM, low-memory state, latency and backend; fail qualification if memory grows persistently or Android enters low-memory state.
+- Repeat a 10–15 minute session and measure thermal/battery behavior before accepting the GPU path.
+- If GPU startup is disruptive on the Redmi, evaluate a user-confirmed CPU mode or deferred local-engine activation against actual latency and memory measurements; do not ship an unverified workaround.
+
+## Downloader test coverage gap
+
+The downloader currently implements pinned-size/SHA-256 verification, checked HTTP Range resume, content-length validation, cancellation checks, and verified-file installation. However, this PR does not yet include a deterministic downloader test suite exercising interrupted transfers, valid and invalid 206 responses, ignored Range/200 restart, 416 handling, truncated or oversized bodies, checksum mismatch, cancellation, and process-restart recovery. These cases must be covered with a small injectable test artifact and a local fake HTTP server; do not download the 1.63 GiB production model in unit tests. The full model's hash remains the final integrity gate. Until these tests exist and pass, downloader resilience is implemented but not fully regression-qualified.
+
 ## Device qualification still required
 
 CI and emulator tests can validate compilation, routing policy, model metadata, safe model-absent behavior and runtime integration. They cannot prove the real Redmi's GPU delegate, inference latency, memory pressure, temperature, battery impact or HyperOS process stability.
