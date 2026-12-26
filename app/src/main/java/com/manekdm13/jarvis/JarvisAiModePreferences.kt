@@ -82,6 +82,23 @@ internal object JarvisAiModePreferences {
         }
     }
 
+    /**
+     * Recheck the lease immediately before a request body or response operation.
+     * This prevents a caller which was paused after connect() from resuming useful
+     * I/O after Offline-only has revoked its registered connection.
+     */
+    fun requireNetworkRequestAdmitted(
+        context: Context,
+        operation: String,
+        connection: HttpURLConnection
+    ) {
+        synchronized(MODE_LOCK) {
+            check(allowsNetwork(context) && ACTIVE_NETWORK_CONNECTIONS.contains(connection)) {
+                "$operation was cancelled because Offline-only mode was enabled."
+            }
+        }
+    }
+
     /** Remove a completed request from the active set and release its socket. */
     fun disconnectAdmittedNetworkRequest(connection: HttpURLConnection) {
         synchronized(MODE_LOCK) {

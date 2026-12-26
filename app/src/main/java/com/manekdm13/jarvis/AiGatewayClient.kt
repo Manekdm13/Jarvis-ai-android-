@@ -85,6 +85,10 @@ internal object AiGatewayClient {
         JarvisAiModePreferences.connectAdmittedNetworkRequest(app, operation, connection)
     }
 
+    private fun requireAdmittedNetworkRequest(operation: String, connection: HttpURLConnection) {
+        JarvisAiModePreferences.requireNetworkRequestAdmitted(app, operation, connection)
+    }
+
     private fun requireNetworkAllowed(operation: String) {
         val app = applicationContext
             ?: throw IllegalStateException("JARVIS gateway client is not initialized.")
@@ -116,6 +120,7 @@ internal object AiGatewayClient {
         }
         try {
             connectAdmittedNetworkRequest("Gateway request", connection)
+            requireAdmittedNetworkRequest("Gateway request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = readBoundedGatewayResponse(stream, MAX_HEALTH_RESPONSE_BYTES)
@@ -166,7 +171,9 @@ internal object AiGatewayClient {
         }
         try {
             connectAdmittedNetworkRequest("Gateway request", connection)
+            requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Gateway request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val responseText = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
@@ -274,7 +281,9 @@ internal object AiGatewayClient {
         }
         try {
             connectAdmittedNetworkRequest("Gateway request", connection)
+            requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Gateway request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)
@@ -313,7 +322,9 @@ internal object AiGatewayClient {
         }
         try {
             connectAdmittedNetworkRequest("Gateway request", connection)
+            requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Gateway request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = readBoundedGatewayResponse(stream, MAX_MISSION_STATUS_RESPONSE_BYTES)
@@ -350,7 +361,9 @@ internal object AiGatewayClient {
         }
         try {
             connectAdmittedNetworkRequest("Gateway request", connection)
+            requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Gateway request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val responseText = readBoundedGatewayResponse(stream, MAX_OWNER_ACTION_RESPONSE_BYTES)
@@ -393,7 +406,9 @@ internal object AiGatewayClient {
         }
         try {
             connectAdmittedNetworkRequest("Gateway request", connection)
+            requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Gateway request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val responseText = readBoundedGatewayResponse(stream, MAX_TTS_RESPONSE_BYTES)
@@ -432,7 +447,9 @@ internal object AiGatewayClient {
         }
         try {
             connectAdmittedNetworkRequest("Gateway request", connection)
+            requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Gateway request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val responseText = readBoundedGatewayResponse(stream, MAX_GATEWAY_JSON_RESPONSE_BYTES)

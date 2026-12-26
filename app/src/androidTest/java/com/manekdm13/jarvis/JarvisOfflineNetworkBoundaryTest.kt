@@ -210,6 +210,17 @@ class JarvisOfflineNetworkBoundaryTest {
                 "Offline-only did not disconnect the in-flight gateway response.",
                 disconnectCalled.await(1, TimeUnit.SECONDS)
             )
+            val revokedLease = runCatching {
+                JarvisAiModePreferences.requireNetworkRequestAdmitted(
+                    context,
+                    "Gateway request",
+                    connection
+                )
+            }.exceptionOrNull()
+            assertTrue(
+                "A revoked request lease was still allowed to perform more network I/O.",
+                revokedLease is IllegalStateException && revokedLease.message.orEmpty().contains("Offline-only")
+            )
             requestThread.join(5_000)
             modeSwitchThread.join(5_000)
             assertTrue("The cancelled request thread did not finish.", !requestThread.isAlive)

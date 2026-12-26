@@ -30,6 +30,10 @@ internal class JarvisDevicePairingClient(context: Context) {
         JarvisAiModePreferences.connectAdmittedNetworkRequest(app, operation, connection)
     }
 
+    private fun requireAdmittedNetworkRequest(operation: String, connection: HttpURLConnection) {
+        JarvisAiModePreferences.requireNetworkRequestAdmitted(app, operation, connection)
+    }
+
     fun pair(baseUrl: String, deviceId: String, pairingCode: String): String {
         JarvisAiModePreferences.requireNetworkAllowed(app, "Termux device pairing")
         require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid Termux device ID." }
@@ -173,7 +177,9 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
         try {
             connectAdmittedNetworkRequest("Paired-device request", connection)
+            requireAdmittedNetworkRequest("Paired-device request", connection)
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Paired-device request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
@@ -277,6 +283,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
         try {
             connectAdmittedNetworkRequest("Paired-device request", connection)
+            requireAdmittedNetworkRequest("Paired-device request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
@@ -489,7 +496,9 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
         try {
             connectAdmittedNetworkRequest("Paired-device request", connection)
+            requireAdmittedNetworkRequest("Paired-device request", connection)
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            requireAdmittedNetworkRequest("Paired-device request", connection)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_PAIRING_RESPONSE_BYTES)

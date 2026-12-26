@@ -31,6 +31,7 @@ object AppUpdater {
         }
         try {
             JarvisAiModePreferences.connectAdmittedNetworkRequest(context, "Application update checks", connection)
+            JarvisAiModePreferences.requireNetworkRequestAdmitted(context, "Application update checks", connection)
             if (connection.responseCode !in 200..299) return@withContext null
             val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             val version = release.optString("tag_name").removePrefix("v")
