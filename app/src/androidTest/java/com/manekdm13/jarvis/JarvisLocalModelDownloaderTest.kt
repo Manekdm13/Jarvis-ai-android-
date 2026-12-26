@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -181,6 +182,45 @@ class JarvisLocalModelDownloaderTest {
             val installed = JarvisLocalModelManager.downloadArtifact(
                 context, spec(bytes), { resumed }
             )
+            assertArrayEquals(bytes, installed.readBytes())
+        }
+    }
+
+    @Test
+    fun cancellationPreservesOnlyTheUntrustedPartialForLaterResume() = runBlocking {
+        withFixture { context ->
+            val bytes = "cancel-then-resume-test-payload".toByteArray()
+            val firstChunk = bytes.copyOfRange(0, 8)
+            val first = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_OK,
+                firstChunk,
+                declaredLength = bytes.size.toLong()
+            )
+            val cancelled = runCatching {
+                JarvisLocalModelManager.downloadArtifact(
+                    context,
+                    spec(bytes),
+                    { first },
+                    onProgress = { progress ->
+                        if (progress.downloadedBytes > 0L) throw CancellationException("test cancellation")
+                    }
+                )
+            }.exceptionOrNull()
+            assertTrue(cancelled is CancellationException)
+            assertEquals(firstChunk.size.toLong(), partialFile(context).length())
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+
+            val suffix = bytes.copyOfRange(firstChunk.size, bytes.size)
+            val resumed = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_PARTIAL,
+                suffix,
+                headers = mapOf(
+                    "Content-Range" to "bytes ${firstChunk.size}-${bytes.size - 1}/${bytes.size}"
+                )
+            )
+            val installed = JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { resumed })
             assertArrayEquals(bytes, installed.readBytes())
         }
     }
