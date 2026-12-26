@@ -47,7 +47,9 @@ Offline-only is enforced beyond the chat router. JARVIS blocks its gateway-backe
 
 For voice, Offline-only requires Android's on-device speech recognizer (Android 12/API 31 or newer, with a supported offline language pack) and an installed non-network English Android TTS voice. If those components are unavailable or report network/language/server errors, JARVIS stops voice recognition or returns text instead of silently switching to a network service. Typed chat and local phone actions remain available.
 
-The only JARVIS-owned network operation permitted while Offline-only is selected is the explicit owner-triggered model download in Settings. The phone's other applications and websites that the user opens are outside JARVIS's network boundary and may still use the internet. A network request that was already transmitted before the user switched modes cannot be recalled, although JARVIS cancels its managed background work and prevents new requests from starting after the mode change.
+The only JARVIS-owned network operation permitted while Offline-only is selected is the model download explicitly started by the owner from Settings. Its connection path is private to the model manager and accepts only HTTPS to the exact pinned Hugging Face model revision and artifact path; an alternate host or URL is rejected before the socket is connected. Redirected artifact bytes are still untrusted until the exact expected size and SHA-256 pass before atomic installation. This exception is limited to this one model artifact; it is not a general network permission and does not enable gateway, browser, speech, pairing, updater or worker traffic.
+
+An explicitly started model download is allowed to continue as this one setup exception even when Offline-only is selected. Other JARVIS-managed requests already transmitted before a mode switch cannot be recalled, but JARVIS blocks new non-exempt requests and cancels its managed background work. The phone's other applications and websites that the owner opens remain outside JARVIS's network boundary and may still use the internet.
 
 ## Routing and quality policy
 
