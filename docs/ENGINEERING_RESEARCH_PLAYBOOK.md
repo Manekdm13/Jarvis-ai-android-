@@ -112,15 +112,16 @@ Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock aroun
 ### JR-PYTHON-CHAQUOPY-005 — Python/Kotlin bridge, cancellation and threading
 
 **Sources:**
-- https://www.chaquo.com/chaquopy/doc/current/faq.html
-- https://www.chaquo.com/chaquopy/doc/current/cross.html
-- https://www.chaquo.com/chaquopy/doc/current/python.html
+- Chaquopy FAQ 17.2 (in-process execution, file access, interruption): https://www.chaquo.com/chaquopy/doc/current/faq.html
+- Chaquopy Python API 17.2 (Java-class access and interop): https://www.chaquo.com/chaquopy/doc/current/python.html
+- Chaquopy Java API 17.2 (Kotlin/Java calling Python): https://www.chaquo.com/chaquopy/doc/current/java.html
+- Chaquopy cross-language reference guidance: https://www.chaquo.com/chaquopy/doc/current/cross.html
 
-**Finding:** Chaquopy runs Python inside the Android app process by default, not in a separate process. Python calls must cooperate with cancellation; arbitrary running Python code cannot simply be assumed interruptible from Kotlin. CPython's GIL limits simultaneous Python-bytecode execution. Cross-language reference cycles can leak, and non-Java/non-Python-created threads that call Java APIs must detach before exit.
+**Finding:** Chaquopy runs Python inside the Android app process; it is not a separate security principal. Official docs show Python file access under the app's private home directory, and the Python `java` bridge can load Java classes and invoke methods. Therefore embedded Python executes with the app process identity/privileges; a Kotlin JSON allowlist does not sandbox malicious Python or a compromised dependency. Chaquopy cannot forcibly interrupt arbitrary Python code without cooperation; cancellation must be implemented by the Python code or an explicit interrupt mechanism. CPython's GIL limits simultaneous Python-bytecode execution. Cross-language reference cycles can leak, and non-Java/non-Python-created threads that call Java APIs must detach before exit.
 
-**JARVIS application:** Keep Python as a bounded local execution/orchestration runtime, not a security boundary or isolated sandbox. Define typed, size-limited Kotlin/Python contracts; keep permissions and device actions in Kotlin; propagate cancellation tokens and deadlines; avoid CPU-bound thread fan-out; break cross-language object cycles; and use a separate isolated process/guest for genuinely untrusted code.
+**JARVIS application:** The embedded runtime is now explicitly documented as trusted first-party code, not a sandbox. The current bundled module uses a reviewed standard-library subset and only exposes `health` and bounded AST arithmetic `calculate`; it does not itself perform filesystem/network/subprocess/dynamic-import/arbitrary-execution operations. A host AST regression test guards imports and dangerous built-in calls. These are source-level restrictions, not OS-level privilege isolation. Never execute user-supplied or model-generated Python, load modules from writable storage, or pass secrets/permission-bearing Java objects to Python. Keep Kotlin as the sole intended owner of phone actions/approvals; treat that as a code-architecture rule rather than a security boundary. Route genuinely untrusted code to a separately isolated guest with an independent security principal, explicit resource quotas and default-deny egress. Maintain typed, byte-limited JSON contracts, deadlines/cancellation for long-running tools, one interpreter owner and bounded threading.
 
-**Regression obligations:** Cancellation at every long-running tool boundary, malformed/oversized bridge payloads, repeated calls and memory leak checks, thread ownership, app process death/restart, and proof that Python cannot bypass Kotlin permission/approval gates.
+**Regression obligations:** AST source-policy test for imports and dynamic execution, malformed/oversized bridge payloads, operation allowlist, repeated calls and memory leak checks, thread ownership, app process death/restart, cancellation/deadline behavior for each future long-running operation, and review that new Python functions cannot be supplied with owner approvals or arbitrary Java objects. Do not describe the in-process bridge as proof that hostile code cannot bypass Kotlin permissions.
 
 ### JR-ANDROID-LIFECYCLE-006 — Process death and durable mission recovery
 
