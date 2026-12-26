@@ -236,16 +236,15 @@ JARVIS is production-ready only when every mandatory gate has recorded evidence 
 - **Correction commit:** `68260265474c520a2eb0ce91b9539cd8eddeaf83`.
 
 
-### F-OFFLINE-MODEL-DOWNLOAD-004 — Critical — LiteRT-LM model download bypassed Offline-only network admission
+### F-OFFLINE-MODEL-DOWNLOAD-004 — High — explicit local model-download exception required exact scoping
 
-- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/JarvisLocalModelManager.kt`, `download()` connection start and streaming loop.
-- **Trigger:** model installation created and connected a Hugging Face `HttpURLConnection` directly. Unlike gateway, pairing and updater requests, this path did not consult `JarvisAiModePreferences` before opening the socket.
-- **Impact:** selecting Offline-only did not reliably prevent a missing or incomplete local model from initiating a multi-gigabyte download. This violated the core Offline-only promise.
-- **Correction:** introduced `connectForDownload()`, which serializes the actual socket connection with Offline-only mode commits through `withNetworkAllowed`. The download loop also checks the mode before each subsequent read, stopping further model consumption after a mode switch. A verified model already present locally remains usable without network access.
-- **Regression test:** `localModelDownloadCannotConnectInOfflineOnlyMode` injects a recording `HttpURLConnection` and proves that Offline-only throws before `connect()` is called.
-- **Correction commits:** `d32e63843ffd311b47d1367c525a772bbcd220da`, `abc54759cdf529d6e5d9c8e06c1bf3da87582166`.
-- **Validation:** awaiting exact-head Android build, unit and emulator instrumentation results. Finding remains open until those checks pass.
-
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/JarvisLocalModelManager.kt` (`connectForDownload()`, `downloadArtifact()`) and `JarvisAiModePreferences.withOwnerInitiatedModelDownload()`.
+- **Trigger:** the architecture documents one deliberate Offline-only setup exception: a model download explicitly started by the owner in Settings. Applying the general `requireNetworkAllowed` guard to that path prevented the owner from installing the offline model. The first correction then needed a tighter boundary so the exception could not become a general internal network bypass.
+- **Impact:** without the exception, a fresh Offline-only installation could not acquire its model. Without URL scoping, future internal callers could accidentally reuse the exception for an unrelated host.
+- **Correction:** the dedicated connection helper is private to `JarvisLocalModelManager` and accepts only HTTPS to `huggingface.co` at the exact pinned model revision and artifact path. The production download specification remains fixed; the model is installed only after exact byte-length and SHA-256 verification. Other gateway, browser, TTS, pairing, updater and worker requests continue to use the ordinary Offline-only network guard. The single production call path is the explicit model action in Settings.
+- **Regression coverage:** `explicitOwnerStartedModelDownloadIsAllowedInOfflineOnlyWhileOrdinaryNetworkRemainsBlocked` proves the documented model-download exception while the ordinary network guard still rejects access. `offlineModelDownloadExceptionRejectsAlternateHostsBeforeConnecting` proves an alternate host is rejected before connection. The broader `gatewayPairingAndUpdateApisRejectOfflineModeBeforeNetworkAccess` test remains in place.
+- **Correction commits:** `5d648fc822c8d0700835e30c595e37aa408e3237`, `cffdd5556c32b8442ecd50c068bda03e43d66fc7`, `fd78df40b3a74698ff6d1bb23deb09d2e1e958d1`, `67f08917e09c46a3e947e4b75faeba97771a1b94`, `85c567dfaae2bb489e5ca6a20df1ff79ffd18951`, `e0930722a621a8963b0c8a3c8670e4cece710770`.
+- **Validation:** exact-head Android build and instrumented tests are pending. This finding remains open until the new tests pass on the exact PR head. No physical Redmi qualification is claimed.
 
 ### F-CI-QUEUE-005 — High — duplicate branch push and PR workflows exhausted useful validation capacity
 
