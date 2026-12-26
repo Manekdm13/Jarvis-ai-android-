@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import android.content.Context
 import android.content.Intent
+import java.net.HttpURLConnection
 
 /**
  * One persisted AI mode shared by UI, speech, workers and background services.
@@ -46,14 +47,24 @@ internal object JarvisAiModePreferences {
         }
 
     /**
-     * Narrow exception for the model file download explicitly started by the
-     * owner from Settings. This is the only JARVIS-owned network operation
-     * admitted in Offline-only mode; callers must remain on that UI-only path.
+     * The sole Offline-only network exception. It can connect only to the exact
+     * immutable model artifact, not execute an arbitrary caller-supplied block.
+     * The caller is the private downloader path used by the owner-facing Settings
+     * action. Keep URL identity validation and socket admission under MODE_LOCK.
      */
-    fun <T> withOwnerInitiatedModelDownload(block: () -> T): T =
+    fun connectOwnerInitiatedModelDownload(connection: HttpURLConnection) {
         synchronized(MODE_LOCK) {
-            block()
+            val url = connection.url
+            require(
+                url.protocol.equals("https", ignoreCase = true) &&
+                    url.host.equals(JarvisLocalModelManager.MODEL_DOWNLOAD_HOST, ignoreCase = true) &&
+                    url.path == JarvisLocalModelManager.MODEL_DOWNLOAD_PATH
+            ) {
+                "The Offline-only model-download exception is restricted to the pinned JARVIS model artifact."
+            }
+            connection.connect()
         }
+    }
 
     fun save(context: Context, mode: AiMode) {
         val app = context.applicationContext
