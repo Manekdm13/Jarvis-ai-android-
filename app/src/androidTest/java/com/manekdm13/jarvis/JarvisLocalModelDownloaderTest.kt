@@ -81,8 +81,17 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
-    fun explicitOwnerStartedModelDownloadIsAllowedInOfflineOnly() = runBlocking {
+    fun explicitOwnerStartedModelDownloadIsAllowedInOfflineOnlyWhileOrdinaryNetworkRemainsBlocked() = runBlocking {
         withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val ordinaryNetworkError = runCatching {
+                JarvisAiModePreferences.requireNetworkAllowed(context, "Unapproved network request")
+            }.exceptionOrNull()
+            assertTrue(
+                "An ordinary network request escaped Offline-only mode.",
+                ordinaryNetworkError is IllegalStateException &&
+                    ordinaryNetworkError.message.orEmpty().contains("Offline-only")
+            )
+
             val bytes = "explicit-offline-model-download".toByteArray()
             val connection = FakeConnection(URL(TEST_URL), HttpURLConnection.HTTP_OK, bytes)
             val installed = JarvisLocalModelManager.downloadArtifact(
@@ -90,6 +99,31 @@ class JarvisLocalModelDownloaderTest {
             )
             assertTrue(connection.wasConnected)
             assertArrayEquals(bytes, installed.readBytes())
+        }
+    }
+
+    @Test
+    fun offlineModelDownloadExceptionRejectsAlternateHostsBeforeConnecting() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "unapproved-host-must-not-connect".toByteArray()
+            val connection = FakeConnection(
+                URL("https://example.invalid/test-model"),
+                HttpURLConnection.HTTP_OK,
+                bytes
+            )
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(
+                    context,
+                    spec(bytes).copy(url = "https://example.invalid/test-model"),
+                    { connection }
+                )
+            }.exceptionOrNull()
+            assertTrue(
+                "An alternate host used the Offline-only model-download exception.",
+                error is IllegalArgumentException
+            )
+            assertFalse("An alternate host opened a connection.", connection.wasConnected)
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
         }
     }
 
@@ -370,6 +404,6 @@ class JarvisLocalModelDownloaderTest {
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private companion object {
-        const val TEST_URL = "https://example.invalid/test-model"
+        const val TEST_URL = "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm?download=true"
     }
 }
