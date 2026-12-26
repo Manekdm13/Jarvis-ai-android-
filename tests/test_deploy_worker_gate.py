@@ -142,6 +142,7 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             workflow = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn("cancel-in-progress: false", workflow)
+                self.assertIn("queue: max", workflow)
 
     def test_optional_provider_fallbacks_are_cost_gated_by_default(self):
         wrangler = (WORKFLOW.parents[2] / "worker" / "wrangler.toml").read_text(encoding="utf-8")
