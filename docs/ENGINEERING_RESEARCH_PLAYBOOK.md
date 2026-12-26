@@ -109,6 +109,19 @@ Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock aroun
 
 **Regression obligations:** JVM tests cover natural stop below budget, unknown terminal reason below budget, stop at budget, unknown terminal reason at budget, zero decoded tokens, invalid budgets and context-window cutoff. The model-installed Android frame probe also verifies a positive decoded count and logs it with actual backend/frame timing. Physical Redmi qualification must measure benchmark overhead and confirm that the pinned native API reports the expected count for both GPU and CPU paths.
 
+### JR-MODEL-DOWNLOAD-009 — Hugging Face redirect and CDN allowlisting
+
+**Sources (official documentation checked 2026-12-26):**
+- Hugging Face Hub, Downloading models, section “Downloading behind a proxy or firewall”: https://huggingface.co/docs/hub/en/models-downloading
+- The same current documentation page lists the required HTTPS/443 hostnames for Hub metadata, Xet transfer and CDN file delivery.
+
+**Finding:** Model downloads do not necessarily remain on `huggingface.co`. Hugging Face's official documentation explicitly says model file bytes are served from separate storage/CDN hostnames and lists the current HTTPS/443 endpoints:
+`cas-server.xethub.hf.co`, `cas-server.xethub-eu.hf.co`, `transfer.xethub.hf.co`, `transfer.xethub-eu.hf.co`, `us.aws.cdn.hf.co`, `us.gcp.cdn.hf.co`, `cdn-lfs-us-1.hf.co`, and `cdn-lfs-eu-1.hf.co`. The docs warn that allowlist needs may evolve. This does not justify an unrestricted redirect or broad suffix match in an app.
+
+**JARVIS application:** The model downloader disables automatic `HttpURLConnection` redirect following and validates every hop before connecting. It allows only the exact initial immutable model URL or one of the documented CDN/Xet hosts, HTTPS, the default/443 port, no URL user-info or fragment, and at most five redirects. It does not forward Authorization or Cookie headers across hops. Every response is still subject to HTTP status, exact Range/Content-Range, response length, pinned total size and final SHA-256 validation before atomic installation. Unknown hosts, scheme downgrades, credentials in URLs and redirect loops fail closed. The Offline-only setup exception is therefore restricted to this single model download, not a reusable general network permission.
+
+**Regression obligations:** Fake-connection instrumentation verifies a legitimate CDN hop, an unapproved host, an HTTPS downgrade, a redirect chain over the limit, range-resume preservation through a redirect, and final artifact size/hash validation. Run these on exact-head Android CI. When Hugging Face changes its infrastructure, update the allowlist only after rechecking official documentation and adding tests for the new host; do not replace the exact allowlist with a broad `*.hf.co` match without a separate threat review.
+
 ### JR-PYTHON-CHAQUOPY-005 — Python/Kotlin bridge, cancellation and threading
 
 **Sources:**
@@ -150,7 +163,7 @@ Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock aroun
 - Physical Redmi GPU initialization and frame pacing on Adreno 610; upstream low-priority settings are not yet a safe public Kotlin workaround.
 - Physical Redmi measurement of LiteRT-LM benchmark-counter semantics and overhead while enforcing the 384-token output budget.
 - LiteRT-LM conversation cancellation and native resource cleanup under lifecycle changes.
-- Model downloader redirect policy, timeouts, storage exhaustion and atomic-install crash recovery.
+- Model downloader connection timeout behavior, storage exhaustion and atomic-install crash recovery; redirect handling now has a bounded HTTPS hostname allowlist and fake-connection regression coverage, pending CI.
 - Offline-only race tests across every network-owning subsystem.
 - Python/Kotlin bridge cancellation, type contracts, resource quotas and process isolation.
 - Cross-specialist handoff evidence, mission fencing, replay protection and rollback.
@@ -158,5 +171,6 @@ Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock aroun
 
 ## Change log
 
+- 2026-12-26: Added official Hugging Face redirect/CDN research and changed the model downloader to validate every HTTPS hop against a bounded CDN allowlist, with fake-connection tests for accepted/rejected redirects and loop limits; exact-head Android CI remains pending.
 - 2026-12-26: Added version-pinned GPU issue research (#4315/#3992), reviewed the Apache-2.0 Google AI Edge Gallery lifecycle sample, documented why private JNI GPU workarounds are not accepted, and implemented a conservative output-budget guard using LiteRT-LM v0.21.0 decoded-token metrics; physical-device semantics and overhead remain to be measured.
 - 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor, failed-initialization close correction, and native cancelProcess/terminal-callback handling in the offline provider, with executor-confinement tests. Added task-scoped runtime research cards for LiteRT-LM, GitHub Actions concurrency, Android profiling, Chaquopy/Python bridge and Android process lifecycle, with relevance/trust tests. Added model-delivery and broader evidence cards to this playbook and the research-to-code protocol to JARVIS's core charter.
