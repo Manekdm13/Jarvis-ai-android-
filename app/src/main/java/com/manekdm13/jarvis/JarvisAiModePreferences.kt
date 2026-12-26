@@ -47,10 +47,11 @@ internal object JarvisAiModePreferences {
         }
 
     /**
-     * The sole Offline-only network exception. It can connect only to the exact
-     * immutable model artifact, not execute an arbitrary caller-supplied block.
-     * The caller is the private downloader path used by the owner-facing Settings
-     * action. Keep URL identity validation and socket admission under MODE_LOCK.
+     * The sole Offline-only network exception. It connects only to the exact
+     * immutable model URL or a specifically allowlisted Hugging Face CDN URL
+     * reached by the model manager's validated redirect chain. It cannot execute
+     * an arbitrary caller-supplied block. Keep URL validation and socket admission
+     * under MODE_LOCK; do not call this from general network features.
      */
     fun connectOwnerInitiatedModelDownload(connection: HttpURLConnection) {
         synchronized(MODE_LOCK) {
