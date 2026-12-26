@@ -95,18 +95,19 @@ Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock aroun
 
 **Regression obligations:** Run the cold-init frame probe and repeated warm inference on the physical Redmi, distinguish app frame stalls from system-wide GPU waits, compare GPU and CPU paths under the same prompt suite, and capture Perfetto evidence for every gap above the target. Re-check this upstream issue and release notes before changing the pinned runtime.
 
-### JR-LITERT-OUTPUT-008 — The `stop` finish reason is ambiguous at the output-token limit
+### JR-LITERT-OUTPUT-008 — Distinguish natural stop from output-token-budget exhaustion
 
 **Sources:**
 - LiteRT-LM v0.21.0 Message API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Message.kt
 - LiteRT-LM v0.21.0 Conversation API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Conversation.kt
 - LiteRT-LM v0.21.0 Benchmark API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Benchmark.kt
+- LiteRT-LM v0.21.0 Engine initialization API: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Engine.kt
 
-**Finding:** The upstream API documents `finishReason = "stop"` as either natural completion or reaching `maxOutputToken`; `"max_tokens"` separately means the engine context window was filled. JARVIS currently rejects a missing reason and `max_tokens`, but a `stop` result alone cannot prove that a 384-token output budget was not exhausted. The experimental `Conversation.getBenchmarkInfo()` exposes decoded-token counts only when the engine was created with the experimental benchmark flag. That flag is process-global and must not be enabled casually without a concurrency/overhead assessment.
+**Finding:** The upstream API documents `finishReason = "stop"` as either natural completion or reaching `maxOutputToken`; `"max_tokens"` separately means the engine context window was filled. The supported Kotlin `Conversation.getBenchmarkInfo()` returns `BenchmarkInfo.lastDecodeTokenCount`, but this is available only when the engine was initialized with `ExperimentalFlags.enableBenchmark = true`. The flag is process-global and read at engine creation, so it must not be toggled casually during concurrent engine initialization.
 
-**JARVIS application:** Treat output-budget exhaustion detection as an unresolved response-quality issue. Do not claim the current finish-reason check proves every response is complete. Evaluate a version-pinned, measured token-count strategy or a supported upstream API; do not infer completeness from character count or silently enable a global experimental flag.
+**JARVIS application:** JARVIS now enables the benchmark flag only around `Engine.initialize()`, restores its previous value in `finally`, and performs all JARVIS LiteRT-LM engine construction/inference on a process-wide single-thread dispatcher. After the terminal callback, it reads `lastDecodeTokenCount` before closing the Conversation. The completion policy accepts a natural or future terminal reason only when the decoded-token count is positive and strictly below the 384-token output budget; it rejects the `max_tokens` context cutoff and any turn that consumes the entire budget as potentially truncated. It does not estimate token counts from character length. This is a conservative guard; exact on-device counter semantics and benchmark overhead still require physical-device measurement.
 
-**Regression obligations:** Add a policy test for natural stop, context cutoff, and output-budget exhaustion once a reliable signal is chosen. Confirm that incomplete answers are surfaced as truncated/retryable rather than presented as complete.
+**Regression obligations:** JVM tests cover natural stop below budget, unknown terminal reason below budget, stop at budget, unknown terminal reason at budget, zero decoded tokens, invalid budgets and context-window cutoff. The model-installed Android frame probe also verifies a positive decoded count and logs it with actual backend/frame timing. Physical Redmi qualification must measure benchmark overhead and confirm that the pinned native API reports the expected count for both GPU and CPU paths.
 
 ### JR-PYTHON-CHAQUOPY-005 — Python/Kotlin bridge, cancellation and threading
 
@@ -146,7 +147,7 @@ Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock aroun
 ## Research gaps to keep active
 
 - Physical Redmi GPU initialization and frame pacing on Adreno 610; upstream low-priority settings are not yet a safe public Kotlin workaround.
-- Reliable distinction between natural `stop` and output-token-limit completion in LiteRT-LM v0.21.0.
+- Physical Redmi measurement of LiteRT-LM benchmark-counter semantics and overhead while enforcing the 384-token output budget.
 - LiteRT-LM conversation cancellation and native resource cleanup under lifecycle changes.
 - Model downloader redirect policy, timeouts, storage exhaustion and atomic-install crash recovery.
 - Offline-only race tests across every network-owning subsystem.
@@ -156,5 +157,5 @@ Google AI Edge Gallery's Apache-2.0 sample uses a shared conversation lock aroun
 
 ## Change log
 
-- 2026-12-26: Added version-pinned GPU issue research (#4315/#3992), reviewed the Apache-2.0 Google AI Edge Gallery lifecycle sample, documented why private JNI GPU workarounds are not accepted, and recorded the unresolved LiteRT-LM output-limit finish-reason ambiguity.
+- 2026-12-26: Added version-pinned GPU issue research (#4315/#3992), reviewed the Apache-2.0 Google AI Edge Gallery lifecycle sample, documented why private JNI GPU workarounds are not accepted, and implemented a conservative output-budget guard using LiteRT-LM v0.21.0 decoded-token metrics; physical-device semantics and overhead remain to be measured.
 - 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor, failed-initialization close correction, and native cancelProcess/terminal-callback handling in the offline provider, with executor-confinement tests. Added task-scoped runtime research cards for LiteRT-LM, GitHub Actions concurrency, Android profiling, Chaquopy/Python bridge and Android process lifecycle, with relevance/trust tests. Added model-delivery and broader evidence cards to this playbook and the research-to-code protocol to JARVIS's core charter.
