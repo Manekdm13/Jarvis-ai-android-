@@ -12,6 +12,7 @@ class JarvisEngineeringResearchTest {
         assertTrue(context.orEmpty().contains("v0.21.0"))
         assertTrue(context.orEmpty().contains("single-thread executor"))
         assertTrue(context.orEmpty().contains("Never call Engine.close() after initialize() throws"))
+        assertTrue(context.orEmpty().contains("wait for the terminal callback"))
     }
 
     @Test
