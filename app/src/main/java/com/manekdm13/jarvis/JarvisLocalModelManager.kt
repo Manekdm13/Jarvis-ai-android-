@@ -45,7 +45,7 @@ internal object JarvisLocalModelManager {
      * continue to use the ordinary network policy.
      */
     internal fun connectForDownload(context: Context, connection: HttpURLConnection) {
-        JarvisAiModePreferences.withOwnerInitiatedModelDownload(context) {
+        JarvisAiModePreferences.withOwnerInitiatedModelDownload {
             connection.connect()
         }
     }
