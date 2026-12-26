@@ -140,7 +140,7 @@ class JarvisOfflineNetworkBoundaryTest {
             check(releaseConnect.await(5, TimeUnit.SECONDS)) {
                 "Test did not release the simulated socket connection."
             }
-            connected = true
+            if (disconnectCalled.count > 0L) connected = true
         }
 
         override fun disconnect() {
