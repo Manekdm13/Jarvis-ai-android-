@@ -219,7 +219,7 @@ class JarvisLocalModelDownloaderTest {
     fun redirectChainIsBoundedAndEveryHopIsDisconnected() = runBlocking {
         withFixture(AiMode.OFFLINE_ONLY) { context ->
             val bytes = "redirect-loop-must-fail".toByteArray()
-            val redirects = (0..JarvisLocalModelManager.MAX_TEST_REDIRECTS).map { index ->
+            val redirects = (0..JarvisLocalModelManager.MAX_DOWNLOAD_REDIRECTS).map { index ->
                 FakeConnection(
                     URL(TEST_URL),
                     HttpURLConnection.HTTP_MOVED_TEMP,
@@ -237,7 +237,7 @@ class JarvisLocalModelDownloaderTest {
             }.exceptionOrNull()
 
             assertTrue(error is IllegalStateException)
-            assertTrue(factoryCalls <= JarvisLocalModelManager.MAX_TEST_REDIRECTS)
+            assertEquals(JarvisLocalModelManager.MAX_DOWNLOAD_REDIRECTS + 1, factoryCalls)
             assertTrue(redirects.take(factoryCalls).all { it.wasDisconnected })
             assertFalse(JarvisLocalModelManager.modelFile(context).exists())
         }
