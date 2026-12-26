@@ -39,9 +39,13 @@ internal object JarvisLocalModelManager {
             get() = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
     }
 
-    /** Start the model-download socket only while Online/Auto mode is still committed. */
+    /**
+     * Start the one owner-requested model download. This is the documented
+     * setup exception to Offline-only; all other JARVIS network entry points
+     * continue to use the ordinary network policy.
+     */
     internal fun connectForDownload(context: Context, connection: HttpURLConnection) {
-        JarvisAiModePreferences.withNetworkAllowed(context, "Local model download") {
+        JarvisAiModePreferences.withOwnerInitiatedModelDownload(context) {
             connection.connect()
         }
     }
@@ -211,7 +215,9 @@ internal object JarvisLocalModelManager {
                     val buffer = ByteArray(128 * 1024)
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        JarvisAiModePreferences.requireNetworkAllowed(appContext, "Local model download")
+                        // This transfer was explicitly started by the owner in Settings.
+                        // Do not reapply the general network gate: model download is
+                        // the sole documented Offline-only setup exception.
                         val count = input.read(buffer)
                         if (count < 0) break
                         downloadedBytes += count
