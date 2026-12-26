@@ -36,9 +36,9 @@ internal object JarvisAiModePreferences {
     }
 
     /**
-     * Serialize the final policy check and a short network-start critical section
-     * against mode changes. Callers must not perform long-running network I/O in
-     * this block; it exists for atomic request admission/enqueue only.
+     * Serialize a bounded, non-socket side effect (currently DownloadManager
+     * enqueue) with mode changes. Never perform network I/O or wait for a response
+     * in this block; ordinary sockets use connectAdmittedNetworkRequest().
      */
     fun <T> withNetworkAllowed(context: Context, operation: String, block: () -> T): T =
         synchronized(MODE_LOCK) {
