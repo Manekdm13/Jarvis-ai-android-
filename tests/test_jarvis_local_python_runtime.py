@@ -33,7 +33,7 @@ class EmbeddedPythonRuntimeTests(unittest.TestCase):
     def test_bundled_runtime_source_has_only_reviewed_imports_and_no_dynamic_execution(self):
         source_path = RUNTIME_DIR / "jarvis_local_runtime.py"
         tree = ast.parse(source_path.read_text(encoding="utf-8"))
-        allowed_imports = {"ast", "json", "math", "operator", "platform", "sys", "typing"}
+        allowed_imports = {"__future__", "ast", "json", "math", "operator", "platform", "sys", "typing"}
         imported = set()
         forbidden_calls = {"open", "eval", "exec", "compile", "__import__"}
 
