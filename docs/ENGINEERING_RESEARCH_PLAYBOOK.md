@@ -47,7 +47,7 @@ For every material defect, design decision or new capability:
 
 **JARVIS application:** The local provider now uses a dedicated process-wide serial coroutine dispatcher for native Engine/Conversation operations. It publishes an Engine only after successful initialization, closes the Conversation in a single finally path, and closes the Engine after the conversation has ended. Failed initialization is not followed by Engine.close(). Mutex remains useful for logical request serialization, but is not treated as a thread-affinity guarantee.
 
-**Regression obligations:** Android build and instrumentation; exercise normal response, cancellation, GPU failure/CPU fallback, shutdown during/after a turn, repeated turns, and initialization failure. Confirm that close errors are not silently converted into success.
+**Regression obligations:** Android build and instrumentation; exercise normal response, cancellation, GPU failure/CPU fallback, shutdown during/after a turn, repeated turns, and initialization failure. The unit test LiteRtLmInferenceThreadTest asserts one OS thread and no overlapping synchronous native operations. Confirm that close errors are not silently converted into success.
 
 **Version note:** JARVIS pins LiteRT-LM Android 0.21.0. The Google skill may show a different version in its examples; API assumptions must be checked against 0.21.0 before adoption.
 
@@ -98,4 +98,4 @@ For every material defect, design decision or new capability:
 
 ## Change log
 
-- 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor and failed-initialization close correction in the offline provider. Added model-delivery, physical-device profiling and GitHub Actions concurrency evidence cards.
+- 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor and failed-initialization close correction in the offline provider, with a dedicated executor-confinement unit test. Added model-delivery, physical-device profiling and GitHub Actions concurrency evidence cards. Added the research-to-code protocol to JARVIS's core charter and compact runtime instruction.
