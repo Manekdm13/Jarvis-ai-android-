@@ -43,7 +43,7 @@ class JarvisEngineeringResearchTest {
         assertTrue(context.orEmpty().contains("cooperate with cancellation"))
         assertTrue(context.orEmpty().contains("GIL"))
         assertTrue(context.orEmpty().contains("typed data"))
-        assertTrue(context.orEmpty().contains("never treat embedded Python as a sandbox"))
+        assertTrue(context.orEmpty().contains("Never treat embedded Python as a sandbox"))
     }
 
     @Test

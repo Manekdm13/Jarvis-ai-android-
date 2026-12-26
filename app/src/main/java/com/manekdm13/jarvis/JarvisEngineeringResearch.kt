@@ -83,7 +83,7 @@ internal object JarvisEngineeringResearch {
             }
             if (listOf(
                     "performance", "benchmark", "latency", "memory", "thermal",
-                    "frame", "redmi", "snapdragon", "gpu"
+                    "frame", "redmi", "snapdragon", "adreno", "gpu"
                 ).any(normalized::contains)
             ) {
                 add(
