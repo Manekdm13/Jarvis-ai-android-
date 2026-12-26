@@ -9,6 +9,8 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.Role
@@ -43,6 +45,7 @@ internal object LiteRtLmInferenceThread {
  * inference. This provider tries the Adreno/OpenCL GPU path first, then falls
  * back to CPU only when Android reports enough physical memory headroom.
  */
+@OptIn(ExperimentalApi::class)
 internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     private val appContext = context.applicationContext
     private val lock = Mutex()
@@ -54,6 +57,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         if (JarvisLocalModelManager.isInstalled(appContext)) LocalModelStatus.READY
         else LocalModelStatus.NOT_DOWNLOADED
     @Volatile private var modelIntegrityVerified = false
+    @Volatile private var latestDecodedTokenCount: Int? = null
     @Volatile private var pendingConversation: Conversation? = null
     @Volatile private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
 
@@ -67,6 +71,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     fun isModelInstalled(): Boolean = JarvisLocalModelManager.isInstalled(appContext)
 
     fun backendDescription(): String = activeBackend ?: "Not loaded"
+
+    /** Number of tokens decoded by the latest completed local turn, when available. */
+    fun lastDecodedTokenCountForDiagnostics(): Int? = latestDecodedTokenCount
 
     suspend fun installModel(onProgress: (JarvisLocalModelManager.Progress) -> Unit = {}): File {
         lock.withLock {
@@ -215,7 +222,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         val conversationConfig = ConversationConfig(
             systemInstruction = Contents.of(JarvisCoreCharter.systemInstruction(prompt)),
             initialMessages = emptyList(),
-            maxOutputToken = MAX_OUTPUT_TOKENS,
+            maxOutputToken = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS,
             // Keep Qwen3's reasoning channel enabled, but cap the budget so this
             // device can finish a useful answer without an unbounded decode.
             channels = listOf(
@@ -272,7 +279,15 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             check(callbackFinished.isCompleted) {
                 "LiteRT-LM returned before its native completion callback."
             }
-            JarvisLocalModelPolicy.requireCompleteTurn(finishReason)
+            // v0.21.0 uses "stop" for both natural EOS and maxOutputToken exhaustion.
+            // BenchmarkInfo is the supported Kotlin API which reports the decode-token count.
+            val decodedTokenCount = conversation.getBenchmarkInfo().lastDecodeTokenCount
+            latestDecodedTokenCount = decodedTokenCount
+            JarvisLocalModelPolicy.requireCompleteTurn(
+                finishReason = finishReason,
+                decodedTokenCount = decodedTokenCount,
+                maxOutputTokens = JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS
+            )
             return response.toString().trim().also { answer ->
                 check(answer.isNotBlank()) { "The local model returned an empty response." }
             }
@@ -433,9 +448,20 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 cacheDir = cacheDirectory.absolutePath
             )
         )
-        // LiteRT-LM Engine.close() is invalid when initialize() throws. Publish
-        // the engine only after initialization succeeds and never close a failed init.
-        created.initialize()
+        // LiteRT-LM's v0.21.0 BenchmarkInfo exposes the decoded-token count
+        // needed to distinguish natural "stop" from output-budget exhaustion.
+        // enableBenchmark is process-global and is read synchronously by initialize().
+        // JARVIS owns all of its LiteRT-LM Engine construction on the same serial
+        // inference dispatcher, so scope the flag to this initialization only.
+        val previousBenchmarkSetting = ExperimentalFlags.enableBenchmark
+        try {
+            ExperimentalFlags.enableBenchmark = true
+            // Engine.close() is invalid when initialize() throws. Publish the
+            // engine only after initialization succeeds and never close a failed init.
+            created.initialize()
+        } finally {
+            ExperimentalFlags.enableBenchmark = previousBenchmarkSetting
+        }
         activeBackend = backendName
         return created
     }
@@ -443,7 +469,6 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     private companion object {
         private const val CPU_THREADS = 4
         private const val MAX_CONTEXT_TOKENS = 2_048
-        private const val MAX_OUTPUT_TOKENS = 384
         private const val THINKING_TOKEN_BUDGET = 128
         private const val CANCEL_WAIT_TIMEOUT_MS = 15_000L
         private const val MAX_PROMPT_CHARS = 6_000
