@@ -38,6 +38,8 @@ class JarvisLocalModelDownloaderTest {
     ) : HttpURLConnection(url) {
         var wasConnected = false
             private set
+        var wasDisconnected = false
+            private set
 
         override fun connect() {
             wasConnected = true
@@ -45,6 +47,7 @@ class JarvisLocalModelDownloaderTest {
         }
 
         override fun disconnect() {
+            wasDisconnected = true
             connected = false
         }
 
@@ -123,6 +126,119 @@ class JarvisLocalModelDownloaderTest {
                 error is IllegalArgumentException
             )
             assertFalse("An alternate host opened a connection.", connection.wasConnected)
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+        }
+    }
+
+    @Test
+    fun documentedHuggingFaceCdnRedirectIsValidatedAndArtifactIsVerified() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "redirected-model-payload".toByteArray()
+            val cdnUrl = URL("https://cdn-lfs-us-1.hf.co/model/payload?signature=test")
+            val redirect = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_MOVED_TEMP,
+                byteArrayOf(),
+                headers = mapOf("Location" to cdnUrl.toExternalForm())
+            )
+            val cdn = FakeConnection(cdnUrl, HttpURLConnection.HTTP_OK, bytes)
+            val requestedUrls = mutableListOf<String>()
+            val installed = JarvisLocalModelManager.downloadArtifact(
+                context,
+                spec(bytes),
+                { url ->
+                    requestedUrls += url.toExternalForm()
+                    when (url.toExternalForm()) {
+                        TEST_URL -> redirect
+                        cdnUrl.toExternalForm() -> cdn
+                        else -> error("Unexpected download URL: $url")
+                    }
+                }
+            )
+
+            assertEquals(listOf(TEST_URL, cdnUrl.toExternalForm()), requestedUrls)
+            assertTrue(redirect.wasConnected)
+            assertTrue(redirect.wasDisconnected)
+            assertTrue(cdn.wasConnected)
+            assertArrayEquals(bytes, installed.readBytes())
+        }
+    }
+
+    @Test
+    fun redirectToUnapprovedHostIsRejectedBeforeOpeningSecondSocket() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "must-not-download".toByteArray()
+            val redirect = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_MOVED_TEMP,
+                byteArrayOf(),
+                headers = mapOf("Location" to "https://example.invalid/model")
+            )
+            var factoryCalls = 0
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(context, spec(bytes)) { url ->
+                    factoryCalls++
+                    redirect
+                }
+            }.exceptionOrNull()
+
+            assertTrue(error is IllegalArgumentException)
+            assertEquals("Only the initial trusted endpoint may be opened.", 1, factoryCalls)
+            assertTrue(redirect.wasConnected)
+            assertTrue(redirect.wasDisconnected)
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+        }
+    }
+
+    @Test
+    fun redirectDowngradeIsRejectedBeforeOpeningSecondSocket() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "must-not-download".toByteArray()
+            val redirect = FakeConnection(
+                URL(TEST_URL),
+                HttpURLConnection.HTTP_MOVED_TEMP,
+                byteArrayOf(),
+                headers = mapOf("Location" to "http://cdn-lfs-us-1.hf.co/model/payload")
+            )
+            var factoryCalls = 0
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(context, spec(bytes)) { _ ->
+                    factoryCalls++
+                    redirect
+                }
+            }.exceptionOrNull()
+
+            assertTrue(error is IllegalArgumentException)
+            assertEquals(1, factoryCalls)
+            assertTrue(redirect.wasDisconnected)
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+        }
+    }
+
+    @Test
+    fun redirectChainIsBoundedAndEveryHopIsDisconnected() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "redirect-loop-must-fail".toByteArray()
+            val redirects = (0..JarvisLocalModelManager.MAX_TEST_REDIRECTS).map { index ->
+                FakeConnection(
+                    URL(TEST_URL),
+                    HttpURLConnection.HTTP_MOVED_TEMP,
+                    byteArrayOf(),
+                    headers = mapOf(
+                        "Location" to "https://cdn-lfs-us-1.hf.co/model/$index"
+                    )
+                )
+            }
+            var factoryCalls = 0
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(context, spec(bytes)) { _ ->
+                    redirects.getOrNull(factoryCalls++) ?: error("Unexpected redirect allocation.")
+                }
+            }.exceptionOrNull()
+
+            assertTrue(error is IllegalStateException)
+            assertTrue(factoryCalls <= JarvisLocalModelManager.MAX_TEST_REDIRECTS)
+            assertTrue(redirects.take(factoryCalls).all { it.wasDisconnected })
             assertFalse(JarvisLocalModelManager.modelFile(context).exists())
         }
     }
