@@ -27,11 +27,11 @@ internal object JarvisLocalModelManager {
     private const val HTTP_RANGE_NOT_SATISFIABLE = 416
     const val MODEL_SIZE_LABEL = "1.63 GiB"
     private const val EXPECTED_SHA256 = "e40599625f3e446d6522674586a40566d6a3a117af608f6e9ea46ac86d326461"
-    private const val DOWNLOAD_URL =
-        "https://$MODEL_DOWNLOAD_HOST$MODEL_DOWNLOAD_PATH?download=true"
     internal const val MODEL_DOWNLOAD_HOST = "huggingface.co"
     internal const val MODEL_DOWNLOAD_PATH =
         "/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm"
+    private const val DOWNLOAD_URL =
+        "https://$MODEL_DOWNLOAD_HOST$MODEL_DOWNLOAD_PATH?download=true"
     private const val CONNECT_TIMEOUT_MS = 20_000
     private const val READ_TIMEOUT_MS = 45_000
     private const val MIN_FREE_BYTES_AFTER_DOWNLOAD = 256L * 1024L * 1024L
