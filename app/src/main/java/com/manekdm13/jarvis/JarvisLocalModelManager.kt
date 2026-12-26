@@ -198,7 +198,9 @@ internal object JarvisLocalModelManager {
             val expectedResponseBytes = spec.expectedBytes - downloadedBytes
             val declaredLength = connection.contentLengthLong
             if (declaredLength != -1L && declaredLength != expectedResponseBytes) {
-                partial.delete()
+                check(partial.delete() || !partial.exists()) {
+                    "The model server returned an unexpected response length, and the partial file could not be removed."
+                }
                 error("The model server returned an unexpected response length. The partial download was discarded.")
             }
 
@@ -232,7 +234,9 @@ internal object JarvisLocalModelManager {
             }
             val actualSha = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
             if (actualSha != spec.expectedSha256) {
-                partial.delete()
+                check(partial.delete() || !partial.exists()) {
+                    "The downloaded model failed its SHA-256 integrity check, and the rejected partial file could not be removed."
+                }
                 error("The downloaded model failed its SHA-256 integrity check. The file was rejected.")
             }
 
