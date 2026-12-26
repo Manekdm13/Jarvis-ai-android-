@@ -254,7 +254,7 @@ internal class JarvisOwnerApprovalSigner {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "jarvis_owner_approval_p256_v1"
         const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
-        const val OWNER_ID = "jarvis-owner-primary"
+        const val OWNER_ID = JarvisOwnerIdentity.OWNER_ID
         val REQUIRED_FIELDS = setOf(
             "schema_version", "owner_id", "mission_id", "attempt_id", "task_id",
             "workspace_digest", "fencing_token", "command_profile", "allowed_paths",

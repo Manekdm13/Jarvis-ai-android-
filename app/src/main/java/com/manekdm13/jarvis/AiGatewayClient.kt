@@ -71,12 +71,30 @@ internal object AiGatewayClient {
     private const val MAX_TTS_RESPONSE_BYTES = 18 * 1024 * 1024
     private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
     @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
-    fun configure(context: Context) { pairedDeviceSigner = JarvisDevicePairingClient(context.applicationContext) }
-    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> =
-        (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized.")).signGatewayRequest(method, path, body)
+    @Volatile private var applicationContext: Context? = null
+
+    fun configure(context: Context) {
+        val app = context.applicationContext
+        applicationContext = app
+        pairedDeviceSigner = JarvisDevicePairingClient(app)
+    }
+
+    private fun requireNetworkAllowed(operation: String) {
+        val app = applicationContext
+            ?: throw IllegalStateException("JARVIS gateway client is not initialized.")
+        JarvisAiModePreferences.requireNetworkAllowed(app, operation)
+    }
+
+    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> {
+        requireNetworkAllowed("Authenticated gateway requests")
+        return (pairedDeviceSigner
+            ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized."))
+            .signGatewayRequest(method, path, body)
+    }
 
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
+        requireNetworkAllowed("Gateway health checks")
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val endpoint = when {
@@ -104,7 +122,7 @@ internal object AiGatewayClient {
                 return "Gateway responded, but did not confirm paired-device authentication."
             }
             val providers = json.optJSONObject("providers")
-            val configured = listOf("gemini", "groq", "workers_ai", "grok")
+            val configured = listOf("openai", "gemini", "groq", "workers_ai", "grok")
                 .filter { providers?.optBoolean(it, false) == true }
             val providerStatus = if (configured.isEmpty()) "No AI providers are configured." else "Configured AI providers: " + configured.joinToString(", ") + "."
             val browserStatus = when {
@@ -122,6 +140,7 @@ internal object AiGatewayClient {
 
     /** Preserves the structured capability inventory returned by Brain for approval-gated acquisition. */
     fun chat(baseUrl: String, message: String, history: String, specialistId: String? = null): GatewayChatResponse {
+        requireNetworkAllowed("Online AI chat")
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val endpoint = if (cleanBase.endsWith("/v1/chat")) cleanBase else "$cleanBase/v1/chat"
@@ -190,6 +209,7 @@ internal object AiGatewayClient {
 
     /** Creates the same owner-scoped mission in the canonical D1 ledger and durable Workflow. */
     fun createCanonicalMission(baseUrl: String, mission: JarvisSelfImprovementMission): JSONObject {
+        requireNetworkAllowed("Canonical mission creation")
         require(mission.approvedByUser) { "An explicitly approved mission is required." }
         require(mission.expiresAtMillis > System.currentTimeMillis()) { "Mission approval has expired." }
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -269,6 +289,7 @@ internal object AiGatewayClient {
 
     /** Reads canonical progress; the Worker scopes the result to this paired Android device. */
     fun getCanonicalMissionStatus(baseUrl: String, missionId: String): JSONObject {
+        requireNetworkAllowed("Canonical mission status")
         require(missionId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,99}"))) { "Mission ID is invalid." }
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
@@ -302,6 +323,7 @@ internal object AiGatewayClient {
 
     /** Sends an owner-signed exact tool action over the already paired Android device channel. */
     fun executeOwnerApprovedAction(baseUrl: String, signedApproval: JSONObject): JSONObject {
+        requireNetworkAllowed("Owner-approved remote actions")
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val payload = JSONObject(signedApproval.toString())
@@ -344,6 +366,7 @@ internal object AiGatewayClient {
 
     /** Returns model-generated PCM audio while keeping the Gemini key on the Worker. */
     fun synthesizeSpeech(baseUrl: String, text: String, voice: String = "Kore"): Pair<ByteArray, Int> {
+        requireNetworkAllowed("Cloud speech synthesis")
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         require(text.isNotBlank()) { "Speech text is empty." }
@@ -378,6 +401,7 @@ internal object AiGatewayClient {
 
     /** Runs a user-requested read-only browser task through the Worker; provider credentials stay server-side. */
     fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
+        requireNetworkAllowed("Browser research")
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         require(targetUrl.trim().startsWith("https://") || targetUrl.trim().startsWith("http://")) {

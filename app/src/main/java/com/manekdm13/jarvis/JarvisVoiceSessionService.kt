@@ -163,6 +163,24 @@ class JarvisVoiceSessionService : Service() {
 
     private fun startRecognition() {
         if (!restartGate.isActive || !audioFocusHeld || listening) return
+
+        val aiMode = JarvisAiModePreferences.current(applicationContext)
+        val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        val recognitionPlan = JarvisVoiceRecognitionPolicy.plan(
+            aiMode = aiMode,
+            sdkInt = Build.VERSION.SDK_INT,
+            onDeviceRecognizerAvailable = onDeviceAvailable
+        )
+
+        if (aiMode == AiMode.OFFLINE_ONLY && !recognitionPlan.useOnDeviceRecognizer) {
+            publishError(
+                "Offline-only voice recognition is unavailable on this Android version or device. " +
+                    "No network recognizer was started. Use typed input or switch AI mode to Auto/Online."
+            )
+            stopSession()
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             publishError("Speech recognition is unavailable on this device.")
             stopSession()
@@ -170,10 +188,12 @@ class JarvisVoiceSessionService : Service() {
         }
         if (recognizer == null) {
             recognizer = runCatching {
-                if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                } else {
-                    SpeechRecognizer.createSpeechRecognizer(this)
+                when {
+                    recognitionPlan.useOnDeviceRecognizer ->
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    recognitionPlan.allowNetworkRecognizer ->
+                        SpeechRecognizer.createSpeechRecognizer(this)
+                    else -> error("Offline-only speech policy forbids a network recognizer.")
                 }
             }.getOrElse {
                 publishError("Could not initialize speech recognition: " + (it.message ?: "unknown error"))
@@ -231,7 +251,17 @@ class JarvisVoiceSessionService : Service() {
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         publishError("Microphone permission was revoked.")
                         stopSession()
+                    } else if (!recognitionPlan.allowNetworkRecognizer &&
+                        JarvisVoiceRecognitionPolicy.mustStopOfflineRecognizer(error)
+                    ) {
+                        publishError(
+                            "The on-device speech recognizer cannot handle this language or has failed. " +
+                                "Offline-only mode did not use a network recognizer. Use typed input or install a supported offline language pack."
+                        )
+                        stopSession()
                     } else if (audioFocusHeld) {
+                        // No-match and speech-timeout errors remain recoverable. In
+                        // Offline-only, the same on-device recognizer is restarted.
                         scheduleRecognitionRestart(650)
                     }
                 }
@@ -241,13 +271,20 @@ class JarvisVoiceSessionService : Service() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, recognitionPlan.preferOffline)
         }
         listening = true
         runCatching { recognizer?.startListening(request) }
             .onFailure {
                 listening = false
-                if (audioFocusHeld) scheduleRecognitionRestart(900)
+                if (recognitionPlan.allowNetworkRecognizer && audioFocusHeld) {
+                    scheduleRecognitionRestart(900)
+                } else {
+                    publishError(
+                        "The on-device speech recognizer could not start. Offline-only mode did not use a network recognizer."
+                    )
+                    stopSession()
+                }
             }
     }
 

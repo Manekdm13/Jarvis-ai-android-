@@ -26,6 +26,7 @@ internal class JarvisDevicePairingClient(context: Context) {
     private val preferences = JarvisEncryptedPreferences(app, PREFERENCES, STORAGE_KEY_ALIAS)
 
     fun pair(baseUrl: String, deviceId: String, pairingCode: String): String {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Termux device pairing")
         require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid Termux device ID." }
         require(pairingCode.length in 40..100) { "Pairing code is malformed." }
         val keyPair = getOrCreateKeyPair(deviceId)
@@ -49,6 +50,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Pair a separate dedicated-host identity without replacing legacy Termux pairing. */
     fun pairDedicatedHost(baseUrl: String, hostId: String, pairingCode: String): String {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Dedicated-host pairing")
         require(hostId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid dedicated host ID." }
         require(hostId != preferences.getString(KEY_DEVICE_ID, null)) {
             "Dedicated host must use a different device identity from the paired Termux agent."
@@ -74,6 +76,7 @@ internal class JarvisDevicePairingClient(context: Context) {
      */
     fun dispatchDedicatedHost(baseUrl: String, missionId: String, payload: JSONObject,
         missionStore: JarvisSelfImprovementMissionStore, nowMillis: Long = System.currentTimeMillis()): String {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Dedicated-host mission dispatch")
         val hostId = preferences.getString(KEY_HOST_DEVICE_ID, null)
             ?: throw IllegalStateException("No dedicated host is paired.")
         val mission = missionStore.findApprovedWaitingForDedicatedHostMissions(nowMillis)
@@ -148,6 +151,7 @@ internal class JarvisDevicePairingClient(context: Context) {
      * exact owner approval before running any guest.
      */
     fun dedicatedHostReadiness(baseUrl: String): JSONObject {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Dedicated-host readiness")
         val path = "/v1/missions/host/status"
         val body = JSONObject()
         val base = baseUrl.trim().trimEnd('/')
@@ -183,6 +187,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Dispatch only the persisted, explicitly approved mission payload supplied by the caller. */
     fun dispatch(baseUrl: String, payload: JSONObject): String {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Termux mission dispatch")
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
             ?: throw IllegalStateException("No Termux device is paired. Generate a pairing code from Termux first.")
         val dispatchId = payload.optJSONObject("mission")?.optString("id").orEmpty()
@@ -233,6 +238,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Read durable queue state using the paired Android signing key, never a Termux token. */
     fun taskStatus(baseUrl: String, taskId: String): JSONObject {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Remote task status")
         val deviceId = preferences.getString(KEY_DEVICE_ID, null)
             ?: throw IllegalStateException("No Termux device is paired.")
         return taskStatusForDevice(baseUrl, taskId, deviceId)
@@ -288,6 +294,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Reconcile every non-terminal durable dispatch after app restart or foreground resume. */
     fun reconcilePendingDispatches(baseUrl: String): List<JSONObject> {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Remote dispatch reconciliation")
         val pending = preferences.allStringEntries().entries
             .filter { it.key.startsWith("dispatch_task_") }
             .mapNotNull { entry ->
@@ -320,6 +327,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Reconcile queued dedicated-host attempts independently of the legacy Termux device. */
     fun reconcilePendingDedicatedHostDispatches(baseUrl: String): List<JSONObject> {
+        JarvisAiModePreferences.requireNetworkAllowed(app, "Dedicated-host dispatch reconciliation")
         val hostId = preferences.getString(KEY_HOST_DEVICE_ID, null) ?: return emptyList()
         val pending = preferences.allStringEntries().entries
             .filter { it.key.startsWith("host_dispatch_task_") }

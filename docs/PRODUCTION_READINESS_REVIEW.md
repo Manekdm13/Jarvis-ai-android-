@@ -1,0 +1,214 @@
+# JARVIS Production-Readiness Review System
+
+## Authority and non-negotiable boundaries
+
+This is the mandatory review gate for the Android app, embedded Python, local inference, gateway Worker, and connected execution services. Green CI is necessary but never sufficient.
+
+The owner retains authority over merges, deployments, releases, production traffic/data access, paid-service activation, and installation on a personal device. Reviewers and automation may inspect, test, and prepare changes; they must not cross those boundaries.
+
+## Continuous review loop
+
+1. Freeze the evidence baseline: repository, PR, exact base/head SHAs, branch ancestry, changed paths, dependency versions, CI run/job IDs, and review threads.
+2. Map requirements to implementation: trust boundaries, data flows, permissions, network entry points, persistence, external dependencies, and failure/recovery paths.
+3. Find and reproduce defects. Record exact file, symbol/line, trigger, impact, proof, and a minimal reproduction. Separate confirmed defects from unverified risks.
+4. Define acceptance criteria and regression tests before editing.
+5. Fix root causes with the smallest complete correction. Never weaken validation, remove coverage, or change expected behavior merely to make CI green.
+6. Verify in increasing scope: targeted tests, regression tests, Android instrumentation/emulator, Worker tests/type checks/migrations, dependency/security checks, and integration tests.
+7. Independently re-review the resulting diff for bypasses, regressions, concurrency, privacy, unsafe defaults, resource exhaustion, and cleanup.
+8. Repeat until no release-blocking findings remain. Explicitly record anything unproven.
+
+## Severity and release policy
+
+- Critical: exploitable security boundary failure, unauthorized consequential action, credential exposure, data corruption/loss, or unsafe production side effect. Stop progression.
+- High: major reliability/function failure, Offline-only escape, approval/lease bypass, unsafe model/update installation, or unbounded resource consumption. Stop release progression.
+- Medium: material degraded behavior, incomplete recovery, significant compatibility/performance issue, or missing meaningful regression coverage. Fix or obtain documented owner acceptance and mitigation before release.
+- Low: limited impact or maintainability issue. Track and schedule; release only if required acceptance criteria remain satisfied.
+- Informational/unverified risk: not a confirmed defect. Assign an evidence-gathering action; never report it as fixed or proven safe.
+
+No unresolved Critical or High finding may remain at a release candidate. Medium findings may not be silently waived.
+
+## Mandatory acceptance gates
+
+### Repository and change integrity
+- Verify exact PR head/base SHAs and branch ancestry; inspect the complete diff.
+- Confirm no secrets, credentials, personal data, debug bypasses, or unrelated changes entered the patch.
+- Keep PRs draft until their evidence and review are complete.
+- Review dependency additions, plugin versions, transitive dependencies, licenses, native binaries, and supply-chain provenance.
+
+### Android and Kotlin authority
+- Kotlin remains sole authority for Android APIs, permissions, Accessibility, notifications, Keystore, task persistence, owner approvals, and consequential actions.
+- No model or Python tool may self-authorize an action, change permissions, or bypass fresh scoped approval.
+- Validate lifecycle, background restrictions, process death, reboot, concurrency, cancellation, timeouts, and cleanup.
+- Emulator success is not physical-device qualification.
+
+### Embedded Python
+- Only a fixed operation registry and versioned, size-bounded JSON contract are allowed.
+- Reject unknown operations, malformed schemas, oversized input/output, invalid IDs, and main-thread execution.
+- No arbitrary eval/exec, dynamic imports, subprocess, filesystem access, or network access.
+- Bound AST complexity, numeric magnitude, exponentiation, recursion, execution time, and output size.
+- Test adversarial inputs, exceptions, repeated calls, cancellation, interpreter initialization, and process recreation.
+
+### Offline-only network boundary
+- Missing, unreadable, or unknown persisted mode must fail safely; corruption must never re-enable network access.
+- Audit every JARVIS-owned network entry point: gateway, health checks, browser/research, cloud TTS, pairing, remote missions/actions, updates, background workers, telemetry, and retries.
+- Offline-only must reject before opening a socket or scheduling work. The explicitly owner-started model download is the only documented setup exception.
+- Cancel JARVIS-managed work when entering Offline-only; clear one-time approvals and leases; prove tasks do not auto-resume when networking is re-enabled.
+- Other apps and websites remain outside JARVIS's network boundary.
+
+### Model supply chain and local inference
+- Pin artifact repository, immutable revision, exact byte count, and SHA-256; verify before atomic installation and before first inference.
+- Test redirects, Range resume, ignored/malformed ranges, 200/206/416 responses, short/long bodies, cancellation, low storage, corruption, stale partials, and interrupted installation.
+- Check available memory before backend initialization and CPU fallback; do not count virtual memory extension as physical RAM.
+- Bound context, prompt, reasoning, output, concurrency, and inference time; recover from GPU/native failures without leaking engines.
+- Validate runtime compatibility against the exact pinned model artifact.
+- Physical Redmi qualification must measure actual backend, cold/warm latency, PSS/peak memory, low-memory state, thermals, battery, crashes, and sustained use.
+
+### Gateway and external services
+- Keep provider credentials server-side; never put keys in APK, preferences, source, logs, prompts, or test artifacts.
+- Validate provider/model identifiers against current official documentation and the configured account's access.
+- Paid providers must be opt-in, cost-bounded, observable, and disabled until the owner configures credentials and explicitly approves activation.
+- Enforce authentication, replay protection, rate limits, bounded payloads/responses, timeouts, SSRF controls, and fail-closed authorization.
+- Validate every database migration against a fresh database and a representative prior schema; prove data preservation and recovery.
+
+### Release and operations
+- CI must pass on the exact candidate SHA; rerun after any source or workflow change.
+- Verify APK package identity, version, signing identity, permissions, ABI contents, dependency inventory, and provenance.
+- Verify crash reporting, redaction, logs, storage growth, model deletion/recovery, and safe update behavior.
+- Keep staging isolated from production. No production traffic/data, deployment, release, merge, spending, or device installation without separate owner authorization.
+
+## Required finding record
+
+Every confirmed finding must record:
+- Stable ID and severity.
+- Exact repository path, symbol, and line/diff hunk.
+- Reproducible trigger and steps.
+- User/security/privacy/reliability/cost impact.
+- Proof: failing test, CI log, trace, or authoritative source.
+- Acceptance test that fails before the fix and passes after.
+- Correction commit SHA and root-cause explanation.
+- Exact verification commands/workflow IDs and outcomes.
+- Residual risk and the evidence still required.
+
+## Evidence ledger for the current Android foundation
+
+| Area | Required evidence |
+|---|---|
+| PR #376 embedded Python | Chaquopy build on supported host, Python 3.13 on Android, bridge contract/adversarial tests, ARM64 APK inspection, lifecycle and memory tests |
+| PR #377 LiteRT-LM | Exact model verification, runtime/API compatibility, backend fallback tests, Offline-only tests, emulator instrumentation, physical Redmi qualification |
+| Stacked integration | End-to-end chat routing, local tools, online fallback, Offline-only isolation, approval lifecycle, process-death/reboot recovery |
+| Gateway | Current provider model validation, secret isolation, cost controls, auth/replay/abuse tests, migration safety, isolated staging evidence |
+| Release candidate | Full green CI on candidate SHA, zero Critical/High findings, Medium findings resolved or owner-accepted, package/signing/permissions review, device acceptance |
+
+## Current known state when this gate was introduced
+
+- PR #376 is an open draft; recorded head 22f99fe9ed76bf5f0389bbb9c837355e546c002e.
+- PR #377 is an open draft stacked on PR #376. The corrective runtime/test commit was 55c0447160f9d08a344ba58bd9c5f1005c9ae879; the review-system document and PR-template commits followed as 91cbd5745dff482c9a0bcff1489b58054ab84c6d and 8df9612144076f6740e4082472bfc3f6b335c396. The review-system commits were followed by Python numeric-boundary regression coverage in commits b8efa30be43002810a8aea8681fe8dfe7781adc7 and d7bc1263ca3cd1090c733f5a6322f89a31a8f92a (the latter corrects the test assertion). The latest observed PR head at this update is d7bc1263ca3cd1090c733f5a6322f89a31a8f92a.
+- The earlier PR #377 instrumentation failure was an assertion expecting obsolete pause text. The implementation clears one-time approval and execution lease; the assertion was aligned to that security invariant in commit 55c0447160f9d08a344ba58bd9c5f1005c9ae879.
+- The corrective commit's Android build/emulator and Firecracker workflows were observed in progress; Worker validation passed. New CI runs for the review-system commits were also observed in progress. The latest observed CI is not a complete green result on a fully qualified release candidate.
+- A low-severity coverage gap was found in the embedded Python calculator tests: boolean literals, non-finite float literals, out-of-range numeric literals, and bounded negative exponents lacked explicit regression cases. Added those cases; the runtime already rejects unsafe values, so this is a coverage correction rather than a runtime behavior change. The exact-head CI result is pending.
+- CI workflow #6105 Android build job 160543910399 failed during Gradle plugin resolution after repeated HTTP 429 responses from Maven Central for Kotlin and Chaquopy plugin marker artifacts; no Kotlin compilation was reached. Corrected plugin repository priority in settings.gradle.kts (Gradle Plugin Portal first) in commit a9075682606e5745d857abaa0e13eedb9bd1e50f. This is a mitigation for plugin-marker resolution, not proof that Maven Central dependency rate limits are eliminated; a fresh build must verify it.
+- Physical Redmi Note 13 4G qualification has not been completed. Do not infer GPU compatibility, speed, thermals, battery behavior, or sustained stability from emulator tests.
+- OpenAI model IDs gpt-6.2-sol and gpt-6.3-astra were checked against current official OpenAI API documentation on 2026-12-26. This confirms the names exist in current documentation, not that the owner's API project has access or that any paid provider is configured or approved.
+
+
+## Latest audit findings and corrections (2026-12-26)
+
+### F-ANDROID-UPDATER-001 — High — updater download could outlive Offline-only after process death
+
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/AppUpdater.kt`, `downloadAndInstall()` and `cancelPending()`.
+- **Trigger:** Android's `DownloadManager.enqueue()` accepted an APK transfer, then the app process died before the numeric download ID was committed to `jarvis_update_downloads/active_download_ids`.
+- **Impact:** the OS-owned transfer could continue without an ID in JARVIS's cancellation ledger. A later Offline-only transition could not reliably discover or cancel it. This violated the intended JARVIS-owned network boundary.
+- **Root cause:** the original ordering persisted the DownloadManager ID only after enqueue, leaving an untracked crash window.
+- **Correction:** commit a unique recovery token before enqueue; include that token in the app-owned DownloadManager title; serialize the Offline-only mode check, token persistence, enqueue and ID persistence under the same lock. If the process dies before ID persistence, Offline-only recovery queries JARVIS's DownloadManager rows by token and recovers the numeric ID. Query failures preserve tokens for retry rather than discarding recovery evidence.
+- **Correction commits:** `554354446cfefa4bc059173241cc81d1afffebe8` introduced the token ledger and recovery query; `79bdef789bc49af5998332188f8f06ad9ae35967` serialized enqueue against Offline-only cancellation; `d754748dfde8aad4f2ffe94a6a7b1b9ba4b2bbbd` added Android instrumentation regression coverage.
+- **Acceptance test:** `JarvisOfflineNetworkBoundaryTest.offlineCancellationRecoversAnEnqueuedDownloadFromItsPreEnqueueToken` simulates process death after token persistence and proves that Offline-only cancellation recovers and cancels the otherwise-unrecorded ID. This test has been added but has not yet passed on CI at this checkpoint.
+- **Residual risk:** Android DownloadManager query/title behavior and process-death handling still require emulator instrumentation; physical Redmi validation remains separate. No claim of verified fix until exact-head CI completes.
+
+### Latest evidence snapshot
+
+- PR #376 remains open/draft at `22f99fe9ed76bf5f0389bbb9c837355e546c002e`; Android workflow run 6086 completed successfully on that exact commit.
+- PR #377 remains open/draft and stacked on PR #376. The latest source/test commits above require fresh CI on the updated head.
+- PR #377 Android workflow run 6124 is the pull-request-triggered validation for the current head `8ee4a1a1071cfab64728c3a3ac2a02341fb088dc`; its build, emulator, Worker type-check and live integration jobs were queued at the latest poll. A duplicate push-triggered Android run 6123 was also queued. Do not treat queued jobs as passed or failed.
+- Earlier Android run 6113 (before the updater correction) has passed Worker type-check, live self-improvement integration and Android build; the emulator smoke test is still in progress. This demonstrates the Gradle Plugin Portal priority mitigation allowed the build to reach and complete APK compilation, but it does not validate the updater correction or the latest head.
+- Income-research Worker validation run 1800 is in progress. Firecracker qualification run 1692 is pending and exposes no job records at the latest poll.
+- The new updater crash-recovery instrumentation test is awaiting exact-head CI. The model manager, provider, gateway and remaining Offline-only network entry points remain under review; no additional confirmed defect is asserted in this snapshot.
+- Physical Redmi Note 13 4G qualification, full Offline-only radio-off testing, native GPU/CPU qualification, sustained thermal/battery testing, and production gateway/staging evidence remain open gates.
+
+
+- **Newest source head:** `d2f4bdaf936f5694990e374b2726eb4f38edacef` removes a redundant updater recovery helper after the crash-recovery implementation. Push-triggered Android workflow 6127 (run `51926724414`) is queued for this code head; Worker validation run 1803 is pending. Earlier pull-request run 6124 on the prior equivalent source state remained queued at last poll. The updater regression test is not yet verified.
+
+
+
+## Follow-up audit: atomic Offline-only admission and model readiness (2026-12-26)
+
+### F-ANDROID-OFFLINE-RACE-001 — High — updater admission was not atomic with Offline-only mode changes
+
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/JarvisAiModePreferences.kt` (`save()`, `withNetworkAllowed()`) and `app/src/main/java/com/manekdm13/jarvis/AppUpdater.kt` (`downloadAndInstall()`).
+- **Trigger:** the updater could pass its policy check while another thread saved Offline-only mode, because the mode preference write and DownloadManager enqueue used different synchronization.
+- **Impact:** a new OS-managed updater transfer could be enqueued concurrently with an Offline-only switch, even though the durable token/ID ledger allowed later cancellation.
+- **Correction:** mode writes and short request-admission critical sections now share `MODE_LOCK`. Updater token persistence, enqueue and ID persistence execute inside `withNetworkAllowed`, so either the updater admission completes before Offline-only commits (and the subsequent cancellation sees its durable record), or the mode change commits first and admission is rejected. The critical section is deliberately limited to admission/enqueue, not long-running network I/O.
+- **Correction commits:** `fa47a0a4d8b3fff905c9114c88f427fc8447b9ff` and `6de8bba27d46cb80383f0f884a67084b87d599a1`.
+- **Acceptance test:** `JarvisOfflineNetworkBoundaryTest.offlineModeSwitchWaitsForAnAdmittedUpdaterStartToFinish` verifies the mode write blocks while admission is open and later admissions are rejected. Added in `f74cb2208498735bbc468b3a28211c9233ea70aa`; awaiting CI.
+
+### F-ANDROID-MODEL-READY-001 — Medium — an installed model could be advertised READY before its pinned hash was checked
+
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/JarvisLocalModelPolicy.kt`, `effectiveStatus()`; provider startup initializes an installed file as READY while `modelIntegrityVerified` starts false.
+- **Trigger:** app process restarts with a same-sized model artifact in app-private storage; size-only presence was enough for the READY branch even though the SHA-256 check had not run in this process.
+- **Impact:** UI/router state could advertise the model as ready before integrity verification. The inference path already called `verifyInstalled()` before loading, so this was a readiness-truth defect, not evidence that corrupt model bytes were executed.
+- **Correction:** READY is now reported only when the model exists and its pinned SHA-256 has been verified in the current process. Installed-but-unverified/corrupt artifacts fail closed and require the explicit Verify/repair flow.
+- **Correction commits:** `8818b5bffb4b9350c04f71c784166ad7b565100c` and regression tests in `6a72e78b58f7173e8bc09e2dc596b0abaf541927`.
+- **Acceptance tests:** `installedModelIsNotReadyUntilItsIntegrityHasBeenVerified` and `verifiedInstalledModelCanBeReportedReadyAfterProcessRecovery`. Added; awaiting CI.
+
+### Latest follow-up evidence
+
+- Current PR #377 source/test head: `6a72e78b58f7173e8bc09e2dc596b0abaf541927`; stacked base remains PR #376 head `22f99fe9ed76bf5f0389bbb9c837355e546c002e`. Both PRs remain open drafts.
+- The updater process-death recovery test, atomic Offline-only admission test, and model readiness tests are present at this head but have not yet been verified by CI.
+- Prior Android run 6113 passed the Android build, Worker type-check and live integration; emulator smoke testing was still in progress at the last reliable poll. Run 6127 (for the previous updater-only head) was queued. Those results do not qualify this latest head.
+- No physical Redmi qualification, radio-off network boundary test, full gateway staging qualification, or Firecracker qualification is claimed.
+
+
+
+### F-ANDROID-LLM-STREAM-001 — Medium — context-window truncation could be returned as a complete answer
+
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/LiteRtLocalAiProvider.kt`, `runConversation()`.
+- **Trigger:** LiteRT-LM terminates a stream with `finishReason="max_tokens"` when the engine context window is filled and the response is cut off. The previous collector appended text and returned it without examining the terminal marker.
+- **Impact:** a partial response could be presented as a complete answer, creating misleading/incomplete instructions or analysis.
+- **Evidence:** pinned LiteRT-LM v0.21.0 `Message.kt` documents `finishReason`; `max_tokens` specifically means the context window cut off the response. The terminal stream message carries the finish reason. `Message.toString()` returns primary contents, while auxiliary channels such as `thought` are exposed separately through `Message.channels`.
+- **Correction:** collect the terminal finish reason; reject missing completion markers and `max_tokens` truncation. Preserve the existing primary-content-only rendering so the auxiliary thought channel is not included in the visible answer.
+- **Correction commits:** `662f4d116a68c451c8d4fec56e65663c0b560c7e` and `a916be73bda24b127410b8bbafb82996b7c004fe`; regression tests in `e8c551faed05b799f2fb6e0ebb4cf61ca6113de6`.
+- **Acceptance tests:** `contextWindowTruncationIsNotAcceptedAsACompleteAnswer`, `missingTerminalFinishReasonFailsClosed`, and `normalAndFutureTerminalReasonsRemainAccepted`. Added; awaiting CI.
+
+### Latest exact-head state
+
+- PR #377 current source/test head before this ledger update: `e8c551faed05b799f2fb6e0ebb4cf61ca6113de6`; the PR remains open/draft and stacked on PR #376 head `22f99fe9ed76bf5f0389bbb9c837355e546c002e`.
+- The updater process-death recovery test, atomic Offline-only admission test, model integrity readiness tests, and model stream completion tests are now present. None is yet claimed CI-verified on this exact head.
+- Android workflow 6141 (run `51927018050`) was queued for the prior documentation head `02e29454ed0783c7a6c3466dbe3dccab9de9da97`; this does not validate subsequent code changes. A new workflow for the exact latest code must complete.
+- Previous workflow 6113 completed build, Worker type-check and live integration successfully, but its emulator smoke test remained in progress at the last poll. It predates all new updater/model corrections.
+- Both PRs remain drafts. No merge, deployment, release, paid activation, production access or device installation was performed.
+
+
+
+- **Final re-review correction before CI:** the first readiness-policy edit grouped `FAILED` and `READY` states, which would have changed the established no-model failure state to `NOT_DOWNLOADED`. The branch was separated again so a verified model can recover to READY, an installed-but-unverified model remains FAILED, and an existing FAILED state without an installed model remains FAILED. Correction commit: `68ad0abc1f2cec7c09e7cef63e8022cbcba6b131`. Existing regression test `failedStatusIsPreservedWhenNoModelIsInstalled` covers this invariant. This was caught by source/test cross-review before claiming CI success.
+- **Latest code head:** `68ad0abc1f2cec7c09e7cef63e8022cbcba6b131`. The latest available Android workflow 6141 was queued for the earlier head `02e29454ed0783c7a6c3466dbe3dccab9de9da97`; it does not validate this latest code. A fresh exact-head build, JVM tests and emulator suite remain mandatory.
+
+
+### F-ANDROID-UPDATER-SUPPLY-001 — Medium — release metadata could select a noncanonical APK URL or unsafe version filename
+
+- **Exact location:** `app/src/main/java/com/manekdm13/jarvis/AppUpdater.kt`, `check()` and `downloadAndInstall()`.
+- **Trigger:** the updater previously trusted the `browser_download_url` field from release metadata if it ended in `.apk`, and interpolated the release tag into a DownloadManager destination filename without a strict character allowlist.
+- **Impact:** compromised or malformed release metadata could direct the installer flow to an APK outside the canonical repository release path; unsafe tag characters could also affect the generated download filename.
+- **Correction:** validate HTTPS URL scheme, exact `github.com` host, no credentials/query/fragment, exact owner/repository release-download path, a single tag segment and an APK filename. Validate version tags against a bounded filename-safe character allowlist both when reading release metadata and immediately before download.
+- **Correction commits:** `92ff4575d82fd4484c283022ce05dde35f106c2a`; regression coverage in `164393e4d67794c9a896be87c49ffbe9c28f0329` and assertion correction in `6227b56d9b88804ace4e59db5018d9ea1c9a7915`.
+- **Acceptance tests:** `AppUpdaterPolicyTest.acceptsOnlyOfficialHttpsReleaseApkAssets` and `updateVersionCannotEscapeItsPrivateDownloadFilename`. Added; awaiting CI.
+- **Residual risk:** Android package signature verification and user-confirmed system installer UI remain required; URL validation does not replace signing-key integrity or release provenance.
+
+### Latest source snapshot
+
+- PR #377 source/test head: `6227b56d9b88804ace4e59db5018d9ea1c9a7915`; review ledger update follows separately. PR #377 remains open/draft and stacked on PR #376 head `22f99fe9ed76bf5f0389bbb9c837355e546c002e`.
+- All newly added regression tests (updater crash recovery, atomic Offline-only admission, model readiness/integrity, truncated model stream, updater release URL/version validation) remain pending exact-head CI. No success is claimed.
+- Android workflow 6141 was queued against source commit `02e29454ed0783c7a6c3466dbe3dccab9de9da97`, not the latest code. No completed exact-head build/test/emulator evidence is currently available.
+
+
+## Definition of production-ready
+
+JARVIS is production-ready only when every mandatory gate has recorded evidence on the exact release candidate, Critical and High findings are zero, Medium findings are resolved or explicitly accepted by the owner, recovery and security invariants are independently tested, and the target Redmi device passes physical qualification. CI green, an installable APK, or a successful demo alone never satisfies this definition.

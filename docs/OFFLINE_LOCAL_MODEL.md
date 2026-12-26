@@ -1,0 +1,97 @@
+# Offline on-device language model
+
+## Design goal
+
+Keep one JARVIS Android application and use the strongest practical local model that can be safely loaded on the Redmi Note 13 4G. Embedded Python remains the bounded local tool/orchestration layer from draft PR #376. Kotlin + LiteRT-LM owns language-model inference. Native Kotlin continues to own Android permissions, approvals, storage, Accessibility and all device actions.
+
+## Selected high-quality model
+
+- Model: `litert-community/Qwen3-1.7B`
+- Runtime artifact: `Qwen3_1.7B.litertlm`
+- Precision: dynamic INT8 weights with FP32 activations and GPU-composite graph optimizations
+- Artifact revision: `ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f`
+- Expected file size: 1,754,890,240 bytes (about 1.63 GiB)
+- SHA-256: `e40599625f3e446d6522674586a40566d6a3a117af608f6e9ea46ac86d326461`
+- License: Apache-2.0
+- Runtime: LiteRT-LM Android/Kotlin 0.21.0
+- Initial context budget: 2,048 tokens
+- Output budget: 384 tokens, with a bounded 128-token Qwen3 thinking budget
+
+The model file is not bundled in the APK. It is downloaded only after the owner deliberately presses Download in Settings. Downloads use an immutable model revision, pinned length and SHA-256. JARVIS writes to an app-private temporary file. Interrupted downloads are retained only as untrusted resume state; the next attempt re-hashes the prefix and resumes with an exact HTTP Range/Content-Range check (or restarts if the server ignores Range). Oversized data, invalid ranges, and hash mismatches are discarded. JARVIS synchronizes the completed file and atomically installs it only after the full pinned SHA-256 matches. The downloader reserves the remaining byte count plus 256 MiB of internal storage.
+
+The full SHA-256 is checked before first engine initialization after each process start. It is not recalculated for every chat message. While the engine is open, the app-private model file cannot be replaced through the model manager.
+
+## Why INT8 and not a smaller INT4 model
+
+The selected 1.7B INT8 model is a better quality/performance compromise than the previous 0.6B INT4 candidate. The model card reports a random 100-question MMLU sample of 72 for its INT8 model, close to 70 for the original BF16 model, while its mixed INT4 sibling scored 64. This is a small model-card sample, not a broad independent evaluation, but it supports choosing INT8 when answer quality is the priority.
+
+The model card also reports CPU peak RSS of approximately 3.25 GiB on Pixel 8a and 3.41–3.46 GiB on Galaxy S26 for a 1,355-token prompt, 256 decoded tokens and a 2,048-token KV cache. Those are measurements on other phones, not a Redmi Note 13 4G guarantee. The exact CPU decode speed on the Redmi is unknown until tested there.
+
+## Redmi-specific runtime strategy
+
+Xiaomi lists the Redmi Note 13 4G with Snapdragon 685, Adreno 610 and 8 GB physical LPDDR4X RAM. The device's "8 GB memory extension" is virtual memory and is not treated as model RAM.
+
+Runtime admission policy:
+- Require at least 6 GiB in Android's `ActivityManager.MemoryInfo.totalMem` field (kernel-accessible RAM), then try the LiteRT-LM GPU backend when Android reports at least 2 GiB in `availMem` and is not in low-memory state. The selected artifact has a GPU-composite path.
+- If GPU initialization fails, attempt CPU/XNNPACK only when Android still reports at least 4 GiB in `availMem` and is not in low-memory state.
+- If GPU inference fails after initialization, close the GPU engine and retry once on CPU under the same RAM gate. Out-of-memory and missing-native-library failures are handled as controlled fallback/error cases, not reported as successful inference.
+- If neither path is safe, fail closed with a clear instruction to close memory-heavy apps and retry; do not rely on swap/virtual RAM to force model loading.
+
+The CPU fallback uses four threads. Both paths use a 2,048-token context window and bounded output/reasoning budgets. `totalMem` represents memory accessible by the kernel; the Android documentation describes it as total system RAM, so the advertised memory-extension/swap figure is not substituted for this hardware floor. `availMem` is an OS estimate rather than an absolute guarantee; Android notes that some reported available memory is still in use and needed by the system. See the [Android MemoryInfo reference](https://developer.android.com/reference/android/app/ActivityManager.MemoryInfo). The GPU path may use substantially less process memory, but compatibility with the Adreno 610 driver is still to be confirmed on the physical phone. The CPU path is the compatibility fallback, not a speed guarantee.
+
+The native inference engine is kept resident while JARVIS is actively using Offline-only mode, avoiding a cold start for every turn. When a cloud response succeeds or the user selects Auto/Online-only, JARVIS closes the local engine and returns that RAM to Android. The downloaded, hash-verified model file remains in private storage and can be reloaded later without another download.
+
+## App-wide Offline-only network boundary
+
+Offline-only is enforced beyond the chat router. JARVIS blocks its gateway-backed AI responses, browser/research tools, cloud text-to-speech, gateway health tests, app-update checks/downloads, paired-device/host operations, remote mission synchronization, owner-approved remote actions and WorkManager-backed network research. Switching into Offline-only stops voice capture and speech playback, cancels JARVIS-owned background/browser work, and pauses any in-progress task back to **Planned** while clearing its one-time background approval/lease. Switching back to Auto/Online does **not** restart these tasks; the user must review and start or approve them again.
+
+For voice, Offline-only requires Android's on-device speech recognizer (Android 12/API 31 or newer, with a supported offline language pack) and an installed non-network English Android TTS voice. If those components are unavailable or report network/language/server errors, JARVIS stops voice recognition or returns text instead of silently switching to a network service. Typed chat and local phone actions remain available.
+
+The only JARVIS-owned network operation permitted while Offline-only is selected is the explicit owner-triggered model download in Settings. The phone's other applications and websites that the user opens are outside JARVIS's network boundary and may still use the internet. A network request that was already transmitted before the user switched modes cannot be recalled, although JARVIS cancels its managed background work and prevents new requests from starting after the mode change.
+
+## Routing and quality policy
+
+- **Auto:** use the stronger online gateway first when configured, preserving answer quality. If the gateway is unavailable and the verified local model is ready, fall back to on-device Qwen3. If no gateway is configured, a ready local model can answer directly.
+- **Online only:** use the configured online gateway and never load or call the local model.
+- **Offline only:** use local Qwen3 and never contact the gateway. Browser research is explicitly unavailable offline.
+
+The phone-local model is the self-contained offline path. The online gateway remains an optional stronger route for difficult research, large-context tasks and requests requiring current information, and is used only when local inference is unavailable or explicitly selected. Offline-only guarantees no gateway access.
+
+
+## Qwen3 reasoning-channel safety
+
+The pinned artifact's current model card says it carries the official Qwen3 configuration and routes reasoning to the `thought` channel. JARVIS nevertheless declares that channel explicitly using the `<think>` / `</think>` delimiters in `ConversationConfig.channels`, together with a 128-token thinking budget. This is a defensive guarantee against older/channel-less community bundles; LiteRT-LM [issue #3415](https://github.com/google-ai-edge/LiteRT-LM/issues/3415) documents why a missing channel can cause the budget to be ignored and reasoning to leak into ordinary text content. LiteRT-LM stores reasoning in `Message.channels["thought"]`; JARVIS reads only the message's ordinary content for the final answer, so internal reasoning is not displayed. A unit test locks the channel name and delimiters.
+
+JARVIS Settings also exposes an **Run on-device model test** action after installation. It makes two local-only requests: a cold-start marker response and a warm arithmetic check. The report records which backend actually ran, cold and warm elapsed time, process PSS before/after, Android-reported total RAM and available RAM before/after, and Android's low-memory flag. It does not contact the gateway. This is intended to collect the first Redmi measurements before deciding whether the current GPU/CPU thresholds need device-specific tuning.
+
+## Device qualification still required
+
+CI and emulator tests can validate compilation, routing policy, model metadata, safe model-absent behavior and runtime integration. They cannot prove the real Redmi's GPU delegate, inference latency, memory pressure, temperature, battery impact or HyperOS process stability.
+
+The physical Redmi acceptance test must measure:
+- available RAM before loading, peak process RSS and whether Android kills other apps
+- GPU initialization on Adreno 610 and successful GPU inference
+- CPU fallback after a deliberate GPU failure
+- first-token latency, warm tokens/second and accuracy on a fixed local task suite
+- thermal and battery impact across repeated 10–15 minute sessions
+- operation with Wi-Fi and mobile data disabled in Offline-only mode
+- download cancellation, corrupt-file rejection, restart recovery and integrity verification after process restart
+
+A model that initializes but is too slow, thermally unstable or memory-hostile will not be marked device-accepted.
+
+## Android phone-control privacy boundary
+
+- Accessibility events are received, but JARVIS does not continuously traverse screen content from those events. Screen text is read only when the owner explicitly asks; password-field text and descriptions are excluded.
+- Generic taps require an exact, unique visible label and are restricted to low-risk navigation controls. A fresh approval is shown before the tap. Text entry has its own approval overlay, revalidates the focused target, blocks password fields, and never presses Enter/Send/Submit. Consequential controls such as Pay, Delete, Send, Submit and Publish remain blocked from generic tapping.
+- Opening an installed app or Android settings page requires a separate approval prompt. App selection uses exact launcher labels/package names; ambiguous matches never launch automatically.
+- Notification events are ignored. When the owner explicitly asks to read notifications, JARVIS takes a one-time snapshot of currently active, non-secret notifications. It maintains no rolling notification-text cache and does not persist notification content.
+- Gallery/file access is explicit: image/video metadata is indexed only on request, and a folder must be deliberately shared through Android's Storage Access Framework. The gallery index does not upload photos or videos.
+- The APK-install permission is declared only for the existing explicit updater flow. `AppUpdater` is blocked in Offline-only and hands any downloaded APK to Android's system installer UI; JARVIS does not silently install it. No APK download or installation is performed as part of this PR.
+ 
+## Dependency hardening
+
+LiteRT-LM Android 0.21.0 is pinned. Guava Android is explicitly pinned to 33.8.0-android to override the runtime's older transitive dependency. This includes the CVE-2026-102554 deserialization-allocation fix and the later upstream hash-flooding hardening.
+
+## Not included
+
+This work does not bundle a separate offline speech model or always-on wake-word detector; Offline-only voice relies on the Android-provided on-device speech recognizer and an installed offline language pack. It also does not add autonomous background LLM execution, automatic model updates, GPU-only assumptions, or unrestricted local model tool-calling. Local inference may propose an action; only the native JARVIS approval and permission paths can execute it.

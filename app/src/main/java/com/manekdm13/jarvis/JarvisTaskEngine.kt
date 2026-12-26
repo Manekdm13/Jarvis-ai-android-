@@ -122,6 +122,33 @@ class JarvisTaskEngine(context: Context) {
         updatedTask
     }
 
+    /**
+     * Pause all network-backed work when the owner selects Offline-only.
+     * Clears its one-time approval and execution lease so it cannot silently
+     * resume when online mode is selected later.
+     */
+    fun pauseInProgressForOffline(): List<String> = synchronized(CLAIM_LOCK) {
+        val tasks = loadForMutation()
+        val active = tasks.filter { it.status == JarvisTaskStatus.IN_PROGRESS }
+        if (active.isEmpty()) return@synchronized emptyList()
+        val activeIds = active.map { it.id }.toSet()
+        val now = System.currentTimeMillis()
+        save(tasks.map { task ->
+            if (task.id in activeIds) {
+                task.copy(
+                    status = JarvisTaskStatus.PLANNED,
+                    updatedAt = now,
+                    notes = "Paused in Offline-only mode. Its one-time approval and execution lease were cleared; review and start it again when ready.",
+                    approvalGranted = false,
+                    executionLeaseUntilMillis = 0L,
+                    executionLeaseToken = null,
+                    executionLeaseOwnerId = null
+                )
+            } else task
+        })
+        active.map { it.id }
+    }
+
     /** Persist explicit one-time approval for preparation of a consequential task. */
     fun approveForExecution(id: String): JarvisTask? = synchronized(CLAIM_LOCK) {
         var approved: JarvisTask? = null

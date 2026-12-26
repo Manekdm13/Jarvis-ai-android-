@@ -72,5 +72,25 @@ class EmbeddedPythonRuntimeTests(unittest.TestCase):
         self.assertFalse(self.request("calculate", {"expression": "-" * 20 + "1"})["ok"])
 
 
+    def test_boolean_non_finite_and_out_of_range_numbers_fail_closed(self):
+        for expression in (
+            "True",
+            "False",
+            "1e309",
+            "-1e309",
+            "1000000000000000001",
+            "1000000 ** 12",
+        ):
+            with self.subTest(expression=expression):
+                response = self.request("calculate", {"expression": expression})
+                self.assertFalse(response["ok"], response)
+
+    def test_bounded_negative_exponents_remain_supported(self):
+        response = self.request("calculate", {"expression": "2 ** -3"})
+        self.assertTrue(response["ok"], response)
+        self.assertEqual("0.125", response["result"]["value"])
+        self.assertEqual("decimal", response["result"]["result_type"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
@@ -152,6 +153,7 @@ class MainActivity : ComponentActivity() {
 
     /** Recover queued Termux missions whenever the app returns to the foreground. */
     private fun reconcileRemoteDispatches() {
+        if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         val gateway = settings.getString("ai_gateway_url", null)
             ?.takeIf { it.startsWith("https://") }
@@ -162,6 +164,8 @@ class MainActivity : ComponentActivity() {
         }
         Thread {
             try {
+                // Re-check on the worker thread to close the race with an AI-mode change.
+                if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) return@Thread
                 val client = JarvisDevicePairingClient(applicationContext)
                 val updates = client.reconcilePendingDispatches(gateway) +
                     client.reconcilePendingDedicatedHostDispatches(gateway)
@@ -231,7 +235,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AiGatewayClient.configure(applicationContext)
-        // Reconcile the encrypted task ledger with WorkManager after process restart.
+        if (JarvisAiModePreferences.isOfflineOnly(applicationContext)) {
+            runCatching { AppUpdater.cancelPending(applicationContext) }
+                .onSuccess { remaining ->
+                    if (remaining.isNotEmpty()) {
+                        android.util.Log.e("JARVIS", "Offline-only startup could not cancel updater download IDs: $remaining")
+                    }
+                }
+                .onFailure { error ->
+                    android.util.Log.e("JARVIS", "Offline-only startup could not cancel a persisted updater download.", error)
+                }
+        }
+        // The shared recovery entry point either resumes authorized in-progress work
+        // online or cancels and pauses it as Planned under Offline-only.
         try {
             recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext))
         } catch (error: Exception) {
@@ -246,11 +262,13 @@ class MainActivity : ComponentActivity() {
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                 val savedVoice = preferences.getString("device_tts_voice", null)
                 val englishVoices = engine.voices.orEmpty().filter { it.locale?.language == "en" }
-                val selected = englishVoices.firstOrNull { it.name == savedVoice }
-                    ?: englishVoices.maxByOrNull { voice ->
-                        voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
-                            (if (voice.isNetworkConnectionRequired) 100 else 0)
+                val offlineEnglishVoices = englishVoices.filterNot { it.isNetworkConnectionRequired }
+                val selected = offlineEnglishVoices.firstOrNull { it.name == savedVoice }
+                    ?: offlineEnglishVoices.maxByOrNull { voice ->
+                        voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0)
                     }
+                    ?: englishVoices.firstOrNull { it.name == savedVoice }
+                    ?: englishVoices.maxByOrNull { it.quality }
                 if (selected != null) engine.voice = selected
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
@@ -274,6 +292,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisApp(
                 onSpeak = { speak(it) },
+                onStopSpeech = { stopCurrentSpeech() },
                 onStartVoice = { callback, onPartial -> startVoiceSession(callback, onPartial) },
                 onStopVoice = { stopVoiceSession() },
                 onVoiceStateConsumerChanged = { consumer -> voiceStateConsumer = consumer },
@@ -283,6 +302,20 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    private fun hasOfflineEnglishTtsVoice(): Boolean {
+        val engine = tts ?: return false
+        val currentVoice = engine.voice
+        if (currentVoice != null && currentVoice.locale?.language == "en" &&
+            !currentVoice.isNetworkConnectionRequired
+        ) return true
+        val offlineVoice = engine.voices.orEmpty()
+            .filter { it.locale?.language == "en" && !it.isNetworkConnectionRequired }
+            .maxByOrNull { voice ->
+                voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0)
+            } ?: return false
+        return runCatching { engine.voice = offlineVoice; true }.getOrDefault(false)
     }
 
     private fun speak(message: String) {
@@ -300,7 +333,20 @@ class MainActivity : ComponentActivity() {
                 .getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird") }.getOrNull()
+            val cloudAudio = if (JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+                runCatching {
+                    // Re-read immediately before the outbound request so Offline-only
+                    // cannot start a new cloud TTS request after a mode change.
+                    JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Cloud speech synthesis")
+                    AiGatewayClient.synthesizeSpeech(
+                        gateway,
+                        text,
+                        getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird"
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
@@ -357,10 +403,21 @@ class MainActivity : ComponentActivity() {
                     return@Thread
                 }
             }
-            // Offline/failure fallback: use the highest-quality installed Android TTS voice.
+            // Local fallback. In Offline-only, explicitly require an installed
+            // non-network English voice; never ask Android TTS to fetch one online.
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
+                val offlineOnly = JarvisAiModePreferences.isOfflineOnly(applicationContext)
+                if (offlineOnly && !hasOfflineEnglishTtsVoice()) {
+                    localTtsPlaybackActive = false
+                    Toast.makeText(
+                        this,
+                        "Offline speech output is unavailable. The reply is ready as text; install an offline English TTS voice to enable speech.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@post
+                }
                 localTtsPlaybackActive = true
                 val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
                 if (result == TextToSpeech.ERROR && playbackGenerationGate.isCurrent(playbackToken)) {
@@ -463,6 +520,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun JarvisApp(
     onSpeak: (String) -> Unit,
+    onStopSpeech: () -> Unit,
     onStartVoice: ((String) -> Unit, (String) -> Unit) -> Unit,
     onStopVoice: () -> Unit,
     onVoiceStateConsumerChanged: (((String) -> Unit)?) -> Unit,
@@ -502,6 +560,7 @@ private fun JarvisApp(
     var webAgentGoal by remember { mutableStateOf("") }
     var webAgentStatus by remember { mutableStateOf("") }
     var isRunningWebAgent by remember { mutableStateOf(false) }
+    var webAgentJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf("chat") }
     val sectionHubScrollState = rememberScrollState()
@@ -531,9 +590,45 @@ private fun JarvisApp(
     var rememberSearch by remember { mutableStateOf("") }
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
+    val localAiProvider = remember(context) { LiteRtLocalAiProvider(context.applicationContext) }
+    val providerCleanupScope = remember(localAiProvider) {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    }
+    val localOnlyRouter = remember(localAiProvider) {
+        AiRouter(
+            online = object : OnlineAiProvider {
+                override suspend fun generate(prompt: String): String = error("Offline-only routing must never call an online provider.")
+            },
+            local = localAiProvider
+        )
+    }
+    var selectedAiMode by remember(settings) {
+        mutableStateOf(JarvisAiModePreferences.current(context))
+    }
+    var aiModeMenuExpanded by remember { mutableStateOf(false) }
+    var localModelInstalled by remember(localAiProvider) { mutableStateOf(localAiProvider.isModelInstalled()) }
+    var localModelDownloading by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableFloatStateOf(0f) }
+    var localModelMessage by remember {
+        mutableStateOf(if (localModelInstalled) "The model file is present in private app storage; integrity is rechecked before loading." else "Offline model is not installed.")
+    }
+    var localModelQualifying by remember { mutableStateOf(false) }
+    var localModelQualificationReport by remember { mutableStateOf("") }
+    DisposableEffect(localAiProvider, providerCleanupScope) {
+        onDispose {
+            providerCleanupScope.launch {
+                try {
+                    runCatching { localAiProvider.shutdown() }
+                } finally {
+                    providerCleanupScope.cancel()
+                }
+            }
+        }
+    }
     val researchTools = remember {
         JarvisSpecialistToolset(
             browserResearch = { gateway, target, goal ->
+                JarvisAiModePreferences.requireNetworkAllowed(context, "Specialist browser research")
                 AiGatewayClient.runWebAgent(gateway, target, goal)
             },
             localPythonRuntime = JarvisLocalPythonRuntime(context)
@@ -545,7 +640,6 @@ private fun JarvisApp(
     var pendingAction by remember { mutableStateOf<PendingPhoneAction?>(null) }
     var pendingOwnerApproval by remember { mutableStateOf<Pair<String, org.json.JSONObject>?>(null) }
     var isExecutingOwnerApproval by remember { mutableStateOf(false) }
-    var pendingTapTarget by remember { mutableStateOf<String?>(null) }
     var voiceSessionActive by remember { mutableStateOf(false) }
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
     var voicePartialText by remember { mutableStateOf("") }
@@ -668,6 +762,23 @@ private fun JarvisApp(
         if (question.isEmpty()) return
         input = ""
         val normalizedCommand = question.lowercase(Locale.ROOT)
+        val requiresGateway = normalizedCommand.startsWith("approve tool ") ||
+            normalizedCommand.startsWith("pair dedicated host ") ||
+            normalizedCommand.startsWith("pair device ") ||
+            normalizedCommand in setOf(
+                "pause self improvement", "stop self improvement",
+                "stop improving yourself", "jarvis stop improving",
+                "host status", "dedicated host status"
+            ) ||
+            normalizedCommand.startsWith("mission status ") ||
+            JarvisSelfImprovementCommand.isDirectApproval(question)
+        if (selectedAiMode == AiMode.OFFLINE_ONLY && requiresGateway) {
+            record(
+                question,
+                "That operation requires JARVIS's online gateway and is blocked in Offline-only mode. No network request was started. Switch to Auto or Online-only to use it."
+            )
+            return
+        }
         when {
             normalizedCommand in setOf("show owner signing key", "export owner signing key") -> {
                 scope.launch {
@@ -677,7 +788,7 @@ private fun JarvisApp(
                     record(question, result.fold(
                         onSuccess = { registration ->
                             "Owner public key registration (public key only; private key never leaves Android Keystore): " +
-                                "owner_id=${registration.ownerId}; signing_key_id=${registration.signingKeyId}; " +
+                                "owner_display_name=${JarvisOwnerIdentity.DISPLAY_NAME}; owner_id=${registration.ownerId}; signing_key_id=${registration.signingKeyId}; " +
                                 "fingerprint_sha256=${registration.fingerprintSha256}; " +
                                 "hardware_backed=${registration.hardwareBacked}; jwk=${registration.publicKeyJwk}. " +
                                 "The dedicated host administrator must pin these exact values before any owner-signed execution can be accepted. " +
@@ -724,6 +835,7 @@ private fun JarvisApp(
                     scope.launch {
                         val result = runCatching {
                             withContext(Dispatchers.IO) {
+                                JarvisAiModePreferences.requireNetworkAllowed(context, "Dedicated-host pairing")
                                 JarvisDevicePairingClient(context).pairDedicatedHost(gatewayUrl, parts[3], parts[4])
                             }
                         }
@@ -740,6 +852,7 @@ private fun JarvisApp(
                     scope.launch {
                         val result = runCatching {
                             withContext(Dispatchers.IO) {
+                                JarvisAiModePreferences.requireNetworkAllowed(context, "Device pairing")
                                 JarvisDevicePairingClient(context).pair(gatewayUrl, parts[2], parts[3])
                             }
                         }
@@ -761,6 +874,7 @@ private fun JarvisApp(
                             val mission = requireNotNull(activeCandidate) {
                                 "No unexpired mission previously dispatched to the legacy Termux worker is available to pause."
                             }
+                            JarvisAiModePreferences.requireNetworkAllowed(context, "Remote mission pause")
                             JarvisDevicePairingClient(context).dispatch(
                                 gatewayUrl,
                                 org.json.JSONObject()
@@ -780,6 +894,7 @@ private fun JarvisApp(
                 scope.launch {
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
+                            JarvisAiModePreferences.requireNetworkAllowed(context, "Dedicated-host status")
                             JarvisDevicePairingClient(context).dedicatedHostReadiness(gatewayUrl)
                         }
                     }
@@ -811,6 +926,7 @@ private fun JarvisApp(
                     val result = runCatching {
                         withContext(Dispatchers.IO) {
                             AiGatewayClient.configure(context)
+                            JarvisAiModePreferences.requireNetworkAllowed(context, "Mission status")
                             AiGatewayClient.getCanonicalMissionStatus(gatewayUrl, missionId)
                         }
                     }
@@ -845,6 +961,7 @@ private fun JarvisApp(
                                 "A new self-improvement mission must remain waiting until the dedicated host is independently qualified."
                             }
                             AiGatewayClient.configure(context)
+                            JarvisAiModePreferences.requireNetworkAllowed(context, "Mission synchronization")
                             val canonical = AiGatewayClient.createCanonicalMission(gatewayUrl, mission)
                             mission to canonical
                         }
@@ -914,6 +1031,22 @@ private fun JarvisApp(
                 record(question, if (JarvisAccessibilityService.globalHome()) "Returned to the home screen." else "Accessibility access is not enabled.")
                 return
             }
+            normalizedCommand in setOf("open recent apps", "show recent apps", "open app switcher", "switch apps") -> {
+                record(question, if (JarvisAccessibilityService.globalRecents()) "Opened Android's recent-apps screen. Choose the app you want to switch to." else "Accessibility access is not enabled.")
+                return
+            }
+            normalizedCommand in setOf("open notification shade", "show notification shade", "pull down notifications") -> {
+                record(question, if (JarvisAccessibilityService.globalNotifications()) "Opened the Android notification shade." else "Accessibility access is not enabled.")
+                return
+            }
+            normalizedCommand in setOf("open quick settings", "show quick settings") -> {
+                record(question, if (JarvisAccessibilityService.globalQuickSettings()) "Opened Android Quick Settings. Review and change individual toggles yourself." else "Accessibility access is not enabled.")
+                return
+            }
+            normalizedCommand in setOf("open power menu", "show power menu") -> {
+                record(question, if (JarvisAccessibilityService.globalPowerDialog()) "Opened Android's power menu. JARVIS will not select Restart or Power off." else "Accessibility access is not enabled.")
+                return
+            }
             normalizedCommand.startsWith("calculate ") || normalizedCommand.startsWith("calc ") -> {
                 val expression = question.substringAfter(' ').trim()
                 if (expression.isBlank()) {
@@ -956,8 +1089,31 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand.startsWith("tap ") -> {
-                pendingTapTarget = question.substringAfter("tap ", "").trim().takeIf { it.isNotBlank() }
-                record(question, "Review the requested screen tap in the approval prompt. JARVIS will only tap the matching visible control if you approve.")
+                val target = question.substringAfter("tap ", "").trim()
+                when {
+                    target.isBlank() ->
+                        record(question, "Tell me the exact visible control label after 'tap'.")
+                    !JarvisScreenTapPolicy.mayTap(target) ->
+                        record(
+                            question,
+                            "Blocked for safety: this control may send, submit, publish, delete, pay, call, approve, install, change permissions, or modify data. JARVIS can navigate common app sections with an exact, user-approved tap, but consequential actions require a dedicated action-specific flow."
+                        )
+                    else -> {
+                        val requested = JarvisAccessibilityService.requestTapApproval(target) { result ->
+                            val reply = when (result) {
+                                true -> "Tapped the exact visible navigation control in the original app window."
+                                false -> "The tap was not performed. The app window changed, the target was not unique/visible/clickable, or Accessibility could not complete the action."
+                                null -> "Denied. No screen interaction was performed."
+                            }
+                            record("tap $target", reply)
+                        }
+                        if (requested) {
+                            record(question, "A non-focusable approval panel is displayed over the target app. Approve once or deny; the app stays visible and no other action is performed.")
+                        } else {
+                            record(question, "I couldn't show the approval panel over the target app. Check that JARVIS Accessibility is enabled and that the requested app is currently visible.")
+                        }
+                    }
+                }
                 return
             }
         }
@@ -968,6 +1124,10 @@ private fun JarvisApp(
                 record(question, "I have prepared that phone action. Please review and approve it before I proceed.")
             }
             prepared != null -> record(question, prepared.second)
+            activeSectionId == "research" && selectedAiMode == AiMode.OFFLINE_ONLY -> {
+                record(question, "Live web research requires an internet connection. Offline-only mode does not contact the gateway or browser. Switch AI mode to Auto or Online to use live research.")
+                return
+            }
             activeSectionId == "research" -> {
                 if (gatewayUrl.isBlank()) {
                     record(question, "Web research is unavailable until an HTTPS AI gateway is configured.")
@@ -999,6 +1159,7 @@ private fun JarvisApp(
                                 val evidence = result.output?.optString("research").orEmpty()
                                 try {
                                     withContext(Dispatchers.IO) {
+                                        JarvisAiModePreferences.requireNetworkAllowed(context, "Gateway AI text generation")
                                         AiGatewayClient.reply(
                                             gatewayUrl,
                                             "Answer the user's research request using the browser evidence below. Preserve direct source URLs and dates when present. Clearly identify gaps or conflicting evidence; do not add unsupported facts.\n\nUSER QUESTION:\n$question\n\nBROWSER EVIDENCE:\n$evidence",
@@ -1020,45 +1181,99 @@ private fun JarvisApp(
                 }
             }
             else -> {
-                if (gatewayUrl.isBlank()) {
-                    record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
-                } else {
-                    isThinking = true
-                    val history = buildString {
-                        if (activeUserProfile.isNotBlank()) {
-                            append("USER PROFILE (saved by the user):\n")
-                            append(activeUserProfile.trim())
-                            append("\n\n")
-                        }
-                        append("RECENT CONVERSATION:\n")
-                        append(messages.takeLast(20).joinToString("\n"))
+                val history = buildString {
+                    if (activeUserProfile.isNotBlank()) {
+                        append("USER PROFILE (saved by the user):\n")
+                        append(activeUserProfile.trim())
+                        append("\n\n")
                     }
-                    scope.launch {
-                        val answer: Result<String> = try {
-                            Result.success(withContext(Dispatchers.IO) {
-                                run {
-                                    val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
-                                    val assessment = response.capabilityAssessment
-                                    val gaps = assessment?.optJSONArray("capabilityGaps")
-                                    if (gaps != null && gaps.length() > 0) {
-                                        val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
-                                        "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
+                    append("RECENT CONVERSATION:\n")
+                    append(messages.takeLast(20).joinToString("\n"))
+                }
+                val localPrompt = buildString {
+                    if (history.isNotBlank()) {
+                        append("CONVERSATION CONTEXT:\n")
+                        append(history.takeLast(2_000))
+                        append("\n\n")
+                    }
+                    append("CURRENT USER REQUEST:\n")
+                    append(question)
+                }
+
+                val requestedAiMode = selectedAiMode
+                isThinking = true
+                scope.launch {
+                    val answer: Result<Pair<String, Boolean>> = try {
+                        Result.success(withContext(Dispatchers.IO) {
+                            suspend fun localAnswer(): Pair<String, Boolean> {
+                                val routed = localOnlyRouter.generate(localPrompt, AiMode.OFFLINE_ONLY)
+                                return routed.text to true
+                            }
+                            suspend fun onlineAnswer(): Pair<String, Boolean> {
+                                JarvisAiModePreferences.requireNetworkAllowed(context, "Online AI chat")
+                                val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
+                                // Once the stronger online brain has answered, release any
+                                // resident on-device engine to return physical RAM to Android.
+                                if (localAiProvider.backendDescription() != "Not loaded") {
+                                    localAiProvider.shutdown()
+                                }
+                                val assessment = response.capabilityAssessment
+                                val gaps = assessment?.optJSONArray("capabilityGaps")
+                                val text = if (gaps != null && gaps.length() > 0) {
+                                    val goal = assessment.optString("goal").takeIf { it.isNotBlank() } ?: question
+                                    "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
+                                } else {
+                                    response.reply
+                                }
+                                return text to false
+                            }
+
+                            when (requestedAiMode) {
+                                AiMode.OFFLINE_ONLY -> localAnswer()
+                                AiMode.ONLINE_ONLY -> {
+                                    check(gatewayUrl.isNotBlank()) {
+                                        "Online AI is not configured. Set the AI gateway URL in Settings."
+                                    }
+                                    onlineAnswer()
+                                }
+                                AiMode.AUTO -> {
+                                    if (gatewayUrl.isNotBlank()) {
+                                        try {
+                                            // Use the stronger online brain first when connected.
+                                            onlineAnswer()
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (onlineFailure: Exception) {
+                                            check(localAiProvider.status == LocalModelStatus.READY) {
+                                                "Online AI failed and no verified offline model is ready: ${onlineFailure.message ?: "gateway unavailable"}. Download the local model in Settings."
+                                            }
+                                            localAnswer()
+                                        }
                                     } else {
-                                        response.reply
+                                        check(localAiProvider.status == LocalModelStatus.READY) {
+                                            "Online AI is not configured and no verified offline model is installed. Download the local model in Settings to use JARVIS offline."
+                                        }
+                                        localAnswer()
                                     }
                                 }
-                            })
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            Result.failure(error)
-                        } finally {
-                            isThinking = false
-                        }
-                        record(question, answer.getOrElse { error ->
-                            "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
+                            }
                         })
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    } finally {
+                        isThinking = false
                     }
+                    record(question, answer.fold(
+                        onSuccess = { (text, fromLocal) ->
+                            if (fromLocal) "$text\n\nAnswered on this phone using ${JarvisLocalModelManager.MODEL_DISPLAY_NAME} via ${localAiProvider.backendDescription()}. No cloud AI or internet request was used for this reply."
+                            else text
+                        },
+                        onFailure = { error ->
+                            "I couldn't complete the request: ${error.message ?: "unknown AI error"}"
+                        }
+                    ))
                 }
             }
         }
@@ -1266,7 +1481,7 @@ private fun JarvisApp(
                                 maxLines = 3
                             )
                             Button(
-                                enabled = planGoal.isNotBlank() && gatewayUrl.isNotBlank() && !isPlanning,
+                                enabled = selectedAiMode != AiMode.OFFLINE_ONLY && planGoal.isNotBlank() && gatewayUrl.isNotBlank() && !isPlanning,
                                 onClick = {
                                     val goal = planGoal.trim()
                                     isPlanning = true
@@ -1274,6 +1489,7 @@ private fun JarvisApp(
                                     scope.launch {
                                         val result = withContext(Dispatchers.IO) {
                                             runCatching {
+                                                JarvisAiModePreferences.requireNetworkAllowed(context, "AI task planning")
                                                 AiGatewayClient.reply(
                                                     gatewayUrl,
                                                     "Create a practical execution plan for this goal: $goal. Return 4 to 8 concrete, ordered, independently trackable steps. Output ONLY a numbered list, one action per line. Do not claim to perform any action, access private accounts, send messages, spend money, or change data. Mark steps that will later require user approval in the wording.",
@@ -1323,16 +1539,26 @@ private fun JarvisApp(
                                         if (task.status == JarvisTaskStatus.WAITING_FOR_APPROVAL) {
                                             TextButton(onClick = { pendingTaskApproval = task }) { Text("Review approval") }
                                         } else if (task.status == JarvisTaskStatus.PLANNED || task.status == JarvisTaskStatus.FAILED || task.status == JarvisTaskStatus.CANCELLED) {
-                                            TextButton(onClick = {
-                                                if (JarvisTaskApprovalPolicy.requiresApproval(task.title + " " + task.notes)) {
-                                                    val waiting = taskEngine.updateStatus(task.id, JarvisTaskStatus.WAITING_FOR_APPROVAL)
-                                                    pendingTaskApproval = waiting
-                                                } else {
-                                                    taskEngine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
-                                                    JarvisTaskScheduler.enqueue(context, task.id)
+                                            TextButton(
+                                                enabled = selectedAiMode != AiMode.OFFLINE_ONLY,
+                                                onClick = {
+                                                    if (JarvisTaskApprovalPolicy.requiresApproval(task.title + " " + task.notes)) {
+                                                        val waiting = taskEngine.updateStatus(task.id, JarvisTaskStatus.WAITING_FOR_APPROVAL)
+                                                        pendingTaskApproval = waiting
+                                                    } else {
+                                                        taskEngine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+                                                        runCatching { JarvisTaskScheduler.enqueue(context, task.id) }
+                                                            .onFailure { error ->
+                                                                taskEngine.updateStatus(
+                                                                    task.id,
+                                                                    JarvisTaskStatus.PLANNED,
+                                                                    "Not scheduled: ${error.message ?: "network work is unavailable"}"
+                                                                )
+                                                            }
+                                                    }
+                                                    agentTasks = taskEngine.load()
                                                 }
-                                                agentTasks = taskEngine.load()
-                                            }) { Text("Run in background") }
+                                            ) { Text("Run in background") }
                                         }
                                         if (task.status == JarvisTaskStatus.IN_PROGRESS) {
                                             TextButton(onClick = {
@@ -1473,11 +1699,13 @@ private fun JarvisApp(
                                 singleLine = true
                             )
                             Button(
+                                enabled = selectedAiMode != AiMode.OFFLINE_ONLY,
                                 onClick = {
                                     gatewayTestStatus = "Testing connection from the JARVIS app…"
                                     scope.launch {
                                         val result = withContext(Dispatchers.IO) {
-                                            runCatching { AiGatewayClient.checkHealth(gatewayUrl) }
+                                            runCatching { JarvisAiModePreferences.requireNetworkAllowed(context, "Gateway health check")
+                                            AiGatewayClient.checkHealth(gatewayUrl) }
                                         }
                                         gatewayTestStatus = result.fold(
                                             onSuccess = { it },
@@ -1489,7 +1717,7 @@ private fun JarvisApp(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp)
-                            ) { Text("Test gateway connection") }
+                            ) { Text(if (selectedAiMode == AiMode.OFFLINE_ONLY) "Gateway test unavailable Offline-only" else "Test gateway connection") }
                             if (gatewayTestStatus.isNotBlank()) {
                                 Text(
                                     gatewayTestStatus,
@@ -1498,6 +1726,186 @@ private fun JarvisApp(
                                 )
                             }
 
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("ON-DEVICE INTELLIGENCE", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Auto uses the stronger online model when connected and falls back to verified on-device Qwen3 if the gateway is unavailable. Offline-only blocks JARVIS gateway AI, browser research, cloud speech synthesis and background network tasks; voice requires Android's on-device recognizer and an installed offline TTS voice. The explicit model download in Settings is the only setup-time network exception. Apps you open may still use their own internet connection.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { aiModeMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("AI mode: " + when (selectedAiMode) {
+                                        AiMode.AUTO -> "Auto"
+                                        AiMode.ONLINE_ONLY -> "Online only"
+                                        AiMode.OFFLINE_ONLY -> "Offline only"
+                                    })
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = aiModeMenuExpanded,
+                                    onDismissRequest = { aiModeMenuExpanded = false }
+                                ) {
+                                    listOf(
+                                        AiMode.AUTO to "Auto (quality-first, local fallback)",
+                                        AiMode.ONLINE_ONLY to "Online only",
+                                        AiMode.OFFLINE_ONLY to "Offline only"
+                                    ).forEach { (mode, label) ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(label) },
+                                            onClick = {
+                                                try {
+                                                    JarvisAiModePreferences.save(context, mode)
+                                                    selectedAiMode = mode
+                                                    aiModeMenuExpanded = false
+                                                    if (mode == AiMode.OFFLINE_ONLY) {
+                                                        // Stop durable cloud-backed work, speech output and any
+                                                        // recognizer that may have started in Auto/Online mode.
+                                                        // DownloadManager survives the app process, so cancel and
+                                                        // recover all persisted app-updater transfers.
+                                                        val updaterCancellation = runCatching {
+                                                            AppUpdater.cancelPending(context)
+                                                        }
+                                                        updaterCancellation.onFailure { error ->
+                                                            android.util.Log.e("JARVIS", "Could not cancel an app update download after Offline-only was selected.", error)
+                                                            Toast.makeText(context, "Offline-only is active, but an app update download may still be running.", Toast.LENGTH_LONG).show()
+                                                        }
+                                                        if (updaterCancellation.getOrNull()?.isNotEmpty() == true) {
+                                                            Toast.makeText(context, "JARVIS could not cancel every app update download. Offline-only remains active; retry by reopening JARVIS.", Toast.LENGTH_LONG).show()
+                                                        }
+                                                        onStopVoice()
+                                                         onStopSpeech()
+                                                         webAgentJob?.cancel()
+                                                         webAgentJob = null
+                                                         isRunningWebAgent = false
+                                                         showWebAgentDialog = false
+                                                         pendingOwnerApproval = null
+                                                         pendingTaskApproval = null
+                                                         val pauseResult = runCatching {
+                                                             JarvisTaskScheduler.pauseAllForOffline(context, taskEngine)
+                                                         }
+                                                        agentTasks = taskEngine.load()
+                                                        taskLedgerError = taskEngine.loadError
+                                                        if (pauseResult.isFailure) {
+                                                            taskLedgerError = pauseResult.exceptionOrNull()?.message
+                                                                ?: "Background tasks were cancelled, but the task ledger could not be safely paused."
+                                                        }
+                                                        if (voiceSessionActive) {
+                                                            voiceSessionStatus = "Offline-only mode: JARVIS network work and voice services were stopped."
+                                                        }
+                                                    } else {
+                                                        scope.launch(Dispatchers.IO) {
+                                                            runCatching { localAiProvider.shutdown() }
+                                                        }
+                                                    }
+                                                } catch (error: Exception) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Could not change AI mode: ${error.message ?: "storage error"}",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                if (localModelInstalled) "High-quality local model: ${JarvisLocalModelManager.MODEL_DISPLAY_NAME} is installed. Its SHA-256 is checked before inference."
+                                else "High-quality local model: not installed. Download size is about ${JarvisLocalModelManager.MODEL_SIZE_LABEL}; the verified file stays in private app storage.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Button(
+                                enabled = !localModelDownloading && !localModelQualifying,
+                                onClick = {
+                                    scope.launch {
+                                        localModelDownloading = true
+                                        localModelProgress = 0f
+                                        localModelMessage = "Closing the inference engine and verifying the local model…"
+                                        try {
+                                            // This action is both a verification button and a repair button.
+                                            // A valid existing file is reused; a corrupt file is replaced
+                                            // only after the complete replacement passes its pinned SHA-256.
+                                            localAiProvider.shutdown()
+                                            localAiProvider.installModel { progress ->
+                                                scope.launch {
+                                                    localModelProgress = progress.fraction
+                                                    val downloadedMiB = progress.downloadedBytes / (1024L * 1024L)
+                                                    val totalMiB = progress.totalBytes / (1024L * 1024L)
+                                                    localModelMessage = "Downloading local model: $downloadedMiB / $totalMiB MiB"
+                                                }
+                                            }
+                                            localModelInstalled = localAiProvider.isModelInstalled()
+                                            localModelMessage = "The high-quality model's SHA-256 is verified and the file is stored in private app storage. A new download was made only if the existing file was missing or corrupt."
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (error: Exception) {
+                                            localModelMessage = "Local model installation failed: ${error.message ?: "unknown error"}"
+                                        } finally {
+                                            localModelDownloading = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(
+                                    if (localModelDownloading) "Verifying / downloading local model…"
+                                    else if (localModelInstalled) "Verify / repair offline model"
+                                    else "Download high-quality offline model (~1.63 GiB)"
+                                )
+                            }
+                            if (localModelDownloading) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { localModelProgress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Text(
+                                "Runtime backend: ${localAiProvider.backendDescription()}. This model requires at least 6 GiB total system RAM, 2 GiB Android-reported available RAM for GPU, or 4 GiB for CPU. Memory extension is not counted as installed RAM.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                enabled = localModelInstalled && !localModelDownloading && !localModelQualifying,
+                                onClick = {
+                                    scope.launch {
+                                        localModelQualifying = true
+                                        localModelQualificationReport = ""
+                                        try {
+                                            localModelQualificationReport = withContext(Dispatchers.IO) {
+                                                JarvisLocalModelBenchmark.run(context, localAiProvider)
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (error: Exception) {
+                                            localModelQualificationReport =
+                                                "On-device qualification could not complete: ${error.message ?: "unknown local runtime error"}"
+                                        } finally {
+                                            localModelQualifying = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(if (localModelQualifying) "Testing this phone's local AI…" else "Run on-device model test")
+                            }
+                            if (localModelQualifying) {
+                                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            if (localModelQualificationReport.isNotBlank()) {
+                                Text(
+                                    localModelQualificationReport,
+                                    color = Color(0xFFC0C0C0),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Text(localModelMessage, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             Text("DEVICE ACCESS", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
@@ -1783,7 +2191,7 @@ private fun JarvisApp(
                         OutlinedButton(
                             onClick = { webAgentStatus = ""; showWebAgentDialog = true },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = !isThinking && !isRunningWebAgent,
+                            enabled = selectedAiMode != AiMode.OFFLINE_ONLY && !isThinking && !isRunningWebAgent,
                             shape = RoundedCornerShape(14.dp)
                         ) { Text("🌐  Browser & Research") }
                     }
@@ -1825,17 +2233,19 @@ private fun JarvisApp(
             },
             confirmButton = {
                 Button(
-                    enabled = !isRunningWebAgent && webAgentUrl.startsWith("http") && webAgentGoal.isNotBlank(),
+                    enabled = selectedAiMode != AiMode.OFFLINE_ONLY && !isRunningWebAgent && webAgentUrl.startsWith("http") && webAgentGoal.isNotBlank(),
                     onClick = {
                         isRunningWebAgent = true
                         webAgentStatus = "Connecting to browser research…"
-                        scope.launch {
+                        webAgentJob = scope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
+                                    JarvisAiModePreferences.requireNetworkAllowed(context, "Browser research")
                                     AiGatewayClient.runWebAgent(gatewayUrl, webAgentUrl, webAgentGoal)
                                 }
                             }
                             isRunningWebAgent = false
+                            webAgentJob = null
                             result.fold(
                                 onSuccess = { output ->
                                     showWebAgentDialog = false
@@ -1858,26 +2268,6 @@ private fun JarvisApp(
         )
     }
 
-    pendingTapTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingTapTarget = null },
-            title = { Text("Approve screen interaction") },
-            text = {
-                Text("JARVIS will look for a visible control containing “$target” and tap it. Review the current screen first. Do not approve if this could send a message, publish content, delete data, make a purchase, or change security settings.")
-            },
-            confirmButton = {
-                Button(onClick = {
-                    pendingTapTarget = null
-                    val success = JarvisAccessibilityService.tapText(target)
-                    record("tap $target", if (success) "Tapped the matching visible control." else "I couldn't find a matching clickable control. Check that Accessibility is enabled and the target is visible.")
-                }) { Text("Approve this tap") }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { pendingTapTarget = null; record("tap $target", "Denied. No screen interaction was performed.") }) { Text("Deny") }
-            }
-        )
-    }
-
     pendingTaskApproval?.let { task ->
         AlertDialog(
             onDismissRequest = { pendingTaskApproval = null },
@@ -1889,12 +2279,24 @@ private fun JarvisApp(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    pendingTaskApproval = null
-                    val approved = taskEngine.approveForExecution(task.id)
-                    if (approved != null) JarvisTaskScheduler.enqueue(context, task.id)
-                    agentTasks = taskEngine.load()
-                }) { Text("Approve preparation once") }
+                Button(
+                    enabled = selectedAiMode != AiMode.OFFLINE_ONLY,
+                    onClick = {
+                        pendingTaskApproval = null
+                        val approved = taskEngine.approveForExecution(task.id)
+                        if (approved != null) {
+                            runCatching { JarvisTaskScheduler.enqueue(context, task.id) }
+                                .onFailure { error ->
+                                    taskEngine.updateStatus(
+                                        task.id,
+                                        JarvisTaskStatus.PLANNED,
+                                        "Not scheduled: ${error.message ?: "network work is unavailable"}"
+                                    )
+                                }
+                        }
+                        agentTasks = taskEngine.load()
+                    }
+                ) { Text(if (selectedAiMode == AiMode.OFFLINE_ONLY) "Unavailable Offline-only" else "Approve preparation once") }
             },
             dismissButton = {
                 OutlinedButton(onClick = {
@@ -1926,8 +2328,12 @@ private fun JarvisApp(
             },
             confirmButton = {
                 Button(
-                    enabled = !isExecutingOwnerApproval,
+                    enabled = selectedAiMode != AiMode.OFFLINE_ONLY && !isExecutingOwnerApproval,
                     onClick = {
+                        if (selectedAiMode == AiMode.OFFLINE_ONLY) {
+                            pendingOwnerApproval = null
+                            record("Owner approval", "Remote owner-approved actions are unavailable in Offline-only mode. No action was sent.")
+                        } else {
                         val activity = context as? ComponentActivity
                         if (activity == null) {
                             pendingOwnerApproval = null
@@ -1943,6 +2349,7 @@ private fun JarvisApp(
                                     scope.launch {
                                         val result = withContext(Dispatchers.IO) {
                                             runCatching {
+                                                JarvisAiModePreferences.requireNetworkAllowed(context, "Owner-approved remote actions")
                                                 AiGatewayClient.executeOwnerApprovedAction(gatewayUrl, signedEnvelope)
                                             }
                                         }
@@ -1969,8 +2376,9 @@ private fun JarvisApp(
                                 }
                             )
                         }
+                        }
                     }
-                ) { Text(if (isExecutingOwnerApproval) "Authenticating…" else "Confirm & authenticate") }
+                ) { Text(if (isExecutingOwnerApproval) "Authenticating…" else if (selectedAiMode == AiMode.OFFLINE_ONLY) "Unavailable Offline-only" else "Confirm & authenticate") }
             },
             dismissButton = {
                 OutlinedButton(
@@ -2151,6 +2559,52 @@ internal fun resolvePhoneAction(
     if (command.contains("bluetooth")) {
         return approval("Open Bluetooth settings", "You remain in control of pairing and changes.", Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
     }
+    if (command.contains("display") || command.contains("brightness")) {
+        return approval("Open display settings", "JARVIS will open Android's display controls. You choose and apply any changes.", Intent(Settings.ACTION_DISPLAY_SETTINGS))
+    }
+    if (command.contains("sound") || command.contains("volume") || command.contains("ringtone")) {
+        return approval("Open sound settings", "JARVIS will open Android's sound controls. You choose and apply any changes.", Intent(Settings.ACTION_SOUND_SETTINGS))
+    }
+    if (command.contains("battery")) {
+        return approval("Open battery settings", "JARVIS will open Android's battery controls. It will not change battery settings automatically.", Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+    }
+    if (command.contains("location settings") || command == "open location" || command == "open location settings") {
+        return approval("Open location settings", "JARVIS will open Android's location controls. You choose whether location is enabled.", Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+    }
+    if (command.contains("date settings") || command.contains("time settings") || command.contains("time zone settings")) {
+        return approval("Open date and time settings", "JARVIS will open Android's date and time controls. You apply any changes yourself.", Intent(Settings.ACTION_DATE_SETTINGS))
+    }
+    if (command.contains("notification settings") || command == "open notifications") {
+        // Android exposes the all-app notification list from API 33. On older
+        // releases, fall back to this app's notification settings instead.
+        val notificationIntent = if (Build.VERSION.SDK_INT >= 33) {
+            Intent(Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS)
+        } else {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        return approval(
+            "Open notification settings",
+            if (Build.VERSION.SDK_INT >= 33) {
+                "JARVIS will open the list of apps allowed to send notifications. You choose which apps may notify you."
+            } else {
+                "JARVIS will open its own notification settings. Android does not expose the all-app notification list on this version."
+            },
+            notificationIntent
+        )
+    }
+    if (command.contains("privacy settings")) {
+        return approval("Open privacy settings", "JARVIS will open Android's privacy controls. You review and apply any changes.", Intent(Settings.ACTION_PRIVACY_SETTINGS))
+    }
+    if (command.contains("security settings")) {
+        return approval("Open security settings", "JARVIS will open Android's security controls. JARVIS will not change credentials or security options.", Intent(Settings.ACTION_SECURITY_SETTINGS))
+    }
+    if (command.contains("accessibility settings")) {
+        return approval("Open Accessibility settings", "JARVIS will open Android's Accessibility settings. You remain in control of enabling or disabling services.", Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+    if (command.contains("app management") || command == "manage apps" || command == "open installed apps") {
+        return approval("Open app management", "JARVIS will open Android's installed-app settings. You remain in control of any changes made there; JARVIS will not perform them.", Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))
+    }
     if (command == "camera" || command == "open camera") {
         return approval("Open camera", "JARVIS will open the camera. It will not take a photo automatically.", Intent(MediaStore.ACTION_IMAGE_CAPTURE))
     }
@@ -2208,17 +2662,58 @@ internal fun resolvePhoneAction(
             Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination)))
         )
     }
-    if (command.startsWith("open ")) {
-        val requested = command.removePrefix("open ").trim()
-        val packageName = launchers[requested]
-        if (packageName != null) {
-            val appIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return null to "I couldn't find $requested installed on this device."
-            return approval(
-                "Open $requested",
-                "Launch $requested. No other app data will be accessed.",
-                appIntent
-            )
+    val requestedApp = when {
+        command.startsWith("open ") -> command.removePrefix("open ").trim()
+        command.startsWith("launch ") -> command.removePrefix("launch ").trim()
+        command.startsWith("start app ") -> command.removePrefix("start app ").trim()
+        else -> null
+    }
+    if (requestedApp != null) {
+        if (requestedApp.isBlank()) {
+            return null to "Tell me the exact app name to open."
+        }
+
+        val knownPackage = launchers[requestedApp]
+        if (knownPackage != null) {
+            val knownIntent = context.packageManager.getLaunchIntentForPackage(knownPackage)
+            if (knownIntent != null) {
+                return approval(
+                    "Open $requestedApp",
+                    "Launch $requestedApp. JARVIS will not inspect or change its data.",
+                    knownIntent
+                )
+            }
+        }
+
+        // Android 11+ package visibility is limited to launcher activities declared
+        // by the <queries> intent in the manifest. No QUERY_ALL_PACKAGES permission
+        // is requested. Only an exact unique app label or package name is eligible for an approval prompt.
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val installedApps = context.packageManager.queryIntentActivities(launcherIntent, 0)
+            .mapNotNull { resolved ->
+                val activity = resolved.activityInfo ?: return@mapNotNull null
+                if (!activity.enabled || !activity.exported || activity.packageName == context.packageName) {
+                    return@mapNotNull null
+                }
+                val label = resolved.loadLabel(context.packageManager)?.toString().orEmpty().trim()
+                if (label.isBlank()) return@mapNotNull null
+                JarvisLaunchableApp(label, activity.packageName, activity.name)
+            }
+        return when (val selection = JarvisAppLaunchResolver.select(requestedApp, installedApps)) {
+            is JarvisAppLaunchSelection.Exact -> {
+                val app = selection.app
+                val appIntent = context.packageManager.getLaunchIntentForPackage(app.packageName)
+                    ?: return null to "Android could not resolve a launch screen for ${app.label}. Nothing was opened."
+                approval(
+                    "Open ${app.label}",
+                    "Launch the installed app ${app.label}. JARVIS will not inspect or change its data.",
+                    appIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            is JarvisAppLaunchSelection.Ambiguous ->
+                null to "I found several installed apps or launcher entries matching '$requestedApp': ${selection.labels.joinToString(", ")}. Say 'open' followed by one exact app label or package name. Nothing was opened."
+            JarvisAppLaunchSelection.NotFound ->
+                null to "I couldn't find one exact installed app named '$requestedApp'. Check its launcher name. Nothing was opened."
         }
     }
     return null
