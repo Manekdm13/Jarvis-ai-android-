@@ -21,9 +21,13 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Signed release workflow and published [JARVIS v0.2.0 APK](https://github.com/Manekdm13/Jarvis-ai-android-/releases/tag/v0.2.0).
 - Latest main-branch **v0.3.3 signed installable APK** was built and passed package/version/signature plus prior-release signer checks in [GitHub Actions run #438](https://github.com/Manekdm13/Jarvis-ai-android-/actions/runs/46247005417). Download its `jarvis-signed-installable-apk` artifact from the run page; the artifact expires on 2026-12-29. Physical Redmi 13 validation is still pending.
 
+## Proposed in draft PR #376 (not yet merged)
+
+- APK-bundled Python 3.13 runtime for bounded local tools (currently a safe arithmetic calculator), using ARM64 for the Redmi target and x86_64 for CI. No Termux or network connection is needed for these local Python operations. This does not provide offline conversational AI.
+
 ## Current limitations / not implemented on main
 
-- **Offline on-device AI:** not implemented. Cloudflare Workers AI is an online service and is not an offline fallback. The Redmi Note 13 4G model/runtime plan is still in draft PR [#19](https://github.com/Manekdm13/Jarvis-ai-android-/pull/19).
+- **Offline on-device conversational AI:** not implemented yet. The phone-local Python runtime foundation adds bounded local computation, not a language model. Cloudflare Workers AI is an online service and is not an offline fallback. A compatible on-device model and inference backend still need separate qualification for the Redmi Note 13 4G.
 - **Full phone control:** limited accessibility actions are implemented (screen text, scroll, Back/Home, approved text-matched taps). General autonomous multi-step app workflows, robust typing, gesture automation, and per-app integrations are not yet implemented.
 - Wake-word / always-listening service.
 - Notification summarisation is currently a local digest; AI-powered contextual notification reasoning and reply workflows are not yet implemented.

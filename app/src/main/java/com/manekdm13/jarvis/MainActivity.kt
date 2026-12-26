@@ -532,9 +532,12 @@ private fun JarvisApp(
     var memoryEntries by remember(memory) { mutableStateOf(memory.load()) }
     val scope = rememberCoroutineScope()
     val researchTools = remember {
-        JarvisSpecialistToolset(browserResearch = { gateway, target, goal ->
-            AiGatewayClient.runWebAgent(gateway, target, goal)
-        })
+        JarvisSpecialistToolset(
+            browserResearch = { gateway, target, goal ->
+                AiGatewayClient.runWebAgent(gateway, target, goal)
+            },
+            localPythonRuntime = JarvisLocalPythonRuntime(context)
+        )
     }
     DisposableEffect(researchTools) {
         onDispose { researchTools.close() }
@@ -909,6 +912,26 @@ private fun JarvisApp(
             }
             normalizedCommand in setOf("go home", "press home") -> {
                 record(question, if (JarvisAccessibilityService.globalHome()) "Returned to the home screen." else "Accessibility access is not enabled.")
+                return
+            }
+            normalizedCommand.startsWith("calculate ") || normalizedCommand.startsWith("calc ") -> {
+                val expression = question.substringAfter(' ').trim()
+                if (expression.isBlank()) {
+                    record(question, "Tell me the arithmetic expression after 'calculate'.")
+                } else {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) { researchTools.calculate(expression) }
+                        }.getOrElse { error ->
+                            JarvisToolResult(ok = false, error = error.message ?: "Local calculation failed.")
+                        }
+                        record(question, if (result.ok) {
+                            "Result: ${result.output?.optString("value").orEmpty()}. Calculated locally on this phone using embedded Python; no network connection was used."
+                        } else {
+                            "Local calculation failed: ${result.error ?: "unknown runtime error"}. No remote service was used."
+                        })
+                    }
+                }
                 return
             }
             normalizedCommand.startsWith("type ") -> {

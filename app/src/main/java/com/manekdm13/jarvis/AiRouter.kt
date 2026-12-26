@@ -25,13 +25,18 @@ internal class AiRouter(
         return when (mode) {
             AiMode.ONLINE_ONLY -> RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
             AiMode.OFFLINE_ONLY -> generateLocal(prompt)
-            AiMode.AUTO -> try {
-                RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (onlineFailure: Exception) {
-                if (local.status != LocalModelStatus.READY) throw onlineFailure
-                generateLocal(prompt)
+            AiMode.AUTO -> {
+                if (local.status == LocalModelStatus.READY) {
+                    try {
+                        generateLocal(prompt)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (localFailure: Exception) {
+                        RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
+                    }
+                } else {
+                    RoutedAiResponse(online.generate(prompt).requireResponse(), AiResponseSource.ONLINE)
+                }
             }
         }
     }
