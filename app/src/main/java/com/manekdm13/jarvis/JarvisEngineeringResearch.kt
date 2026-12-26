@@ -30,7 +30,8 @@ internal object JarvisEngineeringResearch {
                         "must be a verified file at an absolute path outside the APK. Profile cold/warm " +
                         "latency, peak memory, frame pacing and thermals on the actual target device. " +
                         "Sources: https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/docs/api/kotlin/getting_started.md ; " +
-                        "https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Engine.kt"
+                        "https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Engine.kt ; " +
+                        "https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/kotlin/java/com/google/ai/edge/litertlm/Conversation.kt"
                 )
             }
             if (listOf(
