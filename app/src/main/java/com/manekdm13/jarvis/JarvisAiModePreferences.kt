@@ -47,6 +47,21 @@ internal object JarvisAiModePreferences {
         }
 
     /**
+     * Admit and establish a socket while serialized with Offline-only mode changes.
+     * The connect timeout bounds this critical section; request bodies and response
+     * reads must happen after this method returns, never under MODE_LOCK.
+     */
+    fun connectAdmittedNetworkRequest(
+        context: Context,
+        operation: String,
+        connection: HttpURLConnection
+    ) {
+        withNetworkAllowed(context, operation) {
+            connection.connect()
+        }
+    }
+
+    /**
      * The sole Offline-only network exception. The owner admits this operation
      * by explicitly starting the model download from Settings. Validate every
      * redirect target here, but never hold MODE_LOCK while opening a socket:
