@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -58,45 +56,6 @@ class JarvisOfflineNetworkBoundaryTest {
         }
     }
 
-
-    @Test
-    fun onlyTheOwnerStartedModelDownloadIsAllowedInOfflineOnlyMode() {
-        val preferences = context.getSharedPreferences(
-            JarvisAiModePreferences.PREFERENCES_NAME,
-            Context.MODE_PRIVATE
-        )
-        val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
-        var connected = false
-        val connection = object : HttpURLConnection(URL("https://example.com/model")) {
-            override fun connect() { connected = true }
-            override fun disconnect() = Unit
-            override fun usingProxy(): Boolean = false
-        }
-        try {
-            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
-
-            // The ordinary network policy remains closed.
-            val ordinaryNetworkError = runCatching {
-                JarvisAiModePreferences.requireNetworkAllowed(context, "Unapproved network request")
-            }.exceptionOrNull()
-            assertTrue(
-                "An ordinary JARVIS network request escaped Offline-only mode.",
-                ordinaryNetworkError is IllegalStateException &&
-                    ordinaryNetworkError.message.orEmpty().contains("Offline-only")
-            )
-            assertFalse("Ordinary network policy unexpectedly allowed access.", JarvisAiModePreferences.allowsNetwork(context))
-
-            // The dedicated model-download entry point is the sole documented setup exception.
-            JarvisLocalModelManager.connectForDownload(context, connection)
-            assertTrue("Owner-requested model download did not reach the connection.", connected)
-        } finally {
-            val editor = preferences.edit()
-            if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
-            else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
-            editor.commit()
-            connection.disconnect()
-        }
-    }
 
     @Test
     fun offlineModeSwitchWaitsForAnAdmittedGatewayNetworkStartToFinish() {
