@@ -162,13 +162,15 @@ class JarvisOfflineNetworkBoundaryTest {
         val connectEntered = CountDownLatch(1)
         val responseEntered = CountDownLatch(1)
         val releaseResponse = CountDownLatch(1)
+        val disconnectCalled = CountDownLatch(1)
         val modeSaveFinished = CountDownLatch(1)
         val workerFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val connection = BlockingResponseConnection(
             URL("https://example.invalid/"),
             connectEntered,
             responseEntered,
-            releaseResponse
+            releaseResponse,
+            disconnectCalled
         )
         try {
             JarvisAiModePreferences.save(context, AiMode.AUTO)
@@ -204,13 +206,18 @@ class JarvisOfflineNetworkBoundaryTest {
                 "Offline-only mode waited for a remote response after socket admission.",
                 modeSaveFinished.await(2, TimeUnit.SECONDS)
             )
-            assertTrue("The remote response should still be blocked for this assertion.", releaseResponse.count == 1L)
-
-            releaseResponse.countDown()
+            assertTrue(
+                "Offline-only did not disconnect the in-flight gateway response.",
+                disconnectCalled.await(1, TimeUnit.SECONDS)
+            )
             requestThread.join(5_000)
             modeSwitchThread.join(5_000)
-            assertTrue("The request thread did not finish.", !requestThread.isAlive)
-            workerFailure.get()?.let { throw AssertionError("Network worker failed.", it) }
+            assertTrue("The cancelled request thread did not finish.", !requestThread.isAlive)
+            val failure = workerFailure.get()
+            assertTrue(
+                "The disconnected response was not interrupted: $failure",
+                failure is IllegalStateException && failure.message.orEmpty().contains("disconnected")
+            )
         } finally {
             releaseResponse.countDown()
             val editor = preferences.edit()
@@ -224,8 +231,11 @@ class JarvisOfflineNetworkBoundaryTest {
         url: URL,
         private val connectEntered: CountDownLatch,
         private val responseEntered: CountDownLatch,
-        private val releaseResponse: CountDownLatch
+        private val releaseResponse: CountDownLatch,
+        private val disconnectCalled: CountDownLatch
     ) : HttpURLConnection(url) {
+        @Volatile private var disconnected = false
+
         override fun connect() {
             connectEntered.countDown()
             connected = true
@@ -236,11 +246,15 @@ class JarvisOfflineNetworkBoundaryTest {
             check(releaseResponse.await(5, TimeUnit.SECONDS)) {
                 "Test did not release the simulated remote response."
             }
+            check(!disconnected) { "The remote response was disconnected by Offline-only mode." }
             return HttpURLConnection.HTTP_OK
         }
 
         override fun disconnect() {
+            disconnected = true
             connected = false
+            disconnectCalled.countDown()
+            releaseResponse.countDown()
         }
 
         override fun usingProxy(): Boolean = false
