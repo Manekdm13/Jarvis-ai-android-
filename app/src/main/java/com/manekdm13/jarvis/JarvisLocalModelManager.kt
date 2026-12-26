@@ -65,8 +65,34 @@ internal object JarvisLocalModelManager {
         file
     }
 
+    internal data class DownloadSpec(
+        val url: String,
+        val expectedBytes: Long,
+        val expectedSha256: String,
+        val minimumFreeBytesAfterDownload: Long = MIN_FREE_BYTES_AFTER_DOWNLOAD,
+        val progressIntervalBytes: Long = PROGRESS_INTERVAL_BYTES
+    )
+
+    private val productionSpec = DownloadSpec(
+        url = DOWNLOAD_URL,
+        expectedBytes = EXPECTED_BYTES,
+        expectedSha256 = EXPECTED_SHA256
+    )
+
     suspend fun download(
         context: Context,
+        onProgress: (Progress) -> Unit = {}
+    ): File = downloadArtifact(
+        context = context,
+        spec = productionSpec,
+        connectionFactory = { url -> url.openConnection() as HttpURLConnection },
+        onProgress = onProgress
+    )
+
+    internal suspend fun downloadArtifact(
+        context: Context,
+        spec: DownloadSpec,
+        connectionFactory: (URL) -> HttpURLConnection,
         onProgress: (Progress) -> Unit = {}
     ): File = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
@@ -75,38 +101,38 @@ internal object JarvisLocalModelManager {
         check(directory.mkdirs() || directory.isDirectory) { "Could not create the private model directory." }
 
         val partial = File(directory, destination.name + ".part")
-        if (destination.isFile && destination.length() == EXPECTED_BYTES &&
-            runCatching { sha256(destination) == EXPECTED_SHA256 }.getOrDefault(false)
+        if (destination.isFile && destination.length() == spec.expectedBytes &&
+            runCatching { sha256(destination) == spec.expectedSha256 }.getOrDefault(false)
         ) {
             // Reuse a verified installation, but never leave an old interrupted
             // update consuming a second model-sized file in private storage.
             if (partial.exists()) {
                 check(partial.delete()) { "Could not remove a stale partial model download." }
             }
-            onProgress(Progress(EXPECTED_BYTES, EXPECTED_BYTES))
+            onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
             return@withContext destination
         }
 
         var downloadedBytes = if (partial.isFile) partial.length() else 0L
-        if (downloadedBytes > EXPECTED_BYTES) {
+        if (downloadedBytes > spec.expectedBytes) {
             check(partial.delete()) { "Could not clear an oversized partial model download." }
             downloadedBytes = 0L
         }
 
         // A fully downloaded partial may only need final verification and installation.
-        if (downloadedBytes == EXPECTED_BYTES) {
-            if (runCatching { sha256(partial) == EXPECTED_SHA256 }.getOrDefault(false)) {
+        if (downloadedBytes == spec.expectedBytes) {
+            if (runCatching { sha256(partial) == spec.expectedSha256 }.getOrDefault(false)) {
                 installVerifiedPartial(partial, destination)
-                onProgress(Progress(EXPECTED_BYTES, EXPECTED_BYTES))
+                onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
                 return@withContext destination
             }
             check(partial.delete()) { "A corrupt completed partial model could not be removed." }
             downloadedBytes = 0L
         }
 
-        val remainingBytes = EXPECTED_BYTES - downloadedBytes
+        val remainingBytes = spec.expectedBytes - downloadedBytes
         val available = StatFs(appContext.filesDir.absolutePath).availableBytes
-        val requiredBytes = remainingBytes + MIN_FREE_BYTES_AFTER_DOWNLOAD
+        val requiredBytes = remainingBytes + spec.minimumFreeBytesAfterDownload
         check(available >= requiredBytes) {
             "Not enough internal storage to continue the model download. JARVIS needs at least ${requiredBytes / (1024 * 1024)} MiB free."
         }
@@ -127,7 +153,7 @@ internal object JarvisLocalModelManager {
 
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(DOWNLOAD_URL).openConnection() as HttpURLConnection).apply {
+            connection = (URL(spec.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
@@ -156,7 +182,7 @@ internal object JarvisLocalModelManager {
                 downloadedBytes = 0L
                 digest.reset()
             } else if (downloadedBytes > 0L && responseCode == HttpURLConnection.HTTP_PARTIAL) {
-                val expectedRange = "bytes $downloadedBytes-${EXPECTED_BYTES - 1}/$EXPECTED_BYTES"
+                val expectedRange = "bytes $downloadedBytes-${spec.expectedBytes - 1}/$spec.expectedBytes"
                 if (connection.getHeaderField("Content-Range") != expectedRange) {
                     check(partial.delete() || !partial.exists()) {
                         "The server returned an invalid byte range and the partial file could not be removed."
@@ -169,14 +195,14 @@ internal object JarvisLocalModelManager {
                 }
             }
 
-            val expectedResponseBytes = EXPECTED_BYTES - downloadedBytes
+            val expectedResponseBytes = spec.expectedBytes - downloadedBytes
             val declaredLength = connection.contentLengthLong
             if (declaredLength != -1L && declaredLength != expectedResponseBytes) {
                 partial.delete()
                 error("The model server returned an unexpected response length. The partial download was discarded.")
             }
 
-            onProgress(Progress(downloadedBytes, EXPECTED_BYTES))
+            onProgress(Progress(downloadedBytes, spec.expectedBytes))
             var lastReported = downloadedBytes
             FileOutputStream(partial, downloadedBytes > 0L).use { output ->
                 connection.inputStream.use { input ->
@@ -187,13 +213,13 @@ internal object JarvisLocalModelManager {
                         val count = input.read(buffer)
                         if (count < 0) break
                         downloadedBytes += count
-                        check(downloadedBytes <= EXPECTED_BYTES) {
+                        check(downloadedBytes <= spec.expectedBytes) {
                             "The downloaded model is larger than expected."
                         }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
-                        if (downloadedBytes - lastReported >= PROGRESS_INTERVAL_BYTES) {
-                            onProgress(Progress(downloadedBytes, EXPECTED_BYTES))
+                        if (downloadedBytes - lastReported >= spec.progressIntervalBytes) {
+                            onProgress(Progress(downloadedBytes, spec.expectedBytes))
                             lastReported = downloadedBytes
                         }
                     }
@@ -201,23 +227,23 @@ internal object JarvisLocalModelManager {
                 output.fd.sync()
             }
 
-            check(downloadedBytes == EXPECTED_BYTES) {
-                "The model download was incomplete ($downloadedBytes of $EXPECTED_BYTES bytes)."
+            check(downloadedBytes == spec.expectedBytes) {
+                "The model download was incomplete ($downloadedBytes of $spec.expectedBytes bytes)."
             }
             val actualSha = digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
-            if (actualSha != EXPECTED_SHA256) {
+            if (actualSha != spec.expectedSha256) {
                 partial.delete()
                 error("The downloaded model failed its SHA-256 integrity check. The file was rejected.")
             }
 
             installVerifiedPartial(partial, destination)
-            onProgress(Progress(EXPECTED_BYTES, EXPECTED_BYTES))
+            onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
             destination
         } catch (error: Throwable) {
             // Keep a bounded partial for a later Range request after a transient
             // network failure or user cancellation. It is never loaded directly:
             // the entire file must pass the pinned SHA-256 before installation.
-            if (partial.exists() && partial.length() > EXPECTED_BYTES) {
+            if (partial.exists() && partial.length() > spec.expectedBytes) {
                 partial.delete()
             }
             throw error
