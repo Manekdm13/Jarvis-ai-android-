@@ -54,6 +54,11 @@ class LiteRtGpuFrameStabilityTest {
                 }
                 inferenceEnd = System.nanoTime()
                 assertTrue("The local model returned an empty answer.", answer.isNotBlank())
+                val decodedTokens = provider.lastDecodedTokenCountForDiagnostics()
+                assertTrue(
+                    "LiteRT-LM did not report a positive decoded-token count: $decodedTokens",
+                    decodedTokens != null && decodedTokens in 1 until JarvisLocalModelPolicy.MAX_OUTPUT_TOKENS
+                )
                 Thread.sleep(500)
             }
 
@@ -64,7 +69,8 @@ class LiteRtGpuFrameStabilityTest {
             }.maxOrNull() ?: 0L
             val longestGapMs = longestGap / 1_000_000L
             val line = "JARVIS_FRAME_STABILITY backend=${provider.backendDescription()} " +
-                "longest_gap_ms=$longestGapMs inference_ms=${(inferenceEnd - inferenceStart) / 1_000_000L}"
+                "longest_gap_ms=$longestGapMs inference_ms=${(inferenceEnd - inferenceStart) / 1_000_000L} " +
+                "decoded_tokens=${provider.lastDecodedTokenCountForDiagnostics()}"
             Log.i("JARVIS_FRAME_STABILITY", line)
             assertTrue("$line (target <= 50 ms)", longestGap <= 50_000_000L)
         } finally {
