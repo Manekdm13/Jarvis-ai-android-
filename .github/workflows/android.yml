@@ -19,9 +19,9 @@ permissions:
   contents: read
 
 concurrency:
-  # One current acceptance run per PR; push validation is reserved for main.
+  # Preserve active acceptance evidence; serialize follow-up runs per PR without cancellation.
   group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   worker-typecheck:
