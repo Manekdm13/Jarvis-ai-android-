@@ -36,6 +36,23 @@ class JarvisEngineeringResearchTest {
     }
 
     @Test
+    fun pythonBridgeTasksReceiveChaquopyThreadAndCancellationGuidance() {
+        val context = JarvisEngineeringResearch.contextFor("Review the Chaquopy Python-Kotlin bridge and cancellation.")
+        assertTrue(context.orEmpty().contains("inside the Android app process"))
+        assertTrue(context.orEmpty().contains("cooperate with cancellation"))
+        assertTrue(context.orEmpty().contains("GIL"))
+        assertTrue(context.orEmpty().contains("typed data"))
+    }
+
+    @Test
+    fun processLifecycleTasksReceiveRestartAndDurableCheckpointGuidance() {
+        val context = JarvisEngineeringResearch.contextFor("Handle Android process death and background execution.")
+        assertTrue(context.orEmpty().contains("Android controls app-process lifetime"))
+        assertTrue(context.orEmpty().contains("Persist mission checkpoints"))
+        assertTrue(context.orEmpty().contains("revalidate mode"))
+    }
+
+    @Test
     fun coreCharterInjectsOnlyResearchRelevantToTheCurrentEngineeringPrompt() {
         val litertInstruction = JarvisCoreCharter.systemInstruction("Debug LiteRT on Adreno.")
         assertTrue(litertInstruction.contains("LITERT-LM ANDROID CARD"))
