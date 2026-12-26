@@ -35,9 +35,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep only the latest qualification run for a PR; main remains separately qualified.
+  # Preserve active guest-image and KVM qualification; do not cancel on follow-up commits.
   group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   firecracker-unit-tests:
