@@ -43,12 +43,27 @@ internal object JarvisLocalModelPolicy {
      * that partial stream as a complete answer. The API guarantees a terminal
      * message with a finish reason when a turn completes normally.
      */
-    fun requireCompleteTurn(finishReason: String?) {
+    const val MAX_OUTPUT_TOKENS = 384
+
+    /**
+     * LiteRT-LM v0.21.0 uses "stop" for both natural EOS and maxOutputToken
+     * exhaustion. The decode count disambiguates the latter conservatively:
+     * reaching the full budget is treated as possibly truncated.
+     */
+    fun requireCompleteTurn(
+        finishReason: String?,
+        decodedTokenCount: Int,
+        maxOutputTokens: Int = MAX_OUTPUT_TOKENS
+    ) {
         check(!finishReason.isNullOrBlank()) {
             "The offline model stream ended without a completion marker. Please retry."
         }
         check(finishReason != "max_tokens") {
             "The offline model reached its context window and cut off the response. Please shorten the request and retry."
+        }
+        require(maxOutputTokens > 0) { "Output-token budget must be positive." }
+        check(decodedTokenCount in 1 until maxOutputTokens) {
+            "The offline model used its entire output-token budget; the response may be truncated. Please shorten the request and retry."
         }
     }
 
