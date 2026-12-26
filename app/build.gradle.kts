@@ -89,10 +89,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
-    // Pinned native Kotlin runtime; GPU-first with a physical-RAM-gated CPU fallback.
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
-    // Override LiteRT-LM 0.21.0 transitive Guava with the CVE-2026-102554 fix.
-    implementation("com.google.guava:guava:33.8.0-android")
 
     testImplementation("junit:junit:4.13.2")
 
