@@ -28,9 +28,9 @@ internal object JarvisLocalModelManager {
     const val MODEL_SIZE_LABEL = "1.63 GiB"
     private const val EXPECTED_SHA256 = "e40599625f3e446d6522674586a40566d6a3a117af608f6e9ea46ac86d326461"
     private const val DOWNLOAD_URL =
-        "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm?download=true"
-    private const val MODEL_DOWNLOAD_HOST = "huggingface.co"
-    private const val MODEL_DOWNLOAD_PATH =
+        "https://$MODEL_DOWNLOAD_HOST$MODEL_DOWNLOAD_PATH?download=true"
+    internal const val MODEL_DOWNLOAD_HOST = "huggingface.co"
+    internal const val MODEL_DOWNLOAD_PATH =
         "/litert-community/Qwen3-1.7B/resolve/ebb4eef4c07c0ecf019fa3cf7b501771d44ca21f/Qwen3_1.7B.litertlm"
     private const val CONNECT_TIMEOUT_MS = 20_000
     private const val READ_TIMEOUT_MS = 45_000
@@ -52,17 +52,7 @@ internal object JarvisLocalModelManager {
      * length and SHA-256 checks before installation.
      */
     private fun connectForDownload(connection: HttpURLConnection) {
-        val url = connection.url
-        require(
-            url.protocol.equals("https", ignoreCase = true) &&
-                url.host.equals(MODEL_DOWNLOAD_HOST, ignoreCase = true) &&
-                url.path == MODEL_DOWNLOAD_PATH
-        ) {
-            "The Offline-only model-download exception is restricted to the pinned JARVIS model artifact."
-        }
-        JarvisAiModePreferences.withOwnerInitiatedModelDownload {
-            connection.connect()
-        }
+        JarvisAiModePreferences.connectOwnerInitiatedModelDownload(connection)
     }
 
     fun modelFile(context: Context): File =
