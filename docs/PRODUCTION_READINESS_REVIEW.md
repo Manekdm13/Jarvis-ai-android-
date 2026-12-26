@@ -269,3 +269,25 @@ JARVIS is production-ready only when every mandatory gate has recorded evidence 
 - **Regression coverage:** `JarvisVoiceRecognitionPolicyTest.switchingToOfflineOnlyReplacesAnAlreadyCreatedNetworkRecognizer` verifies the replacement decision for offline, online and already-local recognizers.
 - **Correction commit:** `356fd5e0355ec1928fa04af29bceb5b2d702051c` (with lifecycle cleanup follow-up).
 - **Validation:** awaiting exact-head Android unit and emulator instrumentation CI. The integration behavior is not claimed as device-verified.
+
+
+### F-PYTHON-TRUST-001 — Medium — Chaquopy bridge documentation overstated process isolation
+
+- **Exact locations:** `app/src/main/java/com/manekdm13/jarvis/JarvisLocalPythonRuntime.kt`, its KDoc; `app/src/main/python/jarvis_local_runtime.py`, module docstring; `docs/PHONE_LOCAL_PYTHON_RUNTIME.md`; `docs/JARVIS_CORE_CHARTER.md`.
+- **Trigger:** the Kotlin bridge claimed Python could not access app-private storage or execute phone actions. That description confused the intended operation allowlist with an OS-enforced isolation boundary.
+- **Evidence:** Chaquopy's official FAQ states that Python runs inside the main app process and documents app-private file access. Its official Python API documents importing Java classes and calling Java methods. Sources: https://www.chaquo.com/chaquopy/doc/current/faq.html and https://www.chaquo.com/chaquopy/doc/current/python.html.
+- **Impact:** a future engineer could mistake the bridge's JSON schema for a sandbox and inadvertently load user/model-generated code or unreviewed packages into an interpreter sharing the app process identity.
+- **Correction:** KDoc, Python module documentation, phone-runtime guide and core charter now explicitly state that embedded Python is trusted first-party in-process code, not a sandbox. They prohibit user-supplied/generated Python, modules loaded from writable storage and unreviewed packages. The documents distinguish current source-level restrictions from underlying app-process privileges and require genuinely untrusted code to use a separately isolated execution environment with independent identity, resource limits and default-deny egress.
+- **Regression coverage:** `test_bundled_runtime_source_has_only_reviewed_imports_and_no_dynamic_execution` parses the bundled Python module AST, restricts imports to the reviewed standard-library set and rejects direct calls to `open`, `eval`, `exec`, `compile` and `__import__`. `JarvisCoreCharterTest.charterDoesNotTreatEmbeddedPythonAsASecuritySandbox` verifies the offline model's runtime instruction describes the trust boundary. These are source-governance controls, not sandbox verification.
+- **Correction commits:** `8004c981b4185b40a2ab6a014e7d5b2458867a8f`, `248e678d1a85104a33c38616af69bb9f258cb8ed`, `fbb209123ac0fd7e2efbf542408341be2f2d4ec4`, `8105c108f72b2dc23cef51158e86f5248346fbff`, `00624827a61ad0299b784d2f18c79e6df0c158cd`, `60fbd3166358a517e2a48d5c1e237be2c40c8950`, `087c7e12bcce291cf2a8b43de8b05d02335d75d7`, `8aa862ddf54fbe1722b640b90abc0ab418633488`.
+- **Residual risk:** source-policy tests do not isolate a compromised or malicious Python module/dependency. Do not expand the embedded interpreter to user-supplied code or plugin execution. If this capability is ever required, design and independently qualify a true isolated execution environment before exposing it.
+- **Validation:** exact-head Android build, JVM tests, emulator instrumentation and physical-device tests remain pending. No isolation claim is made.
+
+### Latest exact-head evidence — 2026-12-26
+
+- PR #377 is open and draft, targeting `main`, at exact head `8aa862ddf54fbe1722b640b90abc0ab418633488`. PR #376 is merged.
+- Exact-head Actions: Android run `51960539010` pending; Firecracker run `51960539087` pending; Income Worker run `51960539021` in progress. These are not passes.
+- The current source includes the LiteRT-LM decode-token output-budget guard, a model-installed device probe for the benchmark metric, narrowly scoped Offline-only model download access, Chaquopy trust-boundary documentation, and source-policy regression tests for the embedded Python module.
+- Physical Redmi Note 13 4G model performance, GPU driver compatibility, Python process/security assumptions, voice-language-pack support, thermal/battery impact and sustained HyperOS lifecycle remain unqualified.
+- No merge, release, deployment, production access, paid activation or device/APK installation was performed.
+
