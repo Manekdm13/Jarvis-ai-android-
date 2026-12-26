@@ -138,7 +138,7 @@ internal object AiGatewayClient {
             }
             return "Public gateway health is reachable and reports paired-device authentication is required. This check does not verify that this Android installation is paired or that a signed request succeeds. $providerStatus $browserStatus"
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -209,7 +209,7 @@ internal object AiGatewayClient {
                 capabilityGaps = capabilityGaps
             )
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -292,7 +292,7 @@ internal object AiGatewayClient {
             }
             return confirmedResponse
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -327,7 +327,7 @@ internal object AiGatewayClient {
             require(confirmedResponse.optBoolean("ok", false)) { "Gateway returned an invalid mission status response." }
             return confirmedResponse
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -371,7 +371,7 @@ internal object AiGatewayClient {
             }
             return confirmed
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -407,7 +407,7 @@ internal object AiGatewayClient {
             val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
             return android.util.Base64.decode(encoded, android.util.Base64.DEFAULT) to rate
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
@@ -479,7 +479,7 @@ internal object AiGatewayClient {
                 else -> result.toString()
             }
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
