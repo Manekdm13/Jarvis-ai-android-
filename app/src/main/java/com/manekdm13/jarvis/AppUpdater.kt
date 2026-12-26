@@ -30,7 +30,7 @@ object AppUpdater {
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         }
         try {
-            if (connection.responseCode !in 200..299) return@withContext null
+            if (!JarvisAiModePreferences.withNetworkAllowed(context, "Application update checks") { connection.responseCode in 200..299 }) return@withContext null
             val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             val version = release.optString("tag_name").removePrefix("v")
             val assets = release.optJSONArray("assets") ?: return@withContext null
