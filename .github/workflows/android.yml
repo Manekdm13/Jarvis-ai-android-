@@ -20,7 +20,8 @@ permissions:
 
 concurrency:
   # Preserve active acceptance evidence; serialize follow-up runs per PR without cancellation.
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
+  # Isolate acceptance per commit: an older emulator run must not queue ahead of the current head.
+  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}-${{ github.sha }}
   queue: max
   cancel-in-progress: false
 
