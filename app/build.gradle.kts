@@ -58,8 +58,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.fromTarget("17"))
     }
 }
 
@@ -67,6 +70,13 @@ chaquopy {
     defaultConfig {
         // Python is bundled in the APK; use only the standard library in this foundation.
         version = "3.13"
+        // Compile app sources to bytecode at build time. CI and local builders
+        // must provide this exact Python minor version; never silently defer to
+        // device-side source compilation with slower startup and larger storage.
+        buildPython("python3.13")
+        pyc {
+            src = true
+        }
     }
 }
 
@@ -79,6 +89,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    // Pinned native Kotlin runtime; GPU-first with a physical-RAM-gated CPU fallback.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    // Override LiteRT-LM 0.21.0 transitive Guava with the CVE-2026-102554 fix.
+    implementation("com.google.guava:guava:33.8.0-android")
 
     testImplementation("junit:junit:4.13.2")
 
