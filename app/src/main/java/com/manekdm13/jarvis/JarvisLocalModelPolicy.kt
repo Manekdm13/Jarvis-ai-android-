@@ -6,6 +6,8 @@ package com.manekdm13.jarvis
  * The total-RAM floor uses Android's totalMem field (memory accessible by the
  * kernel), not the device's marketing "memory extension" / swap amount.
  */
+internal class IncompleteLocalModelResponseException(message: String) : IllegalStateException(message)
+
 internal object JarvisLocalModelPolicy {
     // Keep these plain constants JVM-testable without loading LiteRT's Channel class.
     const val QWEN3_THOUGHT_CHANNEL_NAME = "thought"
@@ -55,15 +57,21 @@ internal object JarvisLocalModelPolicy {
         decodedTokenCount: Int,
         maxOutputTokens: Int = MAX_OUTPUT_TOKENS
     ) {
-        check(!finishReason.isNullOrBlank()) {
-            "The offline model stream ended without a completion marker. Please retry."
+        if (finishReason.isNullOrBlank()) {
+            throw IncompleteLocalModelResponseException(
+                "The offline model stream ended without a completion marker. Please retry."
+            )
         }
-        check(finishReason != "max_tokens") {
-            "The offline model reached its context window and cut off the response. Please shorten the request and retry."
+        if (finishReason == "max_tokens") {
+            throw IncompleteLocalModelResponseException(
+                "The offline model reached its context window and cut off the response. Please shorten the request and retry."
+            )
         }
         require(maxOutputTokens > 0) { "Output-token budget must be positive." }
-        check(decodedTokenCount in 1 until maxOutputTokens) {
-            "The offline model used its entire output-token budget; the response may be truncated. Please shorten the request and retry."
+        if (decodedTokenCount !in 1 until maxOutputTokens) {
+            throw IncompleteLocalModelResponseException(
+                "The offline model used its entire output-token budget; the response may be truncated. Please shorten the request and retry."
+            )
         }
     }
 
