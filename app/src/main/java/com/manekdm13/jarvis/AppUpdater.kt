@@ -55,7 +55,7 @@ object AppUpdater {
                 JarvisUpdate(version, apkUrl)
             }
         } finally {
-            connection.disconnect()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
         }
     }
 
