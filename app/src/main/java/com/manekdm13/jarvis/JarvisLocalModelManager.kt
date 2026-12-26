@@ -65,9 +65,10 @@ internal object JarvisLocalModelManager {
      * setup exception to Offline-only; all other JARVIS network entry points
      * continue to use the ordinary network policy.
      *
-     * Keep this helper private and bind the exception to the exact immutable
-     * model URL. Redirected CDN responses remain protected by the pinned
-     * length and SHA-256 checks before installation.
+     * Keep this helper private. It connects only after the central policy has
+     * validated either the exact immutable model URL or one of the approved
+     * CDN URLs reached through the checked redirect chain. Final bytes remain
+     * untrusted until length and SHA-256 verification pass before installation.
      */
     private fun connectForDownload(connection: HttpURLConnection) {
         JarvisAiModePreferences.connectOwnerInitiatedModelDownload(connection)
