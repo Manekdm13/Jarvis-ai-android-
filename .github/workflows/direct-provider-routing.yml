@@ -14,7 +14,8 @@ permissions:
 
 concurrency:
   group: jarvis-direct-provider-routing-${{ github.event.pull_request.head.ref || github.ref_name }}
-  # Let active acceptance runs finish; newer commits may replace pending runs but must not cancel active tests.
+  # Preserve both active and pending acceptance runs.
+  queue: max
   cancel-in-progress: false
 
 jobs:
