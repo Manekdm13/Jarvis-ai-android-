@@ -55,8 +55,8 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         if (JarvisLocalModelManager.isInstalled(appContext)) LocalModelStatus.READY
         else LocalModelStatus.NOT_DOWNLOADED
     @Volatile private var modelIntegrityVerified = false
-    private var pendingConversation: Conversation? = null
-    private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
+    @Volatile private var pendingConversation: Conversation? = null
+    @Volatile private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
 
     override val status: LocalModelStatus
         get() = JarvisLocalModelPolicy.effectiveStatus(
