@@ -9,12 +9,17 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 /**
- * In-process bridge to the APK-bundled Python runtime.
+ * In-process bridge to trusted, APK-bundled Python code.
  *
- * Python may perform bounded local computation, but it cannot grant Android
- * permissions, access app storage directly, or execute phone actions. Callers
- * must use a background thread. Native Kotlin remains the authority for
- * approvals and Android APIs.
+ * This is an interface boundary, not a sandbox: Chaquopy executes in the app
+ * process with the app UID, and Python can interoperate with Java. The current
+ * first-party module exposes only bounded health/calculation operations and
+ * does not receive Android Context or owner-approval objects. Never pass
+ * user-supplied/generated Python code or load modules from writable storage.
+ * Python must not be treated as an isolation boundary for privileged work.
+ *
+ * Callers must use a background thread. Kotlin owns the supported phone-action
+ * and approval flows, but this convention does not sandbox malicious Python.
  */
 internal class JarvisLocalPythonRuntime(context: Context) {
     private val appContext = context.applicationContext
