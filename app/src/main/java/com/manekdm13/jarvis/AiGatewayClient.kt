@@ -86,6 +86,7 @@ internal object AiGatewayClient {
     }
 
     private fun requireAdmittedNetworkRequest(operation: String, connection: HttpURLConnection) {
+        val app = applicationContext ?: throw IllegalStateException("JARVIS gateway client is not initialized.")
         JarvisAiModePreferences.requireNetworkRequestAdmitted(app, operation, connection)
     }
 
