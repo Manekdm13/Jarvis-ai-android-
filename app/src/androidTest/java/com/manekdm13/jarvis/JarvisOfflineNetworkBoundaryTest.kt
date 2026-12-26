@@ -57,7 +57,7 @@ class JarvisOfflineNetworkBoundaryTest {
 
 
     @Test
-    fun offlineModeSwitchWaitsForAnAdmittedUpdaterStartToFinish() {
+    fun offlineModeSwitchWaitsForAnAdmittedGatewayNetworkStartToFinish() {
         val preferences = context.getSharedPreferences(
             JarvisAiModePreferences.PREFERENCES_NAME,
             Context.MODE_PRIVATE
@@ -73,7 +73,7 @@ class JarvisOfflineNetworkBoundaryTest {
                 try {
                     JarvisAiModePreferences.withNetworkAllowed(
                         context,
-                        "Updater admission"
+                        "Gateway request admission"
                     ) {
                         admissionEntered.countDown()
                         check(releaseAdmission.await(5, TimeUnit.SECONDS)) {
