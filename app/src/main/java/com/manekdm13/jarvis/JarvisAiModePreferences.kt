@@ -56,9 +56,24 @@ internal object JarvisAiModePreferences {
         operation: String,
         connection: HttpURLConnection
     ) {
-        withNetworkAllowed(context, operation) {
-            connection.connect()
+        synchronized(MODE_LOCK) {
+            requireNetworkAllowed(context, operation)
+            try {
+                connection.connect()
+                ACTIVE_NETWORK_CONNECTIONS.add(connection)
+            } catch (error: Throwable) {
+                connection.disconnect()
+                throw error
+            }
         }
+    }
+
+    /** Remove a completed request from the active set and release its socket. */
+    fun disconnectAdmittedNetworkRequest(connection: HttpURLConnection) {
+        synchronized(MODE_LOCK) {
+            ACTIVE_NETWORK_CONNECTIONS.remove(connection)
+        }
+        connection.disconnect()
     }
 
     /**
@@ -82,13 +97,24 @@ internal object JarvisAiModePreferences {
 
     fun save(context: Context, mode: AiMode) {
         val app = context.applicationContext
-        synchronized(MODE_LOCK) {
+        val connectionsToCancel = synchronized(MODE_LOCK) {
             check(
                 app.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString(MODE_KEY, mode.name)
                     .commit()
             ) { "Could not save the JARVIS AI mode setting." }
+            if (mode == AiMode.OFFLINE_ONLY) {
+                ACTIVE_NETWORK_CONNECTIONS.toList().also { ACTIVE_NETWORK_CONNECTIONS.clear() }
+            } else {
+                emptyList()
+            }
+        }
+        // Persist the hard boundary first, then close every already-admitted
+        // JARVIS socket. This interrupts blocked response reads without holding
+        // MODE_LOCK; subsequent requests fail admission after the commit.
+        connectionsToCancel.forEach { connection ->
+            runCatching { connection.disconnect() }
         }
         // A running voice service must replace a network recognizer immediately
         // when the owner commits Offline-only mode.
@@ -96,4 +122,5 @@ internal object JarvisAiModePreferences {
     }
 
     private val MODE_LOCK = Any()
+    private val ACTIVE_NETWORK_CONNECTIONS = mutableSetOf<HttpURLConnection>()
 }
