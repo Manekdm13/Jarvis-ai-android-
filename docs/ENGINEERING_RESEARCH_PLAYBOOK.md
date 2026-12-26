@@ -8,7 +8,7 @@ Applies to: Android/Kotlin, LiteRT-LM, Python runtime, Worker, CI, sandboxing, s
 
 External engineering research is a continuous input to JARVIS development. The goal is not to collect links or copy code indiscriminately. The goal is to find evidence-backed improvements, adapt them to this repository's architecture and constraints, and prove the result with regression tests.
 
-This document is durable project knowledge. It does not mean the local model's weights have been trained or fine-tuned. The compact rules in JarvisCoreCharter.kt are included in JARVIS's on-device instruction context; detailed research cards remain developer/self-improvement reference material until a separately reviewed retrieval feature is implemented.
+This document is durable project knowledge. It does not mean the local model's weights have been trained or fine-tuned. Compact rules in JarvisCoreCharter.kt and a small set of task-scoped evidence cards in JarvisEngineeringResearch.kt are included in JARVIS's on-device instruction context when relevant LiteRT-LM, GitHub Actions or Android performance topics are detected. The full evidence cards remain developer/self-improvement reference material; expanding runtime retrieval requires separate relevance, token-budget and trust-boundary tests.
 
 ## Research-to-code protocol
 
@@ -45,9 +45,9 @@ For every material defect, design decision or new capability:
 
 **Finding:** The current Android integration guidance assigns Engine and Conversation creation, streaming, cancellation and close to one single-thread executor. Engine initialization is blocking and belongs off the UI thread. Conversations must close before their Engine; each object is closed once. The guide warns that closing an Engine after initialize() throws is invalid. The upstream Conversation source also rejects a second close.
 
-**JARVIS application:** The local provider now uses a dedicated process-wide serial coroutine dispatcher for native Engine/Conversation operations. It publishes an Engine only after successful initialization, closes the Conversation in a single finally path, and closes the Engine after the conversation has ended. Failed initialization is not followed by Engine.close(). Mutex remains useful for logical request serialization, but is not treated as a thread-affinity guarantee.
+**JARVIS application:** The local provider now uses a dedicated process-wide serial coroutine dispatcher for native Engine/Conversation operations. It publishes an Engine only after successful initialization, closes the Conversation in a single finally path, and closes the Engine after the conversation has ended. Failed initialization is not followed by Engine.close(). Mutex remains useful for logical request serialization, but is not treated as a thread-affinity guarantee. JarvisEngineeringResearch.kt injects this version-pinned card only for relevant offline engineering prompts.
 
-**Regression obligations:** Android build and instrumentation; exercise normal response, cancellation, GPU failure/CPU fallback, shutdown during/after a turn, repeated turns, and initialization failure. The unit test LiteRtLmInferenceThreadTest asserts one OS thread and no overlapping synchronous native operations. Confirm that close errors are not silently converted into success.
+**Regression obligations:** Android build and instrumentation; exercise normal response, cancellation, GPU failure/CPU fallback, shutdown during/after a turn, repeated turns, and initialization failure. The unit test LiteRtLmInferenceThreadTest asserts one OS thread and no overlapping synchronous native operations. JarvisEngineeringResearchTest verifies relevant-card selection and that unrelated prompts do not receive it. Confirm that close errors are not silently converted into success.
 
 **Version note:** JARVIS pins LiteRT-LM Android 0.21.0. The Android skill example may show a different version; the lifecycle contract was independently checked against the exact v0.21.0 source: Engine.kt blob ed56d517d44cc50f5b19913c0e76eadd28771c37 and Conversation.kt blob aa4a9d38b06014f15c185fdb28ab6323ccf381c1.
 
@@ -98,4 +98,4 @@ For every material defect, design decision or new capability:
 
 ## Change log
 
-- 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor and failed-initialization close correction in the offline provider, with a dedicated executor-confinement unit test. Added model-delivery, physical-device profiling and GitHub Actions concurrency evidence cards. Added the research-to-code protocol to JARVIS's core charter and compact runtime instruction.
+- 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor and failed-initialization close correction in the offline provider, with executor-confinement tests. Added task-scoped runtime research cards for LiteRT-LM, GitHub Actions concurrency and Android profiling, with relevance/trust tests. Added model-delivery and broader evidence cards to this playbook and the research-to-code protocol to JARVIS's core charter.
