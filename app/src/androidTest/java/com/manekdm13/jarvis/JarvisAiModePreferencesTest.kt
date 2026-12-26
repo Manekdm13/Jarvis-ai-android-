@@ -187,10 +187,14 @@ class JarvisAiModePreferencesTest {
         val downloadPreferences = context.getSharedPreferences("jarvis_update_downloads", android.content.Context.MODE_PRIVATE)
         val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
         val previousIds = downloadPreferences.getStringSet("active_download_ids", null)?.toSet()
+        val previousTokens = downloadPreferences.getStringSet("pending_download_tokens", null)?.toSet()
         val cancelled = mutableListOf<Long>()
         try {
             JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
-            assertTrue(downloadPreferences.edit().remove("active_download_ids").commit())
+            assertTrue(downloadPreferences.edit()
+                .remove("active_download_ids")
+                .remove("pending_download_tokens")
+                .commit())
             assertTrue(AppUpdater.trackDownloadId(context, 701L))
             assertTrue(AppUpdater.trackDownloadId(context, 702L))
 
@@ -217,6 +221,8 @@ class JarvisAiModePreferencesTest {
             val downloadEditor = downloadPreferences.edit()
             if (previousIds == null) downloadEditor.remove("active_download_ids")
             else downloadEditor.putStringSet("active_download_ids", previousIds)
+            if (previousTokens == null) downloadEditor.remove("pending_download_tokens")
+            else downloadEditor.putStringSet("pending_download_tokens", previousTokens)
             downloadEditor.commit()
         }
     }
@@ -231,9 +237,13 @@ class JarvisAiModePreferencesTest {
         val downloadPreferences = context.getSharedPreferences("jarvis_update_downloads", android.content.Context.MODE_PRIVATE)
         val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
         val previousIds = downloadPreferences.getStringSet("active_download_ids", null)?.toSet()
+        val previousTokens = downloadPreferences.getStringSet("pending_download_tokens", null)?.toSet()
         try {
             JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
-            assertTrue(downloadPreferences.edit().putStringSet("active_download_ids", setOf("703")).commit())
+            assertTrue(downloadPreferences.edit()
+                .putStringSet("active_download_ids", setOf("703"))
+                .remove("pending_download_tokens")
+                .commit())
             val remaining = AppUpdater.cancelPending(context, cancelDownload = { false })
             assertEquals(setOf(703L), remaining)
             assertEquals(setOf(703L), AppUpdater.trackedDownloadIds(context))
@@ -245,6 +255,8 @@ class JarvisAiModePreferencesTest {
             val downloadEditor = downloadPreferences.edit()
             if (previousIds == null) downloadEditor.remove("active_download_ids")
             else downloadEditor.putStringSet("active_download_ids", previousIds)
+            if (previousTokens == null) downloadEditor.remove("pending_download_tokens")
+            else downloadEditor.putStringSet("pending_download_tokens", previousTokens)
             downloadEditor.commit()
         }
     }
