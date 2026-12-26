@@ -24,8 +24,8 @@ JARVIS remains an independent assistant, not a thin remote API client.
 
 - **On-device model:** private, offline reasoning and conversational continuity.
 - **OpenAI / other authorized online providers:** advanced reasoning, planning, code review and research when the persisted mode allows network use.
-- **Python:** bounded local calculations, scripts and orchestration through a versioned allowlist.
-- **Kotlin:** Android APIs, permission checks, Accessibility, native device actions, owner approval and secure storage.
+- **Python:** trusted first-party bounded local calculations and orchestration through a versioned allowlist. The Chaquopy interpreter runs inside the Android app process, shares its app UID/privileges, and is not a sandbox. Never execute user-supplied/model-generated Python or load modules from writable storage.
+- **Kotlin:** the sole intended owner of Android APIs, permission checks, Accessibility, native device actions, owner approval and secure storage. This is an architecture rule enforced by reviewed code, not a privilege boundary against malicious in-process Python.
 - **Worker / isolated execution host:** authenticated provider routing, bounded missions, patch proposals, test execution evidence and durable receipts.
 
 The owner-facing app remains the single Android application. Termux is not a runtime dependency. Offline-only must block JARVIS-owned network requests, including AI, browser research, cloud speech and background transfers. An explicit model download is a separate setup action and must be clearly identified.
@@ -86,6 +86,10 @@ The local model remains independently usable when the network is disabled or an 
 Every multi-step mission needs a stable objective, mission and attempt identifiers, dependency graph, explicit tool allowlist, resource/time limits, expiry, approval scope, checkpoints, evidence and a verifiable completion state.
 
 On interruption, JARVIS must revalidate permissions, the current AI mode, owner approval, external state and idempotency before continuing. It must not silently repeat consequential side effects. On cancellation, it must stop and preserve an honest recoverable state.
+
+## Python trust model
+
+The embedded Chaquopy interpreter is in-process, not sandboxed. It can use the app process identity and Java interoperability; the JSON operation allowlist limits the current reviewed first-party interface but does not restrict the interpreter's underlying privileges. Keep the bundled module small, first-party, dependency-reviewed and statically checked. Do not run user-supplied/generated code, downloaded code, plugins or modules from writable locations in this interpreter. Untrusted code must use a separate isolated execution environment with its own security principal and explicit resource/egress limits.
 
 ## 8. Review and update policy
 
