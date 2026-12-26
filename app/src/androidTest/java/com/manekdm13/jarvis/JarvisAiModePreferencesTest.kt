@@ -195,7 +195,7 @@ class JarvisAiModePreferencesTest {
             assertTrue(AppUpdater.trackDownloadId(context, 702L))
 
             val remaining = AppUpdater.cancelPending(context) { id ->
-                cancelled += id
+                cancelled.add(id)
                 id != 701L
             }
             assertEquals(setOf(701L, 702L), cancelled.toSet())
@@ -203,7 +203,7 @@ class JarvisAiModePreferencesTest {
             assertEquals(setOf(701L), AppUpdater.trackedDownloadIds(context))
 
             val retryRemaining = AppUpdater.cancelPending(context) { id ->
-                cancelled += id
+                cancelled.add(id)
                 true
             }
             assertTrue(retryRemaining.isEmpty())
