@@ -245,3 +245,13 @@ JARVIS is production-ready only when every mandatory gate has recorded evidence 
 - **Regression test:** `localModelDownloadCannotConnectInOfflineOnlyMode` injects a recording `HttpURLConnection` and proves that Offline-only throws before `connect()` is called.
 - **Correction commits:** `d32e63843ffd311b47d1367c525a772bbcd220da`, `abc54759cdf529d6e5d9c8e06c1bf3da87582166`.
 - **Validation:** awaiting exact-head Android build, unit and emulator instrumentation results. Finding remains open until those checks pass.
+
+
+### F-CI-QUEUE-005 — High — duplicate branch push and PR workflows exhausted useful validation capacity
+
+- **Evidence:** each GitHub Contents API commit on the open feature branch triggered both `push` and `pull_request` workflows. The Actions run list showed paired runs for the same SHAs and a growing set of queued Android jobs. Android concurrency included the commit SHA and did not cancel superseded runs, allowing stale commits to retain independent queue slots. Firecracker used a per-PR concurrency group with `cancel-in-progress: false`, leaving later runs pending behind older attempts.
+- **Impact:** exact-head validation was delayed by duplicate and obsolete work. This is a CI orchestration issue, not evidence that the Android code itself failed.
+- **Correction:** feature-branch push triggers were removed from Android, income Worker and Firecracker workflows; pull_request remains enabled for feature/fix/docs/test branches, and push validation remains on main. Android and Firecracker now use one PR-scoped concurrency group with `cancel-in-progress: true`, so superseded PR runs are cancelled. Income Worker validation uses the same stable PR identity.
+- **Evidence after correction:** latest head `db1894114acc687e55e3a792b4e3925780e51b79` created one PR run per workflow; Firecracker advanced from pending/no jobs to queued unit-test and guest-image jobs. Android and Worker exact-head jobs are queued.
+- **Validation:** exact-head workflows remain queued; no pass is claimed. GitHub Actions runner scheduling remains external to this repository and cannot be forced from the available GitHub read/write surface.
+- **Correction commit:** `db1894114acc687e55e3a792b4e3925780e51b79`.
