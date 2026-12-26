@@ -239,10 +239,14 @@ class JarvisLocalModelDownloaderTest {
             )
             var factoryCalls = 0
             val error = runCatching {
-                JarvisLocalModelManager.downloadArtifact(context, spec(bytes)) { url ->
-                    factoryCalls++
-                    redirect
-                }
+                JarvisLocalModelManager.downloadArtifact(
+                    context,
+                    spec(bytes),
+                    connectionFactory = { url ->
+                        factoryCalls++
+                        redirect
+                    }
+                )
             }.exceptionOrNull()
 
             assertTrue(error is IllegalArgumentException)
@@ -265,10 +269,14 @@ class JarvisLocalModelDownloaderTest {
             )
             var factoryCalls = 0
             val error = runCatching {
-                JarvisLocalModelManager.downloadArtifact(context, spec(bytes)) { _ ->
-                    factoryCalls++
-                    redirect
-                }
+                JarvisLocalModelManager.downloadArtifact(
+                    context,
+                    spec(bytes),
+                    connectionFactory = { _ ->
+                        factoryCalls++
+                        redirect
+                    }
+                )
             }.exceptionOrNull()
 
             assertTrue(error is IllegalArgumentException)
@@ -294,9 +302,13 @@ class JarvisLocalModelDownloaderTest {
             }
             var factoryCalls = 0
             val error = runCatching {
-                JarvisLocalModelManager.downloadArtifact(context, spec(bytes)) { _ ->
-                    redirects.getOrNull(factoryCalls++) ?: error("Unexpected redirect allocation.")
-                }
+                JarvisLocalModelManager.downloadArtifact(
+                    context,
+                    spec(bytes),
+                    connectionFactory = { _ ->
+                        redirects.getOrNull(factoryCalls++) ?: error("Unexpected redirect allocation.")
+                    }
+                )
             }.exceptionOrNull()
 
             assertTrue(error is IllegalStateException)
