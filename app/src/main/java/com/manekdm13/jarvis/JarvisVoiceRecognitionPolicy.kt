@@ -13,6 +13,9 @@ internal data class JarvisVoiceRecognitionPlan(
  * never instantiate the general system recognizer as a network fallback.
  */
 internal object JarvisVoiceRecognitionPolicy {
+    fun mustReplaceWithOfflineRecognizer(aiMode: AiMode, recognizerUsesNetwork: Boolean): Boolean =
+        aiMode == AiMode.OFFLINE_ONLY && recognizerUsesNetwork
+
     fun mustStopOfflineRecognizer(errorCode: Int): Boolean =
         errorCode in setOf(
             SpeechRecognizer.ERROR_NETWORK,

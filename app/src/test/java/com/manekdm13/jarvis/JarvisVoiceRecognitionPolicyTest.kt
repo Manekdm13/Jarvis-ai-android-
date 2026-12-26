@@ -62,6 +62,31 @@ class JarvisVoiceRecognitionPolicyTest {
 
 
     @Test
+    fun switchingToOfflineOnlyReplacesAnAlreadyCreatedNetworkRecognizer() {
+        assertEquals(
+            true,
+            JarvisVoiceRecognitionPolicy.mustReplaceWithOfflineRecognizer(
+                AiMode.OFFLINE_ONLY,
+                recognizerUsesNetwork = true
+            )
+        )
+        assertEquals(
+            false,
+            JarvisVoiceRecognitionPolicy.mustReplaceWithOfflineRecognizer(
+                AiMode.OFFLINE_ONLY,
+                recognizerUsesNetwork = false
+            )
+        )
+        assertEquals(
+            false,
+            JarvisVoiceRecognitionPolicy.mustReplaceWithOfflineRecognizer(
+                AiMode.AUTO,
+                recognizerUsesNetwork = true
+            )
+        )
+    }
+
+    @Test
     fun offlineOnlyStopsOnLanguageUnavailableAndNetworkErrors() {
         assertEquals(true, JarvisVoiceRecognitionPolicy.mustStopOfflineRecognizer(
             android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE

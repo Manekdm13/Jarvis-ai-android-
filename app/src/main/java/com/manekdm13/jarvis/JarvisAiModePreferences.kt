@@ -1,6 +1,7 @@
 package com.manekdm13.jarvis
 
 import android.content.Context
+import android.content.Intent
 
 /**
  * One persisted AI mode shared by UI, speech, workers and background services.
@@ -45,15 +46,18 @@ internal object JarvisAiModePreferences {
         }
 
     fun save(context: Context, mode: AiMode) {
+        val app = context.applicationContext
         synchronized(MODE_LOCK) {
             check(
-                context.applicationContext
-                    .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+                app.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString(MODE_KEY, mode.name)
                     .commit()
             ) { "Could not save the JARVIS AI mode setting." }
         }
+        // A running voice service must replace a network recognizer immediately
+        // when the owner commits Offline-only mode.
+        app.sendBroadcast(Intent(JarvisVoiceSessionService.ACTION_AI_MODE_CHANGED).setPackage(app.packageName))
     }
 
     private val MODE_LOCK = Any()

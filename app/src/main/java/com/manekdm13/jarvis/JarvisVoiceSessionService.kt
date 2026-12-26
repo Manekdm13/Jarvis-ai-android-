@@ -38,6 +38,7 @@ class JarvisVoiceSessionService : Service() {
     private var audioFocusRequest: AudioFocusRequest? = null
     @Volatile private var audioFocusHeld = false
     private var recognizer: SpeechRecognizer? = null
+    private var recognizerUsesNetwork = false
     private var listening = false
     private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = Locale.getDefault().toLanguageTag()
@@ -46,7 +47,14 @@ class JarvisVoiceSessionService : Service() {
     // current session state without restarting microphone capture.
     private val stateQueryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != ACTION_QUERY_STATE) return
+            when (intent?.action) {
+                ACTION_AI_MODE_CHANGED -> {
+                    handler.post { enforceCurrentRecognitionMode() }
+                    return
+                }
+                ACTION_QUERY_STATE -> Unit
+                else -> return
+            }
             val state = when {
                 !restartGate.isActive -> "stopped"
                 !audioFocusHeld -> "interrupted"
@@ -59,7 +67,9 @@ class JarvisVoiceSessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val filter = android.content.IntentFilter(ACTION_QUERY_STATE)
+        val filter = android.content.IntentFilter(ACTION_QUERY_STATE).apply {
+            addAction(ACTION_AI_MODE_CHANGED)
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(stateQueryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -189,10 +199,14 @@ class JarvisVoiceSessionService : Service() {
         if (recognizer == null) {
             recognizer = runCatching {
                 when {
-                    recognitionPlan.useOnDeviceRecognizer ->
+                    recognitionPlan.useOnDeviceRecognizer -> {
+                        recognizerUsesNetwork = false
                         SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                    recognitionPlan.allowNetworkRecognizer ->
+                    }
+                    recognitionPlan.allowNetworkRecognizer -> {
+                        recognizerUsesNetwork = true
                         SpeechRecognizer.createSpeechRecognizer(this)
+                    }
                     else -> error("Offline-only speech policy forbids a network recognizer.")
                 }
             }.getOrElse {
@@ -288,6 +302,20 @@ class JarvisVoiceSessionService : Service() {
             }
     }
 
+    /** Cancel an already-running system/network recognizer after Offline-only is committed. */
+    private fun enforceCurrentRecognitionMode() {
+        if (!restartGate.isActive) return
+        val mode = JarvisAiModePreferences.current(applicationContext)
+        if (!JarvisVoiceRecognitionPolicy.mustReplaceWithOfflineRecognizer(mode, recognizerUsesNetwork)) return
+        listening = false
+        runCatching { recognizer?.cancel() }
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+        recognizerUsesNetwork = false
+        sendEvent(ACTION_STATE, "switching_to_offline")
+        startRecognition()
+    }
+
     private fun scheduleRecognitionRestart(delayMs: Long) {
         if (!restartGate.requestRestart()) return
         handler.postDelayed({
@@ -346,6 +374,7 @@ class JarvisVoiceSessionService : Service() {
         runCatching { recognizer?.cancel() }
         recognizer?.destroy()
         recognizer = null
+        recognizerUsesNetwork = false
         releaseAudioFocus()
         sendEvent(ACTION_STATE, "stopped")
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -371,6 +400,7 @@ class JarvisVoiceSessionService : Service() {
         const val ACTION_STATE = "com.manekdm13.jarvis.voice.STATE"
         const val ACTION_ERROR = "com.manekdm13.jarvis.voice.ERROR"
         const val ACTION_QUERY_STATE = "com.manekdm13.jarvis.voice.QUERY_STATE"
+        const val ACTION_AI_MODE_CHANGED = "com.manekdm13.jarvis.voice.AI_MODE_CHANGED"
         const val EXTRA_LANGUAGE_TAG = "language_tag"
         const val EXTRA_VALUE = "value"
         const val EXTRA_EVENT_ID = "event_id"
