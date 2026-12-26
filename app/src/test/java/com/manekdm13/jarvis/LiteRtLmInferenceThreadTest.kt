@@ -3,7 +3,6 @@ package com.manekdm13.jarvis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -26,7 +25,7 @@ class LiteRtLmInferenceThreadTest {
                     val nowActive = active.incrementAndGet()
                     maximumActive.updateAndGet { previous -> maxOf(previous, nowActive) }
                     try {
-                        delay(5)
+                        Thread.sleep(5)
                         assertEquals(threadBefore, Thread.currentThread().id)
                     } finally {
                         active.decrementAndGet()
