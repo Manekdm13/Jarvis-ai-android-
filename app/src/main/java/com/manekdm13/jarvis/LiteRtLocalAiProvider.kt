@@ -135,6 +135,11 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                         runConversation(activeEngine, prompt)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
+                    } catch (responseRejected: IncompleteLocalModelResponseException) {
+                        // An incomplete answer is a response-quality failure, not
+                        // evidence that the GPU backend is unhealthy. Do not rerun
+                        // the same turn automatically on CPU.
+                        throw responseRejected
                     } catch (gpuFailure: OutOfMemoryError) {
                         retryCpuAfterGpuFailure(activeEngine, modelFile, prompt, gpuFailure)
                     } catch (gpuFailure: LinkageError) {
@@ -189,6 +194,8 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             runConversation(cpuEngine, prompt)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (responseRejected: IncompleteLocalModelResponseException) {
+            throw responseRejected
         } catch (error: OutOfMemoryError) {
             releaseFailedEngine()
             throw IllegalStateException(
@@ -219,6 +226,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     }
 
     private suspend fun runConversation(activeEngine: Engine, prompt: String): String {
+        latestDecodedTokenCount = null
         val conversationConfig = ConversationConfig(
             systemInstruction = Contents.of(JarvisCoreCharter.systemInstruction(prompt)),
             initialMessages = emptyList(),
