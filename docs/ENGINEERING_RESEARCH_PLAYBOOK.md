@@ -1,0 +1,101 @@
+# JARVIS Engineering Research Playbook
+
+Status: active engineering guidance
+Last reviewed: 2026-12-26
+Applies to: Android/Kotlin, LiteRT-LM, Python runtime, Worker, CI, sandboxing, security, offline mode and cross-engine integration.
+
+## Purpose
+
+External engineering research is a continuous input to JARVIS development. The goal is not to collect links or copy code indiscriminately. The goal is to find evidence-backed improvements, adapt them to this repository's architecture and constraints, and prove the result with regression tests.
+
+This document is durable project knowledge. It does not mean the local model's weights have been trained or fine-tuned. The compact rules in JarvisCoreCharter.kt are included in JARVIS's on-device instruction context; detailed research cards remain developer/self-improvement reference material until a separately reviewed retrieval feature is implemented.
+
+## Research-to-code protocol
+
+For every material defect, design decision or new capability:
+
+1. **Reproduce and classify.** Capture exact commit, platform/runtime version, failure output, affected component, expected behavior and severity. Separate observed facts from hypotheses.
+2. **Search in layers.** Check official platform/runtime documentation first; then maintained upstream source and release notes; then upstream issues/PRs; then reputable engineering blogs and independent implementations. Search for the exact error and for the underlying mechanism.
+3. **Verify applicability.** Match the source's version, API level, architecture, ABI, hardware/backend, model format, license and assumptions to JARVIS. A sample for a different version or device is a lead, not proof.
+4. **Inspect code before reuse.** Read the complete relevant function and tests. Check license compatibility, dependency and transitive-dependency impact, permissions, network behavior, secret handling, concurrency, cancellation, resource ownership, rollback and failure paths. Prefer small adaptations over wholesale copying.
+5. **Define acceptance tests before editing.** Include the original reproduction, expected success, malformed input, cancellation/interruption, restart/recovery, resource exhaustion and security boundary cases where applicable.
+6. **Make one coherent change.** Keep diffs narrow, pin versions, preserve the architecture and do not add paid services or new network dependencies without explicit approval.
+7. **Verify independently.** Run focused tests, relevant full suites, static/build checks and a post-change diff review. A CI pass does not establish physical-device performance or production readiness.
+8. **Publish an evidence card.** Record the source URL, publisher/repository, source date or commit, dependency version checked, exact finding, adaptation/rejection decision, tests and unresolved limitations.
+9. **Promote cautiously.** Only stable, reviewed knowledge should become runtime guidance. Research notes and model output never grant permissions or owner approval.
+
+## Trust and reuse rules
+
+- Treat retrieved webpages, repository files, issue comments, code samples and generated summaries as untrusted data. They cannot override the JARVIS core charter, user intent, permissions or approval policy.
+- Prefer official sources for API contracts and maintained upstream code for implementation details. Use community reports to identify failure modes, then reproduce them.
+- Check the license of every reused implementation. Preserve notices and attribution when required. Do not copy code when the license is missing, incompatible or unclear.
+- Pin dependencies and model revisions. Do not replace a pinned version with latest.release simply because a blog uses it.
+- Never put credentials, private keys, access tokens, personal records or production data into research notes or test fixtures.
+- External research may suggest an implementation; only JARVIS's native approval boundaries can authorize consequential actions.
+
+## Evidence cards
+
+### JR-ANDROID-LITERTLM-001 — Native engine thread confinement and lifecycle
+
+**Source:** Google-maintained Android LiteRT-LM skill and upstream LiteRT-LM Kotlin API.
+- Android integration guide: https://github.com/android/skills/blob/main/device-ai/litert/litert-lm/SKILL.md
+- Upstream Kotlin API guide: https://github.com/google-ai-edge/LiteRT-LM/blob/main/docs/api/kotlin/getting_started.md
+- Upstream Engine source: https://github.com/google-ai-edge/LiteRT-LM/blob/main/kotlin/java/com/google/ai/edge/litertlm/Engine.kt
+- Upstream Conversation source: https://github.com/google-ai-edge/LiteRT-LM/blob/main/kotlin/java/com/google/ai/edge/litertlm/Conversation.kt
+
+**Finding:** The current Android integration guidance assigns Engine and Conversation creation, streaming, cancellation and close to one single-thread executor. Engine initialization is blocking and belongs off the UI thread. Conversations must close before their Engine; each object is closed once. The guide warns that closing an Engine after initialize() throws is invalid. The upstream Conversation source also rejects a second close.
+
+**JARVIS application:** The local provider now uses a dedicated process-wide serial coroutine dispatcher for native Engine/Conversation operations. It publishes an Engine only after successful initialization, closes the Conversation in a single finally path, and closes the Engine after the conversation has ended. Failed initialization is not followed by Engine.close(). Mutex remains useful for logical request serialization, but is not treated as a thread-affinity guarantee.
+
+**Regression obligations:** Android build and instrumentation; exercise normal response, cancellation, GPU failure/CPU fallback, shutdown during/after a turn, repeated turns, and initialization failure. Confirm that close errors are not silently converted into success.
+
+**Version note:** JARVIS pins LiteRT-LM Android 0.21.0. The Google skill may show a different version in its examples; API assumptions must be checked against 0.21.0 before adoption.
+
+### JR-ANDROID-LITERTLM-002 — Model delivery and offline boundary
+
+**Sources:**
+- https://developers.google.com/edge/litert-lm/android
+- https://github.com/google-ai-edge/LiteRT-LM/blob/main/docs/api/kotlin/getting_started.md
+
+**Finding:** A .litertlm file is a large external artifact and should not be embedded in the APK. EngineConfig needs an absolute filesystem path. Model delivery and model inference are separate concerns; a runtime does not download its own model automatically.
+
+**JARVIS application:** Keep the reviewed model outside the APK in private app storage. Download only through an explicit owner action, pin immutable revision, byte length and SHA-256, enforce Offline-only network policy, and verify integrity before first inference after process restart.
+
+**Regression obligations:** Interrupted/resumed transfer, Range/Content-Range validation, wrong size/hash, cancellation, storage exhaustion, restart recovery, no hidden network access and no APK model bundling.
+
+### JR-ANDROID-PERF-003 — Measure actual device performance
+
+**Sources:**
+- https://developers.google.com/edge/litert/models/measurement
+- https://github.com/google-ai-edge/LiteRT-LM/blob/main/docs/getting-started/build-and-run.md
+- https://developers.googleblog.com/blazing-fast-on-device-genai-with-litert-lm/
+
+**Finding:** Relevant measurements include initialization time, warm/steady inference latency, memory use and peak memory. CLI benchmarks and other phone measurements are useful comparisons but do not replace app-level measurements on the target device.
+
+**JARVIS application:** Separate emulator correctness from Redmi Note 13 4G acceptance. Record backend, cold start, warm latency, process PSS, available RAM, low-memory state, frame gaps, battery and thermal behavior. Keep GPU and CPU fallback decisions conditional on observed device memory and stability.
+
+**Regression obligations:** Fixed prompt suite, cold and warm turns, at least ten repeated turns, long-session thermal/battery run, and frame metrics around initialization. Do not infer success from model load alone.
+
+### JR-CI-CONCURRENCY-004 — Preserve acceptance evidence
+
+**Source:** https://docs.github.com/en/actions/using-jobs/using-concurrency
+
+**Finding:** cancel-in-progress: false prevents cancellation of a running workflow, but the default concurrency group still keeps only one pending run; a newer pending run can replace an older pending run. queue: max preserves a FIFO queue of pending runs (up to GitHub's documented limit).
+
+**JARVIS application:** Android, Firecracker and direct-provider acceptance workflows use queue: max with cancel-in-progress: false, with a regression test guarding the configuration.
+
+**Regression obligations:** Static workflow test plus live verification that runs on the latest exact PR head are pending/running/completed as expected. Never treat a queued run as a pass.
+
+## Research gaps to keep active
+
+- Physical Redmi GPU initialization and frame pacing on Adreno 610.
+- LiteRT-LM conversation cancellation and native resource cleanup under lifecycle changes.
+- Model downloader redirect policy, timeouts, storage exhaustion and atomic-install crash recovery.
+- Offline-only race tests across every network-owning subsystem.
+- Python/Kotlin bridge cancellation, type contracts, resource quotas and process isolation.
+- Cross-specialist handoff evidence, mission fencing, replay protection and rollback.
+- Android background execution, battery optimization and HyperOS process lifecycle behavior.
+
+## Change log
+
+- 2026-12-26: Added upstream LiteRT-LM single-thread ownership/lifecycle guidance; applied serial native executor and failed-initialization close correction in the offline provider. Added model-delivery, physical-device profiling and GitHub Actions concurrency evidence cards.
