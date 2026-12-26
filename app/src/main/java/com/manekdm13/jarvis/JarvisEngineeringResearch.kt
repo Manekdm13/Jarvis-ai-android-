@@ -45,6 +45,39 @@ internal object JarvisEngineeringResearch {
                 )
             }
             if (listOf(
+                    "python", "chaquopy", "kotlin-python", "python bridge", "python runtime",
+                    "gil", "python thread"
+                ).any(normalized::contains)
+            ) {
+                add(
+                    "CHAQUOPY PYTHON-ON-ANDROID CARD: Python runs inside the Android app process, not in an " +
+                        "isolated worker process by default. Python work must cooperate with cancellation by " +
+                        "checking a cancellation signal and returning/raising; do not assume Kotlin can safely " +
+                        "interrupt arbitrary Python code. CPython's GIL limits simultaneous Python-bytecode " +
+                        "execution, so avoid multiplying CPU-bound Python threads. Keep Android permissions and " +
+                        "device actions in Kotlin, pass bounded typed data across the bridge, and break cross-language " +
+                        "reference cycles. Non-Java/non-Python-created threads which call Java APIs must detach " +
+                        "from the JVM before exit. Sources: https://www.chaquo.com/chaquopy/doc/current/faq.html ; " +
+                        "https://www.chaquo.com/chaquopy/doc/current/cross.html ; " +
+                        "https://www.chaquo.com/chaquopy/doc/current/python.html"
+                )
+            }
+            if (listOf(
+                    "process death", "process lifecycle", "background execution",
+                    "hyperos", "android service", "workmanager", "process killed"
+                ).any(normalized::contains)
+            ) {
+                add(
+                    "ANDROID PROCESS-LIFECYCLE CARD: Android controls app-process lifetime and may reclaim " +
+                        "the process under memory pressure. Persist mission checkpoints and idempotency receipts " +
+                        "before long operations; treat in-memory engines, Python state, callbacks and locks as " +
+                        "volatile. On restart, revalidate mode, permissions, approvals, files and external state " +
+                        "before resuming. Use platform-supported background execution only for work that truly " +
+                        "needs it, and measure memory/process behavior on the target device. Source: " +
+                        "https://developer.android.com/guide/components/activities/process-lifecycle"
+                )
+            }
+            if (listOf(
                     "performance", "benchmark", "latency", "memory", "thermal",
                     "frame", "redmi", "snapdragon", "gpu"
                 ).any(normalized::contains)
