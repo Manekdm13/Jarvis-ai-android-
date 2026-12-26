@@ -22,8 +22,10 @@ internal object JarvisEngineeringResearch {
                 add(
                     "LITERT-LM ANDROID CARD (verified against LiteRT-LM v0.21.0): " +
                         "Keep Engine and Conversation creation, streaming, cancellation and close on one " +
-                        "dedicated single-thread executor. Initialize off the UI thread. Close each " +
-                        "Conversation before its Engine exactly once. Never call Engine.close() after " +
+                        "dedicated single-thread executor. Initialize off the UI thread. On cancellation, " +
+                        "call cancelProcess() and wait for the terminal callback; cancelling a Flow collector " +
+                        "alone does not stop native inference. Close each Conversation before its Engine " +
+                        "exactly once. Never call Engine.close() after " +
                         "initialize() throws; Engine.close() requires an initialized engine. The model " +
                         "must be a verified file at an absolute path outside the APK. Profile cold/warm " +
                         "latency, peak memory, frame pacing and thermals on the actual target device. " +
