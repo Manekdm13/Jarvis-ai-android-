@@ -27,17 +27,17 @@ internal object JarvisLocalModelPolicy {
         modelIntegrityVerified: Boolean = false
     ): LocalModelStatus = when (current) {
         LocalModelStatus.DOWNLOADING, LocalModelStatus.LOADING, LocalModelStatus.BUSY -> current
-        // A same-sized but corrupted file is not a recoverable inference failure.
-        // Only a file which passed the pinned SHA-256 may be retried automatically.
+        // A known integrity/runtime failure remains blocked until an explicit repair.
+        // A process-restarted file is only a candidate: the provider must hash it
+        // before Engine initialization or inference.
         LocalModelStatus.FAILED ->
             if (modelInstalled && modelIntegrityVerified) LocalModelStatus.READY else LocalModelStatus.FAILED
-        LocalModelStatus.READY ->
-            if (modelInstalled && modelIntegrityVerified) LocalModelStatus.READY
-            else if (modelInstalled) LocalModelStatus.FAILED
-            else LocalModelStatus.NOT_DOWNLOADED
-        else -> if (modelInstalled && modelIntegrityVerified) LocalModelStatus.READY
-            else if (modelInstalled) LocalModelStatus.FAILED
-            else LocalModelStatus.NOT_DOWNLOADED
+        LocalModelStatus.READY, LocalModelStatus.VERIFICATION_REQUIRED, LocalModelStatus.NOT_DOWNLOADED ->
+            when {
+                !modelInstalled -> LocalModelStatus.NOT_DOWNLOADED
+                modelIntegrityVerified -> LocalModelStatus.READY
+                else -> LocalModelStatus.VERIFICATION_REQUIRED
+            }
     }
 
     /**
