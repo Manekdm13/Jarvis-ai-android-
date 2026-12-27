@@ -1244,13 +1244,13 @@ private fun JarvisApp(
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             throw cancelled
                                         } catch (onlineFailure: Exception) {
-                                            check(localAiProvider.status == LocalModelStatus.READY) {
+                                            check(localAiProvider.status.canAttemptLocalInference()) {
                                                 "Online AI failed and no verified offline model is ready: ${onlineFailure.message ?: "gateway unavailable"}. Download the local model in Settings."
                                             }
                                             localAnswer()
                                         }
                                     } else {
-                                        check(localAiProvider.status == LocalModelStatus.READY) {
+                                        check(localAiProvider.status.canAttemptLocalInference()) {
                                             "Online AI is not configured and no verified offline model is installed. Download the local model in Settings to use JARVIS offline."
                                         }
                                         localAnswer()
