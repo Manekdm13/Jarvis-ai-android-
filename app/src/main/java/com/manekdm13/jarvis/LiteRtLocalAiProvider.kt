@@ -78,6 +78,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     suspend fun installModel(onProgress: (JarvisLocalModelManager.Progress) -> Unit = {}): File {
         lock.withLock {
             check(engine == null) { "Close the local model before replacing its model file." }
+            modelIntegrityVerified = false
             currentStatus = LocalModelStatus.DOWNLOADING
             try {
                 val file = JarvisLocalModelManager.download(appContext, onProgress)
