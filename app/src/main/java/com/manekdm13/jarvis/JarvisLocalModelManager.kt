@@ -61,17 +61,17 @@ internal object JarvisLocalModelManager {
     }
 
     /**
-     * Start the one owner-requested model download. This is the documented
-     * setup exception to Offline-only; all other JARVIS network entry points
-     * continue to use the ordinary network policy.
-     *
-     * Keep this helper private. It connects only after the central policy has
-     * validated either the exact immutable model URL or one of the approved
-     * CDN URLs reached through the checked redirect chain. Final bytes remain
-     * untrusted until length and SHA-256 verification pass before installation.
+     * The sole owner-started Offline-only network exception lives inside this
+     * downloader. Do not expose a general-purpose bypass through the shared
+     * network policy: every URL is validated by openModelDownloadResponse()
+     * before this private helper opens its socket. Final bytes remain untrusted
+     * until the pinned size and SHA-256 pass before installation.
      */
     private fun connectForDownload(connection: HttpURLConnection) {
-        JarvisAiModePreferences.connectOwnerInitiatedModelDownload(connection)
+        require(isAllowedModelDownloadUrl(connection.url)) {
+            "The model download URL is not an approved HTTPS Hugging Face artifact/CDN URL."
+        }
+        connection.connect()
     }
 
     /**
