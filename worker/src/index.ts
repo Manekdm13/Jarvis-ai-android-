@@ -1969,38 +1969,30 @@ export default {
       const goal = cleanText(webBody?.goal, 6000);
       let parsedTarget: URL;
       try { parsedTarget = new URL(target); } catch { return json({ error: "Enter a valid website URL." }, 400); }
-      const hostname = parsedTarget.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-      const privateHost = hostname === "localhost" || hostname.endsWith(".localhost") ||
-        hostname.endsWith(".internal") || hostname === "::1" ||
-        /^127\./.test(hostname) || /^10\./.test(hostname) ||
-        /^192\.168\./.test(hostname) || /^169\.254\./.test(hostname) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(hostname) || /^0\./.test(hostname) ||
-        /^f[cd][0-9a-f:]*$/i.test(hostname) || /^fe80:/i.test(hostname);
-      const ipv4Literal = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
-      if (!["https:", "http:"].includes(parsedTarget.protocol) || (!hostname.includes(".") || hostname.includes(":")) ||
-          privateHost || ipv4Literal || parsedTarget.username || parsedTarget.password) {
-        return json({ error: "Only public HTTP or HTTPS domain URLs without embedded credentials are supported." }, 400);
+      if (!isAllowedPublicPageRequestUrl(parsedTarget.href)) {
+        return json({ error: "Only public HTTPS domain URLs without embedded credentials are supported." }, 400);
       }
       if (!goal) return json({ error: "Describe what the web agent should do." }, 400);
 
       if (env.BROWSER) {
         let browser: any;
         try {
-          browser = await puppeteer.launch(env.BROWSER);
+          browser = await puppeteer.launch(env.BROWSER, {
+            guardrails: publicPageBrowserGuardrails(parsedTarget.href),
+          });
           const page = await browser.newPage();
           page.setDefaultNavigationTimeout(20_000);
-          await page.goto(target, { waitUntil: "domcontentloaded", timeout: 20_000 });
+          await page.setRequestInterception(true);
+          page.on("request", (request: any) => {
+            let allowed = false;
+            try { allowed = isAllowedPublicPageRequestUrl(request.url()); } catch { allowed = false; }
+            const resolution = allowed ? request.continue() : request.abort("blockedbyclient");
+            void resolution.catch(() => { /* Browser may close while an intercepted request is resolving. */ });
+          });
+          await page.goto(parsedTarget.href, { waitUntil: "domcontentloaded", timeout: 20_000 });
           const finalUrl = page.url();
           const finalParsed = new URL(finalUrl);
-          const finalHost = finalParsed.hostname.toLowerCase();
-          const finalPrivate = finalHost === "localhost" || finalHost.endsWith(".localhost") ||
-            finalHost.endsWith(".internal") || /^127\./.test(finalHost) || /^10\./.test(finalHost) ||
-            /^192\.168\./.test(finalHost) || /^169\.254\./.test(finalHost) ||
-            /^172\.(1[6-9]|2\d|3[01])\./.test(finalHost) || /^0\./.test(finalHost) ||
-            /^f[cd][0-9a-f:]*$/i.test(finalHost) || /^fe80:/i.test(finalHost) ||
-            /^\d{1,3}(?:\.\d{1,3}){3}$/.test(finalHost);
-          if (!["https:", "http:"].includes(finalParsed.protocol) || finalPrivate ||
-              finalParsed.username || finalParsed.password || !finalHost.includes(".") || finalHost.includes(":")) {
+          if (!isAllowedPublicPageRequestUrl(finalParsed.href)) {
             return json({ error: "The website redirected to a restricted destination; navigation was stopped." }, 400);
           }
           const pageData = await page.evaluate(() => {
