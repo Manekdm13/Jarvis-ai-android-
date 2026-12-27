@@ -228,6 +228,28 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
+    fun modelDownloadCannotStartDirectlyFromAnApprovedCdnHost() = runBlocking {
+        withFixture(AiMode.OFFLINE_ONLY) { context ->
+            val bytes = "cdn-origin-must-not-download".toByteArray()
+            var factoryCalls = 0
+            val error = runCatching {
+                JarvisLocalModelManager.downloadArtifact(
+                    context,
+                    spec(bytes).copy(url = "https://cdn-lfs-us-1.hf.co/arbitrary/path"),
+                    connectionFactory = { _ ->
+                        factoryCalls++
+                        error("An approved CDN host must only be reached through a checked redirect.")
+                    }
+                )
+            }.exceptionOrNull()
+
+            assertTrue(error is IllegalArgumentException)
+            assertEquals(0, factoryCalls)
+            assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+        }
+    }
+
+    @Test
     fun redirectToUnapprovedHostIsRejectedBeforeOpeningSecondSocket() = runBlocking {
         withFixture(AiMode.OFFLINE_ONLY) { context ->
             val bytes = "must-not-download".toByteArray()
