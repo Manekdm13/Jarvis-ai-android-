@@ -29,7 +29,7 @@ Current restrictions and guarantees:
 
 ## Current limits
 
-This is the phone-local Python runtime foundation, not yet a fully offline conversational AI. The existing `LocalAiProvider` interface still needs a compatible on-device language model and inference backend. Voice, persistent memory, app control, and task execution remain native Android/JARVIS capabilities and must continue using their existing permission and approval paths.
+This document covers the embedded Python tools/orchestration runtime, not language-model inference. The separate Kotlin + LiteRT-LM offline conversational provider is implemented in draft PR #377 and documented in `OFFLINE_LOCAL_MODEL.md`; it is not part of Python and still requires physical Redmi qualification before device acceptance. Voice, persistent memory, app control, and task execution remain native Android/JARVIS capabilities and must continue using their existing permission and approval paths.
 
 No external server or network connection is required for the Python health check or calculator. Internet-based research and cloud models remain online-only capabilities. Android/HyperOS may limit background services and execution; a physical Redmi validation is required before claiming device acceptance.
 
