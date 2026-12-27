@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned P-256 signing dependency for signed gateway tests
         run: python3 -m pip install --user cryptography==45.0.7
       - name: Test Termux agent retry policy
@@ -66,7 +66,7 @@ jobs:
       - name: Test Android release source and signing gates
         run: python3 -m unittest discover -s tests -p 'test_android_release_gate.py' -v
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Install Worker dependencies
@@ -88,7 +88,7 @@ jobs:
         working-directory: worker
         run: npx wrangler deploy --dry-run --outdir dist
       - name: Upload compiled Worker bundle for release deployment
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-worker-bundle
           path: worker/dist/**
@@ -102,7 +102,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Exercise deterministic patch planning and fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
       - name: Install pinned signing dependency for optional live smoke
@@ -122,20 +122,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.13"
+          cache-provider: basic
       - name: Build debug APK with actionable diagnostics
         shell: bash
         run: |
@@ -164,7 +165,7 @@ jobs:
           fi
       - name: Upload Android build diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-android-build-diagnostics
           path: |
@@ -174,7 +175,7 @@ jobs:
             app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -203,24 +204,25 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Diagnose runner disk space
         run: |
           df -h
           df -i
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.13"
+          cache-provider: basic
       - name: Enable and verify KVM
         run: |
           sudo mkdir -p /etc/udev/rules.d
@@ -234,7 +236,7 @@ jobs:
 
       - name: Run JARVIS on Android emulator
         id: emulator-tests
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
           target: google_apis
@@ -260,7 +262,7 @@ jobs:
 
       - name: Upload emulator logs and test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-emulator-diagnostics
           path: |
@@ -316,18 +318,19 @@ jobs:
       JARVIS_STORE_FILE: ${{ github.workspace }}/app/jarvis-release-signing.jks
     steps:
       - name: Check out main
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.13"
+          cache-provider: basic
       - name: Validate release signing secrets and materialize keystore
         shell: bash
         run: |
@@ -373,7 +376,7 @@ jobs:
           test "$PRIOR_CERT" = "$NEW_CERT"
           echo "Verified upgrade signer matches published v0.2.0; versionCode=$CODE."
       - name: Upload signed installable APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-signed-installable-apk
           path: app/build/outputs/apk/release/app-release.apk
