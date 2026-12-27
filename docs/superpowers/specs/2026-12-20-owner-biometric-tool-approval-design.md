@@ -1,4 +1,4 @@
-# Owner-Biometric Tool Approval Design
+# Owner Device-Credential Tool Approval Design
 
 ## Intent
 Connect the existing Android Keystore owner signer to the Worker tool registry so a consequential tool can run only after the primary owner reviews the exact tool and input, completes a fresh Android device-lock credential operation, and the Worker verifies the detached signature against an explicitly pinned public key.
@@ -39,10 +39,15 @@ The signed JSON envelope contains exactly:
 The Worker imports only the configured public P-256 JWK, converts canonical DER ECDSA to WebCrypto's 64-byte P1363 representation, verifies SHA-256 ECDSA, checks expiry and identity, and derives `OwnerActionApproval` using the exact canonical input. Client-supplied scopes, trusted context, or verified flags are forbidden.
 
 ## Execution
-The Android app first presents the exact tool name and canonical input in a confirmation dialog, then requests a fresh device-credential signature, then posts the signed envelope using the already-paired device signature headers. The Worker authenticates the paired device, verifies the owner signature, constructs a server-owned registry, and invokes only the signed tool/input with `grantedScopes: ["owner:approval"]` and the verified approval. ToolRegistry enforces any additional required scopes and D1 consumes the approval once before side effects. Missing pin configuration, failed device authentication, invalid signature, malformed input, expired approval, missing scope, or D1 failure fails closed.
+The Android app first presents the exact tool name and canonical input in a confirmation dialog, then requests a fresh Android 11+ device-lock credential signature with a hardware-backed Keystore key, then posts the signed envelope using the already-paired device signature headers. The Worker authenticates the paired device, verifies the owner signature, constructs a server-owned registry, and invokes only the signed tool/input with `grantedScopes: ["owner:approval"]` and the verified approval. ToolRegistry enforces any additional required scopes and D1 consumes the approval once before side effects. Missing pin configuration, failed device authentication, invalid signature, malformed input, expired approval, missing scope, or D1 failure fails closed.
 
 ## Configuration
 Worker variables: `JARVIS_OWNER_APPROVAL_PUBLIC_KEY_JWK`, `JARVIS_OWNER_APPROVAL_OWNER_ID`, and `JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID`. These are public verification configuration, not private signing material. The Android private key remains non-exportable. Documentation must explain how to obtain the public registration output and pin the three exact values without sharing private keys or tokens.
 
 ## Verification
 Worker tests cover valid and invalid signatures, changed tool/input, wrong owner/key, malformed/ambiguous DER, expiry/future issue time, missing configuration, missing scopes, approval replay/concurrency, and D1 failure. Android tests cover envelope construction, strict input validation, canonical bytes, and signer callback behavior. Integration tests prove no tool runs before successful paired-device authentication + owner signature verification and exactly one execution can consume an approval. CI must run Worker tests/type-check and Android unit/build/emulator checks. No live D1 migration or deployment is part of validation.
+
+
+## Android authenticator profile
+
+The active implementation requires Android 11 / API 30 or newer and a secure device lock. Android Keystore authorizes a single signature operation with a zero-second validity window and `AUTH_DEVICE_CREDENTIAL`. The prompt permits only `DEVICE_CREDENTIAL` (PIN, pattern, or password). It does not fall back to biometrics. A new Keystore alias and public key are used; the Worker pin is updated manually only after independent fingerprint verification.
