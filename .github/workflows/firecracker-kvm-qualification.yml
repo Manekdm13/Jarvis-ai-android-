@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run host protocol, supervisor, resource and observer tests
         run: python3 -m unittest discover -s tests -p 'test_firecracker_host_*.py' -v
       - name: Test digest-pinned host runtime factory loader
@@ -105,7 +105,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned guest image build tools
         run: |
           sudo apt-get update
@@ -123,7 +123,7 @@ jobs:
           grep -Fxq "node=v24.22.2" BUILD-METADATA
           test "$(grep '^kernel_config_sha256=' BUILD-METADATA | cut -d= -f2)" = "$(sha256sum kernel.config | cut -d' ' -f1)"
       - name: Upload unqualified guest image build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-firecracker-guest-amd64
           path: |
@@ -142,9 +142,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download the unqualified guest image artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: jarvis-firecracker-guest-amd64
           path: ${{ runner.temp }}/jarvis-firecracker-guest
