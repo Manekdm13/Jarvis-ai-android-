@@ -287,7 +287,7 @@ internal object JarvisLocalModelManager {
                 downloadedBytes = 0L
                 digest.reset()
             } else if (downloadedBytes > 0L && responseCode == HttpURLConnection.HTTP_PARTIAL) {
-                val expectedRange = "bytes $downloadedBytes-${spec.expectedBytes - 1}/$spec.expectedBytes"
+                val expectedRange = "bytes $downloadedBytes-${spec.expectedBytes - 1}/${spec.expectedBytes}"
                 val actualRange = connection.getHeaderField("Content-Range")?.trim()
                 if (actualRange != expectedRange) {
                     check(partial.delete() || !partial.exists()) {
