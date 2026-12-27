@@ -88,7 +88,7 @@ jobs:
       - name: Install and validate exact Worker source
         working-directory: worker
         run: |
-          npm install --no-package-lock
+          npm ci --ignore-scripts --no-audit --no-fund
           npm test
           npm run typecheck
           npx wrangler deploy --dry-run --outdir dist
