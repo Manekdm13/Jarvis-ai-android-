@@ -147,8 +147,8 @@ internal class JarvisOwnerApprovalSigner {
         onSigned: (JSONObject) -> Unit,
         onError: (String) -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            onError("Owner approval signing requires Android 9 or later biometric crypto support.")
+        if (!JarvisOwnerAuthenticationPolicy.supportsDeviceCredentialCrypto(Build.VERSION.SDK_INT)) {
+            onError("Owner approval signing requires Android 11 or later device-credential crypto support.")
             return
         }
         try {
