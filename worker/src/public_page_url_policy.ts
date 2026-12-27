@@ -39,3 +39,25 @@ export function isAllowedPublicPageRequestUrl(value: string): boolean {
   }
   return true;
 }
+
+/**
+ * Server-side Browser Run hostname guardrails for one public-page read.
+ * Cloudflare fixes these at session creation and applies them to navigation,
+ * redirects and page dependencies. This is independent defense-in-depth;
+ * do not treat hostname policy as proof against DNS rebinding or private-IP
+ * resolution unless the Browser Run platform contract explicitly guarantees it.
+ */
+export function publicPageBrowserGuardrails(value: string): {
+  allowedDomains: string[];
+  allowedDomainSets: string[];
+} {
+  if (!isAllowedPublicPageRequestUrl(value)) {
+    throw new Error("Only public HTTPS source pages can be given browser guardrails.");
+  }
+  const target = new URL(value);
+  const host = target.hostname.toLowerCase().replace(/\.$/, "");
+  return {
+    allowedDomains: [host, "*." + host],
+    allowedDomainSets: ["common-cdns"],
+  };
+}
