@@ -372,6 +372,8 @@ class JarvisLocalModelDownloaderTest {
                 JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { connection })
             }.exceptionOrNull()
             assertNotNull(error)
+            assertTrue(error?.message.orEmpty().contains("expected 'bytes 4-${bytes.size - 1}/${bytes.size}'"))
+            assertTrue(error?.message.orEmpty().contains("received 'bytes 3-${bytes.size - 1}/${bytes.size}'"))
             assertFalse(partial.exists())
             assertFalse(JarvisLocalModelManager.modelFile(context).exists())
         }
