@@ -641,6 +641,28 @@ test("web-agent rejects literal public IPs before launching a browser", async ()
   assert.equal(res.status, 400);
 });
 
+test("web-agent rejects non-HTTPS, private and wildcard-DNS targets before launching Browser Run", async () => {
+  for (const target of [
+    "http://example.com/",
+    "https://127.0.0.1/",
+    "https://169.254.169.254/",
+    "https://2130706433/",
+    "https://127.0.0.1.nip.io/",
+    "https://169.254.169.254.sslip.io/",
+    "https://db.internal/",
+    "https://user:pass@example.com/",
+  ]) {
+    const res = await gatewayFetch(
+      new Request("https://jarvis.example/v1/web-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: target, goal: "Read this page." })
+      }),
+      env({ BROWSER: {} }));
+    assert.equal(res.status, 400, target);
+  }
+});
+
 test("web-agent reports missing Cloudflare Browser configuration clearly", async () => {
   const res = await gatewayFetch(
     new Request("https://jarvis.example/v1/web-agent", {
