@@ -21,7 +21,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Signed release workflow and published [JARVIS v0.2.0 APK](https://github.com/Manekdm13/Jarvis-ai-android-/releases/tag/v0.2.0).
 - Latest main-branch **v0.3.3 signed installable APK** was built and passed package/version/signature plus prior-release signer checks in [GitHub Actions run #438](https://github.com/Manekdm13/Jarvis-ai-android-/actions/runs/46247005417). Download its `jarvis-signed-installable-apk` artifact from the run page; the artifact expires on 2026-12-29. Physical Redmi 13 validation is still pending.
 
-## Proposed in draft PR #376 (not yet merged)
+## Merged on main in PR #376
 
 - APK-bundled Python 3.13 runtime for bounded local tools (currently a safe arithmetic calculator), using ARM64 for the Redmi target and x86_64 for CI. No Termux or network connection is needed for these local Python operations. This does not provide offline conversational AI.
 
