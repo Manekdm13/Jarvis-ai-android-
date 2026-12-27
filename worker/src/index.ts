@@ -4,6 +4,7 @@ export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
 import { D1OwnerApprovalConsumptionStore } from "./owner_approval_store.ts";
 import { verifyOwnerActionApprovalEnvelope } from "./owner_action_approval.ts";
+import { isAllowedPublicPageRequestUrl } from "./public_page_url_policy.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
@@ -135,12 +136,7 @@ async function readPublicOfficialPage(
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
-  const host = target.hostname.toLowerCase().replace(/^www\./, "");
-  const isIpLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":");
-  if (target.protocol !== "https:" || target.username || target.password ||
-      !host.includes(".") || host === "localhost" || host.endsWith(".localhost") ||
-      host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test") ||
-      isIpLiteral) {
+  if (!isAllowedPublicPageRequestUrl(target.href)) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
   const browser: any = await puppeteer.launch(env.BROWSER);
@@ -149,6 +145,16 @@ async function readPublicOfficialPage(
   try {
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(18_000);
+    // Intercept every network request. Redirects and page-generated subresources
+    // are separate requests, so each is checked before the browser opens it.
+    // Fail closed if request interception is unavailable in the browser binding.
+    await page.setRequestInterception(true);
+    page.on("request", (request: any) => {
+      let allowed = false;
+      try { allowed = isAllowedPublicPageRequestUrl(request.url()); } catch { allowed = false; }
+      const resolution = allowed ? request.continue() : request.abort("blockedbyclient");
+      void resolution.catch(() => { /* Browser may close while an intercepted request is resolving. */ });
+    });
     const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
     if (signal.aborted) throw new Error("Official source read was cancelled.");
     const extracted = await page.evaluate(() => {
@@ -161,7 +167,7 @@ async function readPublicOfficialPage(
     });
     const finalUrl = page.url();
     const final = new URL(finalUrl);
-    if (final.protocol !== "https:" || final.username || final.password) {
+    if (!isAllowedPublicPageRequestUrl(final.href)) {
       throw new Error("Official source redirected to an unsafe URL.");
     }
     return {
