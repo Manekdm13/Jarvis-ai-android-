@@ -373,7 +373,7 @@ internal object JarvisOwnerApprovalCanonicalizer {
 }
 
 
-/** Update and finalize an Android Keystore Signature only after biometric authorization. */
+/** Update and finalize an Android Keystore Signature only after device-credential authorization. */
 internal object JarvisOwnerApprovalSignatureOperation {
     fun signAfterAuthentication(signature: Signature, approvalBytes: ByteArray): ByteArray {
         signature.update(approvalBytes)
