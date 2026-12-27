@@ -19,7 +19,7 @@ Keep one JARVIS Android application and use the strongest practical local model 
 
 The model file is not bundled in the APK. It is downloaded only after the owner deliberately presses Download in Settings. Downloads use an immutable model revision, pinned length and SHA-256. JARVIS writes to an app-private temporary file. Interrupted downloads are retained only as untrusted resume state; the next attempt re-hashes the prefix and resumes with an exact HTTP Range/Content-Range check (or restarts if the server ignores Range). Oversized data, invalid ranges, and hash mismatches are discarded. JARVIS synchronizes the completed file and atomically installs it only after the full pinned SHA-256 matches. The downloader reserves the remaining byte count plus 256 MiB of internal storage.
 
-The full SHA-256 is checked before first engine initialization after each process start. It is not recalculated for every chat message. While the engine is open, the app-private model file cannot be replaced through the model manager.
+After an app-process restart, a size-matching model is reported as **verification required**, not ready or trusted. Auto and Offline-only may enter the provider only to perform the full pinned SHA-256 check; the provider initializes LiteRT-LM or produces tokens only after that check succeeds. A hash mismatch leaves the model failed and blocks inference until the owner explicitly repairs it. The digest is not recalculated for every chat message within the same process. While the engine is open, the app-private model file cannot be replaced through the model manager.
 
 ## Why INT8 and not a smaller INT4 model
 
