@@ -36,6 +36,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Generate a temporary exact Worker dependency lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Upload temporary Worker dependency lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-worker-package-lock-bootstrap
+          path: worker/package-lock.json
+          if-no-files-found: error
       - name: Install Worker dependencies
         run: npm install --no-package-lock
       - name: Run all Worker tests
