@@ -1,4 +1,4 @@
-# Owner-Biometric Tool Approval Implementation Plan
+# Owner Device-Credential Tool Approval Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Kotlin, Android Keystore/BiometricPrompt, Cloudflare Workers TypeScript/WebCrypto, D1, Node test runner, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-owner-biometric-tool-approval-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-20-owner-device-credential-tool-approval-design.md`
 
 ## Global Constraints
 - Never trust a public key, owner ID, scope, tool name, or verified flag supplied outside the signed envelope and pinned Worker configuration.
@@ -86,7 +86,7 @@
 ### Task 4: Operational pinning guide and end-to-end verification
 
 **Files:**
-- Create: `docs/security/owner-biometric-tool-approval.md`
+- Create: `docs/security/owner-device-credential-tool-approval.md`
 - Modify: CI tests only if needed.
 
 **Interfaces:**
@@ -98,3 +98,6 @@
 - [ ] Run all relevant Worker and Android CI workflows on the feature branch.
 - [ ] Review diff for trust-boundary violations; confirm no deploy, remote migration, merge, or real external action occurred.
 - [ ] Keep PR draft until the owner explicitly authorizes any later integration/release.
+
+
+Implementation note: The active signer requires API 30+, a secure Android screen lock, hardware-backed Keystore, `AUTH_DEVICE_CREDENTIAL` for per-use authorization, the `DEVICE_CREDENTIAL`-only prompt, and a new key alias. Worker key re-pinning is an out-of-band administrator operation and remains a release gate.
