@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isAllowedPublicPageRequestUrl } from "../src/public_page_url_policy.ts";
+import { isAllowedPublicPageRequestUrl, publicPageBrowserGuardrails } from "../src/public_page_url_policy.ts";
 
 test("allows normal public HTTPS hosts on the default port", () => {
   assert.equal(isAllowedPublicPageRequestUrl("https://example.com/research?q=1"), true);
@@ -48,4 +48,19 @@ test("rejects malformed host labels and unsupported schemes", () => {
   assert.equal(isAllowedPublicPageRequestUrl("https://-bad.example.com/"), false);
   assert.equal(isAllowedPublicPageRequestUrl("javascript:alert(1)"), false);
   assert.equal(isAllowedPublicPageRequestUrl("not a URL"), false);
+});
+
+test("builds fixed Browser Run guardrails for the exact target hostname and common CDNs", () => {
+  assert.deepEqual(
+    publicPageBrowserGuardrails("https://news.example.com/article"),
+    {
+      allowedDomains: ["news.example.com", "*.news.example.com"],
+      allowedDomainSets: ["common-cdns"],
+    },
+  );
+});
+
+test("does not create Browser Run guardrails for unsafe target URLs", () => {
+  assert.throws(() => publicPageBrowserGuardrails("http://example.com"));
+  assert.throws(() => publicPageBrowserGuardrails("https://127.0.0.1"));
 });
