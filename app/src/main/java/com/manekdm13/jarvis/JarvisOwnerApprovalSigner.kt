@@ -163,7 +163,7 @@ internal class JarvisOwnerApprovalSigner {
                 expectedOwnerId = registration.ownerId,
                 expectedSigningKeyId = registration.signingKeyId
             )
-            val privateKey = getOrCreateKeyPair().private
+            val privateKey = getOrCreateKeyPair(activity).private
             val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
             signature.initSign(privateKey)
             // Keystore authorizes this Signature for exactly one use after the device
