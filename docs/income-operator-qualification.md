@@ -40,7 +40,7 @@ Only the sixteen keys exported by `INCOME_OPERATOR_QUALIFICATION_KEYS` are accep
 
 Payout readiness is split into two independent capabilities and must never be inferred from an invoice or balance read:
 
-- `payoutAdapterQualified` requires real registered tools to inspect provider payout options, submit a withdrawal only after a fresh owner biometric approval, and reconcile the provider's final settlement status.
+- `payoutAdapterQualified` requires real registered tools to inspect provider payout options, submit a withdrawal only after a fresh owner device-credential approval, and reconcile the provider's final settlement status.
 - `payoutDestinationVerified` requires separate evidence that the receiving destination belongs to the owner and is accepted by the selected provider route.
 
 The readiness evaluator also requires these registered tool names: `payout.adapter.destination.read`, `payout.adapter.withdrawal.submit`, `payout.adapter.withdrawal.read`, and `payout.destination.verify`. The withdrawal submission tool must declare `owner:approval` and use the same exact-action signature and durable one-time consumption path as other consequential writes.
