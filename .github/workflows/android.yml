@@ -142,25 +142,34 @@ jobs:
         run: |
           set -uo pipefail
           build_status=1
-          for attempt in 1 2 3; do
-            echo "Android build attempt $attempt/3"
-            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+          for attempt in 1 2 3 4 5; do
+            echo "Android build attempt $attempt/5"
+            attempt_log="app-build-attempt-${attempt}.log"
+            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
             build_status=${PIPESTATUS[0]}
+            cat "$attempt_log" >> app-build.log
             if [ "$build_status" -eq 0 ]; then
               break
             fi
-            # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
-            sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
-            if ! grep -Eqi '429|Too Many Requests|Could not find|Could not resolve' app-build.log || [ "$attempt" -eq 3 ]; then
+
+            # Strip terminal color codes before classifying transient repository throttling.
+            sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$attempt_log" > app-build-clean.log
+            if grep -Eqi '(^|[^0-9])429([^0-9]|$)|too many requests' app-build-clean.log; then
+              if [ "$attempt" -eq 5 ]; then
+                echo "Maven Central remained rate-limited after five build attempts." >&2
+                break
+              fi
+              wait_seconds=$((30 * attempt))
+              echo "Confirmed HTTP 429 from the dependency repository; retrying after ${wait_seconds} seconds."
+              sleep "$wait_seconds"
+            else
+              echo "Build failure was not classified as an HTTP 429 repository throttle; not retrying." >&2
               break
             fi
-            wait_seconds=$((20 * attempt))
-            echo "Dependency repository rate-limited this attempt; retrying after ${wait_seconds} seconds."
-            sleep "$wait_seconds"
           done
           if [ "$build_status" -ne 0 ]; then
             echo "## Android build failure details" >> "$GITHUB_STEP_SUMMARY"
-            grep -E "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to|429 Too Many Requests" app-build.log | tail -n 80 | tee -a "$GITHUB_STEP_SUMMARY" || true
+            grep -Ei "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to|429 Too Many Requests" app-build.log | tail -n 100 | tee -a "$GITHUB_STEP_SUMMARY" || true
             exit "$build_status"
           fi
       - name: Upload Android build diagnostics
