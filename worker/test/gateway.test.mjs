@@ -309,14 +309,14 @@ test("chat is throttled by paired-device identity", async () => {
   assert.equal(res.status, 429);
 });
 
-test("browser research endpoint authenticates the paired Android device", async () => {
+test("web-agent endpoint rejects unsafe URL schemes before Browser Run", async () => {
   const res = await gatewayFetch(new Request("https://jarvis.example/v1/web-agent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
     body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this" })
     }), env());
   assert.equal(res.status, 400);
-  assert.match((await res.json()).error, /public HTTP or HTTPS/);
+  assert.match((await res.json()).error, /public HTTPS domain URLs/);
 });
 
 test("paired-device chat returns a provider response without a shared bearer token", async () => {
