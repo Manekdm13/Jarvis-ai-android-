@@ -152,7 +152,7 @@ internal class JarvisOwnerApprovalSigner {
             return
         }
         try {
-            val registration = registration()
+            val registration = registration(activity)
             check(registration.hardwareBacked) {
                 "This device did not report hardware-backed owner key storage; signing is disabled."
             }
