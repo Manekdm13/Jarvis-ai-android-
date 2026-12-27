@@ -4,7 +4,7 @@ export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
 import { D1OwnerApprovalConsumptionStore } from "./owner_approval_store.ts";
 import { verifyOwnerActionApprovalEnvelope } from "./owner_action_approval.ts";
-import { isAllowedPublicPageRequestUrl } from "./public_page_url_policy.ts";
+import { isAllowedPublicPageRequestUrl, publicPageBrowserGuardrails } from "./public_page_url_policy.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
