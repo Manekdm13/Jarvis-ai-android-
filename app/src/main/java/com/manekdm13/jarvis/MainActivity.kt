@@ -608,6 +608,7 @@ private fun JarvisApp(
     var aiModeMenuExpanded by remember { mutableStateOf(false) }
     var localModelInstalled by remember(localAiProvider) { mutableStateOf(localAiProvider.isModelInstalled()) }
     var localModelDownloading by remember { mutableStateOf(false) }
+    var localModelDownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var localModelProgress by remember { mutableFloatStateOf(0f) }
     var localModelMessage by remember {
         mutableStateOf(if (localModelInstalled) "The model file is present in private app storage; integrity is rechecked before loading." else "Offline model is not installed.")
@@ -1822,7 +1823,7 @@ private fun JarvisApp(
                             Button(
                                 enabled = !localModelDownloading && !localModelQualifying,
                                 onClick = {
-                                    scope.launch {
+                                    val downloadJob = scope.launch(kotlinx.coroutines.CoroutineStart.LAZY) {
                                         localModelDownloading = true
                                         localModelProgress = 0f
                                         localModelMessage = "Closing the inference engine and verifying the local model…"
@@ -1843,12 +1844,18 @@ private fun JarvisApp(
                                             localModelMessage = "The high-quality model's SHA-256 is verified and the file is stored in private app storage. A new download was made only if the existing file was missing or corrupt."
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             throw cancelled
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            localModelMessage = "Model download cancelled. Any partial data remains untrusted and will be checked before a later resume."
+                                            throw cancelled
                                         } catch (error: Exception) {
                                             localModelMessage = "Local model installation failed: ${error.message ?: "unknown error"}"
                                         } finally {
                                             localModelDownloading = false
+                                            localModelDownloadJob = null
                                         }
                                     }
+                                    localModelDownloadJob = downloadJob
+                                    downloadJob.start()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp)
@@ -1864,6 +1871,18 @@ private fun JarvisApp(
                                     progress = { localModelProgress },
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                            }
+                            if (localModelDownloading) {
+                                OutlinedButton(
+                                    onClick = {
+                                        localModelMessage = "Cancellation requested. Any incomplete model data remains untrusted and will be checked before a later resume."
+                                        localModelDownloadJob?.cancel()
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("Cancel model download")
+                                }
                             }
                             Text(
                                 "Runtime backend: ${localAiProvider.backendDescription()}. This model requires at least 6 GiB total system RAM, 2 GiB Android-reported available RAM for GPU, or 4 GiB for CPU. Memory extension is not counted as installed RAM.",
