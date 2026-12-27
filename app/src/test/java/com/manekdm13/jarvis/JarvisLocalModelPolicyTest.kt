@@ -21,12 +21,38 @@ class JarvisLocalModelPolicyTest {
 
 
     @Test
-    fun installedModelIsNotReadyUntilItsIntegrityHasBeenVerified() {
+    fun installedModelRequiresVerificationAfterProcessRestart() {
         assertEquals(
-            LocalModelStatus.FAILED,
+            LocalModelStatus.VERIFICATION_REQUIRED,
             JarvisLocalModelPolicy.effectiveStatus(
                 LocalModelStatus.READY,
                 modelInstalled = true,
+                modelIntegrityVerified = false
+            )
+        )
+    }
+
+    @Test
+    fun verificationRequiredModelCanEnterProviderButNeverCountsAsVerifiedReady() {
+        assertEquals(true, LocalModelStatus.VERIFICATION_REQUIRED.canAttemptLocalInference())
+        assertEquals(false, LocalModelStatus.VERIFICATION_REQUIRED == LocalModelStatus.READY)
+        assertEquals(
+            LocalModelStatus.VERIFICATION_REQUIRED,
+            JarvisLocalModelPolicy.effectiveStatus(
+                LocalModelStatus.VERIFICATION_REQUIRED,
+                modelInstalled = true,
+                modelIntegrityVerified = false
+            )
+        )
+    }
+
+    @Test
+    fun missingModelIsNeverReportedAsVerificationReady() {
+        assertEquals(
+            LocalModelStatus.NOT_DOWNLOADED,
+            JarvisLocalModelPolicy.effectiveStatus(
+                LocalModelStatus.VERIFICATION_REQUIRED,
+                modelInstalled = false,
                 modelIntegrityVerified = false
             )
         )
