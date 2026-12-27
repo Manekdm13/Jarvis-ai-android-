@@ -9,7 +9,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.net.URI
 import java.net.URL
 import java.util.UUID
@@ -33,7 +37,7 @@ object AppUpdater {
             JarvisAiModePreferences.connectAdmittedNetworkRequest(context, "Application update checks", connection)
             JarvisAiModePreferences.requireNetworkRequestAdmitted(context, "Application update checks", connection)
             if (connection.responseCode !in 200..299) return@withContext null
-            val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            val release = JSONObject(readBoundedUpdateMetadata(connection.inputStream, MAX_RELEASE_METADATA_BYTES))
             val version = release.optString("tag_name").removePrefix("v")
             val assets = release.optJSONArray("assets") ?: return@withContext null
             var apkUrl: String? = null
@@ -273,6 +277,34 @@ object AppUpdater {
     }
 
 
+    internal fun readBoundedUpdateMetadata(input: InputStream, maxBytes: Int = MAX_RELEASE_METADATA_BYTES): String {
+        require(maxBytes > 0) { "The update metadata size limit must be positive." }
+        val output = ByteArrayOutputStream(minOf(maxBytes, 4096))
+        input.use { stream ->
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                if (read > maxBytes - total) {
+                    throw IllegalStateException("GitHub release metadata exceeded the $maxBytes-byte safety limit.")
+                }
+                output.write(buffer, 0, read)
+                total += read
+            }
+        }
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(output.toByteArray()))
+                .toString()
+        } catch (error: Exception) {
+            throw IllegalStateException("GitHub release metadata was not valid UTF-8.", error)
+        }
+    }
+
     internal fun isSafeVersionName(version: String): Boolean =
         version.matches(Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}"))
 
@@ -294,6 +326,7 @@ object AppUpdater {
             segments[5].endsWith(".apk", ignoreCase = true)
     }.getOrDefault(false)
 
+    private const val MAX_RELEASE_METADATA_BYTES = 1_048_576
     private const val DOWNLOAD_PREFERENCES = "jarvis_update_downloads"
     private const val DOWNLOAD_IDS_KEY = "active_download_ids"
     private const val DOWNLOAD_TOKENS_KEY = "pending_download_tokens"
