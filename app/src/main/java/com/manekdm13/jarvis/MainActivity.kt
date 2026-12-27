@@ -783,7 +783,7 @@ private fun JarvisApp(
             normalizedCommand in setOf("show owner signing key", "export owner signing key") -> {
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        runCatching { JarvisOwnerApprovalSigner().registration() }
+                        runCatching { JarvisOwnerApprovalSigner().registration(context) }
                     }
                     record(question, result.fold(
                         onSuccess = { registration ->
@@ -805,7 +805,7 @@ private fun JarvisApp(
                 val rawApproval = question.substringAfter("approve tool ").trim()
                 val separator = rawApproval.indexOf(' ')
                 if (separator <= 0) {
-                    record(question, "Use: approve tool <registered.tool.name> <exact JSON input>. JARVIS will show the complete action before requesting biometrics.")
+                    record(question, "Use: approve tool <registered.tool.name> <exact JSON input>. JARVIS will show the complete action before requesting your Android screen-lock PIN, pattern or password.")
                 } else {
                     val toolName = rawApproval.substring(0, separator).trim()
                     val inputJson = rawApproval.substring(separator + 1).trim()
@@ -2322,8 +2322,8 @@ private fun JarvisApp(
                         ),
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("This signature expires in two minutes and authorizes this tool and input only. Android biometrics are required.")
-                    if (isExecutingOwnerApproval) Text("Waiting for biometric confirmation or Worker verification…")
+                    Text("This signature expires in two minutes and authorizes this tool and input only. Your Android device-lock credential is required for every action.")
+                    if (isExecutingOwnerApproval) Text("Waiting for device-lock verification or Worker verification…")
                 }
             },
             confirmButton = {
@@ -2337,11 +2337,11 @@ private fun JarvisApp(
                         val activity = context as? ComponentActivity
                         if (activity == null) {
                             pendingOwnerApproval = null
-                            record("Owner approval for $toolName", "This Android screen cannot start biometric authentication. No action was sent.")
+                            record("Owner approval for $toolName", "This Android screen cannot start device-lock verification. No action was sent.")
                         } else {
                             isExecutingOwnerApproval = true
                             AiGatewayClient.configure(context)
-                            JarvisOwnerApprovalSigner().signToolActionWithBiometric(
+                            JarvisOwnerApprovalSigner().signToolActionWithDeviceCredential(
                                 activity = activity,
                                 toolName = toolName,
                                 input = actionInput,
@@ -2378,7 +2378,7 @@ private fun JarvisApp(
                         }
                         }
                     }
-                ) { Text(if (isExecutingOwnerApproval) "Authenticating…" else if (selectedAiMode == AiMode.OFFLINE_ONLY) "Unavailable Offline-only" else "Confirm & authenticate") }
+                ) { Text(if (isExecutingOwnerApproval) "Verifying device lock…" else if (selectedAiMode == AiMode.OFFLINE_ONLY) "Unavailable Offline-only" else "Confirm & verify device lock") }
             },
             dismissButton = {
                 OutlinedButton(
