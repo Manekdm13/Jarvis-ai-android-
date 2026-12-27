@@ -110,25 +110,6 @@ internal object JarvisAiModePreferences {
         connection.disconnect()
     }
 
-    /**
-     * The sole Offline-only network exception. The owner admits this operation
-     * by explicitly starting the model download from Settings. Validate every
-     * redirect target here, but never hold MODE_LOCK while opening a socket:
-     * connect() is blocking and can take up to the configured connection timeout.
-     *
-     * Once the owner-started download is admitted, it may finish across a later
-     * mode change. All ordinary JARVIS network operations still use
-     * withNetworkAllowed(), whose short admission section is serialized with save().
-     * This helper cannot execute an arbitrary caller-supplied block and must not
-     * be called by general network features.
-     */
-    fun connectOwnerInitiatedModelDownload(connection: HttpURLConnection) {
-        require(JarvisLocalModelManager.isAllowedModelDownloadUrl(connection.url)) {
-            "The Offline-only model-download exception is restricted to the pinned JARVIS artifact and approved Hugging Face CDN hosts."
-        }
-        connection.connect()
-    }
-
     fun save(context: Context, mode: AiMode) {
         val app = context.applicationContext
         val connectionsToCancel = synchronized(MODE_LOCK) {
