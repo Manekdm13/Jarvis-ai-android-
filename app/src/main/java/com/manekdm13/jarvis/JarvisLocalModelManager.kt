@@ -288,11 +288,17 @@ internal object JarvisLocalModelManager {
                 digest.reset()
             } else if (downloadedBytes > 0L && responseCode == HttpURLConnection.HTTP_PARTIAL) {
                 val expectedRange = "bytes $downloadedBytes-${spec.expectedBytes - 1}/$spec.expectedBytes"
-                if (connection.getHeaderField("Content-Range") != expectedRange) {
+                val actualRange = connection.getHeaderField("Content-Range")?.trim()
+                if (actualRange != expectedRange) {
                     check(partial.delete() || !partial.exists()) {
                         "The server returned an invalid byte range and the partial file could not be removed."
                     }
-                    error("The model server returned an unexpected byte range. The partial download was discarded; retry to start again.")
+                    val receivedRange = actualRange?.take(160) ?: "<missing>"
+                    error(
+                        "The model server returned an unexpected Content-Range " +
+                            "(expected '$expectedRange', received '$receivedRange'). " +
+                            "The partial download was discarded; retry to start again."
+                    )
                 }
             } else {
                 check(responseCode == HttpURLConnection.HTTP_OK) {
