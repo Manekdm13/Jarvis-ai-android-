@@ -11,7 +11,8 @@
 const NON_NETWORK_SCHEMES = new Set(["about:", "blob:", "data:"]);
 const BLOCKED_SUFFIXES = [
   ".localhost", ".local", ".internal", ".test", ".invalid", ".example",
-  ".onion", ".home.arpa", ".lan", ".corp",
+  ".onion", ".home.arpa", ".lan", ".corp", ".nip.io", ".sslip.io",
+  ".xip.io", ".localtest.me", ".lvh.me", ".vcap.me", ".traefik.me",
 ];
 
 export function isAllowedPublicPageRequestUrl(value: string): boolean {
