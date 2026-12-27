@@ -37,7 +37,9 @@ test("rejects localhost, private and special-use DNS suffixes", () => {
     "localhost", "localhost.", "service.localhost", "router.local",
     "db.internal", "testbox.test", "fake.invalid", "example.example",
     "secret.onion", "printer.lan", "service.home.arpa", "metadata.google.internal",
-    "singlelabel",
+    "127.0.0.1.nip.io", "169.254.169.254.sslip.io", "127.0.0.1.xip.io",
+    "127.0.0.1.localtest.me", "127.0.0.1.lvh.me", "127.0.0.1.vcap.me",
+    "127.0.0.1.traefik.me", "singlelabel",
   ]) {
     assert.equal(isAllowedPublicPageRequestUrl("https://" + host + "/"), false, host);
   }
