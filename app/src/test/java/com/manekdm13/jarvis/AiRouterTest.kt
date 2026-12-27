@@ -29,6 +29,18 @@ class AiRouterTest {
     }
 
     @Test
+    fun autoFallsBackToInstalledModelAwaitingFirstUseIntegrityVerification() = runBlocking {
+        val online = FakeOnline(failure = IllegalStateException("network down"))
+        val local = FakeLocal("verified local answer", LocalModelStatus.VERIFICATION_REQUIRED)
+        val response = AiRouter(online, local).generate("hello", AiMode.AUTO)
+        assertEquals("verified local answer", response.text)
+        assertEquals(AiResponseSource.LOCAL, response.source)
+        assertEquals(1, online.calls)
+        // The concrete LiteRT provider hashes the installed artifact before inference.
+        assertEquals(1, local.calls)
+    }
+
+    @Test
     fun autoFallsBackToReadyLocalModelWhenGatewayFails() = runBlocking {
         val online = FakeOnline(failure = IllegalStateException("network down"))
         val local = FakeLocal("offline answer")
@@ -80,6 +92,17 @@ class AiRouterTest {
         assertTrue(error?.message.orEmpty().contains("not ready"))
         assertEquals(0, online.calls)
         assertEquals(0, local.calls)
+    }
+
+    @Test
+    fun offlineOnlyAllowsProviderToVerifyPreviouslyInstalledModelBeforeFirstTurn() = runBlocking {
+        val online = FakeOnline("must not run")
+        val local = FakeLocal("verified local answer", LocalModelStatus.VERIFICATION_REQUIRED)
+        val response = AiRouter(online, local).generate("hello", AiMode.OFFLINE_ONLY)
+        assertEquals("verified local answer", response.text)
+        assertEquals(AiResponseSource.LOCAL, response.source)
+        assertEquals(0, online.calls)
+        assertEquals(1, local.calls)
     }
 
     @Test
