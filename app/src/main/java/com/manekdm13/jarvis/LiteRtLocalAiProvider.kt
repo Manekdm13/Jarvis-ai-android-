@@ -54,7 +54,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     @Volatile private var engine: Engine? = null
     @Volatile private var activeBackend: String? = null
     @Volatile private var currentStatus: LocalModelStatus =
-        if (JarvisLocalModelManager.isInstalled(appContext)) LocalModelStatus.READY
+        if (JarvisLocalModelManager.isInstalled(appContext)) LocalModelStatus.VERIFICATION_REQUIRED
         else LocalModelStatus.NOT_DOWNLOADED
     @Volatile private var modelIntegrityVerified = false
     @Volatile private var latestDecodedTokenCount: Int? = null
@@ -151,7 +151,12 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 currentStatus = LocalModelStatus.READY
                 answer
             } catch (cancelled: CancellationException) {
-                currentStatus = if (engine != null && pendingConversation == null) LocalModelStatus.READY else LocalModelStatus.FAILED
+                currentStatus = when {
+                    engine != null && pendingConversation == null -> LocalModelStatus.READY
+                    JarvisLocalModelManager.isInstalled(appContext) && !modelIntegrityVerified ->
+                        LocalModelStatus.VERIFICATION_REQUIRED
+                    else -> LocalModelStatus.FAILED
+                }
                 throw cancelled
             } catch (error: OutOfMemoryError) {
                 currentStatus = LocalModelStatus.FAILED
