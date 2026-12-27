@@ -41,6 +41,8 @@ Do not enable the route until all three values have been independently verified.
 
 ## 3. Exact-action approval lifecycle
 
+The current branch implementation requires Android 11 / API 30 or newer, a secure screen lock and hardware-backed Android Keystore storage. The signing prompt permits only `DEVICE_CREDENTIAL` (PIN, pattern or password); it does not accept biometrics as a fallback. The new key alias is `jarvis_owner_approval_p256_v2_device_credential`. The three Worker public-key pin variables must be updated manually after the new fingerprint is verified. Until then, owner-approved remote actions remain unavailable.
+
 1. JARVIS shows the exact registered dotted tool name and canonical JSON input in a review dialog.
 2. The owner chooses confirm and completes a fresh Android device-credential prompt backed by the non-exportable P-256 Keystore key.
 3. Android signs a version-1 envelope containing the owner/key identity, random approval ID, exact tool name, exact JSON input, issue time, and expiry. The envelope is valid for at most two minutes.
