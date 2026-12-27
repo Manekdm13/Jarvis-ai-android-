@@ -395,7 +395,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             "Owner approval is bound to a different mission."
         }
 
-        val ownerRegistration = JarvisOwnerApprovalSigner().registration()
+        val ownerRegistration = JarvisOwnerApprovalSigner().registration(app)
         require(ownerRegistration.hardwareBacked) {
             "Dedicated-host execution requires a hardware-backed Android owner signing key."
         }
