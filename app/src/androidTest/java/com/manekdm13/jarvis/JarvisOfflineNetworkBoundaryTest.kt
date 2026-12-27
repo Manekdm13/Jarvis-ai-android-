@@ -189,6 +189,10 @@ class JarvisOfflineNetworkBoundaryTest {
             }
             requestThread.start()
             assertTrue("Socket admission did not connect.", connectEntered.await(5, TimeUnit.SECONDS))
+            assertFalse(
+                "JARVIS-admitted HTTP requests must not automatically follow redirects.",
+                connection.instanceFollowRedirects
+            )
             assertTrue("The simulated response did not start.", responseEntered.await(5, TimeUnit.SECONDS))
 
             val modeSwitchThread = Thread {
