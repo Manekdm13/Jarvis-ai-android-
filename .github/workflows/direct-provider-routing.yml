@@ -33,7 +33,7 @@ jobs:
         with:
           node-version: 22
       - name: Install Worker dependencies
-        run: npm install --no-package-lock
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run all Worker tests
         run: npm test
       - name: Type-check Worker
