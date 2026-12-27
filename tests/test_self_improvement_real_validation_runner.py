@@ -151,6 +151,11 @@ class RealValidationRunnerTests(unittest.TestCase):
         worker = self.target / "worker"
         worker.mkdir()
         (worker / "package.json").write_text('{"name":"validation-fixture"}', encoding="utf-8")
+        (worker / "package-lock.json").write_text(
+            '{"name":"validation-fixture","lockfileVersion":3,"requires":true,'
+            '"packages":{"":{"name":"validation-fixture"}}}',
+            encoding="utf-8",
+        )
         self._command("npm")
 
         result = workspace.validate(
@@ -162,10 +167,10 @@ class RealValidationRunnerTests(unittest.TestCase):
         self.assertEqual(3, len(result["results"]))
         self.assertEqual("worker_install", result["results"][0]["check"])
         self.assertIn("--ignore-scripts", result["results"][0]["command"])
-        self.assertIn("--no-package-lock", result["results"][0]["command"])
+        self.assertIn("ci", result["results"][0]["command"])
         self.assertEqual(
             [
-                "--prefix worker install --no-package-lock --no-audit --no-fund --ignore-scripts",
+                "--prefix worker ci --no-audit --no-fund --ignore-scripts",
                 "--prefix worker test",
                 "--prefix worker run typecheck",
             ],
