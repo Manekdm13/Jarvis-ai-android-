@@ -180,6 +180,7 @@ jobs:
           path: |
             app-build.log
             app-build-clean.log
+            app-build-attempt-*.log
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
