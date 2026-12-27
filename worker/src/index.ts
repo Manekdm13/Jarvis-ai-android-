@@ -76,7 +76,12 @@ async function searchPublicWeb(
   signal: AbortSignal,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
   if (!env.BROWSER) throw new Error("No web research provider is configured.");
-  const browser: any = await puppeteer.launch(env.BROWSER);
+  const browser: any = await puppeteer.launch(env.BROWSER, {
+    guardrails: {
+      allowedDomains: ["google.com", "*.google.com"],
+      allowedDomainSets: ["common-cdns"],
+    },
+  });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
@@ -139,7 +144,9 @@ async function readPublicOfficialPage(
   if (!isAllowedPublicPageRequestUrl(target.href)) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
-  const browser: any = await puppeteer.launch(env.BROWSER);
+  const browser: any = await puppeteer.launch(env.BROWSER, {
+    guardrails: publicPageBrowserGuardrails(target.href),
+  });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
