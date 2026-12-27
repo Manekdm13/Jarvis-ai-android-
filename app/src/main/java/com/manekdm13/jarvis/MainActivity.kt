@@ -1843,8 +1843,6 @@ private fun JarvisApp(
                                             localModelInstalled = localAiProvider.isModelInstalled()
                                             localModelMessage = "The high-quality model's SHA-256 is verified and the file is stored in private app storage. A new download was made only if the existing file was missing or corrupt."
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                            throw cancelled
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             localModelMessage = "Model download cancelled. Any partial data remains untrusted and will be checked before a later resume."
                                             throw cancelled
                                         } catch (error: Exception) {
