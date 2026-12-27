@@ -1823,7 +1823,7 @@ private fun JarvisApp(
                             Button(
                                 enabled = !localModelDownloading && !localModelQualifying,
                                 onClick = {
-                                    val downloadJob = scope.launch(kotlinx.coroutines.CoroutineStart.LAZY) {
+                                    val downloadJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                                         localModelDownloading = true
                                         localModelProgress = 0f
                                         localModelMessage = "Closing the inference engine and verifying the local model…"
