@@ -63,6 +63,9 @@ internal object JarvisAiModePreferences {
     ) {
         synchronized(MODE_LOCK) {
             requireNetworkAllowed(context, operation)
+            // Do not silently forward signed headers or request bodies across
+            // origins. Any endpoint that needs redirects must validate each hop.
+            connection.instanceFollowRedirects = false
             ACTIVE_NETWORK_CONNECTIONS.add(connection)
         }
         try {
