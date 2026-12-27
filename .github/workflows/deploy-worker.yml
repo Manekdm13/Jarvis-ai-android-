@@ -81,7 +81,7 @@ jobs:
 
       - name: Install Worker dependencies
         working-directory: worker
-        run: npm install --no-package-lock
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Test and type-check exact deployment source
         working-directory: worker
