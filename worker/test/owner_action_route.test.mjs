@@ -239,7 +239,7 @@ test("owner action route executes one exact signed action and blocks replay with
   assert.equal(sideEffectCount, 1);
 });
 
-test("owner action route executes a real PeoplePerHour adapter through biometric approval and durable replay protection", async () => {
+test("owner action route executes a real PeoplePerHour adapter through device-credential approval and durable replay protection", async () => {
   const { env, envelope, sign } = await fixture();
   env.PPH_API_KEY = "pph-route-test-key";
   const toolName = "marketplace.peopleperhour.proposals.submit";
