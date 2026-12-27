@@ -79,6 +79,15 @@ internal object JarvisLocalModelManager {
      * Disable HttpURLConnection's automatic redirects so every HTTPS hop is checked
      * before its socket is opened. Never forward Authorization/Cookie headers.
      */
+    private fun isPinnedModelDownloadUrl(url: URL): Boolean =
+        url.protocol.equals("https", ignoreCase = true) &&
+            url.port in listOf(-1, 443) &&
+            url.userInfo.isNullOrEmpty() &&
+            url.ref.isNullOrEmpty() &&
+            url.host.equals(MODEL_DOWNLOAD_HOST, ignoreCase = true) &&
+            url.path == MODEL_DOWNLOAD_PATH &&
+            url.query == "download=true"
+
     internal fun isAllowedModelDownloadUrl(url: URL): Boolean {
         if (!url.protocol.equals("https", ignoreCase = true) ||
             url.port !in listOf(-1, 443) ||
@@ -89,12 +98,7 @@ internal object JarvisLocalModelManager {
         }
 
         val host = url.host.lowercase(Locale.ROOT)
-        return when {
-            host == MODEL_DOWNLOAD_HOST ->
-                url.path == MODEL_DOWNLOAD_PATH && url.query == "download=true"
-            host in MODEL_DOWNLOAD_CDN_HOSTS -> true
-            else -> false
-        }
+        return isPinnedModelDownloadUrl(url) || host in MODEL_DOWNLOAD_CDN_HOSTS
     }
 
     private fun newDownloadConnection(
@@ -122,7 +126,7 @@ internal object JarvisLocalModelManager {
         downloadedBytes: Long,
         connectionFactory: (URL) -> HttpURLConnection
     ): HttpURLConnection {
-        require(isAllowedModelDownloadUrl(initialUrl)) {
+        require(isPinnedModelDownloadUrl(initialUrl)) {
             "The model download URL is not an approved HTTPS Hugging Face artifact/CDN URL."
         }
 
