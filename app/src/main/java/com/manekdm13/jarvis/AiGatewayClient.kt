@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,6 +65,7 @@ internal fun readBoundedGatewayResponse(stream: InputStream?, maxBytes: Int): St
     }
 }
 
+@SuppressLint("StaticFieldLeak") // configure() stores only context.applicationContext, never an Activity.
 internal object AiGatewayClient {
     private const val MAX_HEALTH_RESPONSE_BYTES = 64 * 1024
     private const val MAX_GATEWAY_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
