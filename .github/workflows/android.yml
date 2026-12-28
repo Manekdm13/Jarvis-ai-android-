@@ -252,7 +252,7 @@ jobs:
         id: emulator-tests
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: 35 # Android 15, matching the owner's Redmi Note 13 4G target OS.
           target: google_apis
           arch: x86_64
           profile: pixel_6
