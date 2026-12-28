@@ -39,12 +39,8 @@ internal object LiteRtLmInferenceThread {
 /**
  * One process-wide owner for LiteRT-LM. UI/Activity lifecycles can create
  * multiple provider objects; they must still share one Engine, conversation,
- * cancellation state and lock so an old Activity cannot race a new provider.
- */
-/**
- * Reference-counts provider lifecycles sharing the process-wide native engine.
- * An Activity being recreated must not close an engine still leased by its
- * replacement. Only the final live provider may shut the runtime down.
+ * cancellation state and lock. Provider leases ensure a disposed Activity
+ * cannot close an engine still owned by its replacement.
  */
 internal class LiteRtLmProviderLeaseRegistry {
     private val lock = Any()
