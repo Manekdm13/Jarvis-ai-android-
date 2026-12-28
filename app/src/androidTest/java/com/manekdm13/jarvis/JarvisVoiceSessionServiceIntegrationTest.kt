@@ -39,8 +39,11 @@ class JarvisVoiceSessionServiceIntegrationTest {
             SpeechRecognizer.isRecognitionAvailable(context)
         )
 
-        ActivityScenario.launch(MainActivity::class.java).use {
-            val notifications = context.getSystemService(NotificationManager::class.java)
+        val previousMode = JarvisAiModePreferences.current(context)
+        JarvisAiModePreferences.save(context, AiMode.AUTO)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                val notifications = context.getSystemService(NotificationManager::class.java)
             val start = JarvisVoiceSessionService.startIntent(context, "en-US")
 
             try {
@@ -73,10 +76,13 @@ class JarvisVoiceSessionServiceIntegrationTest {
                     "Using the notification Stop action must remove the foreground session notification.",
                     removed == true
                 )
-            } finally {
-                // Keep the emulator clean even if an assertion fails.
-                runCatching { context.startService(JarvisVoiceSessionService.stopIntent(context)) }
+                } finally {
+                    // Keep the emulator clean even if an assertion fails.
+                    runCatching { context.startService(JarvisVoiceSessionService.stopIntent(context)) }
+                }
             }
+        } finally {
+            JarvisAiModePreferences.save(context, previousMode)
         }
     }
 
