@@ -31,6 +31,24 @@ class LiteRtLmInferenceThreadTest {
     }
 
     @Test
+    fun replacementLeaseAcquiredBeforeFinalCleanupCheckKeepsRuntimeAlive() {
+        val registry = LiteRtLmProviderLeaseRegistry()
+        val oldActivityLease = registry.acquire()
+
+        // The old Activity releases its lease, then waits for operationLock.
+        assertEquals(true, oldActivityLease.release())
+        assertEquals(false, registry.hasActiveProviders)
+
+        // A replacement Activity may be created before old cleanup gets the lock.
+        val replacementLease = registry.acquire()
+        assertEquals(true, registry.hasActiveProviders)
+
+        // The old Activity's in-lock hasActiveProviders recheck must now skip close.
+        assertEquals(true, replacementLease.release())
+        assertEquals(false, registry.hasActiveProviders)
+    }
+
+    @Test
     fun nativeOperationsStayOnOneThreadAndNeverOverlap() = runBlocking {
         val active = AtomicInteger(0)
         val maximumActive = AtomicInteger(0)
