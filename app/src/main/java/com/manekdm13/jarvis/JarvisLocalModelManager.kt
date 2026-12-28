@@ -67,7 +67,7 @@ internal object JarvisLocalModelManager {
      * before this private helper opens its socket. Final bytes remain untrusted
      * until the pinned size and SHA-256 pass before installation.
      */
-    private fun connectForDownload(connection: HttpURLConnection) {
+    internal fun connectOwnerInitiatedModelDownload(connection: HttpURLConnection) {
         require(isAllowedModelDownloadUrl(connection.url)) {
             "The model download URL is not an approved HTTPS Hugging Face artifact/CDN URL."
         }
@@ -135,7 +135,7 @@ internal object JarvisLocalModelManager {
         while (true) {
             val current = newDownloadConnection(currentUrl, downloadedBytes, connectionFactory)
             try {
-                connectForDownload(current)
+                connectOwnerInitiatedModelDownload(current)
                 val status = current.responseCode
                 if (status !in REDIRECT_STATUS_CODES) {
                     return current
