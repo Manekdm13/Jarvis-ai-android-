@@ -44,38 +44,38 @@ class JarvisVoiceSessionServiceIntegrationTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
                 val notifications = context.getSystemService(NotificationManager::class.java)
-            val start = JarvisVoiceSessionService.startIntent(context, "en-US")
+                val start = JarvisVoiceSessionService.startIntent(context, "en-US")
 
-            try {
-                context.startForegroundService(start)
+                try {
+                    context.startForegroundService(start)
 
-                val active = waitFor(12_000) {
-                    notifications.activeNotifications.firstOrNull { it.id == 7301 }
-                }
-                assertNotNull("Starting a call must publish its foreground notification.", active)
+                    val active = waitFor(12_000) {
+                        notifications.activeNotifications.firstOrNull { it.id == 7301 }
+                    }
+                    assertNotNull("Starting a call must publish its foreground notification.", active)
 
-                val notification = requireNotNull(active).notification
-                assertTrue(
-                    "The microphone session notification must remain ongoing.",
-                    notification.flags and Notification.FLAG_ONGOING_EVENT != 0
-                )
-                assertTrue(
-                    "The notification must expose an explicit Stop call action.",
-                    notification.actions.orEmpty().any { it.title?.toString() == "Stop call" }
-                )
+                    val notification = requireNotNull(active).notification
+                    assertTrue(
+                        "The microphone session notification must remain ongoing.",
+                        notification.flags and Notification.FLAG_ONGOING_EVENT != 0
+                    )
+                    assertTrue(
+                        "The notification must expose an explicit Stop call action.",
+                        notification.actions.orEmpty().any { it.title?.toString() == "Stop call" }
+                    )
 
-                val stopAction = notification.actions.orEmpty()
-                    .firstOrNull { it.title?.toString() == "Stop call" }
-                assertNotNull("Stop call action must have a PendingIntent.", stopAction?.actionIntent)
-                requireNotNull(stopAction?.actionIntent).send()
+                    val stopAction = notification.actions.orEmpty()
+                        .firstOrNull { it.title?.toString() == "Stop call" }
+                    assertNotNull("Stop call action must have a PendingIntent.", stopAction?.actionIntent)
+                    requireNotNull(stopAction?.actionIntent).send()
 
-                val removed = waitFor(8_000) {
-                    notifications.activeNotifications.none { it.id == 7301 }
-                }
-                assertTrue(
-                    "Using the notification Stop action must remove the foreground session notification.",
-                    removed == true
-                )
+                    val removed = waitFor(8_000) {
+                        notifications.activeNotifications.none { it.id == 7301 }
+                    }
+                    assertTrue(
+                        "Using the notification Stop action must remove the foreground session notification.",
+                        removed == true
+                    )
                 } finally {
                     // Keep the emulator clean even if an assertion fails.
                     runCatching { context.startService(JarvisVoiceSessionService.stopIntent(context)) }
