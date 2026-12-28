@@ -39,7 +39,18 @@ class LiteRtCancellationStabilityTest {
             val request = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                 provider.generate(longPrompt)
             }
-            delay(150)
+            withTimeout(15_000) {
+                while (!provider.isNativeInferenceActiveForDiagnostics()) {
+                    check(request.isActive) {
+                        "The inference request completed before native streaming became active."
+                    }
+                    delay(10)
+                }
+            }
+            // Verify the native stream remains live immediately before cancelling.
+            check(provider.isNativeInferenceActiveForDiagnostics()) {
+                "Native streaming completed before the cancellation probe."
+            }
             request.cancelAndJoin()
 
             // shutdown() must wait for LiteRT-LM's terminal callback before it
