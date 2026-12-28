@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -68,6 +69,7 @@ internal class JarvisOwnerApprovalSigner {
     }
 
     /** Signs one exact registered Worker tool and input after fresh device-lock credential authentication. */
+    @SuppressLint("NewApi") // Runtime-gated to API 30+ before using the platform CryptoObject prompt.
     fun signToolActionWithDeviceCredential(
         activity: Activity,
         toolName: String,
@@ -142,6 +144,7 @@ internal class JarvisOwnerApprovalSigner {
      * Starts a one-use device-credential operation. The callback receives the complete
      * owner-signed approval object; callers must persist it before dispatch.
      */
+    @SuppressLint("NewApi") // Runtime-gated to API 30+ before using the platform CryptoObject prompt.
     fun signApprovalWithDeviceCredential(
         activity: Activity,
         approvalWithoutSignature: JSONObject,
@@ -208,6 +211,7 @@ internal class JarvisOwnerApprovalSigner {
         }
     }
 
+    @SuppressLint("NewApi") // Called only after requireDeviceCredentialSupport enforces API 30+.
     private fun getOrCreateKeyPair(context: Context): java.security.KeyPair {
         requireDeviceCredentialSupport(context)
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -242,6 +246,7 @@ internal class JarvisOwnerApprovalSigner {
         }
     }
 
+    @SuppressLint("NewApi") // Called only after requireDeviceCredentialSupport enforces API 30+.
     private fun deviceCredentialPrompt(
         activity: Activity,
         title: String,
