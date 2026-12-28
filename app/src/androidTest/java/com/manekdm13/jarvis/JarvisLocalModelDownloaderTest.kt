@@ -5,15 +5,19 @@ import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,6 +70,100 @@ class JarvisLocalModelDownloaderTest {
         override fun getInputStream(): InputStream {
             check(wasConnected)
             return ByteArrayInputStream(body)
+        }
+    }
+
+    private class BlockingConnectConnection(url: URL) : HttpURLConnection(url) {
+        val connectStarted = CountDownLatch(1)
+        private val disconnected = CountDownLatch(1)
+        @Volatile var wasDisconnected = false
+            private set
+
+        override fun connect() {
+            connected = true
+            connectStarted.countDown()
+            check(disconnected.await(10, TimeUnit.SECONDS)) { "Disconnect did not unblock connect()." }
+        }
+
+        override fun disconnect() {
+            wasDisconnected = true
+            connected = false
+            disconnected.countDown()
+        }
+
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = HttpURLConnection.HTTP_OK
+        override fun getContentLengthLong(): Long = -1L
+        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+    }
+
+    private class BlockingReadConnection(url: URL) : HttpURLConnection(url) {
+        val readStarted = CountDownLatch(1)
+        private val disconnected = CountDownLatch(1)
+        @Volatile var wasDisconnected = false
+            private set
+
+        override fun connect() { connected = true }
+        override fun disconnect() {
+            wasDisconnected = true
+            connected = false
+            disconnected.countDown()
+        }
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = HttpURLConnection.HTTP_OK
+        override fun getContentLengthLong(): Long = -1L
+        override fun getInputStream(): InputStream = object : InputStream() {
+            override fun read(): Int {
+                readStarted.countDown()
+                if (!disconnected.await(10, TimeUnit.SECONDS)) {
+                    throw IOException("Disconnect did not unblock the response read.")
+                }
+                throw IOException("Response stream disconnected.")
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                readStarted.countDown()
+                if (!disconnected.await(10, TimeUnit.SECONDS)) {
+                    throw IOException("Disconnect did not unblock the response read.")
+                }
+                throw IOException("Response stream disconnected.")
+            }
+        }
+    }
+
+    @Test
+    fun cancellationDisconnectsSocketWhileConnectIsBlocked() = runBlocking {
+        withFixture { context ->
+            supervisorScope {
+                val connection = BlockingConnectConnection(URL(TEST_URL))
+                val attempt = async(Dispatchers.IO) {
+                    JarvisLocalModelManager.downloadArtifact(context, spec("pending".toByteArray()), { connection })
+                }
+                assertTrue("Download never entered connect().", connection.connectStarted.await(5, TimeUnit.SECONDS))
+                attempt.cancel()
+                attempt.join()
+                assertTrue("Cancellation did not disconnect the in-flight socket.", connection.wasDisconnected)
+                assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+            }
+        }
+    }
+
+    @Test
+    fun cancellationDisconnectsSocketWhileResponseReadIsBlocked() = runBlocking {
+        withFixture { context ->
+            supervisorScope {
+                val bytes = "pending-response-body".toByteArray()
+                val connection = BlockingReadConnection(URL(TEST_URL))
+                val attempt = async(Dispatchers.IO) {
+                    JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { connection })
+                }
+                assertTrue("Download never entered the response read.", connection.readStarted.await(5, TimeUnit.SECONDS))
+                attempt.cancel()
+                attempt.join()
+                assertTrue("Cancellation did not disconnect the response stream.", connection.wasDisconnected)
+                assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+                assertTrue("An unverified partial should remain resumable.", partialFile(context).exists())
+            }
         }
     }
 
