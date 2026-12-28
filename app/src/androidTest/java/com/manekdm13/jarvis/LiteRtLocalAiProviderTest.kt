@@ -42,6 +42,8 @@ class LiteRtLocalAiProviderTest {
             assertEquals(LocalModelStatus.FAILED, provider.status)
 
             provider.shutdown()
+            // A late completion callback from the disposed Activity must be harmless.
+            provider.unloadEngine()
             val afterShutdown = runCatching { provider.generate("This provider is disposed.") }.exceptionOrNull()
             assertTrue(afterShutdown?.message.orEmpty().contains("lifecycle has already been shut down"))
         } finally {
