@@ -40,7 +40,7 @@ class LiteRtCancellationStabilityTest {
                 provider.generate(longPrompt)
             }
             withTimeout(15_000) {
-                while (!provider.isNativeInferenceActiveForDiagnostics()) {
+                while (!provider.hasNativeInferenceProducedContentForDiagnostics()) {
                     check(request.isActive) {
                         "The inference request completed before native streaming became active."
                     }
@@ -50,6 +50,9 @@ class LiteRtCancellationStabilityTest {
             // Verify the native stream remains live immediately before cancelling.
             check(provider.isNativeInferenceActiveForDiagnostics()) {
                 "Native streaming completed before the cancellation probe."
+            }
+            check(provider.hasNativeInferenceProducedContentForDiagnostics()) {
+                "The model did not emit content before the cancellation probe."
             }
             request.cancelAndJoin()
             check(request.isCancelled) { "The request was not cancelled while native streaming was active." }
