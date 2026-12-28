@@ -171,7 +171,7 @@ internal class JarvisOwnerApprovalSigner {
             // credential-only prompt confirms the configured screen lock.
             val approvalBytes = JarvisOwnerApprovalCanonicalizer.approvalBytes(unsigned)
 
-            val executor: Executor = activity.mainExecutor
+            val executor: Executor = ContextCompat.getMainExecutor(activity)
             val prompt = deviceCredentialPrompt(
                 activity,
                 "Sign JARVIS execution approval",
