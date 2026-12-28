@@ -30,6 +30,9 @@ class LiteRtLocalAiProviderTest {
         val context = IsolatedAppContext(base, isolatedFilesDir)
         val provider = LiteRtLocalAiProvider(context)
         try {
+            // Releasing resident model resources must not release the Activity's
+            // provider lease; later Offline-only turns must be able to reload it.
+            provider.unloadEngine()
             assertFalse(provider.isModelInstalled())
             assertEquals(LocalModelStatus.NOT_DOWNLOADED, provider.status)
 
