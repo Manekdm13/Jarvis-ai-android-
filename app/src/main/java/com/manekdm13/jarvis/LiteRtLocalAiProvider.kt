@@ -454,44 +454,62 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         pendingConversationCompletion = null
     }
 
+    /**
+     * Unloads the resident native model to return physical RAM to Android while
+     * keeping this provider lifecycle lease alive. The same Activity can load
+     * the model again later when the owner switches back to Offline-only.
+     */
+    suspend fun unloadEngine() {
+        lock.withLock {
+            closeEngineResourcesLocked()
+        }
+    }
+
+    /**
+     * Releases this provider lifecycle. Only the final provider lease may close
+     * the process-wide native runtime; a recreated Activity keeps it alive.
+     */
     suspend fun shutdown() {
-        // A disposed Activity only releases its own lease. Keep the native engine
-        // warm while a replacement Activity/provider still owns the runtime.
         if (!providerLease.release()) return
         lock.withLock {
             // Another Activity may have acquired a lease while this coroutine
             // was waiting for the native-operation lock. Recheck after obtaining
             // that lock so its active provider keeps the shared engine resident.
             if (LiteRtLmProcessRuntime.providerLeases.hasActiveProviders) return@withLock
-            withContext(inferenceDispatcher) {
-                val pending = pendingConversation
-                if (pending != null) {
-                    val completion = checkNotNull(pendingConversationCompletion)
-                    if (!completion.isCompleted) {
-                        pending.cancelProcess()
-                        val completed = withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
-                            completion.await()
-                            true
-                        } ?: false
-                        check(completed) {
-                            "Native inference cancellation is not yet confirmed. The local engine remains open to avoid unsafe cleanup."
-                        }
-                    }
-                    pending.close()
-                    pendingConversation = null
-                    pendingConversationCompletion = null
-                }
+            closeEngineResourcesLocked()
+        }
+    }
 
-                val currentEngine = engine
-                currentEngine?.close()
-                engine = null
-                LiteRtLmProcessRuntime.engineModelPath = null
-                activeBackend = null
-                currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
-                    LocalModelStatus.READY
-                } else {
-                    LocalModelStatus.NOT_DOWNLOADED
+    /** Must be called while holding the process-wide operation lock. */
+    private suspend fun closeEngineResourcesLocked() {
+        withContext(inferenceDispatcher) {
+            val pending = pendingConversation
+            if (pending != null) {
+                val completion = checkNotNull(pendingConversationCompletion)
+                if (!completion.isCompleted) {
+                    pending.cancelProcess()
+                    val completed = withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
+                        completion.await()
+                        true
+                    } ?: false
+                    check(completed) {
+                        "Native inference cancellation is not yet confirmed. The local engine remains open to avoid unsafe cleanup."
+                    }
                 }
+                pending.close()
+                pendingConversation = null
+                pendingConversationCompletion = null
+            }
+
+            val currentEngine = engine
+            currentEngine?.close()
+            engine = null
+            LiteRtLmProcessRuntime.engineModelPath = null
+            activeBackend = null
+            currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
+                LocalModelStatus.READY
+            } else {
+                LocalModelStatus.NOT_DOWNLOADED
             }
         }
     }
