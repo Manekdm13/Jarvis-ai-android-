@@ -200,6 +200,10 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         }
 
         return lock.withLock {
+            // A request can pass the fast check above and then wait behind shutdown.
+            // Recheck after acquiring the shared lock so a disposed provider cannot
+            // recreate the native engine after its final lease was released.
+            check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
             currentStatus = if (engine == null) LocalModelStatus.LOADING else LocalModelStatus.BUSY
             try {
                 val answer = withContext(inferenceDispatcher) {
