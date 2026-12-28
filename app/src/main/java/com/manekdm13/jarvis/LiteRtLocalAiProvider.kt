@@ -57,6 +57,9 @@ internal class LiteRtLmProviderLeaseRegistry {
         return Lease(this)
     }
 
+    val hasActiveProviders: Boolean
+        get() = synchronized(lock) { activeProviders > 0 }
+
     private fun release(): Boolean = synchronized(lock) {
         check(activeProviders > 0) { "LiteRT provider lease count became inconsistent." }
         activeProviders--
@@ -460,6 +463,10 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         // warm while a replacement Activity/provider still owns the runtime.
         if (!providerLease.release()) return
         lock.withLock {
+            // Another Activity may have acquired a lease while this coroutine
+            // was waiting for the native-operation lock. Recheck after obtaining
+            // that lock so its active provider keeps the shared engine resident.
+            if (LiteRtLmProcessRuntime.providerLeases.hasActiveProviders) return@withLock
             withContext(inferenceDispatcher) {
                 val pending = pendingConversation
                 if (pending != null) {
