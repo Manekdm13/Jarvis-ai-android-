@@ -41,11 +41,23 @@ class JarvisLaunchTest {
 
     @Test
     fun settingsIsReachableFromHeaderOnNarrowScreens() {
-        composeRule.onNodeWithText("⚙ Settings").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
-        composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
-        composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val previousMode = JarvisAiModePreferences.current(context)
+        try {
+            composeRule.onNodeWithText("⚙ Settings").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
+            composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
+
+            // Gateway diagnostics are intentionally disabled in Offline-only.
+            // Select Auto explicitly to verify the online-only settings affordance.
+            composeRule.onNodeWithText("AI mode:", substring = true).performClick()
+            composeRule.onNodeWithText("Auto (quality-first, local fallback)").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
+        } finally {
+            JarvisAiModePreferences.save(context, previousMode)
+        }
     }
 
     @Test
