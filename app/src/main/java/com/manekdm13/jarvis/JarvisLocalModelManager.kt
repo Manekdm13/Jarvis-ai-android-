@@ -2,7 +2,6 @@ package com.manekdm13.jarvis
 
 import android.content.Context
 import android.os.StatFs
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -292,7 +291,9 @@ internal object JarvisLocalModelManager {
             onCancelling = true,
             invokeImmediately = true
         ) { cause ->
-            if (cause is CancellationException) {
+            if (cause != null) {
+                // Disconnect on cancellation or exceptional completion. A failed
+                // parent job must not leave a blocking socket alive either.
                 activeConnections.forEach { active -> runCatching { active.disconnect() } }
             }
         }
