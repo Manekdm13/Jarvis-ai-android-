@@ -58,6 +58,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         else LocalModelStatus.NOT_DOWNLOADED
     @Volatile private var modelIntegrityVerified = false
     @Volatile private var latestDecodedTokenCount: Int? = null
+    @Volatile private var nativeStreamActive: Boolean = false
     @Volatile private var pendingConversation: Conversation? = null
     @Volatile private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
 
@@ -74,6 +75,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
 
     /** Number of tokens decoded by the latest completed local turn, when available. */
     fun lastDecodedTokenCountForDiagnostics(): Int? = latestDecodedTokenCount
+
+    /** True only while LiteRT-LM's native streaming callback is awaiting its terminal event. */
+    fun isNativeInferenceActiveForDiagnostics(): Boolean = nativeStreamActive
 
     suspend fun installModel(onProgress: (JarvisLocalModelManager.Progress) -> Unit = {}): File {
         lock.withLock {
@@ -264,7 +268,10 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 try {
                     // Use the callback API directly. The upstream Flow adapter's
                     // awaitClose cleanup is empty in LiteRT-LM 0.21.0, so cancelling
-                    // collect() alone does not cancel native inference.
+                    // collect() alone does not cancel native inference. Publish the
+                    // active state immediately before entering the native stream so
+                    // device instrumentation can prove cancellation hit live inference.
+                    nativeStreamActive = true
                     conversation.sendMessageStream(prompt, object : MessageCallback {
                         override fun onMessage(message: Message) {
                             if (!continuation.isActive) return
@@ -275,16 +282,19 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                         }
 
                         override fun onDone() {
+                            nativeStreamActive = false
                             callbackFinished.complete(Unit)
                             if (continuation.isActive) continuation.resume(Unit)
                         }
 
                         override fun onError(throwable: Throwable) {
+                            nativeStreamActive = false
                             callbackFinished.complete(Unit)
                             if (continuation.isActive) continuation.resumeWithException(throwable)
                         }
                     })
                 } catch (error: Throwable) {
+                    nativeStreamActive = false
                     callbackFinished.complete(Unit)
                     if (continuation.isActive) continuation.resumeWithException(error)
                 }
