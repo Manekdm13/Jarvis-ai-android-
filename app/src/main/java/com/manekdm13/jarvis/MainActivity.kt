@@ -1901,7 +1901,7 @@ private fun JarvisApp(
                                             throw cancelled
                                         } catch (error: Exception) {
                                             localModelQualificationReport =
-                                                "On-device qualification could not complete: ${error.message ?: "unknown local runtime error"}"
+                                                "Local inference smoke test could not complete: ${error.message ?: "unknown local runtime error"}"
                                         } finally {
                                             localModelQualifying = false
                                         }
