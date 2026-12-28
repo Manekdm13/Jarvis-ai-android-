@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
@@ -7,6 +8,7 @@ import android.provider.DocumentsContract
 import android.content.Intent
 import android.os.Build
 
+@SuppressLint("Recycle") // Every ContentResolver Cursor is enclosed in use{} and closed on all exits.
 object JarvisPersonalLibrary {
     fun scanGallery(context: Context, limit: Int = 250): String {
         val resolver = context.contentResolver
