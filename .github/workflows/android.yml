@@ -213,8 +213,8 @@ jobs:
           grep -Fq 'android:label="@string/app_name"' app/src/main/AndroidManifest.xml
           grep -Fq '<string name="app_name">JARVIS 3.0</string>' app/src/main/res/values/strings.xml
           grep -Fq 'android:icon="@mipmap/ic_launcher"' app/src/main/AndroidManifest.xml
-          test -s app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
-          test -s app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          test -s app/src/main/res/mipmap-anydpi/ic_launcher.xml
+          test -s app/src/main/res/mipmap-anydpi/ic_launcher_round.xml
           echo "Verified package, version 0.3.3 (code $CODE), 21-section UI, and copy-reply UI."
 
   emulator-smoke-test:
