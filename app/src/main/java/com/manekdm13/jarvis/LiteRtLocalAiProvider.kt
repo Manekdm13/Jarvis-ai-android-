@@ -59,6 +59,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     @Volatile private var modelIntegrityVerified = false
     @Volatile private var latestDecodedTokenCount: Int? = null
     @Volatile private var nativeStreamActive: Boolean = false
+    @Volatile private var nativeStreamProducedContent: Boolean = false
     @Volatile private var pendingConversation: Conversation? = null
     @Volatile private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
 
@@ -78,6 +79,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
 
     /** True only while LiteRT-LM's native streaming callback is awaiting its terminal event. */
     fun isNativeInferenceActiveForDiagnostics(): Boolean = nativeStreamActive
+
+    /** True after the current native stream has emitted at least one model-content chunk. */
+    fun hasNativeInferenceProducedContentForDiagnostics(): Boolean = nativeStreamProducedContent
 
     suspend fun installModel(onProgress: (JarvisLocalModelManager.Progress) -> Unit = {}): File {
         lock.withLock {
@@ -271,13 +275,16 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                     // collect() alone does not cancel native inference. Publish the
                     // active state immediately before entering the native stream so
                     // device instrumentation can prove cancellation hit live inference.
+                    nativeStreamProducedContent = false
                     nativeStreamActive = true
                     conversation.sendMessageStream(prompt, object : MessageCallback {
                         override fun onMessage(message: Message) {
                             if (!continuation.isActive) return
                             message.finishReason?.let { finishReason = it }
                             if (message.role == Role.MODEL) {
-                                response.append(message.toString())
+                                val chunk = message.toString()
+                                if (chunk.isNotEmpty()) nativeStreamProducedContent = true
+                                response.append(chunk)
                             }
                         }
 
