@@ -1216,7 +1216,7 @@ private fun JarvisApp(
                                 // Once the stronger online brain has answered, release any
                                 // resident on-device engine to return physical RAM to Android.
                                 if (localAiProvider.backendDescription() != "Not loaded") {
-                                    localAiProvider.shutdown()
+                                    localAiProvider.unloadEngine()
                                 }
                                 val assessment = response.capabilityAssessment
                                 val gaps = assessment?.optJSONArray("capabilityGaps")
@@ -1808,7 +1808,7 @@ private fun JarvisApp(
                                                         }
                                                     } else {
                                                         scope.launch(Dispatchers.IO) {
-                                                            runCatching { localAiProvider.shutdown() }
+                                                            runCatching { localAiProvider.unloadEngine() }
                                                         }
                                                     }
                                                 } catch (error: Exception) {
@@ -1840,7 +1840,7 @@ private fun JarvisApp(
                                             // This action is both a verification button and a repair button.
                                             // A valid existing file is reused; a corrupt file is replaced
                                             // only after the complete replacement passes its pinned SHA-256.
-                                            localAiProvider.shutdown()
+                                            localAiProvider.unloadEngine()
                                             localAiProvider.installModel { progress ->
                                                 scope.launch {
                                                     localModelProgress = progress.fraction
