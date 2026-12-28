@@ -39,7 +39,7 @@ class JarvisModelDownloadModeLockTest {
             JarvisAiModePreferences.save(context, AiMode.AUTO)
             val downloadThread = Thread {
                 try {
-                    JarvisAiModePreferences.connectOwnerInitiatedModelDownload(connection)
+                    JarvisLocalModelManager.connectOwnerInitiatedModelDownload(connection)
                 } catch (error: Throwable) {
                     workerFailure.compareAndSet(null, error)
                 }
