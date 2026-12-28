@@ -14,7 +14,10 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URL
+import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -134,6 +137,126 @@ class JarvisLocalModelDownloaderTest {
                     throw IOException("Disconnect did not promptly unblock the response read.")
                 }
                 throw IOException("Response stream disconnected.")
+            }
+        }
+    }
+
+    private class LoopbackBodyServer(
+        private val body: ByteArray,
+        private val waitForClientClose: Boolean
+    ) : AutoCloseable {
+        private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val port: Int = server.localPort
+        val accepted = CountDownLatch(1)
+        private val worker = Thread({
+            try {
+                server.accept().use { client ->
+                    client.getOutputStream().apply { write(body); flush() }
+                    accepted.countDown()
+                    if (waitForClientClose) client.getInputStream().read() else client.shutdownOutput()
+                }
+            } catch (_: IOException) {
+                // Expected when the downloader disconnects a blocked read.
+            }
+        }, "jarvis-loopback-model-server").apply { isDaemon = true; start() }
+
+        override fun close() {
+            runCatching { server.close() }
+            worker.join(2_000)
+        }
+    }
+
+    private class LoopbackSocketConnection(
+        url: URL,
+        private val port: Int,
+        private val status: Int,
+        private val declaredLength: Long,
+        private val headers: Map<String, String> = emptyMap(),
+        private val secondReadStarted: CountDownLatch? = null
+    ) : HttpURLConnection(url) {
+        @Volatile var wasDisconnected = false
+            private set
+        private var socket: Socket? = null
+        private var readCount = 0
+
+        override fun connect() {
+            socket = Socket(InetAddress.getByName("127.0.0.1"), port)
+            connected = true
+        }
+
+        override fun disconnect() {
+            wasDisconnected = true
+            connected = false
+            runCatching { socket?.close() }
+        }
+
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = status
+        override fun getContentLengthLong(): Long = declaredLength
+        override fun getHeaderField(name: String): String? =
+            headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+        override fun getInputStream(): InputStream {
+            val source = checkNotNull(socket).getInputStream()
+            return object : InputStream() {
+                private fun beforeRead() {
+                    val count = synchronized(this@LoopbackSocketConnection) {
+                        readCount += 1
+                        readCount
+                    }
+                    if (count == 2) secondReadStarted?.countDown()
+                }
+                override fun read(): Int { beforeRead(); return source.read() }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    beforeRead()
+                    return source.read(buffer, offset, length)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancellingRealSocketReadPreservesPartialAndResumeCompletesTheArtifact() = runBlocking {
+        withFixture { context ->
+            val bytes = "loopback-real-socket-resume-payload".toByteArray()
+            val prefixLength = 7
+            val blockedRead = CountDownLatch(1)
+            val firstServer = LoopbackBodyServer(bytes.copyOfRange(0, prefixLength), waitForClientClose = true)
+            val firstConnection = LoopbackSocketConnection(
+                URL(TEST_URL), firstServer.port, HttpURLConnection.HTTP_OK, bytes.size.toLong(),
+                secondReadStarted = blockedRead
+            )
+            try {
+                supervisorScope {
+                    val attempt = async(Dispatchers.IO) {
+                        JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { firstConnection })
+                    }
+                    assertTrue("Loopback server did not accept the model socket.", firstServer.accepted.await(5, TimeUnit.SECONDS))
+                    assertTrue("Downloader never blocked on its second real socket read.", blockedRead.await(5, TimeUnit.SECONDS))
+                    attempt.cancel()
+                    attempt.join()
+                    assertTrue("The cancelled download job did not stop.", attempt.isCancelled)
+                }
+            } finally {
+                firstServer.close()
+            }
+
+            assertTrue("Cancellation did not close the underlying TCP socket.", firstConnection.wasDisconnected)
+            assertEquals("The received prefix must remain available for safe resume.", prefixLength.toLong(), partialFile(context).length())
+
+            val suffix = bytes.copyOfRange(prefixLength, bytes.size)
+            val resumeServer = LoopbackBodyServer(suffix, waitForClientClose = false)
+            val resumeConnection = LoopbackSocketConnection(
+                URL(TEST_URL), resumeServer.port, HttpURLConnection.HTTP_PARTIAL, suffix.size.toLong(),
+                headers = mapOf("Content-Range" to "bytes $prefixLength-${bytes.size - 1}/${bytes.size}")
+            )
+            try {
+                val installed = JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { resumeConnection })
+                assertEquals("bytes=$prefixLength-", resumeConnection.getRequestProperty("Range"))
+                assertArrayEquals(bytes, installed.readBytes())
+                assertFalse(partialFile(context).exists())
+            } finally {
+                resumeServer.close()
             }
         }
     }

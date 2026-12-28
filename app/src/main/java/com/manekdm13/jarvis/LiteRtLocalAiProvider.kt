@@ -30,11 +30,30 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal object LiteRtLmInferenceThread {
-    // Process-wide single-thread owner: Mutex alone serializes callers but does
-    // not guarantee that coroutine resumptions use the same native thread.
+    // Every LiteRT native operation is confined to one process-wide thread.
     val dispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jarvis-litertlm-native").apply { isDaemon = true }
     }.asCoroutineDispatcher()
+}
+
+/**
+ * One process-wide owner for LiteRT-LM. UI/Activity lifecycles can create
+ * multiple provider objects; they must still share one Engine, conversation,
+ * cancellation state and lock so an old Activity cannot race a new provider.
+ */
+internal object LiteRtLmProcessRuntime {
+    val operationLock = Mutex()
+
+    @Volatile var engine: Engine? = null
+    @Volatile var engineModelPath: String? = null
+    @Volatile var activeBackend: String? = null
+    @Volatile var currentStatus: LocalModelStatus = LocalModelStatus.NOT_DOWNLOADED
+    @Volatile var modelIntegrityVerified: Boolean = false
+    @Volatile var latestDecodedTokenCount: Int? = null
+    @Volatile var nativeStreamActive: Boolean = false
+    @Volatile var nativeStreamProducedContent: Boolean = false
+    @Volatile var pendingConversation: Conversation? = null
+    @Volatile var pendingConversationCompletion: CompletableDeferred<Unit>? = null
 }
 
 /**
@@ -48,20 +67,37 @@ internal object LiteRtLmInferenceThread {
 @OptIn(ExperimentalApi::class)
 internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     private val appContext = context.applicationContext
-    private val lock = Mutex()
+    private val lock = LiteRtLmProcessRuntime.operationLock
     private val inferenceDispatcher = LiteRtLmInferenceThread.dispatcher
 
-    @Volatile private var engine: Engine? = null
-    @Volatile private var activeBackend: String? = null
-    @Volatile private var currentStatus: LocalModelStatus =
-        if (JarvisLocalModelManager.isInstalled(appContext)) LocalModelStatus.VERIFICATION_REQUIRED
-        else LocalModelStatus.NOT_DOWNLOADED
-    @Volatile private var modelIntegrityVerified = false
-    @Volatile private var latestDecodedTokenCount: Int? = null
-    @Volatile private var nativeStreamActive: Boolean = false
-    @Volatile private var nativeStreamProducedContent: Boolean = false
-    @Volatile private var pendingConversation: Conversation? = null
-    @Volatile private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
+    // Delegate all provider state to the process-wide native runtime.
+    private var engine: Engine?
+        get() = LiteRtLmProcessRuntime.engine
+        set(value) { LiteRtLmProcessRuntime.engine = value }
+    private var activeBackend: String?
+        get() = LiteRtLmProcessRuntime.activeBackend
+        set(value) { LiteRtLmProcessRuntime.activeBackend = value }
+    private var currentStatus: LocalModelStatus
+        get() = LiteRtLmProcessRuntime.currentStatus
+        set(value) { LiteRtLmProcessRuntime.currentStatus = value }
+    private var modelIntegrityVerified: Boolean
+        get() = LiteRtLmProcessRuntime.modelIntegrityVerified
+        set(value) { LiteRtLmProcessRuntime.modelIntegrityVerified = value }
+    private var latestDecodedTokenCount: Int?
+        get() = LiteRtLmProcessRuntime.latestDecodedTokenCount
+        set(value) { LiteRtLmProcessRuntime.latestDecodedTokenCount = value }
+    private var nativeStreamActive: Boolean
+        get() = LiteRtLmProcessRuntime.nativeStreamActive
+        set(value) { LiteRtLmProcessRuntime.nativeStreamActive = value }
+    private var nativeStreamProducedContent: Boolean
+        get() = LiteRtLmProcessRuntime.nativeStreamProducedContent
+        set(value) { LiteRtLmProcessRuntime.nativeStreamProducedContent = value }
+    private var pendingConversation: Conversation?
+        get() = LiteRtLmProcessRuntime.pendingConversation
+        set(value) { LiteRtLmProcessRuntime.pendingConversation = value }
+    private var pendingConversationCompletion: CompletableDeferred<Unit>?
+        get() = LiteRtLmProcessRuntime.pendingConversationCompletion
+        set(value) { LiteRtLmProcessRuntime.pendingConversationCompletion = value }
 
     override val status: LocalModelStatus
         get() = JarvisLocalModelPolicy.effectiveStatus(
@@ -127,6 +163,16 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             try {
                 val answer = withContext(inferenceDispatcher) {
                     closeCompletedPendingConversation()
+                    // An isolated test context can point at a different private model path.
+                    // Close only the idle process-owned engine before switching paths.
+                    val requestedModelPath = JarvisLocalModelManager.modelFile(appContext).absolutePath
+                    if (engine != null && LiteRtLmProcessRuntime.engineModelPath != requestedModelPath) {
+                        engine?.close()
+                        engine = null
+                        LiteRtLmProcessRuntime.engineModelPath = null
+                        activeBackend = null
+                        modelIntegrityVerified = false
+                    }
                     // Hash the 1.75 GB model once per process, not before every chat turn.
                     val modelFile = if (engine == null) {
                         JarvisLocalModelManager.verifyInstalled(appContext).also {
@@ -137,7 +183,10 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                     } else {
                         JarvisLocalModelManager.modelFile(appContext)
                     }
-                    val activeEngine = engine ?: createEngine(modelFile).also { engine = it }
+                    val activeEngine = engine ?: createEngine(modelFile).also {
+                        engine = it
+                        LiteRtLmProcessRuntime.engineModelPath = modelFile.absolutePath
+                    }
                     currentStatus = LocalModelStatus.BUSY
 
                     try {
@@ -200,11 +249,13 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         // Release delegated GPU state before refreshing available memory and retrying once.
         gpuEngine.close()
         engine = null
+        LiteRtLmProcessRuntime.engineModelPath = null
         activeBackend = null
 
         return try {
             val cpuEngine = createEngine(modelFile, allowGpu = false)
             engine = cpuEngine
+            LiteRtLmProcessRuntime.engineModelPath = modelFile.absolutePath
             runConversation(cpuEngine, prompt)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -236,6 +287,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         val failedEngine = engine ?: return
         failedEngine.close()
         engine = null
+        LiteRtLmProcessRuntime.engineModelPath = null
         activeBackend = null
     }
 
@@ -385,6 +437,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 val currentEngine = engine
                 currentEngine?.close()
                 engine = null
+                LiteRtLmProcessRuntime.engineModelPath = null
                 activeBackend = null
                 currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
                     LocalModelStatus.READY

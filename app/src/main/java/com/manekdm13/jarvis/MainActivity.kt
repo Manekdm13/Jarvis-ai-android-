@@ -1734,6 +1734,15 @@ private fun JarvisApp(
                                 color = Color(0xFFB2B2B2),
                                 style = MaterialTheme.typography.bodySmall
                             )
+                            Text(
+                                if (selectedAiMode == AiMode.OFFLINE_ONLY) {
+                                    "Offline-only usage: no daily request counter or cloud/API token charge. JARVIS answers on this phone, so you can keep sending local requests while the device has enough battery, memory and thermal headroom. Each answer is bounded to 384 generated tokens with a 2,048-token context; this is a per-answer model limit, not a daily quota."
+                                } else {
+                                    "Token and billing note: Auto may use your configured online provider before falling back locally; Online-only always uses that provider. Provider token quotas or charges are separate from ChatGPT app plan limits. Choose Offline-only to avoid cloud token consumption for chat."
+                                },
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedButton(
                                     onClick = { aiModeMenuExpanded = true },
