@@ -464,7 +464,11 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
      * the model again later when the owner switches back to Offline-only.
      */
     suspend fun unloadEngine() {
+        if (providerLease.isReleased) return
         lock.withLock {
+            // Do not let a late callback from a disposed Activity unload a model
+            // now owned by a replacement Activity/provider.
+            if (providerLease.isReleased) return@withLock
             closeEngineResourcesLocked()
         }
     }
