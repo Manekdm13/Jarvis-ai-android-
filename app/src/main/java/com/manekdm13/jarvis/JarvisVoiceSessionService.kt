@@ -124,7 +124,7 @@ class JarvisVoiceSessionService : Service() {
                 createNotificationChannel()
                 val notification = buildNotification()
                 try {
-                    if (Build.VERSION.SDK_INT >= 29) {
+                    if (Build.VERSION.SDK_INT >= 30) {
                         startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                     } else {
                         startForeground(NOTIFICATION_ID, notification)
@@ -337,15 +337,14 @@ class JarvisVoiceSessionService : Service() {
     private fun publishError(message: String) = sendEvent(ACTION_ERROR, message)
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "JARVIS voice call", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Visible status and stop control while JARVIS is using the microphone."
-                    setShowBadge(false)
-                }
-            )
-        }
+        // minSdk is 26, so notification channels are always available.
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "JARVIS voice call", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Visible status and stop control while JARVIS is using the microphone."
+                setShowBadge(false)
+            }
+        )
     }
 
     private fun buildNotification(): Notification {
