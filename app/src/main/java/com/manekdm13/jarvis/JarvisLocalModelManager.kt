@@ -5,7 +5,10 @@ import android.os.StatFs
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -14,6 +17,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Installs one reviewed LiteRT-LM artifact into private app storage.
@@ -124,6 +128,8 @@ internal object JarvisLocalModelManager {
     private fun openModelDownloadResponse(
         initialUrl: URL,
         downloadedBytes: Long,
+        activeConnections: MutableSet<HttpURLConnection>,
+        downloadJob: Job,
         connectionFactory: (URL) -> HttpURLConnection
     ): HttpURLConnection {
         require(isPinnedModelDownloadUrl(initialUrl)) {
@@ -134,8 +140,12 @@ internal object JarvisLocalModelManager {
         var redirectCount = 0
         while (true) {
             val current = newDownloadConnection(currentUrl, downloadedBytes, connectionFactory)
+            activeConnections.add(current)
             try {
+                // Register before connect(): cancellation may race with socket setup.
+                downloadJob.ensureActive()
                 connectOwnerInitiatedModelDownload(current)
+                downloadJob.ensureActive()
                 val status = current.responseCode
                 if (status !in REDIRECT_STATUS_CODES) {
                     return current
@@ -155,9 +165,11 @@ internal object JarvisLocalModelManager {
                 }
 
                 current.disconnect()
+                activeConnections.remove(current)
                 currentUrl = nextUrl
                 redirectCount++
             } catch (error: Throwable) {
+                activeConnections.remove(current)
                 current.disconnect()
                 throw error
             }
@@ -207,6 +219,7 @@ internal object JarvisLocalModelManager {
         onProgress = onProgress
     )
 
+    @OptIn(InternalCoroutinesApi::class)
     internal suspend fun downloadArtifact(
         context: Context,
         spec: DownloadSpec,
@@ -269,11 +282,26 @@ internal object JarvisLocalModelManager {
             }
         }
 
+        val activeConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        val downloadJob = currentCoroutineContext().job
+        // HttpURLConnection is blocking: ensure cancellation closes sockets immediately
+        // instead of waiting for connect/read timeouts. The concurrent set includes
+        // every redirect hop and the final response stream.
+        val cancellationRegistration = downloadJob.invokeOnCompletion(
+            onCancelling = true,
+            invokeImmediately = true
+        ) { cause ->
+            if (cause is CancellationException) {
+                activeConnections.forEach { active -> runCatching { active.disconnect() } }
+            }
+        }
         var connection: HttpURLConnection? = null
         try {
             connection = openModelDownloadResponse(
                 initialUrl = URL(spec.url),
                 downloadedBytes = downloadedBytes,
+                activeConnections = activeConnections,
+                downloadJob = downloadJob,
                 connectionFactory = connectionFactory
             )
             val responseCode = connection.responseCode
@@ -372,6 +400,9 @@ internal object JarvisLocalModelManager {
             }
             throw error
         } finally {
+            cancellationRegistration.dispose()
+            activeConnections.forEach { active -> runCatching { active.disconnect() } }
+            activeConnections.clear()
             connection?.disconnect()
         }
     }
