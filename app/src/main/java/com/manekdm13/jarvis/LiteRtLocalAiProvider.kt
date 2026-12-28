@@ -41,9 +41,48 @@ internal object LiteRtLmInferenceThread {
  * multiple provider objects; they must still share one Engine, conversation,
  * cancellation state and lock so an old Activity cannot race a new provider.
  */
+/**
+ * Reference-counts provider lifecycles sharing the process-wide native engine.
+ * An Activity being recreated must not close an engine still leased by its
+ * replacement. Only the final live provider may shut the runtime down.
+ */
+internal class LiteRtLmProviderLeaseRegistry {
+    private val lock = Any()
+    private var activeProviders = 0
+
+    fun acquire(): Lease {
+        synchronized(lock) {
+            activeProviders++
+        }
+        return Lease(this)
+    }
+
+    private fun release(): Boolean = synchronized(lock) {
+        check(activeProviders > 0) { "LiteRT provider lease count became inconsistent." }
+        activeProviders--
+        activeProviders == 0
+    }
+
+    class Lease internal constructor(private val registry: LiteRtLmProviderLeaseRegistry) {
+        private val lock = Any()
+        private var released = false
+
+        val isReleased: Boolean
+            get() = synchronized(lock) { released }
+
+        /** Returns true only for the final live lease; repeated release is harmless. */
+        fun release(): Boolean = synchronized(lock) {
+            if (released) return@synchronized false
+            released = true
+            registry.release()
+        }
+    }
+}
+
 @OptIn(ExperimentalApi::class)
 internal object LiteRtLmProcessRuntime {
     val operationLock = Mutex()
+    val providerLeases = LiteRtLmProviderLeaseRegistry()
 
     @Volatile var engine: Engine? = null
     @Volatile var engineModelPath: String? = null
@@ -68,6 +107,7 @@ internal object LiteRtLmProcessRuntime {
 @OptIn(ExperimentalApi::class)
 internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     private val appContext = context.applicationContext
+    private val providerLease = LiteRtLmProcessRuntime.providerLeases.acquire()
     private val lock = LiteRtLmProcessRuntime.operationLock
     private val inferenceDispatcher = LiteRtLmInferenceThread.dispatcher
 
@@ -154,6 +194,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     }
 
     override suspend fun generate(prompt: String): String {
+        check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(prompt.length <= MAX_PROMPT_CHARS) {
             "The offline prompt is too long. Start a shorter request or reduce the conversation context."
@@ -415,6 +456,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     }
 
     suspend fun shutdown() {
+        // A disposed Activity only releases its own lease. Keep the native engine
+        // warm while a replacement Activity/provider still owns the runtime.
+        if (!providerLease.release()) return
         lock.withLock {
             withContext(inferenceDispatcher) {
                 val pending = pendingConversation
