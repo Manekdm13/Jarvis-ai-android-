@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -40,6 +41,7 @@ class JarvisTaskEngine(context: Context) {
 
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
+    @SuppressLint("ApplySharedPref") // Synchronous removal prevents legacy plaintext surviving a completed migration.
     fun load(): List<JarvisTask> = synchronized(CLAIM_LOCK) {
         val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
         loadError = null
