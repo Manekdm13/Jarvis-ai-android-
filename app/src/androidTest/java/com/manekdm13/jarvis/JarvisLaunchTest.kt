@@ -51,7 +51,7 @@ class JarvisLaunchTest {
 
             // Gateway diagnostics are intentionally disabled in Offline-only.
             // Select Auto explicitly to verify the online-only settings affordance.
-            composeRule.onNodeWithText("AI mode:", substring = true).performClick()
+            composeRule.onNodeWithText("AI mode:", substring = true).performScrollTo().performClick()
             composeRule.onNodeWithText("Auto (quality-first, local fallback)").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
