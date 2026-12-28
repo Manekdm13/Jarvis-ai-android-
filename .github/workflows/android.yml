@@ -183,6 +183,10 @@ jobs:
             app-build-attempt-*.log
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
+            app/build/reports/lint-results*.html
+            app/build/reports/lint-results*.xml
+            app/build/intermediates/lint_intermediate_text_report/**
+            app/build/intermediates/lint_vital_partial_results/**
           if-no-files-found: warn
       - name: Upload debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
