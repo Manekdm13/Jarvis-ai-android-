@@ -34,6 +34,11 @@ internal class JarvisTaskWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        // Offline-only is an app-wide network boundary, including durable workers
+        // that may have been scheduled before the user changed AI mode.
+        if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+            return@withContext Result.success()
+        }
         AiGatewayClient.configure(applicationContext)
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
         val engine = JarvisTaskEngine(applicationContext)
@@ -65,9 +70,9 @@ internal class JarvisTaskWorker(
             return@withContext if (latest?.status == JarvisTaskStatus.IN_PROGRESS) Result.retry()
             else Result.success()
         }
-        if (isStopped) {
+        if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
             engine.releaseExecutionLease(taskId, leaseToken)
-            return@withContext Result.retry()
+            return@withContext Result.success()
         }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
@@ -156,10 +161,16 @@ internal class JarvisTaskWorker(
                 .putString(KEY_STATUS, "Researching and reasoning")
                 .build())
 
+            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+                engine.releaseExecutionLease(taskId, leaseToken)
+                return@withContext Result.success()
+            }
             val result = if (targetUrl != null) {
                 // A successful read-only browser response is itself the execution receipt.
+                JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Background browser research")
                 AiGatewayClient.runWebAgent(gatewayUrl, targetUrl, researchGoal)
             } else {
+                JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Background AI task")
                 val response = AiGatewayClient.chat(gatewayUrl, prompt, "")
                 if (!JarvisTaskExecutionPolicy.isVerifiedCompletion(
                         goal = researchGoal,
@@ -180,6 +191,10 @@ internal class JarvisTaskWorker(
                 response.reply
             }
 
+            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+                engine.releaseExecutionLease(taskId, leaseToken)
+                return@withContext Result.success()
+            }
             publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS,
                 "The response has arrived. I'm saving the findings and checking that the task can be marked complete.")
             setProgress(Data.Builder()
@@ -192,10 +207,17 @@ internal class JarvisTaskWorker(
                 "The background task is complete. Here are the findings:\n\n" + result.take(MAX_STORED_RESULT_CHARS))
             Result.success()
         } catch (cancelled: CancellationException) {
-            engine.releaseExecutionLease(taskId, leaseToken)
+            if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+                engine.pauseInProgressForOffline()
+            } else {
+                engine.releaseExecutionLease(taskId, leaseToken)
+            }
             throw cancelled
         } catch (error: Exception) {
-            if (!JarvisTaskFailurePolicy.isRetryable(error)) {
+            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+                engine.pauseInProgressForOffline()
+                Result.success()
+            } else if (!JarvisTaskFailurePolicy.isRetryable(error)) {
                 val failed = engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
@@ -271,6 +293,7 @@ internal class JarvisTaskWorker(
 internal object JarvisTaskScheduler {
     fun enqueue(context: Context, taskId: String) {
         require(taskId.isNotBlank()) { "Task ID cannot be blank." }
+        JarvisAiModePreferences.requireNetworkAllowed(context, "Background AI tasks")
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -296,6 +319,23 @@ internal object JarvisTaskScheduler {
             .cancelUniqueWork(uniqueWorkName(taskId))
     }
 
+    fun cancelAll(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(TAG)
+    }
+
+    /**
+     * Offline-only is a pause boundary, not a queued-resume mode. Cancel all
+     * network workers and return in-progress entries to Planned, clearing their
+     * one-time approval and execution lease. The user must review/start them again.
+     */
+    fun pauseAllForOffline(context: Context, engine: JarvisTaskEngine): List<String> {
+        check(JarvisAiModePreferences.isOfflineOnly(context)) {
+            "Background work may only be paused through this method in Offline-only mode."
+        }
+        cancelAll(context)
+        return engine.pauseInProgressForOffline()
+    }
+
     private const val TAG = "jarvis-background-task"
 }
 
@@ -305,6 +345,11 @@ internal fun recoverInterruptedTasks(
     engine: JarvisTaskEngine,
     enqueueTask: (String) -> Unit = { taskId -> JarvisTaskScheduler.enqueue(context, taskId) }
 ): List<String> {
+    if (!JarvisAiModePreferences.allowsNetwork(context)) {
+        // The single shared pause operation cancels WorkManager and clears the
+        // approval/lease state atomically in the encrypted task ledger.
+        return JarvisTaskScheduler.pauseAllForOffline(context, engine)
+    }
     val tasks = engine.load()
     check(engine.loadError == null) {
         engine.loadError ?: "Task ledger is unavailable; refusing to schedule recovery from incomplete data."

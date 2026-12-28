@@ -224,20 +224,99 @@ test("paired-device chat sends helpful answer guidance and applies device rate l
   } finally { globalThis.fetch = original; }
 });
 
+test("technical debugging requests prefer the configured OpenAI Responses provider", async () => {
+  const original = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedHeaders;
+  let capturedBody;
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedHeaders = new Headers(init?.headers);
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({
+      id: "resp_jarvis_test",
+      model: "gpt-6.3-astra",
+      status: "completed",
+      output: [{
+        id: "msg_jarvis_test",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "I found the Kotlin defect and prepared a safe diagnosis." }]
+      }]
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({
+      message: "Please debug this Kotlin coroutine and inspect the stack trace.",
+      history: "Previous debugging context."
+    }), env({ OPENAI_API_KEY: "test-openai-key", OPENAI_MODEL: "gpt-6.3-astra" }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(data.model, "gpt-6.3-astra");
+    assert.match(data.reply, /Kotlin defect/);
+    assert.equal(capturedUrl, "https://api.openai.com/v1/responses");
+    assert.equal(capturedHeaders.get("Authorization"), "Bearer test-openai-key");
+    assert.equal(capturedBody.store, false);
+    assert.equal(capturedBody.instructions.includes("Faizan"), true);
+    assert.match(capturedBody.input, /Previous debugging context/);
+    assert.match(capturedBody.input, /stack trace/);
+  } finally { globalThis.fetch = original; }
+});
+
+test("OpenAI defaults to the lower-cost GPT-6.2 Sol model when no model override is configured", async () => {
+  const original = globalThis.fetch;
+  let capturedBody;
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({
+      id: "resp_openai_default_model_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output: [{
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Default model is configured." }]
+      }]
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({
+      message: "Please debug this Android Kotlin stack trace."
+    }), env({ OPENAI_API_KEY: "test-openai-key", OPENAI_MODEL: undefined }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(capturedBody.model, "gpt-6.2-sol");
+  } finally { globalThis.fetch = original; }
+});
+
+test("OpenAI provider health is visible only as configuration and never exposes its key", async () => {
+  const res = await gatewayFetch(new Request("https://jarvis.example/v1/health"), env({
+    OPENAI_API_KEY: "test-openai-key",
+    OPENAI_MODEL: "gpt-6.3-astra"
+  }));
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.providers.openai, true);
+  assert.equal(JSON.stringify(data).includes("test-openai-key"), false);
+  assert.ok(data.providerHealth.some(item => item.provider === "openai"));
+});
+
 test("chat is throttled by paired-device identity", async () => {
   const limitedEnv = env({ CHAT_LIMITER: { limit: async ({ key }) => ({ success: key === "device:android-ci-device" ? false : true }) } });
   const res = await gatewayFetch(request({ message: "hello" }), limitedEnv);
   assert.equal(res.status, 429);
 });
 
-test("browser research endpoint authenticates the paired Android device", async () => {
+test("web-agent endpoint rejects unsafe URL schemes before Browser Run", async () => {
   const res = await gatewayFetch(new Request("https://jarvis.example/v1/web-agent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
     body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this" })
     }), env());
   assert.equal(res.status, 400);
-  assert.match((await res.json()).error, /public HTTP or HTTPS/);
+  assert.match((await res.json()).error, /public HTTPS domain URLs/);
 });
 
 test("paired-device chat returns a provider response without a shared bearer token", async () => {
@@ -560,6 +639,28 @@ test("web-agent rejects literal public IPs before launching a browser", async ()
     }),
     env({ BROWSER: {} }));
   assert.equal(res.status, 400);
+});
+
+test("web-agent rejects non-HTTPS, private and wildcard-DNS targets before launching Browser Run", async () => {
+  for (const target of [
+    "http://example.com/",
+    "https://127.0.0.1/",
+    "https://169.254.169.254/",
+    "https://2130706433/",
+    "https://127.0.0.1.nip.io/",
+    "https://169.254.169.254.sslip.io/",
+    "https://db.internal/",
+    "https://user:pass@example.com/",
+  ]) {
+    const res = await gatewayFetch(
+      new Request("https://jarvis.example/v1/web-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: target, goal: "Read this page." })
+      }),
+      env({ BROWSER: {} }));
+    assert.equal(res.status, 400, target);
+  }
 });
 
 test("web-agent reports missing Cloudflare Browser configuration clearly", async () => {

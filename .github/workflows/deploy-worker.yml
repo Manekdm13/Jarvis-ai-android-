@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out CI-verified lease-renewal source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_ref }}
           fetch-depth: 0
@@ -75,13 +75,13 @@ jobs:
           NODE
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
       - name: Install Worker dependencies
         working-directory: worker
-        run: npm install --no-package-lock
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Test and type-check exact deployment source
         working-directory: worker

@@ -1,14 +1,14 @@
-# Owner-Biometric Tool Approval Implementation Plan
+# Owner Device-Credential Tool Approval Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Connect Android biometric owner signing to a Worker route that verifies a pinned owner key and executes only the exact signed tool/input once.
+**Goal:** Connect Android device-credential owner signing to a Worker route that verifies a pinned owner key and executes only the exact signed tool/input once.
 
 **Architecture:** Keep the Android private key in Android Keystore; add a separate exact-action envelope; pin the public JWK and owner/key IDs in Worker configuration; authenticate the Android paired device; verify the owner signature; route the exact signed proposal with only `owner:approval`; rely on D1 atomic consumption before side effects.
 
-**Tech Stack:** Kotlin, Android Keystore/BiometricPrompt, Cloudflare Workers TypeScript/WebCrypto, D1, Node test runner, GitHub Actions.
+**Tech Stack:** Kotlin, Android Keystore and BiometricPrompt DEVICE_CREDENTIAL mode, Cloudflare Workers TypeScript/WebCrypto, D1, Node test runner, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-owner-biometric-tool-approval-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-20-owner-device-credential-tool-approval-design.md`
 
 ## Global Constraints
 - Never trust a public key, owner ID, scope, tool name, or verified flag supplied outside the signed envelope and pinned Worker configuration.
@@ -63,7 +63,7 @@
 - [ ] Run route, tool registry, chat routing, device pairing tests, full Worker suite, and TypeScript type-check.
 - [ ] Commit route and tests.
 
-### Task 3: Android biometric signing and explicit approval UI
+### Task 3: Android device-credential signing and explicit approval UI
 
 **Files:**
 - Modify: `app/src/main/java/com/manekdm13/jarvis/JarvisOwnerApprovalSigner.kt`
@@ -78,7 +78,7 @@
 - [ ] Write failing tests for exact envelope fields, generated approval ID, 2-minute expiry, canonical bytes, and invalid tool/input.
 - [ ] Run Android unit tests and confirm they fail because the exact-action API does not exist.
 - [ ] Add a separate signer method; preserve the Firecracker mission signer unchanged.
-- [ ] Add an explicit confirmation dialog showing exact tool and canonical input before BiometricPrompt; cancel must create no request.
+- [ ] Add an explicit confirmation dialog showing exact tool and canonical input before a BiometricPrompt configured for DEVICE_CREDENTIAL only; cancel must create no request.
 - [ ] Post the signed envelope using existing paired-device signed headers; never put private key or bearer secrets in request body.
 - [ ] Run targeted Android unit tests, full unit suite, debug build, and emulator smoke.
 - [ ] Commit Android integration and tests.
@@ -86,7 +86,7 @@
 ### Task 4: Operational pinning guide and end-to-end verification
 
 **Files:**
-- Create: `docs/security/owner-biometric-tool-approval.md`
+- Create: `docs/security/owner-device-credential-tool-approval.md`
 - Modify: CI tests only if needed.
 
 **Interfaces:**
@@ -98,3 +98,6 @@
 - [ ] Run all relevant Worker and Android CI workflows on the feature branch.
 - [ ] Review diff for trust-boundary violations; confirm no deploy, remote migration, merge, or real external action occurred.
 - [ ] Keep PR draft until the owner explicitly authorizes any later integration/release.
+
+
+Implementation note: The active signer requires API 30+, a secure Android screen lock, hardware-backed Keystore, `AUTH_DEVICE_CREDENTIAL` for per-use authorization, the `DEVICE_CREDENTIAL`-only prompt, and a new key alias. Worker key re-pinning is an out-of-band administrator operation and remains a release gate.

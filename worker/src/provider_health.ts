@@ -1,4 +1,4 @@
-export type ProviderHealthName = "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
+export type ProviderHealthName = "openai" | "gemini" | "openrouter" | "groq" | "workers_ai" | "grok";
 
 type Statement = {
   bind(...values: unknown[]): Statement;

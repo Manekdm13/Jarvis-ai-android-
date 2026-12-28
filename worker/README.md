@@ -48,7 +48,11 @@ The model names can be overridden using the corresponding non-secret variables i
 
 ## Cloudflare Browser Run web research (default)
 
-The paired-device-authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
+The paired-device-authenticated `POST /v1/web-agent` endpoint uses Cloudflare Browser Run through the Worker `BROWSER` binding. Browser execution stays inside the Cloudflare account; no external browser-agent broker is used. The current fallback is deliberately **read-only**: it opens a public HTTPS website, extracts its title, readable text, and links, then uses the configured JARVIS model provider to answer the user's research goal. It does not click buttons, submit forms, sign in, purchase items, or change website data.
+
+Every Browser Run session is started with server-side `guardrails`: Google research is limited to Google hostnames and Cloudflare's maintained common-CDN set; a requested source page is limited to the exact target hostname, its subdomains, and the common-CDN set. The Worker also validates URLs before launch and intercepts each navigation, redirect, and page subresource, continuing only permitted HTTPS/443 requests. Local/private IP literals, local/special-use hostnames, wildcard DNS aliases commonly used to resolve to private IPs, embedded credentials, plaintext HTTP, and nonstandard ports are rejected.
+
+These controls are layered defenses, not a claim that hostname parsing by itself prevents DNS rebinding. Production qualification must verify the Browser Run platform's private-IP egress behavior and the deployed session guardrails. If the runtime cannot enforce these guardrails, the browser reader must fail closed.
 
 The binding is configured in `wrangler.toml`:
 

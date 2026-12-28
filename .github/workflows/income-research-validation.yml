@@ -4,12 +4,7 @@ on:
   push:
     branches:
       - "main"
-      - "integration/**"
-      - "feat/**"
-      - "fix/**"
-      - "docs/**"
-      - "test/**"
-      - "ci/**"
+
   pull_request:
     branches:
       - "main"
@@ -24,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-income-research-validation-${{ github.ref }}
+  group: jarvis-income-research-validation-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -36,13 +31,15 @@ jobs:
         working-directory: worker
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Install Worker dependencies
-        run: npm install --no-package-lock
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit locked Worker dependencies
+        run: npm audit --audit-level=high
       - name: Run all Worker tests
         run: npm test
       - name: Type-check Worker

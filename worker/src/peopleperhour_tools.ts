@@ -984,7 +984,7 @@ export function registerPeoplePerHourTools(
         idempotencyKey: approvedInput.idempotency_key,
         externalActionPerformed: false,
         approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
-        nextStep: "Review the entire exact input and command. Send the command to JARVIS only when ready for the Android biometric approval dialog.",
+        nextStep: "Review the entire exact input and command. Send the command to JARVIS only when ready for the Android device-lock credential approval dialog.",
       };
     },
     verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
@@ -995,7 +995,7 @@ export function registerPeoplePerHourTools(
   registry.register<ProposalInput, JsonValue>({
     name: "marketplace.peopleperhour.proposals.submit",
     version: "1.0.0",
-    description: "Submit one owner-reviewed proposal to an open PeoplePerHour project. Requires exact Android biometric approval; checks project status/currency/unit, sends a platform idempotency key, and re-reads the created proposal before confirming.",
+    description: "Submit one owner-reviewed proposal to an open PeoplePerHour project. Requires exact Android device-lock credential approval; checks project status/currency/unit, sends a platform idempotency key, and re-reads the created proposal before confirming.",
     requiredScopes: ["owner:approval"],
     timeoutMs: 35_000,
     idempotent: false,
@@ -1252,7 +1252,7 @@ export function registerPeoplePerHourTools(
           idempotencyKey: approvedInput.idempotency_key,
           externalActionPerformed: false,
           approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
-          nextStep: "Review the exact message and attached deliverable. Send the command only when ready for Android biometric approval.",
+          nextStep: "Review the exact message and attached deliverable. Send the command only when ready for Android device-lock credential approval.",
         };
       },
       verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
@@ -1263,7 +1263,7 @@ export function registerPeoplePerHourTools(
     registry.register<DeliverableInput, JsonValue>({
       name: "marketplace.peopleperhour.deliverables.submit",
       version: "1.0.0",
-      description: "Deliver a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Requires exact Android biometric owner approval, stages the artifact bytes as a message attachment, sends one idempotent WorkStream message, then re-reads the exact message to verify its text and attachment ID/name. The provider attachment bytes are not independently read back by this workflow.",
+      description: "Deliver a verified JARVIS CSV or plain-text writing artifact to an active PeoplePerHour WorkStream. Requires exact Android device-lock credential owner approval, stages the artifact bytes as a message attachment, sends one idempotent WorkStream message, then re-reads the exact message to verify its text and attachment ID/name. The provider attachment bytes are not independently read back by this workflow.",
       requiredScopes: ["owner:approval"],
       timeoutMs: 45_000,
       idempotent: false,
@@ -1432,7 +1432,7 @@ export function registerPeoplePerHourTools(
         idempotencyKey: approvedInput.idempotency_key,
         externalActionPerformed: false,
         approvalCommand: ownerApprovalCommand(tool, approvedInput as unknown as PphRecord),
-        nextStep: "Confirm the work is complete and the line items are accurate. Send the exact command only when ready for Android biometric approval.",
+        nextStep: "Confirm the work is complete and the line items are accurate. Send the exact command only when ready for Android device-lock credential approval.",
       };
     },
     verify: (_input, output) => isRecord(output) && output.provider === "peopleperhour" &&
@@ -1443,7 +1443,7 @@ export function registerPeoplePerHourTools(
   registry.register<InvoiceInput, JsonValue>({
     name: "marketplace.peopleperhour.invoices.create",
     version: "1.0.0",
-    description: "Raise one owner-approved PeoplePerHour invoice for completed WorkStream work. Requires Android biometric approval and a platform idempotency key; re-reads the invoice before confirmation.",
+    description: "Raise one owner-approved PeoplePerHour invoice for completed WorkStream work. Requires Android device-lock credential approval and a platform idempotency key; re-reads the invoice before confirmation.",
     requiredScopes: ["owner:approval"],
     timeoutMs: 35_000,
     idempotent: false,

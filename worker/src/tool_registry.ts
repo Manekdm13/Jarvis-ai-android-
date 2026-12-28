@@ -140,7 +140,7 @@ export type ExecuteToolOptions = {
   requestId?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
-  /** Set only by a trusted Worker route after verifying the owner's biometric signature. */
+  /** Set only by a trusted Worker route after verifying the pinned owner's detached signature. */
   ownerApproval?: OwnerActionApproval;
 };
 
@@ -160,7 +160,7 @@ const OWNER_APPROVAL_NAMESPACES = new Set([
  * Consequential tool names must declare owner:approval at registration time.
  * The public chat route deliberately supplies no scopes. Only a future trusted
  * owner-authenticated route may grant this scope after verifying a fresh,
- * action-bound biometric signature; model output can never grant it.
+ * action-bound owner signature; model output can never grant it.
  */
 function requiresOwnerApprovalScope(name: string, requiredScopes: readonly string[] = []): boolean {
   // An explicit owner:approval scope is itself a security declaration. It must

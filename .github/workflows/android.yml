@@ -2,8 +2,8 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    # Run the full acceptance suite on active development branches, not only main.
-    branches: [ "main", "feat/**", "fix/**", "docs/**", "test/**", "ci/**" ]
+    # Push validation runs on main; pull_request covers active development branches.
+    branches: [ "main" ]
   pull_request:
     # Run acceptance on every PR target branch. Stacked PRs may target docs, fix,
     # feature, or integration branches, so a narrow base-branch allowlist is unsafe.
@@ -19,10 +19,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Isolate each commit's acceptance run so a queued emulator from an older SHA
-  # cannot block validation of the current integration snapshot.
-  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.sha }}
-  # Never cancel active tests; commit-specific groups let independent SHAs progress.
+  # Preserve active acceptance evidence; serialize follow-up runs per PR without cancellation.
+  # Isolate acceptance per commit: an older emulator run must not queue ahead of the current head.
+  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}-${{ github.sha }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned P-256 signing dependency for signed gateway tests
         run: python3 -m pip install --user cryptography==45.0.7
       - name: Test Termux agent retry policy
@@ -66,12 +66,12 @@ jobs:
       - name: Test Android release source and signing gates
         run: python3 -m unittest discover -s tests -p 'test_android_release_gate.py' -v
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Install Worker dependencies
         working-directory: worker
-        run: npm install --no-package-lock
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test Cloudflare Worker authentication, provider fallback, and canonical missions
         working-directory: worker
         run: npm test
@@ -88,7 +88,7 @@ jobs:
         working-directory: worker
         run: npx wrangler deploy --dry-run --outdir dist
       - name: Upload compiled Worker bundle for release deployment
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-worker-bundle
           path: worker/dist/**
@@ -102,7 +102,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Exercise deterministic patch planning and fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
       - name: Install pinned signing dependency for optional live smoke
@@ -122,59 +122,70 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.0.0
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.13"
+          cache-provider: basic
       - name: Build debug APK with actionable diagnostics
         shell: bash
         run: |
           set -uo pipefail
           build_status=1
-          for attempt in 1 2 3; do
-            echo "Android build attempt $attempt/3"
-            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+          for attempt in 1 2 3 4 5; do
+            echo "Android build attempt $attempt/5"
+            attempt_log="app-build-attempt-${attempt}.log"
+            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
             build_status=${PIPESTATUS[0]}
+            cat "$attempt_log" >> app-build.log
             if [ "$build_status" -eq 0 ]; then
               break
             fi
-            # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
-            sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
-            if ! grep -Eqi '429|Too Many Requests|Could not find|Could not resolve' app-build.log || [ "$attempt" -eq 3 ]; then
+
+            # Strip terminal color codes before classifying transient repository throttling.
+            sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' "$attempt_log" > app-build-clean.log
+            if grep -Eqi '(^|[^0-9])429([^0-9]|$)|too many requests' app-build-clean.log; then
+              if [ "$attempt" -eq 5 ]; then
+                echo "Maven Central remained rate-limited after five build attempts." >&2
+                break
+              fi
+              wait_seconds=$((30 * attempt))
+              echo "Confirmed HTTP 429 from the dependency repository; retrying after ${wait_seconds} seconds."
+              sleep "$wait_seconds"
+            else
+              echo "Build failure was not classified as an HTTP 429 repository throttle; not retrying." >&2
               break
             fi
-            wait_seconds=$((20 * attempt))
-            echo "Dependency repository rate-limited this attempt; retrying after ${wait_seconds} seconds."
-            sleep "$wait_seconds"
           done
           if [ "$build_status" -ne 0 ]; then
             echo "## Android build failure details" >> "$GITHUB_STEP_SUMMARY"
-            grep -E "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to|429 Too Many Requests" app-build.log | tail -n 80 | tee -a "$GITHUB_STEP_SUMMARY" || true
+            grep -Ei "e: |error:|What went wrong:|Execution failed|Unresolved reference|Could not resolve|failed to|429 Too Many Requests" app-build.log | tail -n 100 | tee -a "$GITHUB_STEP_SUMMARY" || true
             exit "$build_status"
           fi
       - name: Upload Android build diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-android-build-diagnostics
           path: |
             app-build.log
             app-build-clean.log
+            app-build-attempt-*.log
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -203,24 +214,25 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Diagnose runner disk space
         run: |
           df -h
           df -i
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.0.0
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.13"
+          cache-provider: basic
       - name: Enable and verify KVM
         run: |
           sudo mkdir -p /etc/udev/rules.d
@@ -234,7 +246,7 @@ jobs:
 
       - name: Run JARVIS on Android emulator
         id: emulator-tests
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34
           target: google_apis
@@ -260,7 +272,7 @@ jobs:
 
       - name: Upload emulator logs and test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-emulator-diagnostics
           path: |
@@ -316,18 +328,19 @@ jobs:
       JARVIS_STORE_FILE: ${{ github.workspace }}/app/jarvis-release-signing.jks
     steps:
       - name: Check out main
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.0.0
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.13"
+          cache-provider: basic
       - name: Validate release signing secrets and materialize keystore
         shell: bash
         run: |
@@ -373,7 +386,7 @@ jobs:
           test "$PRIOR_CERT" = "$NEW_CERT"
           echo "Verified upgrade signer matches published v0.2.0; versionCode=$CODE."
       - name: Upload signed installable APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jarvis-signed-installable-apk
           path: app/build/outputs/apk/release/app-release.apk

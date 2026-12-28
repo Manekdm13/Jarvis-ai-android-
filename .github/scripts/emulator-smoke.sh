@@ -26,10 +26,20 @@ wait_for_android_boot() {
 
 wait_for_android_boot
 adb devices -l
-gradle connectedDebugAndroidTest --no-daemon --stacktrace --info
+test_status=0
+if gradle connectedDebugAndroidTest --no-daemon --stacktrace --info; then
+  printf '0\n' > artifacts/emulator/connected-debug-android-test.exit-code.txt
+else
+  test_status=$?
+  printf '%s\n' "$test_status" > artifacts/emulator/connected-debug-android-test.exit-code.txt
+  echo "connectedDebugAndroidTest failed with exit code $test_status; continuing with independent recovery qualification." >&2
+fi
 # Instrumentation can briefly reset the ADB transport; wait for online state
 # before starting the separate host-orchestrated recovery harness.
-wait_for_android_boot
+if ! wait_for_android_boot; then
+  if [ "$test_status" -ne 0 ]; then exit "$test_status"; fi
+  exit 1
+fi
 
 # Gradle's connected test task uninstalls both APKs when its run finishes.
 # Reinstall them before the host starts a fresh instrumentation session.
@@ -74,3 +84,10 @@ wait_for_android_boot
 adb shell am start -n com.manekdm13.jarvis/.MainActivity | tee artifacts/emulator/reboot-relaunch.txt
 sleep 3
 run_harness verify verifyAfterRestart artifacts/emulator/reboot-verify.txt
+
+# Recovery evidence is collected after ordinary instrumentation failures, but
+# the overall job remains failed when the primary suite did not pass.
+if [ "$test_status" -ne 0 ]; then
+  echo "Recovery qualification completed, but connectedDebugAndroidTest failed with exit code $test_status." >&2
+  exit "$test_status"
+fi

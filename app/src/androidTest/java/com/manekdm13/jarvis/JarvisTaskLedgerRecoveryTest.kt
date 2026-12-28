@@ -83,6 +83,41 @@ class JarvisTaskLedgerRecoveryTest {
     }
 
     @Test
+    fun offlineOnlyRecoveryPausesApprovedTasksInsteadOfAutoResumingThem() {
+        val preferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            android.content.Context.MODE_PRIVATE
+        )
+        val previousMode = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Offline-only pause recovery test")
+        try {
+            assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            assertTrue(engine.claimForExecution(task.id))
+            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+
+            val recovered = recoverInterruptedTasks(context, JarvisTaskEngine(context)) {
+                throw AssertionError("Offline-only recovery must not enqueue network work")
+            }
+            assertTrue(recovered.contains(task.id))
+
+            val paused = JarvisTaskEngine(context).load().first { it.id == task.id }
+            assertEquals(JarvisTaskStatus.PLANNED, paused.status)
+            assertFalse("Offline pause clears the one-time background approval", paused.approvalGranted)
+            assertEquals(
+                "Paused in Offline-only mode. Its one-time approval and execution lease were cleared; review and start it again when ready.",
+                paused.notes
+            )
+        } finally {
+            val editor = preferences.edit()
+            if (previousMode == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previousMode)
+            editor.commit()
+            engine.delete(task.id)
+        }
+    }
+
+    @Test
     fun sensitiveTaskRecoveryStillRequiresPersistedApproval() {
         val engine = JarvisTaskEngine(context)
         val task = engine.create("Send an email recovery approval test")

@@ -1403,7 +1403,7 @@ def validate(request: dict, mission: dict, *, _allow_local_execution_for_test: b
             if remaining <= 0:
                 raise WorkspaceError("Mission build-time budget exhausted before Worker dependency setup.")
             install_command = [
-                "npm", "--prefix", "worker", "install", "--no-package-lock",
+                "npm", "--prefix", "worker", "ci",
                 "--no-audit", "--no-fund", "--ignore-scripts",
             ]
             install = run(install_command, target, min(remaining, 900))

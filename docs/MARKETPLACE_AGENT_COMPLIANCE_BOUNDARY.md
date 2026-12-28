@@ -45,7 +45,7 @@ JARVIS has a provider-specific PeoplePerHour v3 adapter in the Worker. It is the
 
 Implementation rule:
 - Use the official v3 API with the owner's authorized member API key stored only as a Worker secret.
-- Keep the current lifecycle: account status and proposal-credit checks; project discovery and official detail reads; proposal preparation; exact-action biometric approval for proposal submission; wait for accepted proposal, active WorkStream, and required prefunding before work; prepare deliverable; owner approval; submit through the WorkStream; retain provider receipt; read invoice/earnings/balance.
+- Keep the current lifecycle: account status and proposal-credit checks; project discovery and official detail reads; proposal preparation; exact-action device-credential approval for proposal submission; wait for accepted proposal, active WorkStream, and required prefunding before work; prepare deliverable; owner approval; submit through the WorkStream; retain provider receipt; read invoice/earnings/balance.
 - Do not begin billable work merely because a proposal was submitted or a listing looked suitable.
 - Do not report an invoice or platform balance as cleared funds, withdrawable funds, or money received.
 - The current adapter has no qualified withdrawal/destination-verification route. Payout setup and withdrawals stay in the owner's provider interface unless PeoplePerHour documents and grants a supported API route and that route is independently qualified.

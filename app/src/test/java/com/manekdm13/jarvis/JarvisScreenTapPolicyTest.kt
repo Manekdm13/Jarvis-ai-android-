@@ -15,17 +15,24 @@ class JarvisScreenTapPolicyTest {
         clickable: Boolean = true
     ) = JarvisTapCandidate(text, description, visible, enabled, clickable)
 
-    @Test fun permitsOnlyExplicitNavigationAllowlist() {
-        listOf("Search", "Open menu", "Next result", "Back", "Home",
-            "تلاش", "مینو کھولیں", "اگلا نتیجہ", "واپس", "ہوم")
-            .forEach { assertTrue("Expected safe navigation label: $it", JarvisScreenTapPolicy.mayTap(it)) }
+    @Test fun permitsReviewedNavigationAndCommonAppSections() {
+        listOf(
+            "Search", "Menu", "Open menu", "More", "Next result", "Back", "Home",
+            "Settings", "Preferences", "Account", "Profile", "Messages", "Chats",
+            "Calls", "Contacts", "Photos", "Gallery", "Camera", "Videos", "Files",
+            "Downloads", "Documents", "Music", "Library", "Bookmarks", "Tabs",
+            "Notifications", "History", "Help", "Accessibility", "Display",
+            "Sound", "Battery", "Storage", "Bluetooth", "Wi-Fi", "Location",
+            "تلاش", "مینو کھولیں", "اگلا نتیجہ", "واپس", "ہوم", "ترتیبات", "چیٹس"
+        ).forEach { assertTrue("Expected safe navigation label: $it", JarvisScreenTapPolicy.mayTap(it)) }
     }
 
     @Test fun rejectsConsequentialAndUnknownLabelsByDefault() {
         listOf(
             "Send", "Submit", "Publish", "Delete", "Pay", "Call", "Allow",
             "Confirm", "Approve", "Share", "Continue", "Yes", "Done",
-            "Settings", "Open WhatsApp", "تصدیق", "اجازت دیں"
+            "Open WhatsApp", "Send message", "Save changes", "Delete account",
+            "تصدیق", "اجازت دیں"
         ).forEach { assertFalse("Must fail closed: $it", JarvisScreenTapPolicy.mayTap(it)) }
     }
 
