@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -70,12 +72,12 @@ class JarvisVoiceSessionService : Service() {
         val filter = android.content.IntentFilter(ACTION_QUERY_STATE).apply {
             addAction(ACTION_AI_MODE_CHANGED)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(stateQueryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(stateQueryReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            stateQueryReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -171,6 +173,7 @@ class JarvisVoiceSessionService : Service() {
         audioFocusRequest = null
     }
 
+    @SuppressLint("NewApi") // On-device recognizer creation is gated by the SDK/policy checks below.
     private fun startRecognition() {
         if (!restartGate.isActive || !audioFocusHeld || listening) return
 
