@@ -14,6 +14,23 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class LiteRtLmInferenceThreadTest {
     @Test
+    fun recreatedActivityLeaseCannotShutDownTheSharedRuntime() {
+        val registry = LiteRtLmProviderLeaseRegistry()
+        val oldActivityLease = registry.acquire()
+        val newActivityLease = registry.acquire()
+
+        // Disposing the old Activity must not close an engine still owned by
+        // the replacement Activity. Releasing one lease twice is harmless.
+        assertEquals(false, oldActivityLease.release())
+        assertEquals(false, oldActivityLease.release())
+        assertEquals(true, newActivityLease.release())
+        assertEquals(false, newActivityLease.release())
+
+        // The same process runtime can be leased again after final cleanup.
+        assertEquals(true, registry.acquire().release())
+    }
+
+    @Test
     fun nativeOperationsStayOnOneThreadAndNeverOverlap() = runBlocking {
         val active = AtomicInteger(0)
         val maximumActive = AtomicInteger(0)
