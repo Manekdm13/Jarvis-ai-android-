@@ -53,6 +53,8 @@ An explicitly started model download is allowed to continue as this one setup ex
 
 ## Routing and quality policy
 
+A fresh installation defaults to **Offline-only** so chat and background work do not contact a cloud provider or consume its API tokens unless the owner explicitly selects Auto or Online-only. An existing saved choice is preserved across upgrades. An unreadable or unrecognized saved value also fails closed to Offline-only.
+
 - **Auto:** use the stronger online gateway first when configured, preserving answer quality. If the gateway is unavailable and the verified local model is ready, fall back to on-device Qwen3. If no gateway is configured, a ready local model can answer directly.
 - **Online only:** use the configured online gateway and never load or call the local model.
 - **Offline only:** use local Qwen3 and never contact the gateway. Browser research is explicitly unavailable offline.
