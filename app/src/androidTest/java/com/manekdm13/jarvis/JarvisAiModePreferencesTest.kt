@@ -12,6 +12,31 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class JarvisAiModePreferencesTest {
     @Test
+    fun firstInstallDefaultsToOfflineOnlyAndNetworkRequiresExplicitOptIn() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            android.content.Context.MODE_PRIVATE
+        )
+        val previous = preferences.all[JarvisAiModePreferences.MODE_KEY] as? String
+        try {
+            assertTrue(preferences.edit().remove(JarvisAiModePreferences.MODE_KEY).commit())
+            assertEquals(AiMode.OFFLINE_ONLY, JarvisAiModePreferences.current(context))
+            assertFalse(JarvisAiModePreferences.allowsNetwork(context))
+
+            // Cloud use remains available only after an explicit owner selection.
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
+            assertEquals(AiMode.AUTO, JarvisAiModePreferences.current(context))
+            assertTrue(JarvisAiModePreferences.allowsNetwork(context))
+        } finally {
+            val editor = preferences.edit()
+            if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
+            editor.commit()
+        }
+    }
+
+    @Test
     fun offlineOnlyIsAPersistedNoNetworkBoundaryForScheduler() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences(
