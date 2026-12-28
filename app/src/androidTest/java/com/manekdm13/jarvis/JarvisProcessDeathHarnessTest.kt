@@ -35,6 +35,7 @@ class JarvisProcessDeathHarnessTest {
             InstrumentationRegistry.getArguments().getString("jarvisRecoveryPhase") == "prepare"
         )
 
+        val previousMode = JarvisAiModePreferences.current(context)
         val engine = JarvisTaskEngine(context)
         val workManager = WorkManager.getInstance(context)
         val task = engine.create("Host-orchestrated process death " + UUID.randomUUID())
@@ -45,6 +46,9 @@ class JarvisProcessDeathHarnessTest {
             .build()
 
         try {
+            // The host restart must exercise online-work recovery; Offline-only
+            // intentionally pauses persisted network work instead of rescheduling it.
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
             assertEquals(
                 JarvisTaskStatus.IN_PROGRESS,
                 engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)?.status
@@ -61,11 +65,13 @@ class JarvisProcessDeathHarnessTest {
                     .putString("task_id", task.id)
                     .putString("work_id", request.id.toString())
                     .putString("unique_name", uniqueName)
+                    .putString("previous_mode", previousMode.name)
                     .commit()
             )
         } catch (error: Throwable) {
             workManager.cancelUniqueWork(uniqueName)
             engine.delete(task.id)
+            JarvisAiModePreferences.save(context, previousMode)
             throw error
         }
     }
@@ -80,6 +86,9 @@ class JarvisProcessDeathHarnessTest {
         val taskId = checkpoint.getString("task_id", null)
         val expectedWorkId = checkpoint.getString("work_id", null)
         val uniqueName = checkpoint.getString("unique_name", null)
+        val previousMode = checkpoint.getString("previous_mode", AiMode.OFFLINE_ONLY.name)
+            ?.let { runCatching { AiMode.valueOf(it) }.getOrDefault(AiMode.OFFLINE_ONLY) }
+            ?: AiMode.OFFLINE_ONLY
         assertNotNull("Prepare phase must persist a task ID", taskId)
         assertNotNull("Prepare phase must persist a WorkManager ID", expectedWorkId)
         assertNotNull("Prepare phase must persist the unique work name", uniqueName)
@@ -107,6 +116,7 @@ class JarvisProcessDeathHarnessTest {
             workManager.cancelUniqueWork(savedUniqueName).result.get(10, TimeUnit.SECONDS)
             engine.delete(savedTaskId)
             checkpoint.edit().clear().commit()
+            JarvisAiModePreferences.save(context, previousMode)
         }
     }
 }
