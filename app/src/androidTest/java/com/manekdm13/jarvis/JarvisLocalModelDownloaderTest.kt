@@ -78,11 +78,14 @@ class JarvisLocalModelDownloaderTest {
         private val disconnected = CountDownLatch(1)
         @Volatile var wasDisconnected = false
             private set
+        @Volatile var connectWaitTimedOut = false
+            private set
 
         override fun connect() {
             connected = true
             connectStarted.countDown()
-            check(disconnected.await(10, TimeUnit.SECONDS)) { "Disconnect did not unblock connect()." }
+            connectWaitTimedOut = !disconnected.await(3, TimeUnit.SECONDS)
+            check(!connectWaitTimedOut) { "Disconnect did not promptly unblock connect()." }
         }
 
         override fun disconnect() {
@@ -102,6 +105,8 @@ class JarvisLocalModelDownloaderTest {
         private val disconnected = CountDownLatch(1)
         @Volatile var wasDisconnected = false
             private set
+        @Volatile var readWaitTimedOut = false
+            private set
 
         override fun connect() { connected = true }
         override fun disconnect() {
@@ -115,16 +120,18 @@ class JarvisLocalModelDownloaderTest {
         override fun getInputStream(): InputStream = object : InputStream() {
             override fun read(): Int {
                 readStarted.countDown()
-                if (!disconnected.await(10, TimeUnit.SECONDS)) {
-                    throw IOException("Disconnect did not unblock the response read.")
+                readWaitTimedOut = !disconnected.await(3, TimeUnit.SECONDS)
+                if (readWaitTimedOut) {
+                    throw IOException("Disconnect did not promptly unblock the response read.")
                 }
                 throw IOException("Response stream disconnected.")
             }
 
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                 readStarted.countDown()
-                if (!disconnected.await(10, TimeUnit.SECONDS)) {
-                    throw IOException("Disconnect did not unblock the response read.")
+                readWaitTimedOut = !disconnected.await(3, TimeUnit.SECONDS)
+                if (readWaitTimedOut) {
+                    throw IOException("Disconnect did not promptly unblock the response read.")
                 }
                 throw IOException("Response stream disconnected.")
             }
@@ -143,6 +150,7 @@ class JarvisLocalModelDownloaderTest {
                 attempt.cancel()
                 attempt.join()
                 assertTrue("Cancellation did not disconnect the in-flight socket.", connection.wasDisconnected)
+                assertFalse("The socket only disconnected after its timeout.", connection.connectWaitTimedOut)
                 assertFalse(JarvisLocalModelManager.modelFile(context).exists())
             }
         }
@@ -161,6 +169,7 @@ class JarvisLocalModelDownloaderTest {
                 attempt.cancel()
                 attempt.join()
                 assertTrue("Cancellation did not disconnect the response stream.", connection.wasDisconnected)
+                assertFalse("The response only disconnected after its timeout.", connection.readWaitTimedOut)
                 assertFalse(JarvisLocalModelManager.modelFile(context).exists())
                 assertTrue("An unverified partial should remain resumable.", partialFile(context).exists())
             }
