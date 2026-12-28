@@ -145,7 +145,7 @@ jobs:
           for attempt in 1 2 3 4 5; do
             echo "Android build attempt $attempt/5"
             attempt_log="app-build-attempt-${attempt}.log"
-            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
+            gradle testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
             build_status=${PIPESTATUS[0]}
             cat "$attempt_log" >> app-build.log
             if [ "$build_status" -eq 0 ]; then
