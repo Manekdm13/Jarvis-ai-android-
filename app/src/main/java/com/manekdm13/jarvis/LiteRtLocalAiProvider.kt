@@ -41,6 +41,7 @@ internal object LiteRtLmInferenceThread {
  * multiple provider objects; they must still share one Engine, conversation,
  * cancellation state and lock so an old Activity cannot race a new provider.
  */
+@OptIn(ExperimentalApi::class)
 internal object LiteRtLmProcessRuntime {
     val operationLock = Mutex()
 
