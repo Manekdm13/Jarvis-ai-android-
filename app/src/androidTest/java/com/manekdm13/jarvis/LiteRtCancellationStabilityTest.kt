@@ -52,11 +52,15 @@ class LiteRtCancellationStabilityTest {
                 "Native streaming completed before the cancellation probe."
             }
             request.cancelAndJoin()
+            check(request.isCancelled) { "The request was not cancelled while native streaming was active." }
 
             // shutdown() must wait for LiteRT-LM's terminal callback before it
             // closes the Conversation and then the Engine.
             withTimeout(35_000) {
                 provider.shutdown()
+            }
+            check(!provider.isNativeInferenceActiveForDiagnostics()) {
+                "Native inference still reports active after shutdown completed."
             }
         } finally {
             withTimeout(35_000) {
