@@ -35,7 +35,7 @@ class LiteRtCancellationStabilityTest {
             check(warmAnswer.isNotBlank())
 
             val longPrompt = "Write a detailed technical explanation of Android concurrency, " +
-                "resource ownership, model inference and cancellation. ".repeat(50)
+                "resource ownership, model inference and cancellation. ".repeat(20)
             val request = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                 provider.generate(longPrompt)
             }
