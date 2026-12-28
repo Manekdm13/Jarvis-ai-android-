@@ -40,6 +40,10 @@ class LiteRtLocalAiProviderTest {
             assertTrue(failure?.message.orEmpty(), failure is IllegalStateException)
             assertTrue(failure?.message.orEmpty().contains("not installed"))
             assertEquals(LocalModelStatus.FAILED, provider.status)
+
+            provider.shutdown()
+            val afterShutdown = runCatching { provider.generate("This provider is disposed.") }.exceptionOrNull()
+            assertTrue(afterShutdown?.message.orEmpty().contains("lifecycle has already been shut down"))
         } finally {
             provider.shutdown()
             isolatedFilesDir.deleteRecursively()
