@@ -448,7 +448,7 @@ class MainActivity : ComponentActivity() {
         // Recover any utterances persisted while the UI or process was detached.
         dispatchPendingVoiceEvents()
         voiceSessionActive = true
-        try { val intent = JarvisVoiceSessionService.startIntent(this); if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent) }
+        try { val intent = JarvisVoiceSessionService.startIntent(this); startForegroundService(intent) }
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
     private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
