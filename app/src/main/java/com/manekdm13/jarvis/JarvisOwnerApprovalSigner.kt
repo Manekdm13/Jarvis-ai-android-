@@ -11,6 +11,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigInteger
@@ -99,7 +100,7 @@ internal class JarvisOwnerApprovalSigner {
             val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
             signature.initSign(getOrCreateKeyPair(activity).private)
 
-            val executor: Executor = activity.mainExecutor
+            val executor: Executor = ContextCompat.getMainExecutor(activity)
             val prompt = deviceCredentialPrompt(
                 activity,
                 "Approve JARVIS tool action",
