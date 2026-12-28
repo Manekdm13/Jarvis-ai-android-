@@ -19,7 +19,7 @@ internal object JarvisAiModePreferences {
         // A missing preference is the first-install default. A present but
         // unreadable/unknown value is corruption and must never re-enable network.
         if (storedResult.isFailure) return AiMode.OFFLINE_ONLY
-        val stored = storedResult.getOrNull() ?: return AiMode.AUTO
+        val stored = storedResult.getOrNull() ?: return AiMode.OFFLINE_ONLY
         return AiMode.values().firstOrNull { it.name == stored } ?: AiMode.OFFLINE_ONLY
     }
 
