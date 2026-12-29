@@ -303,7 +303,18 @@ internal object JarvisTaskScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag(TAG)
             .build()
-        enqueueUnique(WorkManager.getInstance(context.applicationContext), taskId, request)
+        enqueueWithNetworkAdmission(context) {
+            enqueueUnique(WorkManager.getInstance(context.applicationContext), taskId, request)
+        }
+    }
+
+    /**
+     * Serialize WorkManager's short enqueue side effect with Offline-only preference
+     * commits. A check performed before building the request is not sufficient:
+     * the mode could change before WorkManager accepts it.
+     */
+    internal fun enqueueWithNetworkAdmission(context: Context, enqueue: () -> Unit) {
+        JarvisAiModePreferences.withNetworkAllowed(context, "Background AI tasks", enqueue)
     }
 
     /** Shared enqueue policy so instrumentation can verify the real unique-work path. */
