@@ -49,6 +49,54 @@ class LiteRtLmInferenceThreadTest {
     }
 
     @Test
+    fun replacementLeaseAcquiredBeforeShutdownCommitCancelsThePendingClose() {
+        val registry = LiteRtLmProviderLeaseRegistry()
+        val oldActivityLease = registry.acquire()
+        val shutdownPermit = checkNotNull(oldActivityLease.beginShutdown())
+
+        // A replacement can be created while the old Activity waits for the
+        // process operation lock. The final-close decision must see this lease.
+        val replacementLease = registry.acquire()
+        assertEquals(true, registry.hasActiveProviders)
+        assertEquals(false, shutdownPermit.commit())
+        shutdownPermit.finish()
+
+        assertEquals(false, registry.isShutdownInProgress)
+        assertEquals(true, replacementLease.release())
+    }
+
+    @Test
+    fun leaseAcquiredAfterShutdownCommitIsSerializedAsTheNextRuntimeGeneration() {
+        val registry = LiteRtLmProviderLeaseRegistry()
+        val oldActivityLease = registry.acquire()
+        val shutdownPermit = checkNotNull(oldActivityLease.beginShutdown())
+
+        // Once commit wins under the registry lock, a subsequent Activity is
+        // a new generation. Its operations must wait on the shared operation lock.
+        assertEquals(true, shutdownPermit.commit())
+        val replacementLease = registry.acquire()
+        assertEquals(true, registry.isShutdownInProgress)
+        assertEquals(true, registry.hasActiveProviders)
+
+        shutdownPermit.finish()
+        assertEquals(false, registry.isShutdownInProgress)
+        assertEquals(true, replacementLease.release())
+    }
+
+    @Test
+    fun cancelledBeforeCommitShutdownPermitDoesNotStrandTheRegistry() {
+        val registry = LiteRtLmProviderLeaseRegistry()
+        val lease = registry.acquire()
+        val shutdownPermit = checkNotNull(lease.beginShutdown())
+
+        shutdownPermit.finish()
+        val nextLease = registry.acquire()
+        val nextPermit = checkNotNull(nextLease.beginShutdown())
+        assertEquals(true, nextPermit.commit())
+        nextPermit.finish()
+    }
+
+    @Test
     fun nativeOperationsStayOnOneThreadAndNeverOverlap() = runBlocking {
         val active = AtomicInteger(0)
         val maximumActive = AtomicInteger(0)
