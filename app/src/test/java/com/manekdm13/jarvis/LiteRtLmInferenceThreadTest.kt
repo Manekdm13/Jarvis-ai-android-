@@ -84,6 +84,45 @@ class LiteRtLmInferenceThreadTest {
     }
 
     @Test
+    fun providerCreatedAfterShutdownCommitCannotEnterUntilNativeCleanupFinishes() = runBlocking {
+        val registry = LiteRtLmProviderLeaseRegistry()
+        val originalLease = registry.acquire()
+        val shutdownPermit = checkNotNull(originalLease.beginShutdown())
+        val operationLock = kotlinx.coroutines.sync.Mutex()
+        val cleanupMayFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cleanupStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val replacementOperationEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        val cleanup = async(Dispatchers.Default) {
+            operationLock.withLock {
+                assertEquals(true, shutdownPermit.commit())
+                cleanupStarted.complete(Unit)
+                cleanupMayFinish.await()
+                shutdownPermit.finish()
+            }
+        }
+        cleanupStarted.await()
+
+        val replacementLease = registry.acquire()
+        val replacementOperation = async(Dispatchers.Default) {
+            operationLock.withLock {
+                replacementOperationEntered.complete(Unit)
+            }
+        }
+
+        assertEquals(
+            "A new provider must not enter native operations while the previous generation is closing.",
+            false,
+            replacementOperationEntered.isCompleted
+        )
+        cleanupMayFinish.complete(Unit)
+        cleanup.await()
+        replacementOperation.await()
+        assertEquals(true, replacementOperationEntered.isCompleted)
+        assertEquals(true, replacementLease.release())
+    }
+
+    @Test
     fun cancelledBeforeCommitShutdownPermitDoesNotStrandTheRegistry() {
         val registry = LiteRtLmProviderLeaseRegistry()
         val lease = registry.acquire()
