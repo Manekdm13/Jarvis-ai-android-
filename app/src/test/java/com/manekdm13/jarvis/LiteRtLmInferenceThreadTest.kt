@@ -1,5 +1,7 @@
 package com.manekdm13.jarvis
 
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Message
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,6 +15,22 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 class LiteRtLmInferenceThreadTest {
+    @Test
+    fun visibleReplyContentsNeverIncludeThePrivateThinkingChannel() {
+        val message = Message.model(
+            contents = Contents.of("The user-visible answer."),
+            channels = mapOf("thought" to "Private internal reasoning must stay hidden.")
+        )
+
+        assertEquals("The user-visible answer.", message.contents.toString())
+        assertEquals("Private internal reasoning must stay hidden.", message.channels["thought"])
+        assertEquals(
+            "Stringifying only visible contents must not expose a reasoning channel.",
+            "The user-visible answer.",
+            message.contents.toString()
+        )
+    }
+
     @Test
     fun recreatedActivityLeaseCannotShutDownTheSharedRuntime() {
         val registry = LiteRtLmProviderLeaseRegistry()
