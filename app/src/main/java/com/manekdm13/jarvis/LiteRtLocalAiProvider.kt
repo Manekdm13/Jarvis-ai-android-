@@ -138,6 +138,29 @@ internal class LiteRtLmProviderLeaseRegistry {
     }
 }
 
+/**
+ * A native close failure makes the old handle unsafe to reuse. Detach the
+ * process-wide reference before calling native close, and poison the runtime
+ * if cleanup cannot be confirmed.
+ */
+internal object LiteRtNativeEngineClosePolicy {
+    fun <T : Any> detachBeforeClose(
+        engine: T?,
+        detach: () -> Unit,
+        close: (T) -> Unit,
+        onFailure: (Throwable) -> Unit
+    ) {
+        val current = engine ?: return
+        detach()
+        try {
+            close(current)
+        } catch (error: Throwable) {
+            onFailure(error)
+            throw error
+        }
+    }
+}
+
 @OptIn(ExperimentalApi::class)
 internal object LiteRtLmProcessRuntime {
     val operationLock = Mutex()
@@ -146,6 +169,7 @@ internal object LiteRtLmProcessRuntime {
     @Volatile var engine: Engine? = null
     @Volatile var engineModelPath: String? = null
     @Volatile var activeBackend: String? = null
+    @Volatile var nativeRuntimePoisoned: Boolean = false
     @Volatile var currentStatus: LocalModelStatus = LocalModelStatus.NOT_DOWNLOADED
     @Volatile var modelIntegrityVerified: Boolean = false
     @Volatile var latestDecodedTokenCount: Int? = null
@@ -200,11 +224,15 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         set(value) { LiteRtLmProcessRuntime.pendingConversationCompletion = value }
 
     override val status: LocalModelStatus
-        get() = JarvisLocalModelPolicy.effectiveStatus(
-            current = currentStatus,
-            modelInstalled = JarvisLocalModelManager.isInstalled(appContext),
-            modelIntegrityVerified = modelIntegrityVerified
-        )
+        get() = if (LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+            LocalModelStatus.FAILED
+        } else {
+            JarvisLocalModelPolicy.effectiveStatus(
+                current = currentStatus,
+                modelInstalled = JarvisLocalModelManager.isInstalled(appContext),
+                modelIntegrityVerified = modelIntegrityVerified
+            )
+        }
 
     fun isModelInstalled(): Boolean = JarvisLocalModelManager.isInstalled(appContext)
 
@@ -226,6 +254,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             // Recheck under the shared runtime lock so a released provider cannot
             // begin a new model transfer after its replacement has taken ownership.
             check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
+            check(!LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+                "The native inference runtime could not confirm engine cleanup. Restart JARVIS before using the offline model again."
+            }
             check(engine == null) { "Close the local model before replacing its model file." }
             modelIntegrityVerified = false
             currentStatus = LocalModelStatus.DOWNLOADING
@@ -269,6 +300,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             // Recheck after acquiring the shared lock so a disposed provider cannot
             // recreate the native engine after its final lease was released.
             check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
+            check(!LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+                "The native inference runtime could not confirm engine cleanup. Restart JARVIS before using the offline model again."
+            }
             currentStatus = if (engine == null) LocalModelStatus.LOADING else LocalModelStatus.BUSY
             try {
                 val answer = withContext(inferenceDispatcher) {
@@ -277,10 +311,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                     // Close only the idle process-owned engine before switching paths.
                     val requestedModelPath = JarvisLocalModelManager.modelFile(appContext).absolutePath
                     if (engine != null && LiteRtLmProcessRuntime.engineModelPath != requestedModelPath) {
-                        engine?.close()
-                        engine = null
-                        LiteRtLmProcessRuntime.engineModelPath = null
-                        activeBackend = null
+                        detachAndCloseEngine(checkNotNull(engine))
                         modelIntegrityVerified = false
                     }
                     // Hash the 1.75 GB model once per process, not before every chat turn.
@@ -356,11 +387,9 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     ): String {
         if (activeBackend != GPU_BACKEND) throw gpuFailure
 
-        // Release delegated GPU state before refreshing available memory and retrying once.
-        gpuEngine.close()
-        engine = null
-        LiteRtLmProcessRuntime.engineModelPath = null
-        activeBackend = null
+        // Detach first. If native close fails, never reuse the uncertain GPU
+        // handle or start a CPU engine beside native resources that may still live.
+        detachAndCloseEngine(gpuEngine)
 
         return try {
             val cpuEngine = createEngine(modelFile, allowGpu = false)
@@ -372,7 +401,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         } catch (responseRejected: IncompleteLocalModelResponseException) {
             throw responseRejected
         } catch (error: OutOfMemoryError) {
-            releaseFailedEngine()
+            releaseFailedEngine(error)
             throw IllegalStateException(
                 "The GPU path failed and Android did not have enough memory for the CPU fallback. " +
                     "Close memory-heavy apps, then retry. The verified model remains installed.",
@@ -393,12 +422,30 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         }
     }
 
-    private fun releaseFailedEngine() {
+    private fun releaseFailedEngine(primaryFailure: Throwable) {
         val failedEngine = engine ?: return
-        failedEngine.close()
-        engine = null
-        LiteRtLmProcessRuntime.engineModelPath = null
-        activeBackend = null
+        try {
+            detachAndCloseEngine(failedEngine)
+        } catch (closeFailure: Throwable) {
+            // Preserve the original CPU failure while retaining cleanup evidence.
+            primaryFailure.addSuppressed(closeFailure)
+        }
+    }
+
+    private fun detachAndCloseEngine(engineToClose: Engine) {
+        LiteRtNativeEngineClosePolicy.detachBeforeClose(
+            engine = engineToClose,
+            detach = {
+                engine = null
+                LiteRtLmProcessRuntime.engineModelPath = null
+                activeBackend = null
+            },
+            close = { it.close() },
+            onFailure = {
+                LiteRtLmProcessRuntime.nativeRuntimePoisoned = true
+                currentStatus = LocalModelStatus.FAILED
+            }
+        )
     }
 
     private suspend fun runConversation(activeEngine: Engine, prompt: String): String {
@@ -593,11 +640,12 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             }
 
             val currentEngine = engine
-            currentEngine?.close()
-            engine = null
+            if (currentEngine != null) detachAndCloseEngine(currentEngine)
             LiteRtLmProcessRuntime.engineModelPath = null
             activeBackend = null
-            currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
+            currentStatus = if (LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+                LocalModelStatus.FAILED
+            } else if (JarvisLocalModelManager.isInstalled(appContext)) {
                 LocalModelStatus.READY
             } else {
                 LocalModelStatus.NOT_DOWNLOADED
