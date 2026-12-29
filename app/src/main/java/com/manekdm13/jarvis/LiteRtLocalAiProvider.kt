@@ -428,7 +428,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             detachAndCloseEngine(failedEngine)
         } catch (closeFailure: Throwable) {
             // Preserve the original CPU failure while retaining cleanup evidence.
-            primaryFailure.addSuppressed(closeFailure)
+            if (closeFailure !== primaryFailure) primaryFailure.addSuppressed(closeFailure)
         }
     }
 
