@@ -408,13 +408,13 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 error
             )
         } catch (error: LinkageError) {
-            releaseFailedEngine()
+            releaseFailedEngine(error)
             throw IllegalStateException(
                 "A native inference library required for the CPU fallback is unavailable on this device.",
                 error
             )
         } catch (error: Exception) {
-            releaseFailedEngine()
+            releaseFailedEngine(error)
             throw IllegalStateException(
                 "The Adreno GPU path failed and the CPU fallback could not complete: ${error.message ?: "local inference failed"}",
                 error
