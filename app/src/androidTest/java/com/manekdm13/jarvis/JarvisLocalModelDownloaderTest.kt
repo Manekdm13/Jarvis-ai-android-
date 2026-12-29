@@ -300,6 +300,39 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
+    fun installedModelHashReadFailureIsRecoverableButCancellationIsPropagated() = runBlocking {
+        withFixture { context ->
+            val file = File(context.filesDir, "unreadable-installed-model")
+            file.writeBytes("placeholder".toByteArray())
+
+            val unreadableMatches = JarvisLocalModelManager.sha256Matches(
+                file,
+                "0".repeat(64)
+            ) {
+                throw IOException("simulated storage read failure")
+            }
+            assertFalse(
+                "A storage read failure must make an installed artifact unverified, not abort repair.",
+                unreadableMatches
+            )
+
+            val cancellation = CancellationException("verification cancelled")
+            var propagated = false
+            try {
+                JarvisLocalModelManager.sha256Matches(file, "0".repeat(64)) {
+                    throw cancellation
+                }
+            } catch (actual: CancellationException) {
+                propagated = actual === cancellation
+            }
+            assertTrue(
+                "Coroutine cancellation must not be converted into a recoverable hash mismatch.",
+                propagated
+            )
+        }
+    }
+
+    @Test
     fun freshDownloadVerifiesAndInstallsTheExactArtifact() = runBlocking {
         withFixture { context ->
             val bytes = "jarvis-small-test-artifact".toByteArray()
