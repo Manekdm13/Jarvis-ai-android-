@@ -314,6 +314,37 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
+    fun invalidInstalledArtifactIsRemovedBeforeReplacementDownloadToAvoidDoubleStorageRequirement() = runBlocking {
+        withFixture { context ->
+            val bytes = "replacement-model-artifact".toByteArray()
+            val destination = JarvisLocalModelManager.modelFile(context)
+            assertTrue(destination.parentFile!!.mkdirs() || destination.parentFile!!.isDirectory)
+            // Same size as the expected artifact, but not its pinned content.
+            destination.writeBytes(ByteArray(bytes.size) { 0x5a })
+            val connection = FakeConnection(URL(TEST_URL), HttpURLConnection.HTTP_OK, bytes)
+            var connectionFactoryCalled = false
+
+            val installed = JarvisLocalModelManager.downloadArtifact(
+                context,
+                spec(bytes),
+                {
+                    connectionFactoryCalled = true
+                    assertFalse(
+                        "An unverified destination must be removed before the replacement transfer starts.",
+                        destination.exists()
+                    )
+                    connection
+                }
+            )
+
+            assertTrue(connectionFactoryCalled)
+            assertTrue(connection.wasConnected)
+            assertArrayEquals(bytes, installed.readBytes())
+            assertFalse(File(installed.parentFile, installed.name + ".part").exists())
+        }
+    }
+
+    @Test
     fun explicitOwnerStartedModelDownloadIsAllowedInOfflineOnlyWhileOrdinaryNetworkRemainsBlocked() = runBlocking {
         withFixture(AiMode.OFFLINE_ONLY) { context ->
             val ordinaryNetworkError = runCatching {
