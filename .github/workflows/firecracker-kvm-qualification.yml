@@ -35,9 +35,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A new commit supersedes an older PR candidate; do not waste KVM capacity on stale heads.
+  # Preserve active guest-image and KVM qualification; do not cancel on follow-up commits.
   group: jarvis-firecracker-qualification-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   firecracker-unit-tests:
