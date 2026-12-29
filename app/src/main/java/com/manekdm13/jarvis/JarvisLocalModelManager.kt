@@ -453,8 +453,6 @@ internal object JarvisLocalModelManager {
         }
     }
 
-    private suspend fun sha256(file: File): String = sha256 { file.inputStream() }
-
     private suspend fun sha256(openInputStream: () -> java.io.InputStream): String {
         val coroutineContext = currentCoroutineContext()
         val digest = MessageDigest.getInstance("SHA-256")
