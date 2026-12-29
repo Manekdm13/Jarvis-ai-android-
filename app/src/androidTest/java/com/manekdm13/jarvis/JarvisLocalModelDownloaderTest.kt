@@ -333,6 +333,47 @@ class JarvisLocalModelDownloaderTest {
     }
 
     @Test
+    fun cancellingInstalledArtifactHashWhileReadingPropagatesAfterTheBlockedReadReturns() = runBlocking {
+        withFixture { context ->
+            val file = File(context.filesDir, "hash-cancellation-fixture")
+            file.writeBytes(ByteArray(128 * 1024))
+            val readStarted = CountDownLatch(1)
+            val allowReadToReturn = CountDownLatch(1)
+            val blockingInput = object : InputStream() {
+                override fun read(): Int {
+                    readStarted.countDown()
+                    allowReadToReturn.await(5, TimeUnit.SECONDS)
+                    return -1
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    readStarted.countDown()
+                    allowReadToReturn.await(5, TimeUnit.SECONDS)
+                    return -1
+                }
+            }
+
+            val verification = async(Dispatchers.IO) {
+                JarvisLocalModelManager.sha256Matches(file, "0".repeat(64)) { blockingInput }
+            }
+            assertTrue("Hash verification did not enter the blocking read.", readStarted.await(5, TimeUnit.SECONDS))
+            verification.cancel()
+            allowReadToReturn.countDown()
+
+            var cancellationPropagated = false
+            try {
+                verification.await()
+            } catch (_: CancellationException) {
+                cancellationPropagated = true
+            }
+            assertTrue(
+                "Cancelling a large installed-model hash must stop before verification can report a normal mismatch.",
+                cancellationPropagated
+            )
+        }
+    }
+
+    @Test
     fun freshDownloadVerifiesAndInstallsTheExactArtifact() = runBlocking {
         withFixture { context ->
             val bytes = "jarvis-small-test-artifact".toByteArray()
