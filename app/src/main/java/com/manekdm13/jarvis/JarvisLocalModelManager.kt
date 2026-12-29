@@ -232,16 +232,25 @@ internal object JarvisLocalModelManager {
         check(directory.mkdirs() || directory.isDirectory) { "Could not create the private model directory." }
 
         val partial = File(directory, destination.name + ".part")
-        if (destination.isFile && destination.length() == spec.expectedBytes &&
-            runCatching { sha256(destination) == spec.expectedSha256 }.getOrDefault(false)
-        ) {
-            // Reuse a verified installation, but never leave an old interrupted
-            // update consuming a second model-sized file in private storage.
+        // Reuse only a complete, verified installation. If the destination is
+        // present but fails either check, it is not a usable rollback candidate:
+        // remove it before reserving space for the replacement so repair does not
+        // require a second full model-sized allocation.
+        val installedModelIsVerified = destination.isFile &&
+            destination.length() == spec.expectedBytes &&
+            sha256(destination) == spec.expectedSha256
+        if (installedModelIsVerified) {
+            // Never leave an old interrupted update consuming another model-sized file.
             if (partial.exists()) {
                 check(partial.delete()) { "Could not remove a stale partial model download." }
             }
             onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
             return@withContext destination
+        }
+        if (destination.exists()) {
+            check(destination.delete() || !destination.exists()) {
+                "The existing unverified model could not be removed before repair."
+            }
         }
 
         var downloadedBytes = if (partial.isFile) partial.length() else 0L
