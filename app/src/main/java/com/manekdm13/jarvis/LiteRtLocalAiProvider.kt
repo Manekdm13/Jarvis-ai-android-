@@ -160,7 +160,12 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     fun hasNativeInferenceProducedContentForDiagnostics(): Boolean = nativeStreamProducedContent
 
     suspend fun installModel(onProgress: (JarvisLocalModelManager.Progress) -> Unit = {}): File {
+        check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
         lock.withLock {
+            // A Settings download can be queued immediately before Activity disposal.
+            // Recheck under the shared runtime lock so a released provider cannot
+            // begin a new model transfer after its replacement has taken ownership.
+            check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
             check(engine == null) { "Close the local model before replacing its model file." }
             modelIntegrityVerified = false
             currentStatus = LocalModelStatus.DOWNLOADING
