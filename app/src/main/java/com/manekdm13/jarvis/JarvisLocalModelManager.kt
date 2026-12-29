@@ -239,7 +239,7 @@ internal object JarvisLocalModelManager {
         // require a second full model-sized allocation.
         val installedModelIsVerified = destination.isFile &&
             destination.length() == spec.expectedBytes &&
-            sha256(destination) == spec.expectedSha256
+            sha256Matches(destination, spec.expectedSha256)
         if (installedModelIsVerified) {
             // Never leave an old interrupted update consuming another model-sized file.
             if (partial.exists()) {
@@ -439,9 +439,13 @@ internal object JarvisLocalModelManager {
         }
     }
 
-    private suspend fun sha256Matches(file: File, expectedSha256: String): Boolean {
+    internal suspend fun sha256Matches(
+        file: File,
+        expectedSha256: String,
+        openInputStream: () -> java.io.InputStream = { file.inputStream() }
+    ): Boolean {
         return try {
-            sha256(file) == expectedSha256
+            sha256(openInputStream) == expectedSha256
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -449,10 +453,12 @@ internal object JarvisLocalModelManager {
         }
     }
 
-    private suspend fun sha256(file: File): String {
+    private suspend fun sha256(file: File): String = sha256 { file.inputStream() }
+
+    private suspend fun sha256(openInputStream: () -> java.io.InputStream): String {
         val coroutineContext = currentCoroutineContext()
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
+        openInputStream().buffered().use { input ->
             val buffer = ByteArray(128 * 1024)
             while (true) {
                 coroutineContext.ensureActive()
