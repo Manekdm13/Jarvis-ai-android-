@@ -384,7 +384,10 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                             if (!continuation.isActive) return
                             message.finishReason?.let { finishReason = it }
                             if (message.role == Role.MODEL) {
-                                val chunk = message.toString()
+                                // LiteRT-LM exposes named channels (including Qwen3's
+                                // private thought channel) separately from visible contents.
+                                // Append only contents; never stringify or expose channels.
+                                val chunk = message.contents.toString()
                                 if (chunk.isNotEmpty()) nativeStreamProducedContent = true
                                 response.append(chunk)
                             }
