@@ -631,7 +631,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         private const val CANCEL_WAIT_TIMEOUT_MS = 15_000L
         private const val MAX_PROMPT_CHARS = 6_000
         private const val GPU_BACKEND = "GPU (Adreno/OpenCL)"
-        private const val CPU_BACKEND = "CPU (XNNPACK)"
+        private const val CPU_BACKEND = "CPU (LiteRT CPU)"
 
     }
 }
