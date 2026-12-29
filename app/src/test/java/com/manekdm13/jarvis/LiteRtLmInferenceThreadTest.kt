@@ -88,7 +88,7 @@ class LiteRtLmInferenceThreadTest {
         val registry = LiteRtLmProviderLeaseRegistry()
         val originalLease = registry.acquire()
         val shutdownPermit = checkNotNull(originalLease.beginShutdown())
-        val operationLock = kotlinx.coroutines.sync.Mutex()
+        val operationLock = LiteRtLmProcessRuntime.operationLock
         val cleanupMayFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
         val cleanupStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
         val replacementOperationEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
