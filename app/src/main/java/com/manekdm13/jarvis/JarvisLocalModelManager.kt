@@ -190,8 +190,8 @@ internal object JarvisLocalModelManager {
         check(file.isFile && file.length() == EXPECTED_BYTES) {
             "The local model is not installed or has an unexpected size."
         }
-        check(sha256(file) == EXPECTED_SHA256) {
-            "The installed model failed its SHA-256 integrity check. Re-download it from JARVIS Settings."
+        check(sha256Matches(file, EXPECTED_SHA256)) {
+            "The installed model failed its SHA-256 integrity check or could not be read. Re-download it from JARVIS Settings."
         }
         file
     }
