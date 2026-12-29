@@ -1,6 +1,8 @@
 package com.manekdm13.jarvis
 
 import android.content.Context
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Message
 import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,6 +16,18 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LiteRtLocalAiProviderTest {
+    @Test
+    fun modelMessageContentsExposeOnlyUserVisibleTextAndKeepThoughtChannelSeparate() {
+        val message = Message.model(
+            contents = Contents.of("The user-visible answer."),
+            channels = mapOf("thought" to "Private internal reasoning must stay hidden.")
+        )
+
+        assertEquals("The user-visible answer.", message.contents.toString())
+        assertEquals("Private internal reasoning must stay hidden.", message.channels["thought"])
+        assertEquals("The user-visible answer.", message.toString())
+    }
+
     private class IsolatedAppContext(
         base: Context,
         private val isolatedFilesDir: File
