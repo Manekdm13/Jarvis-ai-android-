@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import android.content.Context
 import android.os.StatFs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -261,7 +262,10 @@ internal object JarvisLocalModelManager {
 
         // A fully downloaded partial may only need final verification and installation.
         if (downloadedBytes == spec.expectedBytes) {
-            if (runCatching { sha256(partial) == spec.expectedSha256 }.getOrDefault(false)) {
+            if (sha256Matches(partial, spec.expectedSha256)) {
+                // A cancellation during the potentially multi-gigabyte hash must
+                // not cross the atomic-install boundary afterward.
+                currentCoroutineContext().ensureActive()
                 installVerifiedPartial(partial, destination)
                 onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
                 return@withContext destination
@@ -388,6 +392,7 @@ internal object JarvisLocalModelManager {
                 output.fd.sync()
             }
 
+            currentCoroutineContext().ensureActive()
             check(downloadedBytes == spec.expectedBytes) {
                 "The model download was incomplete ($downloadedBytes of $spec.expectedBytes bytes)."
             }
@@ -399,6 +404,9 @@ internal object JarvisLocalModelManager {
                 error("The downloaded model failed its SHA-256 integrity check. The file was rejected.")
             }
 
+            // Treat installation as the commit point: cancellation observed
+            // before it leaves the verified bytes resumable but not installed.
+            currentCoroutineContext().ensureActive()
             installVerifiedPartial(partial, destination)
             onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
             destination
@@ -431,16 +439,29 @@ internal object JarvisLocalModelManager {
         }
     }
 
-    private fun sha256(file: File): String {
+    private suspend fun sha256Matches(file: File, expectedSha256: String): Boolean {
+        return try {
+            sha256(file) == expectedSha256
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun sha256(file: File): String {
+        val coroutineContext = currentCoroutineContext()
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered().use { input ->
             val buffer = ByteArray(128 * 1024)
             while (true) {
+                coroutineContext.ensureActive()
                 val count = input.read(buffer)
                 if (count < 0) break
                 digest.update(buffer, 0, count)
             }
         }
+        coroutineContext.ensureActive()
         return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
     }
 }
