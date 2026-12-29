@@ -143,14 +143,14 @@ internal class LiteRtLmProviderLeaseRegistry {
  * process-wide reference before calling native close, and poison the runtime
  * if cleanup cannot be confirmed.
  */
-internal object LiteRtNativeEngineClosePolicy {
+internal object LiteRtNativeResourceClosePolicy {
     fun <T : Any> detachBeforeClose(
-        engine: T?,
+        resource: T?,
         detach: () -> Unit,
         close: (T) -> Unit,
         onFailure: (Throwable) -> Unit
     ) {
-        val current = engine ?: return
+        val current = resource ?: return
         detach()
         try {
             close(current)
@@ -433,19 +433,35 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     }
 
     private fun detachAndCloseEngine(engineToClose: Engine) {
-        LiteRtNativeEngineClosePolicy.detachBeforeClose(
-            engine = engineToClose,
+        LiteRtNativeResourceClosePolicy.detachBeforeClose(
+            resource = engineToClose,
             detach = {
                 engine = null
                 LiteRtLmProcessRuntime.engineModelPath = null
                 activeBackend = null
             },
             close = { it.close() },
-            onFailure = {
-                LiteRtLmProcessRuntime.nativeRuntimePoisoned = true
-                currentStatus = LocalModelStatus.FAILED
-            }
+            onFailure = ::markNativeRuntimePoisoned
         )
+    }
+
+    private fun detachAndCloseConversation(conversation: Conversation) {
+        LiteRtNativeResourceClosePolicy.detachBeforeClose(
+            resource = conversation,
+            detach = {
+                if (pendingConversation === conversation) {
+                    pendingConversation = null
+                    pendingConversationCompletion = null
+                }
+            },
+            close = { it.close() },
+            onFailure = ::markNativeRuntimePoisoned
+        )
+    }
+
+    private fun markNativeRuntimePoisoned(@Suppress("UNUSED_PARAMETER") failure: Throwable) {
+        LiteRtLmProcessRuntime.nativeRuntimePoisoned = true
+        currentStatus = LocalModelStatus.FAILED
     }
 
     private suspend fun runConversation(activeEngine: Engine, prompt: String): String {
@@ -557,7 +573,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 check(callbackFinished.isCompleted) {
                     "Refusing to close a LiteRT-LM conversation before native inference has stopped."
                 }
-                conversation.close()
+                detachAndCloseConversation(conversation)
             }
         }
     }
@@ -568,9 +584,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         check(completion?.isCompleted == true) {
             "A previous offline inference is still stopping. JARVIS will not start another turn until native cancellation completes."
         }
-        pending.close()
-        pendingConversation = null
-        pendingConversationCompletion = null
+        detachAndCloseConversation(pending)
     }
 
     /**
@@ -634,9 +648,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                         "Native inference cancellation is not yet confirmed. The local engine remains open to avoid unsafe cleanup."
                     }
                 }
-                pending.close()
-                pendingConversation = null
-                pendingConversationCompletion = null
+                detachAndCloseConversation(pending)
             }
 
             val currentEngine = engine
