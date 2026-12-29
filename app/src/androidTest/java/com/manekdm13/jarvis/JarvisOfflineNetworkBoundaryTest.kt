@@ -346,6 +346,75 @@ class JarvisOfflineNetworkBoundaryTest {
     }
 
     @Test
+    fun offlineModeSwitchSerializesBackgroundWorkEnqueueAndRejectsLaterScheduling() {
+        val preferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val enqueueEntered = CountDownLatch(1)
+        val releaseEnqueue = CountDownLatch(1)
+        val modeSaveFinished = CountDownLatch(1)
+        val workerFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        try {
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
+            val enqueueThread = Thread {
+                try {
+                    JarvisTaskScheduler.enqueueWithNetworkAdmission(context) {
+                        enqueueEntered.countDown()
+                        check(releaseEnqueue.await(5, TimeUnit.SECONDS)) {
+                            "Test did not release the background enqueue admission."
+                        }
+                    }
+                } catch (error: Throwable) {
+                    workerFailure.set(error)
+                }
+            }
+            enqueueThread.start()
+            assertTrue("Background enqueue admission did not start.", enqueueEntered.await(5, TimeUnit.SECONDS))
+
+            val modeSwitchThread = Thread {
+                try {
+                    JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+                } catch (error: Throwable) {
+                    workerFailure.compareAndSet(null, error)
+                } finally {
+                    modeSaveFinished.countDown()
+                }
+            }
+            modeSwitchThread.start()
+
+            assertTrue(
+                "Offline-only committed before the admitted WorkManager enqueue finished.",
+                !modeSaveFinished.await(150, TimeUnit.MILLISECONDS)
+            )
+            releaseEnqueue.countDown()
+            enqueueThread.join(5_000)
+            modeSwitchThread.join(5_000)
+            assertTrue("Offline-only mode switch did not finish.", modeSaveFinished.await(1, TimeUnit.SECONDS))
+            workerFailure.get()?.let { throw AssertionError("Background enqueue concurrency test failed.", it) }
+
+            var enqueueCalled = false
+            val rejected = runCatching {
+                JarvisTaskScheduler.enqueueWithNetworkAdmission(context) {
+                    enqueueCalled = true
+                }
+            }.exceptionOrNull()
+            assertTrue(
+                "A background WorkManager enqueue was admitted after Offline-only committed.",
+                rejected is IllegalStateException && rejected.message.orEmpty().contains("Offline-only")
+            )
+            assertFalse("Rejected background work reached the WorkManager enqueue side effect.", enqueueCalled)
+        } finally {
+            releaseEnqueue.countDown()
+            val editor = preferences.edit()
+            if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
+            editor.commit()
+        }
+    }
+
+    @Test
     fun offlineCancellationRecoversAnEnqueuedDownloadFromItsPreEnqueueToken() {
         val modePreferences = context.getSharedPreferences(
             JarvisAiModePreferences.PREFERENCES_NAME,
