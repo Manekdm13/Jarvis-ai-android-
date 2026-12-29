@@ -24,10 +24,9 @@ class LiteRtLmInferenceThreadTest {
 
         assertEquals("The user-visible answer.", message.contents.toString())
         assertEquals("Private internal reasoning must stay hidden.", message.channels["thought"])
-        assertEquals(
-            "Stringifying only visible contents must not expose a reasoning channel.",
+        assertEquals("Stringifying a Message must still exclude its separate reasoning channel.", 
             "The user-visible answer.",
-            message.contents.toString()
+            message.toString()
         )
     }
 
