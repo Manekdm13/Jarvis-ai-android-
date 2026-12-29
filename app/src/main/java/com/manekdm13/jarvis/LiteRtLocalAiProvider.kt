@@ -553,13 +553,20 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
             // the final-close decision while holding its own lock *after* this
             // provider owns operationLock. Acquisitions before commit cancel the
             // close; acquisitions after commit are a new runtime generation and
-            // cannot enter native code until this cleanup releases operationLock.
+            // cannot enter native code until cleanup and permit release complete.
             withContext(NonCancellable) {
                 lock.withLock {
-                    if (shutdownPermit.commit()) closeEngineResourcesLocked()
+                    try {
+                        if (shutdownPermit.commit()) closeEngineResourcesLocked()
+                    } finally {
+                        // Clear the registry gate before releasing operationLock:
+                        // a next-generation provider may enter immediately afterward.
+                        shutdownPermit.finish()
+                    }
                 }
             }
         } finally {
+            // Idempotent fallback for failures while acquiring the operation lock.
             shutdownPermit.finish()
         }
     }
