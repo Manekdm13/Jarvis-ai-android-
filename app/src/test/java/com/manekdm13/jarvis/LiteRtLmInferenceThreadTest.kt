@@ -104,7 +104,12 @@ class LiteRtLmInferenceThreadTest {
         cleanupStarted.await()
 
         val replacementLease = registry.acquire()
-        val replacementOperation = async(Dispatchers.Default) {
+        val replacementOperation = async(
+            start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED
+        ) {
+            // UNDISTPATCHED runs through the attempted mutex acquisition before
+            // returning, so the following assertion cannot pass merely because
+            // a background dispatcher has not scheduled this coroutine yet.
             operationLock.withLock {
                 replacementOperationEntered.complete(Unit)
             }
