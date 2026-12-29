@@ -40,4 +40,4 @@ No Colab/Hugging Face result can directly change production routing. A model mus
 - provider failover and timeout tests for online use;
 - explicit owner approval before any provider/configuration change.
 
-A benchmark pass is evidence for evaluation only. It does not grant permissions, qualify the Firecracker host, or promote a capability. JARVIS remains one central intelligence layer with the three engines sharing the same task contracts and verification gates.
+A benchmark pass is evidence for evaluation only. It does not grant permissions, qualify the Firecracker host, or promote a capability. The Qwen GGUF Android runtime decision and shared-router integration gates are documented in `docs/JARVIS_QWEN_LOCAL_RUNTIME.md`. JARVIS remains one central intelligence layer with the three engines sharing the same task contracts and verification gates.
