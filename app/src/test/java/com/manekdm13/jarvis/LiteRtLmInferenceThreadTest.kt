@@ -149,8 +149,8 @@ class LiteRtLmInferenceThreadTest {
         var thrownFailure: Throwable? = null
 
         try {
-            LiteRtNativeEngineClosePolicy.detachBeforeClose(
-                engine = engineReference,
+            LiteRtNativeResourceClosePolicy.detachBeforeClose(
+                resource = engineReference,
                 detach = { engineReference = null },
                 close = {
                     // The stale reference must already be detached before native close.
