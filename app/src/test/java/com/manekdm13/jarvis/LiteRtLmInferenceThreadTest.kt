@@ -141,6 +141,38 @@ class LiteRtLmInferenceThreadTest {
     }
 
     @Test
+    fun nativeEngineCloseFailureDetachesReferenceAndMarksRuntimeUnusable() {
+        var engineReference: Any? = Any()
+        var runtimePoisoned = false
+        var observedFailure: Throwable? = null
+        val expectedFailure = IllegalStateException("native close failed")
+        var thrownFailure: Throwable? = null
+
+        try {
+            LiteRtNativeEngineClosePolicy.detachBeforeClose(
+                engine = engineReference,
+                detach = { engineReference = null },
+                close = {
+                    // The stale reference must already be detached before native close.
+                    assertEquals(null, engineReference)
+                    throw expectedFailure
+                },
+                onFailure = { failure ->
+                    runtimePoisoned = true
+                    observedFailure = failure
+                }
+            )
+        } catch (failure: Throwable) {
+            thrownFailure = failure
+        }
+
+        assertEquals(null, engineReference)
+        assertEquals(true, runtimePoisoned)
+        assertEquals(expectedFailure, observedFailure)
+        assertEquals(expectedFailure, thrownFailure)
+    }
+
+    @Test
     fun nativeOperationsStayOnOneThreadAndNeverOverlap() = runBlocking {
         val active = AtomicInteger(0)
         val maximumActive = AtomicInteger(0)
