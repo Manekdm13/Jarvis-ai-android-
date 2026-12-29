@@ -45,35 +45,95 @@ internal object LiteRtLmInferenceThread {
 internal class LiteRtLmProviderLeaseRegistry {
     private val lock = Any()
     private var activeProviders = 0
+    private var shutdownPending = false
+    private var shutdownInProgress = false
 
-    fun acquire(): Lease {
-        synchronized(lock) {
-            activeProviders++
-        }
-        return Lease(this)
+    fun acquire(): Lease = synchronized(lock) {
+        activeProviders++
+        Lease(this)
     }
 
     val hasActiveProviders: Boolean
         get() = synchronized(lock) { activeProviders > 0 }
 
-    private fun release(): Boolean = synchronized(lock) {
+    val isShutdownInProgress: Boolean
+        get() = synchronized(lock) { shutdownInProgress }
+
+    private fun isReleased(lease: Lease): Boolean = synchronized(lock) { lease.released }
+
+    private fun decrement(lease: Lease): Boolean {
+        if (lease.released) return false
+        lease.released = true
         check(activeProviders > 0) { "LiteRT provider lease count became inconsistent." }
         activeProviders--
-        activeProviders == 0
+        return activeProviders == 0
+    }
+
+    private fun release(lease: Lease): Boolean = synchronized(lock) { decrement(lease) }
+
+    /**
+     * Reserves a possible final shutdown. A replacement lease acquired before
+     * commit invalidates the reservation; one acquired after commit belongs to
+     * the next runtime generation and is serialized by the process operation lock.
+     */
+    private fun beginShutdown(lease: Lease): ShutdownPermit? = synchronized(lock) {
+        if (!decrement(lease)) return@synchronized null
+        if (shutdownPending || shutdownInProgress) return@synchronized null
+        shutdownPending = true
+        ShutdownPermit(this)
+    }
+
+    private fun commitShutdown(): Boolean = synchronized(lock) {
+        if (!shutdownPending || shutdownInProgress) return@synchronized false
+        shutdownPending = false
+        if (activeProviders != 0) return@synchronized false
+        shutdownInProgress = true
+        true
+    }
+
+    private fun finishShutdown(attempted: Boolean, committed: Boolean) = synchronized(lock) {
+        if (committed) {
+            check(shutdownInProgress) { "LiteRT shutdown permit state became inconsistent." }
+            shutdownInProgress = false
+        } else if (!attempted) {
+            // Cancellation before commit must not leave the registry permanently reserved.
+            shutdownPending = false
+        }
     }
 
     class Lease internal constructor(private val registry: LiteRtLmProviderLeaseRegistry) {
-        private val lock = Any()
-        private var released = false
+        // Accessed only while holding the registry lock.
+        internal var released: Boolean = false
 
         val isReleased: Boolean
-            get() = synchronized(lock) { released }
+            get() = registry.isReleased(this)
 
         /** Returns true only for the final live lease; repeated release is harmless. */
-        fun release(): Boolean = synchronized(lock) {
-            if (released) return@synchronized false
-            released = true
-            registry.release()
+        fun release(): Boolean = registry.release(this)
+
+        fun beginShutdown(): ShutdownPermit? = registry.beginShutdown(this)
+    }
+
+    class ShutdownPermit internal constructor(private val registry: LiteRtLmProviderLeaseRegistry) {
+        private val stateLock = Any()
+        private var attempted = false
+        private var committed = false
+        private var finished = false
+
+        /** Commit only after the shared native-operation lock has been acquired. */
+        fun commit(): Boolean = synchronized(stateLock) {
+            if (finished) return@synchronized false
+            if (!attempted) {
+                attempted = true
+                committed = registry.commitShutdown()
+            }
+            committed
+        }
+
+        fun finish() = synchronized(stateLock) {
+            if (finished) return@synchronized
+            finished = true
+            registry.finishShutdown(attempted, committed)
         }
     }
 }
@@ -486,13 +546,21 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
      * the process-wide native runtime; a recreated Activity keeps it alive.
      */
     suspend fun shutdown() {
-        if (!providerLease.release()) return
-        lock.withLock {
-            // Another Activity may have acquired a lease while this coroutine
-            // was waiting for the native-operation lock. Recheck after obtaining
-            // that lock so its active provider keeps the shared engine resident.
-            if (LiteRtLmProcessRuntime.providerLeases.hasActiveProviders) return@withLock
-            closeEngineResourcesLocked()
+        val shutdownPermit = providerLease.beginShutdown() ?: return
+        try {
+            // Provider creation is synchronous, so lease acquisition can race
+            // with a coroutine waiting for operationLock. The registry commits
+            // the final-close decision while holding its own lock *after* this
+            // provider owns operationLock. Acquisitions before commit cancel the
+            // close; acquisitions after commit are a new runtime generation and
+            // cannot enter native code until this cleanup releases operationLock.
+            withContext(NonCancellable) {
+                lock.withLock {
+                    if (shutdownPermit.commit()) closeEngineResourcesLocked()
+                }
+            }
+        } finally {
+            shutdownPermit.finish()
         }
     }
 
