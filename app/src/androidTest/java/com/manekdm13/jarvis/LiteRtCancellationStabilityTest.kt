@@ -35,17 +35,36 @@ class LiteRtCancellationStabilityTest {
             check(warmAnswer.isNotBlank())
 
             val longPrompt = "Write a detailed technical explanation of Android concurrency, " +
-                "resource ownership, model inference and cancellation. ".repeat(50)
+                "resource ownership, model inference and cancellation. ".repeat(20)
             val request = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
                 provider.generate(longPrompt)
             }
-            delay(150)
+            withTimeout(15_000) {
+                while (!provider.isNativeInferenceActiveForDiagnostics() ||
+                    !provider.hasNativeInferenceProducedContentForDiagnostics()) {
+                    check(request.isActive) {
+                        "The inference request completed before native streaming became active."
+                    }
+                    delay(10)
+                }
+            }
+            // Verify the native stream remains live immediately before cancelling.
+            check(provider.isNativeInferenceActiveForDiagnostics()) {
+                "Native streaming completed before the cancellation probe."
+            }
+            check(provider.hasNativeInferenceProducedContentForDiagnostics()) {
+                "The model did not emit content before the cancellation probe."
+            }
             request.cancelAndJoin()
+            check(request.isCancelled) { "The request was not cancelled while native streaming was active." }
 
             // shutdown() must wait for LiteRT-LM's terminal callback before it
             // closes the Conversation and then the Engine.
             withTimeout(35_000) {
                 provider.shutdown()
+            }
+            check(!provider.isNativeInferenceActiveForDiagnostics()) {
+                "Native inference still reports active after shutdown completed."
             }
         } finally {
             withTimeout(35_000) {

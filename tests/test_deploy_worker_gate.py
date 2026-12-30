@@ -136,13 +136,21 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn("'" + table + "'", self.source)
 
-    def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
+    def test_latest_head_acceptance_workflows_cancel_superseded_pr_commits(self):
         root = WORKFLOW.parents[2]
-        for name in ("android.yml", "direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
+        for name in ("android.yml", "firecracker-kvm-qualification.yml"):
             workflow = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
-                self.assertIn("cancel-in-progress: false", workflow)
-                self.assertIn("queue: max", workflow)
+                self.assertIn("cancel-in-progress: true", workflow)
+                self.assertNotIn("queue: max", workflow)
+                self.assertIn("${{ github.event.pull_request.number || github.ref_name }}", workflow)
+                self.assertNotIn("${{ github.sha }}", workflow)
+
+    def test_direct_provider_routing_preserves_its_existing_acceptance_queue(self):
+        root = WORKFLOW.parents[2]
+        workflow = (root / ".github" / "workflows" / "direct-provider-routing.yml").read_text(encoding="utf-8")
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("queue: max", workflow)
 
     def test_optional_provider_fallbacks_are_cost_gated_by_default(self):
         wrangler = (WORKFLOW.parents[2] / "worker" / "wrangler.toml").read_text(encoding="utf-8")

@@ -2,10 +2,14 @@ package com.manekdm13.jarvis
 
 import android.content.Context
 import android.os.StatFs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -14,6 +18,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Installs one reviewed LiteRT-LM artifact into private app storage.
@@ -124,6 +129,8 @@ internal object JarvisLocalModelManager {
     private fun openModelDownloadResponse(
         initialUrl: URL,
         downloadedBytes: Long,
+        activeConnections: MutableSet<HttpURLConnection>,
+        downloadJob: Job,
         connectionFactory: (URL) -> HttpURLConnection
     ): HttpURLConnection {
         require(isPinnedModelDownloadUrl(initialUrl)) {
@@ -134,8 +141,12 @@ internal object JarvisLocalModelManager {
         var redirectCount = 0
         while (true) {
             val current = newDownloadConnection(currentUrl, downloadedBytes, connectionFactory)
+            activeConnections.add(current)
             try {
+                // Register before connect(): cancellation may race with socket setup.
+                downloadJob.ensureActive()
                 connectOwnerInitiatedModelDownload(current)
+                downloadJob.ensureActive()
                 val status = current.responseCode
                 if (status !in REDIRECT_STATUS_CODES) {
                     return current
@@ -155,9 +166,11 @@ internal object JarvisLocalModelManager {
                 }
 
                 current.disconnect()
+                activeConnections.remove(current)
                 currentUrl = nextUrl
                 redirectCount++
             } catch (error: Throwable) {
+                activeConnections.remove(current)
                 current.disconnect()
                 throw error
             }
@@ -177,8 +190,8 @@ internal object JarvisLocalModelManager {
         check(file.isFile && file.length() == EXPECTED_BYTES) {
             "The local model is not installed or has an unexpected size."
         }
-        check(sha256(file) == EXPECTED_SHA256) {
-            "The installed model failed its SHA-256 integrity check. Re-download it from JARVIS Settings."
+        check(sha256Matches(file, EXPECTED_SHA256)) {
+            "The installed model failed its SHA-256 integrity check or could not be read. Re-download it from JARVIS Settings."
         }
         file
     }
@@ -207,6 +220,7 @@ internal object JarvisLocalModelManager {
         onProgress = onProgress
     )
 
+    @OptIn(InternalCoroutinesApi::class)
     internal suspend fun downloadArtifact(
         context: Context,
         spec: DownloadSpec,
@@ -219,16 +233,25 @@ internal object JarvisLocalModelManager {
         check(directory.mkdirs() || directory.isDirectory) { "Could not create the private model directory." }
 
         val partial = File(directory, destination.name + ".part")
-        if (destination.isFile && destination.length() == spec.expectedBytes &&
-            runCatching { sha256(destination) == spec.expectedSha256 }.getOrDefault(false)
-        ) {
-            // Reuse a verified installation, but never leave an old interrupted
-            // update consuming a second model-sized file in private storage.
+        // Reuse only a complete, verified installation. If the destination is
+        // present but fails either check, it is not a usable rollback candidate:
+        // remove it before reserving space for the replacement so repair does not
+        // require a second full model-sized allocation.
+        val installedModelIsVerified = destination.isFile &&
+            destination.length() == spec.expectedBytes &&
+            sha256Matches(destination, spec.expectedSha256)
+        if (installedModelIsVerified) {
+            // Never leave an old interrupted update consuming another model-sized file.
             if (partial.exists()) {
                 check(partial.delete()) { "Could not remove a stale partial model download." }
             }
             onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
             return@withContext destination
+        }
+        if (destination.exists()) {
+            check(destination.delete() || !destination.exists()) {
+                "The existing unverified model could not be removed before repair."
+            }
         }
 
         var downloadedBytes = if (partial.isFile) partial.length() else 0L
@@ -239,7 +262,10 @@ internal object JarvisLocalModelManager {
 
         // A fully downloaded partial may only need final verification and installation.
         if (downloadedBytes == spec.expectedBytes) {
-            if (runCatching { sha256(partial) == spec.expectedSha256 }.getOrDefault(false)) {
+            if (sha256Matches(partial, spec.expectedSha256)) {
+                // A cancellation during the potentially multi-gigabyte hash must
+                // not cross the atomic-install boundary afterward.
+                currentCoroutineContext().ensureActive()
                 installVerifiedPartial(partial, destination)
                 onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
                 return@withContext destination
@@ -269,11 +295,28 @@ internal object JarvisLocalModelManager {
             }
         }
 
+        val activeConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        val downloadJob = currentCoroutineContext().job
+        // HttpURLConnection is blocking: ensure cancellation closes sockets immediately
+        // instead of waiting for connect/read timeouts. The concurrent set includes
+        // every redirect hop and the final response stream.
+        val cancellationRegistration = downloadJob.invokeOnCompletion(
+            onCancelling = true,
+            invokeImmediately = true
+        ) { cause ->
+            if (cause != null) {
+                // Disconnect on cancellation or exceptional completion. A failed
+                // parent job must not leave a blocking socket alive either.
+                activeConnections.forEach { active -> runCatching { active.disconnect() } }
+            }
+        }
         var connection: HttpURLConnection? = null
         try {
             connection = openModelDownloadResponse(
                 initialUrl = URL(spec.url),
                 downloadedBytes = downloadedBytes,
+                activeConnections = activeConnections,
+                downloadJob = downloadJob,
                 connectionFactory = connectionFactory
             )
             val responseCode = connection.responseCode
@@ -349,6 +392,7 @@ internal object JarvisLocalModelManager {
                 output.fd.sync()
             }
 
+            currentCoroutineContext().ensureActive()
             check(downloadedBytes == spec.expectedBytes) {
                 "The model download was incomplete ($downloadedBytes of $spec.expectedBytes bytes)."
             }
@@ -360,6 +404,9 @@ internal object JarvisLocalModelManager {
                 error("The downloaded model failed its SHA-256 integrity check. The file was rejected.")
             }
 
+            // Treat installation as the commit point: cancellation observed
+            // before it leaves the verified bytes resumable but not installed.
+            currentCoroutineContext().ensureActive()
             installVerifiedPartial(partial, destination)
             onProgress(Progress(spec.expectedBytes, spec.expectedBytes))
             destination
@@ -372,6 +419,9 @@ internal object JarvisLocalModelManager {
             }
             throw error
         } finally {
+            cancellationRegistration.dispose()
+            activeConnections.forEach { active -> runCatching { active.disconnect() } }
+            activeConnections.clear()
             connection?.disconnect()
         }
     }
@@ -389,16 +439,33 @@ internal object JarvisLocalModelManager {
         }
     }
 
-    private fun sha256(file: File): String {
+    internal suspend fun sha256Matches(
+        file: File,
+        expectedSha256: String,
+        openInputStream: () -> java.io.InputStream = { file.inputStream() }
+    ): Boolean {
+        return try {
+            sha256(openInputStream) == expectedSha256
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun sha256(openInputStream: () -> java.io.InputStream): String {
+        val coroutineContext = currentCoroutineContext()
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
+        openInputStream().buffered().use { input ->
             val buffer = ByteArray(128 * 1024)
             while (true) {
+                coroutineContext.ensureActive()
                 val count = input.read(buffer)
                 if (count < 0) break
                 digest.update(buffer, 0, count)
             }
         }
+        coroutineContext.ensureActive()
         return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
     }
 }

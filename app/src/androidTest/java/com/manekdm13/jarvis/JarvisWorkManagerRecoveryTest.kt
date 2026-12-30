@@ -52,6 +52,7 @@ class JarvisWorkManagerRecoveryTest {
     @Test
     fun startupRecoverySelectsOnlyPersistedInProgressTasks() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val previousMode = JarvisAiModePreferences.current(context)
         val engine = JarvisTaskEngine(context)
         // Other instrumentation tests may leave legitimate in-progress ledger
         // entries. Recovery must include them rather than assuming an empty store.
@@ -63,6 +64,8 @@ class JarvisWorkManagerRecoveryTest {
         val enqueued = mutableListOf<String>()
 
         try {
+            // Recovery scheduling is an online action; opt in explicitly for this test.
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
             engine.updateStatus(runnable.id, JarvisTaskStatus.IN_PROGRESS)
             engine.updateStatus(approval.id, JarvisTaskStatus.WAITING_FOR_APPROVAL)
 
@@ -79,6 +82,7 @@ class JarvisWorkManagerRecoveryTest {
         } finally {
             engine.delete(runnable.id)
             engine.delete(approval.id)
+            JarvisAiModePreferences.save(context, previousMode)
         }
     }
 

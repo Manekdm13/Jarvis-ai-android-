@@ -25,10 +25,12 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 
 - APK-bundled Python 3.13 runtime for bounded local tools (currently a safe arithmetic calculator), using ARM64 for the Redmi target and x86_64 for CI. No Termux or network connection is needed for these local Python operations. This does not provide offline conversational AI.
 
-## Proposed in draft PR #377 (stacked on PR #376; not yet merged)
+## Draft PR stack #377/#378 (not yet merged to main; both remain drafts)
 
 - Adds a native Kotlin LiteRT-LM provider using a pinned Qwen3-1.7B INT8 model artifact (about 1.63 GiB), manually downloaded into app-private storage with SHA-256 verification.
 - Adds Auto (quality-first online, offline-model fallback), Online-only and Offline-only chat modes. The local runtime checks total and available system RAM, tries Adreno GPU first and uses CPU fallback only when Android reports sufficient available memory; Offline-only runs on the phone and never contacts the gateway.
+- Fresh installations default to Offline-only. Auto and Online-only require an explicit owner selection; existing saved mode choices survive upgrades, and corrupt/unknown values fail closed to Offline-only.
+- PR #378 adds process-wide LiteRT engine/conversation ownership across Activity lifecycles, serialized native operations, safer cancellation ownership, and socket-level downloader cancellation/resume regression tests. Its local TCP tests do not replace live Hugging Face endpoint or Redmi device qualification.
 - Uses a 2,048-token context budget and bounded 384-token output / 128-token reasoning budgets. GPU compatibility, actual speed, memory, heat and battery use on the Redmi Note 13 4G remain unqualified.
 - Extends native phone control with approval-gated launch of any uniquely named installed app (exact launcher label or package name) and shortcuts into major Android system settings. Accessibility screen reading excludes password fields; scrolling, Back/Home, focused-field text entry and exact taps on common app sections (Settings, Chats, Contacts, Gallery, Files, Notifications, and similar navigation labels) require a separate on-screen approval. Consequential controls such as Send, Submit, Pay, Delete, Publish, Approve and permission changes remain blocked from generic taps.
 - Offline-only voice requires Android's on-device speech recognizer and refuses a network recognizer fallback; Auto prefers on-device voice recognition when available. This still requires physical-device language-pack qualification.
@@ -38,7 +40,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 
 ## Current limitations / not implemented on main
 
-- **Offline on-device conversational AI:** not implemented yet. The phone-local Python runtime foundation adds bounded local computation, not a language model. Cloudflare Workers AI is an online service and is not an offline fallback. A compatible on-device model and inference backend still need separate qualification for the Redmi Note 13 4G.
+- **Offline on-device conversational AI:** not present on `main` yet. The draft PR stack #377/#378 adds a pinned Qwen3 local model path, but it is not merged or device-qualified. The phone-local Python runtime foundation adds bounded local computation, not a language model. Cloudflare Workers AI is an online service and is not an offline fallback.
 - **Full phone control:** core navigation and approved screen interaction are implemented, but unrestricted automation is not. JARVIS can launch uniquely named installed apps, open major Android settings, navigate common app sections, inspect visible non-password text, scroll, use Back/Home/Recents/notifications/Quick Settings/power menu, and enter text in a focused non-password field after approval. Sending, submitting, publishing, deleting, paying, calling, permission changes, arbitrary gestures and per-app transactional workflows remain separate or unsupported.
 - Wake-word / always-listening service.
 - Notification summarisation is currently a local digest; AI-powered contextual notification reasoning and reply workflows are not yet implemented.

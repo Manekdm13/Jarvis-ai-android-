@@ -5,15 +5,22 @@ import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URL
+import java.net.Socket
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,6 +76,303 @@ class JarvisLocalModelDownloaderTest {
         }
     }
 
+    private class BlockingConnectConnection(url: URL) : HttpURLConnection(url) {
+        val connectStarted = CountDownLatch(1)
+        private val disconnected = CountDownLatch(1)
+        @Volatile var wasDisconnected = false
+            private set
+        @Volatile var connectWaitTimedOut = false
+            private set
+
+        override fun connect() {
+            connected = true
+            connectStarted.countDown()
+            connectWaitTimedOut = !disconnected.await(3, TimeUnit.SECONDS)
+            check(!connectWaitTimedOut) { "Disconnect did not promptly unblock connect()." }
+        }
+
+        override fun disconnect() {
+            wasDisconnected = true
+            connected = false
+            disconnected.countDown()
+        }
+
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = HttpURLConnection.HTTP_OK
+        override fun getContentLengthLong(): Long = -1L
+        override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+    }
+
+    private class BlockingReadConnection(url: URL) : HttpURLConnection(url) {
+        val readStarted = CountDownLatch(1)
+        private val disconnected = CountDownLatch(1)
+        @Volatile var wasDisconnected = false
+            private set
+        @Volatile var readWaitTimedOut = false
+            private set
+
+        override fun connect() { connected = true }
+        override fun disconnect() {
+            wasDisconnected = true
+            connected = false
+            disconnected.countDown()
+        }
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = HttpURLConnection.HTTP_OK
+        override fun getContentLengthLong(): Long = -1L
+        override fun getInputStream(): InputStream = object : InputStream() {
+            override fun read(): Int {
+                readStarted.countDown()
+                readWaitTimedOut = !disconnected.await(3, TimeUnit.SECONDS)
+                if (readWaitTimedOut) {
+                    throw IOException("Disconnect did not promptly unblock the response read.")
+                }
+                throw IOException("Response stream disconnected.")
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                readStarted.countDown()
+                readWaitTimedOut = !disconnected.await(3, TimeUnit.SECONDS)
+                if (readWaitTimedOut) {
+                    throw IOException("Disconnect did not promptly unblock the response read.")
+                }
+                throw IOException("Response stream disconnected.")
+            }
+        }
+    }
+
+    private class LoopbackBodyServer(
+        private val body: ByteArray,
+        private val waitForClientClose: Boolean
+    ) : AutoCloseable {
+        private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val port: Int = server.localPort
+        val accepted = CountDownLatch(1)
+        private val worker = Thread({
+            try {
+                server.accept().use { client ->
+                    client.getOutputStream().apply { write(body); flush() }
+                    accepted.countDown()
+                    if (waitForClientClose) client.getInputStream().read() else client.shutdownOutput()
+                }
+            } catch (_: IOException) {
+                // Expected when the downloader disconnects a blocked read.
+            }
+        }, "jarvis-loopback-model-server").apply { isDaemon = true; start() }
+
+        override fun close() {
+            runCatching { server.close() }
+            worker.join(2_000)
+        }
+    }
+
+    private class LoopbackSocketConnection(
+        url: URL,
+        private val port: Int,
+        private val status: Int,
+        private val declaredLength: Long,
+        private val headers: Map<String, String> = emptyMap(),
+        private val secondReadStarted: CountDownLatch? = null
+    ) : HttpURLConnection(url) {
+        @Volatile var wasDisconnected = false
+            private set
+        private var socket: Socket? = null
+        private var readCount = 0
+
+        override fun connect() {
+            socket = Socket(InetAddress.getByName("127.0.0.1"), port)
+            connected = true
+        }
+
+        override fun disconnect() {
+            wasDisconnected = true
+            connected = false
+            runCatching { socket?.close() }
+        }
+
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int = status
+        override fun getContentLengthLong(): Long = declaredLength
+        override fun getHeaderField(name: String): String? =
+            headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+        override fun getInputStream(): InputStream {
+            val source = checkNotNull(socket).getInputStream()
+            return object : InputStream() {
+                private fun beforeRead() {
+                    val count = synchronized(this@LoopbackSocketConnection) {
+                        readCount += 1
+                        readCount
+                    }
+                    if (count == 2) secondReadStarted?.countDown()
+                }
+                override fun read(): Int { beforeRead(); return source.read() }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    beforeRead()
+                    return source.read(buffer, offset, length)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancellingRealSocketReadPreservesPartialAndResumeCompletesTheArtifact() = runBlocking {
+        withFixture { context ->
+            val bytes = "loopback-real-socket-resume-payload".toByteArray()
+            val prefixLength = 7
+            val blockedRead = CountDownLatch(1)
+            val firstServer = LoopbackBodyServer(bytes.copyOfRange(0, prefixLength), waitForClientClose = true)
+            val firstConnection = LoopbackSocketConnection(
+                URL(TEST_URL), firstServer.port, HttpURLConnection.HTTP_OK, bytes.size.toLong(),
+                secondReadStarted = blockedRead
+            )
+            try {
+                supervisorScope {
+                    val attempt = async(Dispatchers.IO) {
+                        JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { firstConnection })
+                    }
+                    assertTrue("Loopback server did not accept the model socket.", firstServer.accepted.await(5, TimeUnit.SECONDS))
+                    assertTrue("Downloader never blocked on its second real socket read.", blockedRead.await(5, TimeUnit.SECONDS))
+                    attempt.cancel()
+                    attempt.join()
+                    assertTrue("The cancelled download job did not stop.", attempt.isCancelled)
+                }
+            } finally {
+                firstServer.close()
+            }
+
+            assertTrue("Cancellation did not close the underlying TCP socket.", firstConnection.wasDisconnected)
+            assertEquals("The received prefix must remain available for safe resume.", prefixLength.toLong(), partialFile(context).length())
+
+            val suffix = bytes.copyOfRange(prefixLength, bytes.size)
+            val resumeServer = LoopbackBodyServer(suffix, waitForClientClose = false)
+            val resumeConnection = LoopbackSocketConnection(
+                URL(TEST_URL), resumeServer.port, HttpURLConnection.HTTP_PARTIAL, suffix.size.toLong(),
+                headers = mapOf("Content-Range" to "bytes $prefixLength-${bytes.size - 1}/${bytes.size}")
+            )
+            try {
+                val installed = JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { resumeConnection })
+                assertEquals("bytes=$prefixLength-", resumeConnection.getRequestProperty("Range"))
+                assertArrayEquals(bytes, installed.readBytes())
+                assertFalse(partialFile(context).exists())
+            } finally {
+                resumeServer.close()
+            }
+        }
+    }
+
+    @Test
+    fun cancellationDisconnectsSocketWhileConnectIsBlocked() = runBlocking {
+        withFixture { context ->
+            supervisorScope {
+                val connection = BlockingConnectConnection(URL(TEST_URL))
+                val attempt = async(Dispatchers.IO) {
+                    JarvisLocalModelManager.downloadArtifact(context, spec("pending".toByteArray()), { connection })
+                }
+                assertTrue("Download never entered connect().", connection.connectStarted.await(5, TimeUnit.SECONDS))
+                attempt.cancel()
+                attempt.join()
+                assertTrue("Cancellation did not disconnect the in-flight socket.", connection.wasDisconnected)
+                assertFalse("The socket only disconnected after its timeout.", connection.connectWaitTimedOut)
+                assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+            }
+        }
+    }
+
+    @Test
+    fun cancellationDisconnectsSocketWhileResponseReadIsBlocked() = runBlocking {
+        withFixture { context ->
+            supervisorScope {
+                val bytes = "pending-response-body".toByteArray()
+                val connection = BlockingReadConnection(URL(TEST_URL))
+                val attempt = async(Dispatchers.IO) {
+                    JarvisLocalModelManager.downloadArtifact(context, spec(bytes), { connection })
+                }
+                assertTrue("Download never entered the response read.", connection.readStarted.await(5, TimeUnit.SECONDS))
+                attempt.cancel()
+                attempt.join()
+                assertTrue("Cancellation did not disconnect the response stream.", connection.wasDisconnected)
+                assertFalse("The response only disconnected after its timeout.", connection.readWaitTimedOut)
+                assertFalse(JarvisLocalModelManager.modelFile(context).exists())
+                assertTrue("An unverified partial should remain resumable.", partialFile(context).exists())
+            }
+        }
+    }
+
+    @Test
+    fun installedModelHashReadFailureIsRecoverableButCancellationIsPropagated() = runBlocking {
+        withFixture { context ->
+            val file = File(context.filesDir, "unreadable-installed-model")
+            file.writeBytes("placeholder".toByteArray())
+
+            val unreadableMatches = JarvisLocalModelManager.sha256Matches(
+                file,
+                "0".repeat(64)
+            ) {
+                throw IOException("simulated storage read failure")
+            }
+            assertFalse(
+                "A storage read failure must make an installed artifact unverified, not abort repair.",
+                unreadableMatches
+            )
+
+            val cancellation = CancellationException("verification cancelled")
+            var propagated = false
+            try {
+                JarvisLocalModelManager.sha256Matches(file, "0".repeat(64)) {
+                    throw cancellation
+                }
+            } catch (actual: CancellationException) {
+                propagated = actual === cancellation
+            }
+            assertTrue(
+                "Coroutine cancellation must not be converted into a recoverable hash mismatch.",
+                propagated
+            )
+        }
+    }
+
+    @Test
+    fun cancellingInstalledArtifactHashWhileReadingPropagatesAfterTheBlockedReadReturns() = runBlocking {
+        withFixture { context ->
+            val file = File(context.filesDir, "hash-cancellation-fixture")
+            file.writeBytes(ByteArray(128 * 1024))
+            val readStarted = CountDownLatch(1)
+            val allowReadToReturn = CountDownLatch(1)
+            val blockingInput = object : InputStream() {
+                override fun read(): Int {
+                    readStarted.countDown()
+                    allowReadToReturn.await(5, TimeUnit.SECONDS)
+                    return -1
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    readStarted.countDown()
+                    allowReadToReturn.await(5, TimeUnit.SECONDS)
+                    return -1
+                }
+            }
+
+            val verification = async(Dispatchers.IO) {
+                JarvisLocalModelManager.sha256Matches(file, "0".repeat(64)) { blockingInput }
+            }
+            assertTrue("Hash verification did not enter the blocking read.", readStarted.await(5, TimeUnit.SECONDS))
+            verification.cancel()
+            allowReadToReturn.countDown()
+
+            var cancellationPropagated = false
+            try {
+                verification.await()
+            } catch (_: CancellationException) {
+                cancellationPropagated = true
+            }
+            assertTrue(
+                "Cancelling a large installed-model hash must stop before verification can report a normal mismatch.",
+                cancellationPropagated
+            )
+        }
+    }
+
     @Test
     fun freshDownloadVerifiesAndInstallsTheExactArtifact() = runBlocking {
         withFixture { context ->
@@ -77,6 +381,37 @@ class JarvisLocalModelDownloaderTest {
             val installed = JarvisLocalModelManager.downloadArtifact(
                 context, spec(bytes), { connection }
             )
+            assertTrue(connection.wasConnected)
+            assertArrayEquals(bytes, installed.readBytes())
+            assertFalse(File(installed.parentFile, installed.name + ".part").exists())
+        }
+    }
+
+    @Test
+    fun invalidInstalledArtifactIsRemovedBeforeReplacementDownloadToAvoidDoubleStorageRequirement() = runBlocking {
+        withFixture { context ->
+            val bytes = "replacement-model-artifact".toByteArray()
+            val destination = JarvisLocalModelManager.modelFile(context)
+            assertTrue(destination.parentFile!!.mkdirs() || destination.parentFile!!.isDirectory)
+            // Same size as the expected artifact, but not its pinned content.
+            destination.writeBytes(ByteArray(bytes.size) { 0x5a })
+            val connection = FakeConnection(URL(TEST_URL), HttpURLConnection.HTTP_OK, bytes)
+            var connectionFactoryCalled = false
+
+            val installed = JarvisLocalModelManager.downloadArtifact(
+                context,
+                spec(bytes),
+                {
+                    connectionFactoryCalled = true
+                    assertFalse(
+                        "An unverified destination must be removed before the replacement transfer starts.",
+                        destination.exists()
+                    )
+                    connection
+                }
+            )
+
+            assertTrue(connectionFactoryCalled)
             assertTrue(connection.wasConnected)
             assertArrayEquals(bytes, installed.readBytes())
             assertFalse(File(installed.parentFile, installed.name + ".part").exists())

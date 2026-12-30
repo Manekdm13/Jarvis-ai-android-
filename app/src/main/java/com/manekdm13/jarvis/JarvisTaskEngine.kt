@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -40,6 +41,7 @@ class JarvisTaskEngine(context: Context) {
 
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
+    @SuppressLint("ApplySharedPref") // Synchronous removal prevents legacy plaintext surviving a completed migration.
     fun load(): List<JarvisTask> = synchronized(CLAIM_LOCK) {
         val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
         loadError = null
@@ -228,11 +230,12 @@ class JarvisTaskEngine(context: Context) {
             token
         }
 
-    fun releaseExecutionLease(id: String, leaseToken: String? = null): Boolean = synchronized(CLAIM_LOCK) {
+    fun releaseExecutionLease(id: String, leaseToken: String): Boolean = synchronized(CLAIM_LOCK) {
         val tasks = loadForMutation()
         val task = tasks.firstOrNull { it.id == id } ?: return@synchronized false
-        if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionLeaseUntilMillis == 0L) return@synchronized false
-        if (task.executionLeaseToken != null && task.executionLeaseToken != leaseToken) return@synchronized false
+        if (task.status != JarvisTaskStatus.IN_PROGRESS || task.executionLeaseUntilMillis == 0L ||
+            leaseToken.isBlank() || task.executionLeaseToken != leaseToken
+        ) return@synchronized false
         save(tasks.map { current ->
             if (current.id == id) current.copy(
                 executionLeaseUntilMillis = 0L,
@@ -271,13 +274,16 @@ class JarvisTaskEngine(context: Context) {
         id: String,
         status: JarvisTaskStatus,
         notes: String? = null,
-        leaseToken: String? = null
+        leaseToken: String,
+        nowMillis: Long = System.currentTimeMillis()
     ): Boolean = synchronized(CLAIM_LOCK) {
         require(status == JarvisTaskStatus.COMPLETED || status == JarvisTaskStatus.FAILED)
+        require(leaseToken.isNotBlank()) { "Execution lease token cannot be blank." }
         var changed = false
         val updated = loadForMutation().map { task ->
             if (task.id != id || task.status != JarvisTaskStatus.IN_PROGRESS ||
-                (task.executionLeaseToken != null && task.executionLeaseToken != leaseToken)
+                task.executionLeaseToken != leaseToken ||
+                task.executionLeaseUntilMillis <= nowMillis
             ) task else task.copy(
                 status = status,
                 updatedAt = System.currentTimeMillis(),

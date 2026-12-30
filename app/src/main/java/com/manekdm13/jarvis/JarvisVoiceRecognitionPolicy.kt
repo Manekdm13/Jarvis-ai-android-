@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.speech.SpeechRecognizer
 
 internal data class JarvisVoiceRecognitionPlan(
@@ -16,6 +17,7 @@ internal object JarvisVoiceRecognitionPolicy {
     fun mustReplaceWithOfflineRecognizer(aiMode: AiMode, recognizerUsesNetwork: Boolean): Boolean =
         aiMode == AiMode.OFFLINE_ONLY && recognizerUsesNetwork
 
+    @SuppressLint("InlinedApi") // Error codes are compile-time integer constants and safe to compare on API 26+.
     fun mustStopOfflineRecognizer(errorCode: Int): Boolean =
         errorCode in setOf(
             SpeechRecognizer.ERROR_NETWORK,

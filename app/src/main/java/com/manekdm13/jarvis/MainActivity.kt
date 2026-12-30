@@ -235,6 +235,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AiGatewayClient.configure(applicationContext)
+        runCatching { AppUpdater.reconcileInstalledUpdate(applicationContext) }
+            .onFailure { error ->
+                android.util.Log.e("JARVIS", "Could not reconcile a previously installed JARVIS update.", error)
+            }
         if (JarvisAiModePreferences.isOfflineOnly(applicationContext)) {
             runCatching { AppUpdater.cancelPending(applicationContext) }
                 .onSuccess { remaining ->
@@ -244,6 +248,11 @@ class MainActivity : ComponentActivity() {
                 }
                 .onFailure { error ->
                     android.util.Log.e("JARVIS", "Offline-only startup could not cancel a persisted updater download.", error)
+                    Toast.makeText(
+                        this,
+                        "Offline-only is active, but JARVIS could not verify every updater transfer. Retry from Settings when Android Download Manager is available.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
         }
         // The shared recovery entry point either resumes authorized in-progress work
@@ -448,7 +457,7 @@ class MainActivity : ComponentActivity() {
         // Recover any utterances persisted while the UI or process was detached.
         dispatchPendingVoiceEvents()
         voiceSessionActive = true
-        try { val intent = JarvisVoiceSessionService.startIntent(this); if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent) }
+        try { val intent = JarvisVoiceSessionService.startIntent(this); startForegroundService(intent) }
         catch (error: Exception) { voiceSessionActive = false; Toast.makeText(this, "Could not start voice call: " + (error.message ?: "Android blocked it"), Toast.LENGTH_LONG).show() }
     }
     private fun beginVoiceListening() { /* Microphone ownership belongs to JarvisVoiceSessionService. */ }
@@ -554,6 +563,9 @@ private fun JarvisApp(
     var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var pendingUpdate by remember { mutableStateOf<JarvisUpdate?>(null) }
     var updateStatus by remember { mutableStateOf("") }
     var showWebAgentDialog by remember { mutableStateOf(false) }
     var webAgentUrl by remember { mutableStateOf("https://") }
@@ -1216,7 +1228,7 @@ private fun JarvisApp(
                                 // Once the stronger online brain has answered, release any
                                 // resident on-device engine to return physical RAM to Android.
                                 if (localAiProvider.backendDescription() != "Not loaded") {
-                                    localAiProvider.shutdown()
+                                    localAiProvider.unloadEngine()
                                 }
                                 val assessment = response.capabilityAssessment
                                 val gaps = assessment?.optJSONArray("capabilityGaps")
@@ -1728,9 +1740,113 @@ private fun JarvisApp(
                             }
 
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("APP UPDATES", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "JARVIS checks its official GitHub release metadata. Downloads are verified against the published APK SHA-256, package identity, version and signing lineage before Android's installer is opened. You must confirm installation in Android; JARVIS never installs silently.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                enabled = selectedAiMode != AiMode.OFFLINE_ONLY && !isCheckingUpdate && !isDownloadingUpdate,
+                                onClick = {
+                                    isCheckingUpdate = true
+                                    pendingUpdate = null
+                                    updateStatus = "Checking the official JARVIS release…"
+                                    scope.launch {
+                                        try {
+                                            val update = withContext(Dispatchers.IO) { AppUpdater.check(context) }
+                                            pendingUpdate = update
+                                            updateStatus = if (update == null) {
+                                                "No verified newer JARVIS release is currently available."
+                                            } else {
+                                                "Verified update available: JARVIS ${update.versionName}."
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            updateStatus = "Update check cancelled."
+                                            throw cancelled
+                                        } catch (error: Exception) {
+                                            pendingUpdate = null
+                                            updateStatus = "Update check failed: ${error.message ?: error.javaClass.simpleName}"
+                                        } finally {
+                                            isCheckingUpdate = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    when {
+                                        isCheckingUpdate -> "Checking for updates…"
+                                        isDownloadingUpdate -> "Update download in progress…"
+                                        selectedAiMode == AiMode.OFFLINE_ONLY -> "Updates unavailable in Offline-only"
+                                        else -> "Check for app updates"
+                                    }
+                                )
+                            }
+                            pendingUpdate?.let { update ->
+                                Text(
+                                    "JARVIS ${update.versionName} is ready to download (${update.expectedBytes / (1024L * 1024L)} MiB).",
+                                    color = Color(0xFFB2B2B2),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Button(
+                                    enabled = selectedAiMode != AiMode.OFFLINE_ONLY && !isCheckingUpdate && !isDownloadingUpdate,
+                                    onClick = {
+                                        isDownloadingUpdate = true
+                                        updateStatus = "Downloading and verifying JARVIS ${update.versionName}…"
+                                        val downloadJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                                            try {
+                                                AppUpdater.downloadAndInstall(context, update)
+                                                updateStatus = "The verified APK was handed to Android's installer. Review the details and confirm installation there."
+                                                pendingUpdate = null
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                updateStatus = "Update cancelled. JARVIS stopped the operation and retained any completed, verified APK for retry."
+                                                throw cancelled
+                                            } catch (error: Exception) {
+                                                updateStatus = "Update download or verification failed: ${error.message ?: error.javaClass.simpleName}"
+                                            } finally {
+                                                isDownloadingUpdate = false
+                                                updateDownloadJob = null
+                                            }
+                                        }
+                                        updateDownloadJob = downloadJob
+                                        downloadJob.start()
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(if (isDownloadingUpdate) "Downloading / verifying…" else "Download update and open Android installer")
+                                }
+                                if (isDownloadingUpdate) {
+                                    OutlinedButton(
+                                        enabled = updateDownloadJob?.isActive == true,
+                                        onClick = {
+                                            updateDownloadJob?.cancel(
+                                                kotlinx.coroutines.CancellationException("Update cancelled by the owner.")
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Cancel update")
+                                    }
+                                }
+                            }
+
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             Text("ON-DEVICE INTELLIGENCE", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
                                 "Auto uses the stronger online model when connected and falls back to verified on-device Qwen3 if the gateway is unavailable. Offline-only blocks JARVIS gateway AI, browser research, cloud speech synthesis and background network tasks; voice requires Android's on-device recognizer and an installed offline TTS voice. The explicit model download in Settings is the only setup-time network exception. Apps you open may still use their own internet connection.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                if (selectedAiMode == AiMode.OFFLINE_ONLY) {
+                                    "Offline-only usage: no daily request counter or cloud/API token charge. The first ~1.63 GiB model download uses Wi-Fi/mobile data but no chat API tokens; after installation, JARVIS answers locally, so you can keep sending requests while the device has enough battery, memory and thermal headroom. Each answer is bounded to 384 generated tokens with a 2,048-token context; this is a per-answer model limit, not a daily quota."
+                                } else {
+                                    "Token and billing note: Auto may use your configured online provider before falling back locally; Online-only always uses that provider. Provider token quotas or charges are separate from ChatGPT app plan limits. Choose Offline-only to avoid cloud token consumption for chat."
+                                },
                                 color = Color(0xFFB2B2B2),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -1799,7 +1915,7 @@ private fun JarvisApp(
                                                         }
                                                     } else {
                                                         scope.launch(Dispatchers.IO) {
-                                                            runCatching { localAiProvider.shutdown() }
+                                                            runCatching { localAiProvider.unloadEngine() }
                                                         }
                                                     }
                                                 } catch (error: Exception) {
@@ -1831,7 +1947,7 @@ private fun JarvisApp(
                                             // This action is both a verification button and a repair button.
                                             // A valid existing file is reused; a corrupt file is replaced
                                             // only after the complete replacement passes its pinned SHA-256.
-                                            localAiProvider.shutdown()
+                                            localAiProvider.unloadEngine()
                                             localAiProvider.installModel { progress ->
                                                 scope.launch {
                                                     localModelProgress = progress.fraction
@@ -1901,7 +2017,7 @@ private fun JarvisApp(
                                             throw cancelled
                                         } catch (error: Exception) {
                                             localModelQualificationReport =
-                                                "On-device qualification could not complete: ${error.message ?: "unknown local runtime error"}"
+                                                "Local inference smoke test could not complete: ${error.message ?: "unknown local runtime error"}"
                                         } finally {
                                             localModelQualifying = false
                                         }

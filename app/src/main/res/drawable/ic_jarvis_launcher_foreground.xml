@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/jarvis_icon_foreground"
+        android:pathData="M23,24h62v12H72v34c0,15 -10,24 -26,24c-13,0 -22,-6 -27,-17l11,-6c3,7 8,11 16,11c9,0 14,-5 14,-13V36H23z" />
+    <path
+        android:fillColor="@color/jarvis_icon_foreground"
+        android:pathData="M80,49h9v10h-9z" />
+</vector>

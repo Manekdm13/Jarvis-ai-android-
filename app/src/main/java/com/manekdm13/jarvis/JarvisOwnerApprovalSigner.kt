@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -11,6 +12,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigInteger
@@ -67,6 +69,7 @@ internal class JarvisOwnerApprovalSigner {
     }
 
     /** Signs one exact registered Worker tool and input after fresh device-lock credential authentication. */
+    @SuppressLint("NewApi") // Runtime-gated to API 30+ before using the platform CryptoObject prompt.
     fun signToolActionWithDeviceCredential(
         activity: Activity,
         toolName: String,
@@ -99,7 +102,7 @@ internal class JarvisOwnerApprovalSigner {
             val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
             signature.initSign(getOrCreateKeyPair(activity).private)
 
-            val executor: Executor = activity.mainExecutor
+            val executor: Executor = ContextCompat.getMainExecutor(activity)
             val prompt = deviceCredentialPrompt(
                 activity,
                 "Approve JARVIS tool action",
@@ -141,6 +144,7 @@ internal class JarvisOwnerApprovalSigner {
      * Starts a one-use device-credential operation. The callback receives the complete
      * owner-signed approval object; callers must persist it before dispatch.
      */
+    @SuppressLint("NewApi") // Runtime-gated to API 30+ before using the platform CryptoObject prompt.
     fun signApprovalWithDeviceCredential(
         activity: Activity,
         approvalWithoutSignature: JSONObject,
@@ -170,7 +174,7 @@ internal class JarvisOwnerApprovalSigner {
             // credential-only prompt confirms the configured screen lock.
             val approvalBytes = JarvisOwnerApprovalCanonicalizer.approvalBytes(unsigned)
 
-            val executor: Executor = activity.mainExecutor
+            val executor: Executor = ContextCompat.getMainExecutor(activity)
             val prompt = deviceCredentialPrompt(
                 activity,
                 "Sign JARVIS execution approval",
@@ -207,6 +211,7 @@ internal class JarvisOwnerApprovalSigner {
         }
     }
 
+    @SuppressLint("NewApi") // Called only after requireDeviceCredentialSupport enforces API 30+.
     private fun getOrCreateKeyPair(context: Context): java.security.KeyPair {
         requireDeviceCredentialSupport(context)
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -241,6 +246,7 @@ internal class JarvisOwnerApprovalSigner {
         }
     }
 
+    @SuppressLint("NewApi") // Called only after requireDeviceCredentialSupport enforces API 30+.
     private fun deviceCredentialPrompt(
         activity: Activity,
         title: String,

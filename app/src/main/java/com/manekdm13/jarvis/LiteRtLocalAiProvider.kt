@@ -30,11 +30,153 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal object LiteRtLmInferenceThread {
-    // Process-wide single-thread owner: Mutex alone serializes callers but does
-    // not guarantee that coroutine resumptions use the same native thread.
+    // Every LiteRT native operation is confined to one process-wide thread.
     val dispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jarvis-litertlm-native").apply { isDaemon = true }
     }.asCoroutineDispatcher()
+}
+
+/**
+ * One process-wide owner for LiteRT-LM. UI/Activity lifecycles can create
+ * multiple provider objects; they must still share one Engine, conversation,
+ * cancellation state and lock. Provider leases ensure a disposed Activity
+ * cannot close an engine still owned by its replacement.
+ */
+internal class LiteRtLmProviderLeaseRegistry {
+    private val lock = Any()
+    private var activeProviders = 0
+    private var shutdownPending = false
+    private var shutdownInProgress = false
+
+    fun acquire(): Lease = synchronized(lock) {
+        activeProviders++
+        Lease(this)
+    }
+
+    val hasActiveProviders: Boolean
+        get() = synchronized(lock) { activeProviders > 0 }
+
+    val isShutdownInProgress: Boolean
+        get() = synchronized(lock) { shutdownInProgress }
+
+    private fun isReleased(lease: Lease): Boolean = synchronized(lock) { lease.released }
+
+    private fun decrement(lease: Lease): Boolean {
+        if (lease.released) return false
+        lease.released = true
+        check(activeProviders > 0) { "LiteRT provider lease count became inconsistent." }
+        activeProviders--
+        return activeProviders == 0
+    }
+
+    private fun release(lease: Lease): Boolean = synchronized(lock) { decrement(lease) }
+
+    /**
+     * Reserves a possible final shutdown. A replacement lease acquired before
+     * commit invalidates the reservation; one acquired after commit belongs to
+     * the next runtime generation and is serialized by the process operation lock.
+     */
+    private fun beginShutdown(lease: Lease): ShutdownPermit? = synchronized(lock) {
+        if (!decrement(lease)) return@synchronized null
+        if (shutdownPending || shutdownInProgress) return@synchronized null
+        shutdownPending = true
+        ShutdownPermit(this)
+    }
+
+    private fun commitShutdown(): Boolean = synchronized(lock) {
+        if (!shutdownPending || shutdownInProgress) return@synchronized false
+        shutdownPending = false
+        if (activeProviders != 0) return@synchronized false
+        shutdownInProgress = true
+        true
+    }
+
+    private fun finishShutdown(attempted: Boolean, committed: Boolean) = synchronized(lock) {
+        if (committed) {
+            check(shutdownInProgress) { "LiteRT shutdown permit state became inconsistent." }
+            shutdownInProgress = false
+        } else if (!attempted) {
+            // Cancellation before commit must not leave the registry permanently reserved.
+            shutdownPending = false
+        }
+    }
+
+    class Lease internal constructor(private val registry: LiteRtLmProviderLeaseRegistry) {
+        // Accessed only while holding the registry lock.
+        internal var released: Boolean = false
+
+        val isReleased: Boolean
+            get() = registry.isReleased(this)
+
+        /** Returns true only for the final live lease; repeated release is harmless. */
+        fun release(): Boolean = registry.release(this)
+
+        fun beginShutdown(): ShutdownPermit? = registry.beginShutdown(this)
+    }
+
+    class ShutdownPermit internal constructor(private val registry: LiteRtLmProviderLeaseRegistry) {
+        private val stateLock = Any()
+        private var attempted = false
+        private var committed = false
+        private var finished = false
+
+        /** Commit only after the shared native-operation lock has been acquired. */
+        fun commit(): Boolean = synchronized(stateLock) {
+            if (finished) return@synchronized false
+            if (!attempted) {
+                attempted = true
+                committed = registry.commitShutdown()
+            }
+            committed
+        }
+
+        fun finish() = synchronized(stateLock) {
+            if (finished) return@synchronized
+            finished = true
+            registry.finishShutdown(attempted, committed)
+        }
+    }
+}
+
+/**
+ * A native close failure makes the old handle unsafe to reuse. Detach the
+ * process-wide reference before calling native close, and poison the runtime
+ * if cleanup cannot be confirmed.
+ */
+internal object LiteRtNativeResourceClosePolicy {
+    fun <T : Any> detachBeforeClose(
+        resource: T?,
+        detach: () -> Unit,
+        close: (T) -> Unit,
+        onFailure: (Throwable) -> Unit
+    ) {
+        val current = resource ?: return
+        detach()
+        try {
+            close(current)
+        } catch (error: Throwable) {
+            onFailure(error)
+            throw error
+        }
+    }
+}
+
+@OptIn(ExperimentalApi::class)
+internal object LiteRtLmProcessRuntime {
+    val operationLock = Mutex()
+    val providerLeases = LiteRtLmProviderLeaseRegistry()
+
+    @Volatile var engine: Engine? = null
+    @Volatile var engineModelPath: String? = null
+    @Volatile var activeBackend: String? = null
+    @Volatile var nativeRuntimePoisoned: Boolean = false
+    @Volatile var currentStatus: LocalModelStatus = LocalModelStatus.NOT_DOWNLOADED
+    @Volatile var modelIntegrityVerified: Boolean = false
+    @Volatile var latestDecodedTokenCount: Int? = null
+    @Volatile var nativeStreamActive: Boolean = false
+    @Volatile var nativeStreamProducedContent: Boolean = false
+    @Volatile var pendingConversation: Conversation? = null
+    @Volatile var pendingConversationCompletion: CompletableDeferred<Unit>? = null
 }
 
 /**
@@ -48,25 +190,49 @@ internal object LiteRtLmInferenceThread {
 @OptIn(ExperimentalApi::class)
 internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     private val appContext = context.applicationContext
-    private val lock = Mutex()
+    private val providerLease = LiteRtLmProcessRuntime.providerLeases.acquire()
+    private val lock = LiteRtLmProcessRuntime.operationLock
     private val inferenceDispatcher = LiteRtLmInferenceThread.dispatcher
 
-    @Volatile private var engine: Engine? = null
-    @Volatile private var activeBackend: String? = null
-    @Volatile private var currentStatus: LocalModelStatus =
-        if (JarvisLocalModelManager.isInstalled(appContext)) LocalModelStatus.VERIFICATION_REQUIRED
-        else LocalModelStatus.NOT_DOWNLOADED
-    @Volatile private var modelIntegrityVerified = false
-    @Volatile private var latestDecodedTokenCount: Int? = null
-    @Volatile private var pendingConversation: Conversation? = null
-    @Volatile private var pendingConversationCompletion: CompletableDeferred<Unit>? = null
+    // Delegate all provider state to the process-wide native runtime.
+    private var engine: Engine?
+        get() = LiteRtLmProcessRuntime.engine
+        set(value) { LiteRtLmProcessRuntime.engine = value }
+    private var activeBackend: String?
+        get() = LiteRtLmProcessRuntime.activeBackend
+        set(value) { LiteRtLmProcessRuntime.activeBackend = value }
+    private var currentStatus: LocalModelStatus
+        get() = LiteRtLmProcessRuntime.currentStatus
+        set(value) { LiteRtLmProcessRuntime.currentStatus = value }
+    private var modelIntegrityVerified: Boolean
+        get() = LiteRtLmProcessRuntime.modelIntegrityVerified
+        set(value) { LiteRtLmProcessRuntime.modelIntegrityVerified = value }
+    private var latestDecodedTokenCount: Int?
+        get() = LiteRtLmProcessRuntime.latestDecodedTokenCount
+        set(value) { LiteRtLmProcessRuntime.latestDecodedTokenCount = value }
+    private var nativeStreamActive: Boolean
+        get() = LiteRtLmProcessRuntime.nativeStreamActive
+        set(value) { LiteRtLmProcessRuntime.nativeStreamActive = value }
+    private var nativeStreamProducedContent: Boolean
+        get() = LiteRtLmProcessRuntime.nativeStreamProducedContent
+        set(value) { LiteRtLmProcessRuntime.nativeStreamProducedContent = value }
+    private var pendingConversation: Conversation?
+        get() = LiteRtLmProcessRuntime.pendingConversation
+        set(value) { LiteRtLmProcessRuntime.pendingConversation = value }
+    private var pendingConversationCompletion: CompletableDeferred<Unit>?
+        get() = LiteRtLmProcessRuntime.pendingConversationCompletion
+        set(value) { LiteRtLmProcessRuntime.pendingConversationCompletion = value }
 
     override val status: LocalModelStatus
-        get() = JarvisLocalModelPolicy.effectiveStatus(
-            current = currentStatus,
-            modelInstalled = JarvisLocalModelManager.isInstalled(appContext),
-            modelIntegrityVerified = modelIntegrityVerified
-        )
+        get() = if (LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+            LocalModelStatus.FAILED
+        } else {
+            JarvisLocalModelPolicy.effectiveStatus(
+                current = currentStatus,
+                modelInstalled = JarvisLocalModelManager.isInstalled(appContext),
+                modelIntegrityVerified = modelIntegrityVerified
+            )
+        }
 
     fun isModelInstalled(): Boolean = JarvisLocalModelManager.isInstalled(appContext)
 
@@ -75,8 +241,22 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     /** Number of tokens decoded by the latest completed local turn, when available. */
     fun lastDecodedTokenCountForDiagnostics(): Int? = latestDecodedTokenCount
 
+    /** True only while LiteRT-LM's native streaming callback is awaiting its terminal event. */
+    fun isNativeInferenceActiveForDiagnostics(): Boolean = nativeStreamActive
+
+    /** True after the current native stream has emitted at least one model-content chunk. */
+    fun hasNativeInferenceProducedContentForDiagnostics(): Boolean = nativeStreamProducedContent
+
     suspend fun installModel(onProgress: (JarvisLocalModelManager.Progress) -> Unit = {}): File {
+        check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
         lock.withLock {
+            // A Settings download can be queued immediately before Activity disposal.
+            // Recheck under the shared runtime lock so a released provider cannot
+            // begin a new model transfer after its replacement has taken ownership.
+            check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
+            check(!LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+                "The native inference runtime could not confirm engine cleanup. Restart JARVIS before using the offline model again."
+            }
             check(engine == null) { "Close the local model before replacing its model file." }
             modelIntegrityVerified = false
             currentStatus = LocalModelStatus.DOWNLOADING
@@ -109,16 +289,31 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     }
 
     override suspend fun generate(prompt: String): String {
+        check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(prompt.length <= MAX_PROMPT_CHARS) {
             "The offline prompt is too long. Start a shorter request or reduce the conversation context."
         }
 
         return lock.withLock {
+            // A request can pass the fast check above and then wait behind shutdown.
+            // Recheck after acquiring the shared lock so a disposed provider cannot
+            // recreate the native engine after its final lease was released.
+            check(!providerLease.isReleased) { "This LiteRT provider lifecycle has already been shut down." }
+            check(!LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+                "The native inference runtime could not confirm engine cleanup. Restart JARVIS before using the offline model again."
+            }
             currentStatus = if (engine == null) LocalModelStatus.LOADING else LocalModelStatus.BUSY
             try {
                 val answer = withContext(inferenceDispatcher) {
                     closeCompletedPendingConversation()
+                    // An isolated test context can point at a different private model path.
+                    // Close only the idle process-owned engine before switching paths.
+                    val requestedModelPath = JarvisLocalModelManager.modelFile(appContext).absolutePath
+                    if (engine != null && LiteRtLmProcessRuntime.engineModelPath != requestedModelPath) {
+                        detachAndCloseEngine(checkNotNull(engine))
+                        modelIntegrityVerified = false
+                    }
                     // Hash the 1.75 GB model once per process, not before every chat turn.
                     val modelFile = if (engine == null) {
                         JarvisLocalModelManager.verifyInstalled(appContext).also {
@@ -129,7 +324,10 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                     } else {
                         JarvisLocalModelManager.modelFile(appContext)
                     }
-                    val activeEngine = engine ?: createEngine(modelFile).also { engine = it }
+                    val activeEngine = engine ?: createEngine(modelFile).also {
+                        engine = it
+                        LiteRtLmProcessRuntime.engineModelPath = modelFile.absolutePath
+                    }
                     currentStatus = LocalModelStatus.BUSY
 
                     try {
@@ -189,34 +387,34 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
     ): String {
         if (activeBackend != GPU_BACKEND) throw gpuFailure
 
-        // Release delegated GPU state before refreshing available memory and retrying once.
-        gpuEngine.close()
-        engine = null
-        activeBackend = null
+        // Detach first. If native close fails, never reuse the uncertain GPU
+        // handle or start a CPU engine beside native resources that may still live.
+        detachAndCloseEngine(gpuEngine)
 
         return try {
             val cpuEngine = createEngine(modelFile, allowGpu = false)
             engine = cpuEngine
+            LiteRtLmProcessRuntime.engineModelPath = modelFile.absolutePath
             runConversation(cpuEngine, prompt)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (responseRejected: IncompleteLocalModelResponseException) {
             throw responseRejected
         } catch (error: OutOfMemoryError) {
-            releaseFailedEngine()
+            releaseFailedEngine(error)
             throw IllegalStateException(
                 "The GPU path failed and Android did not have enough memory for the CPU fallback. " +
                     "Close memory-heavy apps, then retry. The verified model remains installed.",
                 error
             )
         } catch (error: LinkageError) {
-            releaseFailedEngine()
+            releaseFailedEngine(error)
             throw IllegalStateException(
                 "A native inference library required for the CPU fallback is unavailable on this device.",
                 error
             )
         } catch (error: Exception) {
-            releaseFailedEngine()
+            releaseFailedEngine(error)
             throw IllegalStateException(
                 "The Adreno GPU path failed and the CPU fallback could not complete: ${error.message ?: "local inference failed"}",
                 error
@@ -224,11 +422,46 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         }
     }
 
-    private fun releaseFailedEngine() {
+    private fun releaseFailedEngine(primaryFailure: Throwable) {
         val failedEngine = engine ?: return
-        failedEngine.close()
-        engine = null
-        activeBackend = null
+        try {
+            detachAndCloseEngine(failedEngine)
+        } catch (closeFailure: Throwable) {
+            // Preserve the original CPU failure while retaining cleanup evidence.
+            if (closeFailure !== primaryFailure) primaryFailure.addSuppressed(closeFailure)
+        }
+    }
+
+    private fun detachAndCloseEngine(engineToClose: Engine) {
+        LiteRtNativeResourceClosePolicy.detachBeforeClose(
+            resource = engineToClose,
+            detach = {
+                engine = null
+                LiteRtLmProcessRuntime.engineModelPath = null
+                activeBackend = null
+            },
+            close = { it.close() },
+            onFailure = ::markNativeRuntimePoisoned
+        )
+    }
+
+    private fun detachAndCloseConversation(conversation: Conversation) {
+        LiteRtNativeResourceClosePolicy.detachBeforeClose(
+            resource = conversation,
+            detach = {
+                if (pendingConversation === conversation) {
+                    pendingConversation = null
+                    pendingConversationCompletion = null
+                }
+            },
+            close = { it.close() },
+            onFailure = ::markNativeRuntimePoisoned
+        )
+    }
+
+    private fun markNativeRuntimePoisoned(@Suppress("UNUSED_PARAMETER") failure: Throwable) {
+        LiteRtLmProcessRuntime.nativeRuntimePoisoned = true
+        currentStatus = LocalModelStatus.FAILED
     }
 
     private suspend fun runConversation(activeEngine: Engine, prompt: String): String {
@@ -264,27 +497,39 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 try {
                     // Use the callback API directly. The upstream Flow adapter's
                     // awaitClose cleanup is empty in LiteRT-LM 0.21.0, so cancelling
-                    // collect() alone does not cancel native inference.
+                    // collect() alone does not cancel native inference. Publish the
+                    // active state immediately before entering the native stream so
+                    // device instrumentation can prove cancellation hit live inference.
+                    nativeStreamProducedContent = false
+                    nativeStreamActive = true
                     conversation.sendMessageStream(prompt, object : MessageCallback {
                         override fun onMessage(message: Message) {
                             if (!continuation.isActive) return
                             message.finishReason?.let { finishReason = it }
                             if (message.role == Role.MODEL) {
-                                response.append(message.toString())
+                                // LiteRT-LM exposes named channels (including Qwen3's
+                                // private thought channel) separately from visible contents.
+                                // Append only contents; never stringify or expose channels.
+                                val chunk = message.contents.toString()
+                                if (chunk.isNotEmpty()) nativeStreamProducedContent = true
+                                response.append(chunk)
                             }
                         }
 
                         override fun onDone() {
+                            nativeStreamActive = false
                             callbackFinished.complete(Unit)
                             if (continuation.isActive) continuation.resume(Unit)
                         }
 
                         override fun onError(throwable: Throwable) {
+                            nativeStreamActive = false
                             callbackFinished.complete(Unit)
                             if (continuation.isActive) continuation.resumeWithException(throwable)
                         }
                     })
                 } catch (error: Throwable) {
+                    nativeStreamActive = false
                     callbackFinished.complete(Unit)
                     if (continuation.isActive) continuation.resumeWithException(error)
                 }
@@ -328,7 +573,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
                 check(callbackFinished.isCompleted) {
                     "Refusing to close a LiteRT-LM conversation before native inference has stopped."
                 }
-                conversation.close()
+                detachAndCloseConversation(conversation)
             }
         }
     }
@@ -339,41 +584,83 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         check(completion?.isCompleted == true) {
             "A previous offline inference is still stopping. JARVIS will not start another turn until native cancellation completes."
         }
-        pending.close()
-        pendingConversation = null
-        pendingConversationCompletion = null
+        detachAndCloseConversation(pending)
     }
 
-    suspend fun shutdown() {
+    /**
+     * Unloads the resident native model to return physical RAM to Android while
+     * keeping this provider lifecycle lease alive. The same Activity can load
+     * the model again later when the owner switches back to Offline-only.
+     */
+    suspend fun unloadEngine() {
+        if (providerLease.isReleased) return
         lock.withLock {
-            withContext(inferenceDispatcher) {
-                val pending = pendingConversation
-                if (pending != null) {
-                    val completion = checkNotNull(pendingConversationCompletion)
-                    if (!completion.isCompleted) {
-                        pending.cancelProcess()
-                        val completed = withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
-                            completion.await()
-                            true
-                        } ?: false
-                        check(completed) {
-                            "Native inference cancellation is not yet confirmed. The local engine remains open to avoid unsafe cleanup."
-                        }
-                    }
-                    pending.close()
-                    pendingConversation = null
-                    pendingConversationCompletion = null
-                }
+            // Do not let a late callback from a disposed Activity unload a model
+            // now owned by a replacement Activity/provider.
+            if (providerLease.isReleased) return@withLock
+            closeEngineResourcesLocked()
+        }
+    }
 
-                val currentEngine = engine
-                currentEngine?.close()
-                engine = null
-                activeBackend = null
-                currentStatus = if (JarvisLocalModelManager.isInstalled(appContext)) {
-                    LocalModelStatus.READY
-                } else {
-                    LocalModelStatus.NOT_DOWNLOADED
+    /**
+     * Releases this provider lifecycle. Only the final provider lease may close
+     * the process-wide native runtime; a recreated Activity keeps it alive.
+     */
+    suspend fun shutdown() {
+        val shutdownPermit = providerLease.beginShutdown() ?: return
+        try {
+            // Provider creation is synchronous, so lease acquisition can race
+            // with a coroutine waiting for operationLock. The registry commits
+            // the final-close decision while holding its own lock *after* this
+            // provider owns operationLock. Acquisitions before commit cancel the
+            // close; acquisitions after commit are a new runtime generation and
+            // cannot enter native code until cleanup and permit release complete.
+            withContext(NonCancellable) {
+                lock.withLock {
+                    try {
+                        if (shutdownPermit.commit()) closeEngineResourcesLocked()
+                    } finally {
+                        // Clear the registry gate before releasing operationLock:
+                        // a next-generation provider may enter immediately afterward.
+                        shutdownPermit.finish()
+                    }
                 }
+            }
+        } finally {
+            // Idempotent fallback for failures while acquiring the operation lock.
+            shutdownPermit.finish()
+        }
+    }
+
+    /** Must be called while holding the process-wide operation lock. */
+    private suspend fun closeEngineResourcesLocked() {
+        withContext(inferenceDispatcher) {
+            val pending = pendingConversation
+            if (pending != null) {
+                val completion = checkNotNull(pendingConversationCompletion)
+                if (!completion.isCompleted) {
+                    pending.cancelProcess()
+                    val completed = withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
+                        completion.await()
+                        true
+                    } ?: false
+                    check(completed) {
+                        "Native inference cancellation is not yet confirmed. The local engine remains open to avoid unsafe cleanup."
+                    }
+                }
+                detachAndCloseConversation(pending)
+            }
+
+            val currentEngine = engine
+            if (currentEngine != null) detachAndCloseEngine(currentEngine)
+            LiteRtLmProcessRuntime.engineModelPath = null
+            activeBackend = null
+            currentStatus = if (LiteRtLmProcessRuntime.nativeRuntimePoisoned) {
+                LocalModelStatus.FAILED
+            } else if (JarvisLocalModelManager.isInstalled(appContext)) {
+                LocalModelStatus.READY
+            } else {
+                LocalModelStatus.NOT_DOWNLOADED
             }
         }
     }
@@ -487,7 +774,7 @@ internal class LiteRtLocalAiProvider(context: Context) : LocalAiProvider {
         private const val CANCEL_WAIT_TIMEOUT_MS = 15_000L
         private const val MAX_PROMPT_CHARS = 6_000
         private const val GPU_BACKEND = "GPU (Adreno/OpenCL)"
-        private const val CPU_BACKEND = "CPU (XNNPACK)"
+        private const val CPU_BACKEND = "CPU (LiteRT CPU)"
 
     }
 }

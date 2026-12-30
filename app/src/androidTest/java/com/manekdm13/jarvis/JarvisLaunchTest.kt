@@ -3,6 +3,8 @@ package com.manekdm13.jarvis
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -41,11 +43,28 @@ class JarvisLaunchTest {
 
     @Test
     fun settingsIsReachableFromHeaderOnNarrowScreens() {
-        composeRule.onNodeWithText("⚙ Settings").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
-        composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
-        composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val previousMode = JarvisAiModePreferences.current(context)
+        try {
+            composeRule.onNodeWithText("⚙ Settings").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
+            composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
+
+            // Online network features must be explicitly opt-in from Offline-only.
+            composeRule.onNodeWithText("AI mode:", substring = true).performScrollTo().performClick()
+            composeRule.onNodeWithText("Offline only").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Updates unavailable in Offline-only").assertIsDisplayed().assertIsNotEnabled()
+
+            composeRule.onNodeWithText("AI mode:", substring = true).performScrollTo().performClick()
+            composeRule.onNodeWithText("Auto (quality-first, local fallback)").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
+            composeRule.onNodeWithText("Check for app updates").assertIsDisplayed().assertIsEnabled()
+        } finally {
+            JarvisAiModePreferences.save(context, previousMode)
+        }
     }
 
     @Test
@@ -231,8 +250,9 @@ class JarvisLaunchTest {
 
         val approved = engine.approveForExecution(task.id)
         assertTrue(approved?.approvalGranted == true)
-        val leaseToken = engine.claimExecutionLease(task.id)
-        assertNotNull("Approved task must receive an execution lease", leaseToken)
+        val leaseToken = requireNotNull(engine.claimExecutionLease(task.id)) {
+            "Approved task must receive an execution lease"
+        }
         assertTrue(engine.finishIfInProgress(
             task.id,
             JarvisTaskStatus.COMPLETED,
@@ -311,7 +331,8 @@ class JarvisLaunchTest {
             task.id,
             JarvisTaskStatus.COMPLETED,
             "Recovered result",
-            newToken
+            newToken,
+            nowMillis = 2_001_000L
         ))
     }
 
@@ -323,10 +344,17 @@ class JarvisLaunchTest {
         val engine = JarvisTaskEngine(testContext)
         val task = engine.create("Research food safety regulations")
         engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
-        assertTrue(engine.claimForExecution(task.id))
+        val leaseToken = requireNotNull(engine.claimExecutionLease(task.id)) {
+            "Task must receive a lease before cancellation"
+        }
 
         engine.updateStatus(task.id, JarvisTaskStatus.CANCELLED, "Cancelled by the user.")
-        assertFalse(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Late result"))
+        assertFalse(engine.finishIfInProgress(
+            task.id,
+            JarvisTaskStatus.COMPLETED,
+            "Late result",
+            leaseToken
+        ))
         assertEquals(JarvisTaskStatus.CANCELLED, engine.load().firstOrNull { it.id == task.id }?.status)
     }
 
@@ -401,13 +429,18 @@ class JarvisLaunchTest {
                 "Research this source: https://example.com/reports/food-safety?q=2026, then summarize it."
             )
         )
-        assertEquals(
-            "http://example.org/page",
-            JarvisTaskWorker.extractResearchUrl("Open http://example.org/page.")
+        assertTrue(
+            "Background browser research must fail closed on HTTP downgrade targets.",
+            runCatching { JarvisTaskWorker.extractResearchUrl("Open http://example.org/page.") }.isFailure
         )
         assertNull(JarvisTaskWorker.extractResearchUrl("Research food safety regulations without a link."))
         assertNull(JarvisTaskWorker.extractResearchUrl("Read ftp://example.com/private.txt"))
-        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://user:password@example.com/private"))
+        assertTrue(
+            "Credentialed research URLs must not silently fall back to chat.",
+            runCatching {
+                JarvisTaskWorker.extractResearchUrl("Open https://user:password@example.com/private")
+            }.isFailure
+        )
     }
 
     private fun assertNotNullAndGet(value: String?): String {

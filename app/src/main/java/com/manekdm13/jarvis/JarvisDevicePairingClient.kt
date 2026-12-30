@@ -163,8 +163,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         JarvisAiModePreferences.requireNetworkAllowed(app, "Dedicated-host readiness")
         val path = "/v1/missions/host/status"
         val body = JSONObject()
-        val base = baseUrl.trim().trimEnd('/')
-        require(base.startsWith("https://")) { "Dedicated-host readiness requires an HTTPS gateway URL." }
+        val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val signedHeaders = signGatewayRequest("POST", path, body.toString())
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -273,8 +272,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val query = "device_id=${java.net.URLEncoder.encode(deviceId, "UTF-8")}" +
             "&task_id=${java.net.URLEncoder.encode(taskId, "UTF-8")}" +
             "&timestamp=$timestamp&nonce=$nonce&signature=${java.net.URLEncoder.encode(signature, "UTF-8")}"
-        val base = baseUrl.trim().trimEnd('/')
-        require(base.startsWith("https://")) { "JARVIS task status requires an HTTPS gateway URL." }
+        val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val connection = (URL("$base/v1/device/tasks/status?$query").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
@@ -484,8 +482,7 @@ internal class JarvisDevicePairingClient(context: Context) {
     }
 
     private fun post(baseUrl: String, path: String, body: JSONObject): JSONObject {
-        val base = baseUrl.trim().trimEnd('/')
-        require(base.startsWith("https://")) { "JARVIS pairing requires an HTTPS gateway URL." }
+        val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000

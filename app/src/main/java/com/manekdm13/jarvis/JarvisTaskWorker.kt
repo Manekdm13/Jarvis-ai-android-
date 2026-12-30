@@ -12,9 +12,13 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,12 +38,12 @@ internal class JarvisTaskWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        // Offline-only is an app-wide network boundary, including durable workers
-        // that may have been scheduled before the user changed AI mode.
-        if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-            return@withContext Result.success()
-        }
-        AiGatewayClient.configure(applicationContext)
+        // Bind each synchronous gateway socket to this exact WorkManager run.
+        // Cancelling this Worker must interrupt its blocked network read.
+        val workerJob = currentCoroutineContext().job
+
+        // Load the durable ledger before the Offline-only fast path so a worker
+        // starting without an Activity can pause stale work and revoke its approval.
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
         val engine = JarvisTaskEngine(applicationContext)
         val tasks = engine.load()
@@ -47,6 +51,16 @@ internal class JarvisTaskWorker(
             android.util.Log.e("JarvisTaskWorker", "Refusing to execute task because ledger could not be read: $ledgerError")
             return@withContext Result.failure()
         }
+        if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+            return@withContext runCatching {
+                engine.pauseInProgressForOffline()
+                Result.success()
+            }.getOrElse { error ->
+                android.util.Log.e("JarvisTaskWorker", "Offline-only worker startup could not pause the durable task ledger.", error)
+                Result.failure()
+            }
+        }
+        AiGatewayClient.configure(applicationContext)
         val task = tasks.firstOrNull { it.id == taskId } ?: return@withContext Result.failure()
 
         if (task.status == JarvisTaskStatus.WAITING_FOR_APPROVAL ||
@@ -70,13 +84,11 @@ internal class JarvisTaskWorker(
             return@withContext if (latest?.status == JarvisTaskStatus.IN_PROGRESS) Result.retry()
             else Result.success()
         }
-        if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-            engine.releaseExecutionLease(taskId, leaseToken)
-            return@withContext Result.success()
-        }
+        interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
+            interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
             engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.", leaseToken)
             return@withContext Result.failure()
         }
@@ -161,17 +173,24 @@ internal class JarvisTaskWorker(
                 .putString(KEY_STATUS, "Researching and reasoning")
                 .build())
 
-            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.releaseExecutionLease(taskId, leaseToken)
-                return@withContext Result.success()
-            }
+            interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
             val result = if (targetUrl != null) {
                 // A successful read-only browser response is itself the execution receipt.
                 JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Background browser research")
-                AiGatewayClient.runWebAgent(gatewayUrl, targetUrl, researchGoal)
+                AiGatewayClient.runWebAgent(
+                    gatewayUrl,
+                    targetUrl,
+                    researchGoal,
+                    cancellationJob = workerJob
+                )
             } else {
                 JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Background AI task")
-                val response = AiGatewayClient.chat(gatewayUrl, prompt, "")
+                val response = AiGatewayClient.chat(
+                    gatewayUrl,
+                    prompt,
+                    "",
+                    cancellationJob = workerJob
+                )
                 if (!JarvisTaskExecutionPolicy.isVerifiedCompletion(
                         goal = researchGoal,
                         strategy = response.strategy,
@@ -191,10 +210,7 @@ internal class JarvisTaskWorker(
                 response.reply
             }
 
-            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.releaseExecutionLease(taskId, leaseToken)
-                return@withContext Result.success()
-            }
+            interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
             publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS,
                 "The response has arrived. I'm saving the findings and checking that the task can be marked complete.")
             setProgress(Data.Builder()
@@ -207,25 +223,37 @@ internal class JarvisTaskWorker(
                 "The background task is complete. Here are the findings:\n\n" + result.take(MAX_STORED_RESULT_CHARS))
             Result.success()
         } catch (cancelled: CancellationException) {
-            if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.pauseInProgressForOffline()
-            } else {
-                engine.releaseExecutionLease(taskId, leaseToken)
+            when (JarvisWorkerInterruptionPolicy.resolve(
+                isStopped = isStopped,
+                offlineOnly = !JarvisAiModePreferences.allowsNetwork(applicationContext)
+            )) {
+                JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE ->
+                    engine.pauseInProgressForOffline()
+                JarvisWorkerInterruptionDisposition.RELEASE_LEASE ->
+                    engine.releaseExecutionLease(taskId, leaseToken)
+                JarvisWorkerInterruptionDisposition.ACTIVE ->
+                    engine.releaseExecutionLease(taskId, leaseToken)
             }
             throw cancelled
         } catch (error: Exception) {
-            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.pauseInProgressForOffline()
-                Result.success()
-            } else if (!JarvisTaskFailurePolicy.isRetryable(error)) {
+            // Stop/mode transitions take precedence over ordinary retry/failure handling.
+            interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
+            if (!JarvisTaskFailurePolicy.isRetryable(error)) {
+                val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
                 val failed = engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
-                    JarvisTaskFailurePolicy.diagnostic(error),
+                    diagnostic,
                     leaseToken
                 )
-                if (failed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.FAILED,
-                    "I couldn’t complete the background task: " + JarvisTaskFailurePolicy.diagnostic(error))
+                if (failed) {
+                    publishConversationEvent(
+                        taskId,
+                        task.title,
+                        TaskConversationEventStore.Kind.FAILED,
+                        "I couldn’t complete the background task: $diagnostic"
+                    )
+                }
                 Result.failure()
             } else if (runAttemptCount < MAX_RETRIES) {
                 engine.releaseExecutionLease(taskId, leaseToken)
@@ -238,15 +266,48 @@ internal class JarvisTaskWorker(
                     diagnostic,
                     leaseToken
                 )
-                if (failed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.FAILED,
-                    "I couldn’t complete the background task after the retry limit: $diagnostic")
+                if (failed) {
+                    publishConversationEvent(
+                        taskId,
+                        task.title,
+                        TaskConversationEventStore.Kind.FAILED,
+                        "I couldn’t complete the background task after the retry limit: $diagnostic"
+                    )
+                }
                 Result.failure()
             }
         } finally {
-            leaseHeartbeat.cancel()
+            // Do not let a final heartbeat race the result/lease transition.
+            withContext(NonCancellable) { leaseHeartbeat.cancelAndJoin() }
         }
     }
 
+
+    /**
+     * Centralize interruption handling at every Worker checkpoint. Offline-only
+     * pauses the ledger and revokes approval; an online scheduler stop releases
+     * this lease and retries the durable WorkManager request.
+     */
+    private fun interruptionResult(
+        engine: JarvisTaskEngine,
+        taskId: String,
+        leaseToken: String
+    ): Result? = when (
+        JarvisWorkerInterruptionPolicy.resolve(
+            isStopped = isStopped,
+            offlineOnly = !JarvisAiModePreferences.allowsNetwork(applicationContext)
+        )
+    ) {
+        JarvisWorkerInterruptionDisposition.ACTIVE -> null
+        JarvisWorkerInterruptionDisposition.RELEASE_LEASE -> {
+            engine.releaseExecutionLease(taskId, leaseToken)
+            Result.retry()
+        }
+        JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE -> {
+            engine.pauseInProgressForOffline()
+            Result.success()
+        }
+    }
 
     private fun publishConversationEvent(
         taskId: String,
@@ -274,11 +335,9 @@ internal class JarvisTaskWorker(
                 .find(text)?.value
                 ?.trimEnd('.', ',', ';', ')', ']', '}')
                 ?: return null
-            return runCatching { java.net.URI(candidate) }.getOrNull()
-                ?.takeIf {
-                    (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
-                        !it.host.isNullOrBlank() && it.userInfo == null
-                }?.toASCIIString()
+            // A supplied but unsafe URL must fail the task rather than silently
+            // falling back to chat and implying the page was actually opened.
+            return JarvisNetworkUrlPolicy.requireHttpsTargetUrl(candidate)
         }
 
         const val KEY_TASK_ID = "jarvis_task_id"
@@ -303,7 +362,18 @@ internal object JarvisTaskScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .addTag(TAG)
             .build()
-        enqueueUnique(WorkManager.getInstance(context.applicationContext), taskId, request)
+        enqueueWithNetworkAdmission(context) {
+            enqueueUnique(WorkManager.getInstance(context.applicationContext), taskId, request)
+        }
+    }
+
+    /**
+     * Serialize WorkManager's short enqueue side effect with Offline-only preference
+     * commits. A check performed before building the request is not sufficient:
+     * the mode could change before WorkManager accepts it.
+     */
+    internal fun enqueueWithNetworkAdmission(context: Context, enqueue: () -> Unit) {
+        JarvisAiModePreferences.withNetworkAllowed(context, "Background AI tasks", enqueue)
     }
 
     /** Shared enqueue policy so instrumentation can verify the real unique-work path. */
@@ -357,4 +427,23 @@ internal fun recoverInterruptedTasks(
     val interrupted = tasks.filter { it.status == JarvisTaskStatus.IN_PROGRESS }
     interrupted.forEach { task -> enqueueTask(task.id) }
     return interrupted.map { it.id }
+}
+
+
+internal enum class JarvisWorkerInterruptionDisposition {
+    ACTIVE,
+    RELEASE_LEASE,
+    PAUSE_FOR_OFFLINE
+}
+
+/** Separates WorkManager stop events from the owner's explicit Offline-only transition. */
+internal object JarvisWorkerInterruptionPolicy {
+    fun resolve(
+        isStopped: Boolean,
+        offlineOnly: Boolean
+    ): JarvisWorkerInterruptionDisposition = when {
+        offlineOnly -> JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE
+        isStopped -> JarvisWorkerInterruptionDisposition.RELEASE_LEASE
+        else -> JarvisWorkerInterruptionDisposition.ACTIVE
+    }
 }

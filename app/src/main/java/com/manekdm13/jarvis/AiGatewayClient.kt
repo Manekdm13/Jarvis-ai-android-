@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.annotation.SuppressLint
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,6 +10,7 @@ import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.net.URL
+import kotlinx.coroutines.Job
 
 /** Structured Worker response used when Brain identifies a missing capability. */
 internal data class GatewayChatResponse(
@@ -64,6 +66,7 @@ internal fun readBoundedGatewayResponse(stream: InputStream?, maxBytes: Int): St
     }
 }
 
+@SuppressLint("StaticFieldLeak") // configure() stores only context.applicationContext, never an Activity.
 internal object AiGatewayClient {
     private const val MAX_HEALTH_RESPONSE_BYTES = 64 * 1024
     private const val MAX_GATEWAY_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -80,9 +83,13 @@ internal object AiGatewayClient {
     }
 
     /** Establish the socket under the mode gate; never wait for a remote response while holding it. */
-    private fun connectAdmittedNetworkRequest(operation: String, connection: HttpURLConnection) {
+    private fun connectAdmittedNetworkRequest(
+        operation: String,
+        connection: HttpURLConnection,
+        cancellationJob: Job? = null
+    ) {
         val app = applicationContext ?: throw IllegalStateException("JARVIS gateway client is not initialized.")
-        JarvisAiModePreferences.connectAdmittedNetworkRequest(app, operation, connection)
+        JarvisAiModePreferences.connectAdmittedNetworkRequest(app, operation, connection, cancellationJob)
     }
 
     private fun requireAdmittedNetworkRequest(operation: String, connection: HttpURLConnection) {
@@ -106,8 +113,7 @@ internal object AiGatewayClient {
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
         requireNetworkAllowed("Gateway health checks")
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val endpoint = when {
             cleanBase.endsWith("/v1/health") -> cleanBase
             cleanBase.endsWith("/v1/chat") -> cleanBase.removeSuffix("/v1/chat") + "/v1/health"
@@ -152,10 +158,15 @@ internal object AiGatewayClient {
         chat(baseUrl, message, history, specialistId).reply
 
     /** Preserves the structured capability inventory returned by Brain for approval-gated acquisition. */
-    fun chat(baseUrl: String, message: String, history: String, specialistId: String? = null): GatewayChatResponse {
+    fun chat(
+        baseUrl: String,
+        message: String,
+        history: String,
+        specialistId: String? = null,
+        cancellationJob: Job? = null
+    ): GatewayChatResponse {
         requireNetworkAllowed("Online AI chat")
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val endpoint = if (cleanBase.endsWith("/v1/chat")) cleanBase else "$cleanBase/v1/chat"
         val payload = JSONObject()
             .put("message", message)
@@ -171,7 +182,7 @@ internal object AiGatewayClient {
             signedHeaders("POST", "/v1/chat", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
-            connectAdmittedNetworkRequest("Gateway request", connection)
+            connectAdmittedNetworkRequest("Gateway request", connection, cancellationJob)
             requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             requireAdmittedNetworkRequest("Gateway request", connection)
@@ -228,8 +239,7 @@ internal object AiGatewayClient {
         requireNetworkAllowed("Canonical mission creation")
         require(mission.approvedByUser) { "An explicitly approved mission is required." }
         require(mission.expiresAtMillis > System.currentTimeMillis()) { "Mission approval has expired." }
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val tasks = JSONArray()
         fun addTask(
             id: String, specialist: String, dependencies: List<String>,
@@ -310,8 +320,7 @@ internal object AiGatewayClient {
     fun getCanonicalMissionStatus(baseUrl: String, missionId: String): JSONObject {
         requireNetworkAllowed("Canonical mission status")
         require(missionId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,99}"))) { "Mission ID is invalid." }
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val payload = JSONObject().put("mission_id", missionId)
         val connection = (URL("$cleanBase/v1/missions/status").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -346,8 +355,7 @@ internal object AiGatewayClient {
     /** Sends an owner-signed exact tool action over the already paired Android device channel. */
     fun executeOwnerApprovedAction(baseUrl: String, signedApproval: JSONObject): JSONObject {
         requireNetworkAllowed("Owner-approved remote actions")
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val payload = JSONObject(signedApproval.toString())
         val endpoint = "$cleanBase/v1/owner/actions/execute"
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -392,8 +400,7 @@ internal object AiGatewayClient {
     /** Returns model-generated PCM audio while keeping the Gemini key on the Worker. */
     fun synthesizeSpeech(baseUrl: String, text: String, voice: String = "Kore"): Pair<ByteArray, Int> {
         requireNetworkAllowed("Cloud speech synthesis")
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
+        val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         require(text.isNotBlank()) { "Speech text is empty." }
         val endpoint = if (cleanBase.endsWith("/v1/tts")) cleanBase else "$cleanBase/v1/tts"
         val payload = JSONObject().put("text", text.take(3200)).put("voice", voice)
@@ -428,16 +435,19 @@ internal object AiGatewayClient {
     }
 
     /** Runs a user-requested read-only browser task through the Worker; provider credentials stay server-side. */
-    fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
+    @JvmOverloads
+    fun runWebAgent(
+        baseUrl: String,
+        targetUrl: String,
+        goal: String,
+        cancellationJob: Job? = null
+    ): String {
         requireNetworkAllowed("Browser research")
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
-        require(targetUrl.trim().startsWith("https://") || targetUrl.trim().startsWith("http://")) {
-            "Enter a website address beginning with https:// or http://."
-        }
+        val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
+        val safeTargetUrl = JarvisNetworkUrlPolicy.requireHttpsTargetUrl(targetUrl)
         require(goal.isNotBlank()) { "Describe the browser task first." }
         val endpoint = if (cleanBase.endsWith("/v1/web-agent")) cleanBase else "$cleanBase/v1/web-agent"
-        val payload = JSONObject().put("url", targetUrl.trim()).put("goal", goal.trim())
+        val payload = JSONObject().put("url", safeTargetUrl).put("goal", goal.trim())
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 30_000
@@ -447,7 +457,7 @@ internal object AiGatewayClient {
             signedHeaders("POST", "/v1/web-agent", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
-            connectAdmittedNetworkRequest("Gateway request", connection)
+            connectAdmittedNetworkRequest("Gateway request", connection, cancellationJob)
             requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             requireAdmittedNetworkRequest("Gateway request", connection)
