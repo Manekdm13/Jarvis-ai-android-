@@ -510,7 +510,10 @@ private fun JarvisApp(
     var gatewayTestStatus by remember { mutableStateOf("") }
     var aiModeName by remember(settings) {
         val saved = settings.getString("ai_mode", "AUTO")
-        mutableStateOf(saved?.takeIf { it in setOf("AUTO", "ONLINE_ONLY", "OFFLINE_ONLY") } ?: "AUTO")
+        mutableStateOf(
+            if (saved == null) "AUTO"
+            else saved.takeIf { it in setOf("AUTO", "ONLINE_ONLY", "OFFLINE_ONLY") } ?: "OFFLINE_ONLY"
+        )
     }
     var aiModeMenuExpanded by remember { mutableStateOf(false) }
     val localModelManager = remember(context) { LocalModelManager(context.applicationContext) }
