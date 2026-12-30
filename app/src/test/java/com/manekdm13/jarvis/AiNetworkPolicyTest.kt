@@ -15,5 +15,6 @@ class AiNetworkPolicyTest {
         assertTrue(AiNetworkPolicy.isOnlineAiAllowed("AUTO"))
         assertTrue(AiNetworkPolicy.isOnlineAiAllowed("ONLINE_ONLY"))
         assertTrue(AiNetworkPolicy.isOnlineAiAllowed(null))
+        assertFalse(AiNetworkPolicy.isOnlineAiAllowed("UNKNOWN"))
     }
 }
