@@ -305,7 +305,7 @@ jobs:
           echo "Live gateway exposes health metadata only; anonymous chat and browser requests are rejected."
   signed-installable-apk:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_signed_apk == true
-    needs: [worker-typecheck, build, emulator-smoke-test]
+    needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
