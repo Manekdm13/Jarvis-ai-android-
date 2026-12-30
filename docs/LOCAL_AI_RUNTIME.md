@@ -14,7 +14,7 @@
 ## Runtime and safety decisions
 
 - Use the CPU backend as the compatibility baseline. GPU/NPU acceleration is not enabled until it is qualified on the target device.
-- Initialize the LiteRT engine on an IO dispatcher and reuse one engine. Create a fresh conversation for each turn so app-persisted history is supplied once, context does not grow without bound, and per-turn native resources are closed.
+- Initialize the LiteRT engine on an IO dispatcher and reuse one engine. Before loading, require at least 2.75 GB of currently available memory and reject Android low-memory state; this conservative guard is informed by the model card's roughly 1.9 GiB Pixel 8a CPU peak, not a Redmi measurement. Create a fresh conversation for each turn so app-persisted history is supplied once, context does not grow without bound, and per-turn native resources are closed.
 - Serialize inference through a mutex. On coroutine cancellation, call LiteRT's `cancelProcess()` before closing the conversation.
 - Verify exact byte count and SHA-256 before atomically moving a completed download into place. Failed or cancelled downloads remove the partial file.
 - Restrict redirects to HTTPS Hugging Face/Xet delivery hosts. The pinned digest remains the integrity authority for the model bytes.
