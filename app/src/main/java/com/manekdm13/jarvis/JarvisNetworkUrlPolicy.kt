@@ -38,26 +38,22 @@ internal object JarvisNetworkUrlPolicy {
         return URI("https", null, uri.host.lowercase(Locale.ROOT), -1, null, null, null).toASCIIString()
     }
 
-    fun requireHttpTargetUrl(value: String): String {
+    fun requireHttpsTargetUrl(value: String): String {
         val raw = value.trim()
         require(raw.isNotEmpty() && hasNoUnsafeCharacters(raw)) {
             "Enter a valid website address."
         }
         val uri = parse(raw)
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
-        val expectedPort = when (scheme) {
-            "http" -> 80
-            "https" -> 443
-            else -> -2
-        }
+        val expectedPort = 443
         require(
             !uri.isOpaque &&
-                (scheme == "http" || scheme == "https") &&
+                scheme == "https" &&
                 !uri.host.isNullOrBlank() &&
                 uri.rawUserInfo == null &&
                 (uri.port == -1 || uri.port == expectedPort)
         ) {
-            "Website links must use HTTP or HTTPS, a valid host and the default port, without embedded credentials."
+            "Browser research links must use HTTPS, a valid host and the default port, without embedded credentials."
         }
         require(isNotLocalTargetHost(uri.host)) {
             "JARVIS browser research cannot target localhost or a private/link-local IP address."
