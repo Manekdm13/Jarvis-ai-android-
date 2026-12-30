@@ -121,6 +121,7 @@ internal object AiGatewayClient {
         }
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
@@ -175,6 +176,7 @@ internal object AiGatewayClient {
 
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 30_000
             readTimeout = 60_000
             doOutput = true
@@ -284,6 +286,7 @@ internal object AiGatewayClient {
             .put("retry_budget", 2)
         val connection = (URL("$cleanBase/v1/missions/create").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 20_000
             readTimeout = 30_000
             doOutput = true
@@ -324,6 +327,7 @@ internal object AiGatewayClient {
         val payload = JSONObject().put("mission_id", missionId)
         val connection = (URL("$cleanBase/v1/missions/status").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 20_000
             doOutput = true
@@ -360,6 +364,7 @@ internal object AiGatewayClient {
         val endpoint = "$cleanBase/v1/owner/actions/execute"
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 20_000
             readTimeout = 30_000
             instanceFollowRedirects = false
@@ -406,6 +411,7 @@ internal object AiGatewayClient {
         val payload = JSONObject().put("text", text.take(3200)).put("voice", voice)
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 20_000
             readTimeout = 50_000
             doOutput = true
@@ -450,6 +456,7 @@ internal object AiGatewayClient {
         val payload = JSONObject().put("url", safeTargetUrl).put("goal", goal.trim())
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 30_000
             readTimeout = 180_000
             doOutput = true
