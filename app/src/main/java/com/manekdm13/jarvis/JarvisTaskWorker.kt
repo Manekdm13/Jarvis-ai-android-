@@ -298,7 +298,7 @@ internal class JarvisTaskWorker(
                 .find(text)?.value
                 ?.trimEnd('.', ',', ';', ')', ']', '}')
                 ?: return null
-            return runCatching { JarvisNetworkUrlPolicy.requireHttpTargetUrl(candidate) }.getOrNull()
+            return runCatching { JarvisNetworkUrlPolicy.requireHttpsTargetUrl(candidate) }.getOrNull()
         }
 
         const val KEY_TASK_ID = "jarvis_task_id"
