@@ -421,8 +421,11 @@ class JarvisTaskLedgerRecoveryTest {
             assertFalse("Sensitive work must wait for owner approval", engine.claimForExecution(task.id))
             val approved = engine.approveForExecution(task.id)
             assertTrue("Approval must be persisted", approved?.approvalGranted == true)
-            val token = engine.claimExecutionLease(task.id, ownerId = "workmanager-stop-test")
-            assertNotNull("Approved task must receive an execution lease", token)
+            val token = requireNotNull(
+                engine.claimExecutionLease(task.id, ownerId = "workmanager-stop-test")
+            ) {
+                "Approved task must receive an execution lease"
+            }
 
             assertEquals(
                 JarvisWorkerInterruptionDisposition.RELEASE_LEASE,
