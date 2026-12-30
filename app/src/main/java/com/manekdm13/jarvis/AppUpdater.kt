@@ -36,6 +36,8 @@ object AppUpdater {
         "https://api.github.com/repos/Manekdm13/Jarvis-ai-android-/releases/latest"
 
     suspend fun check(context: Context): JarvisUpdate? = withContext(Dispatchers.IO) {
+        val operationJob = currentCoroutineContext()[Job]
+            ?: error("JARVIS update check has no cancellation owner.")
         JarvisAiModePreferences.requireNetworkAllowed(context, "Application update checks")
         val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -45,8 +47,14 @@ object AppUpdater {
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         }
         try {
-            JarvisAiModePreferences.connectAdmittedNetworkRequest(context, "Application update checks", connection)
+            JarvisAiModePreferences.connectAdmittedNetworkRequest(
+                context,
+                "Application update checks",
+                connection,
+                operationJob
+            )
             JarvisAiModePreferences.requireNetworkRequestAdmitted(context, "Application update checks", connection)
+            operationJob.ensureActive()
             if (connection.responseCode !in 200..299) return@withContext null
             val release = JSONObject(readBoundedUpdateMetadata(connection.inputStream, MAX_RELEASE_METADATA_BYTES))
             val version = release.optString("tag_name").removePrefix("v")
@@ -72,6 +80,7 @@ object AppUpdater {
                     }
                 }
             }
+            operationJob.ensureActive()
             if (apkUrl.isNullOrBlank() || apkSha256.isNullOrBlank() || apkSize <= 0L ||
                 compareVersions(version, BuildConfig.VERSION_NAME) <= 0
             ) {
@@ -80,6 +89,7 @@ object AppUpdater {
                 check(isTrustedReleaseAssetUrl(apkUrl, version)) {
                     "The latest GitHub release points to an APK outside JARVIS's official release asset path."
                 }
+                operationJob.ensureActive()
                 JarvisUpdate(version, apkUrl, apkSha256, apkSize)
             }
         } finally {
