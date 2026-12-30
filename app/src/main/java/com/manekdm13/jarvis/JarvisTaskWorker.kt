@@ -312,7 +312,9 @@ internal class JarvisTaskWorker(
                 .find(text)?.value
                 ?.trimEnd('.', ',', ';', ')', ']', '}')
                 ?: return null
-            return runCatching { JarvisNetworkUrlPolicy.requireHttpsTargetUrl(candidate) }.getOrNull()
+            // A supplied but unsafe URL must fail the task rather than silently
+            // falling back to chat and implying the page was actually opened.
+            return JarvisNetworkUrlPolicy.requireHttpsTargetUrl(candidate)
         }
 
         const val KEY_TASK_ID = "jarvis_task_id"
