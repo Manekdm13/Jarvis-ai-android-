@@ -9,6 +9,7 @@ import {
   isAllowedGoogleSearchRequestUrl,
   isAllowedPublicPageRequestUrl,
   isAllowedPublicPageRequestUrlForHost,
+  isAllowedPublicPageNavigationUrlForHost,
   isPublicPageEgressQualified,
   publicPageBrowserGuardrails,
 } from "./public_page_url_policy.ts";
@@ -203,7 +204,7 @@ async function readPublicOfficialPage(
       return { title, text };
     });
     const finalUrl = page.url();
-    if (!isAllowedPublicPageRequestUrlForHost(finalUrl, target.hostname)) {
+    if (!isAllowedPublicPageNavigationUrlForHost(finalUrl, target.hostname)) {
       throw new Error("Official source redirected outside its exact approved hostname.");
     }
     return {
