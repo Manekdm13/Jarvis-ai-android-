@@ -145,7 +145,7 @@ internal object JarvisAiModePreferences {
     ) {
         synchronized(MODE_LOCK) {
             check(allowsNetwork(context) && ACTIVE_NETWORK_CONNECTIONS.containsKey(connection)) {
-                "$operation was cancelled because Offline-only mode was enabled."
+                "$operation no longer has an active network admission. The request was cancelled or network access was revoked."
             }
         }
     }
