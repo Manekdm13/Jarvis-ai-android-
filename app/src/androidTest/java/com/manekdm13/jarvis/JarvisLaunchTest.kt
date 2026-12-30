@@ -49,12 +49,17 @@ class JarvisLaunchTest {
             composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
             composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
 
-            // Gateway diagnostics are intentionally disabled in Offline-only.
-            // Select Auto explicitly to verify the online-only settings affordance.
+            // Online network features must be explicitly opt-in from Offline-only.
+            composeRule.onNodeWithText("AI mode:", substring = true).performScrollTo().performClick()
+            composeRule.onNodeWithText("Offline only").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Updates unavailable in Offline-only").assertIsDisplayed()
+
             composeRule.onNodeWithText("AI mode:", substring = true).performScrollTo().performClick()
             composeRule.onNodeWithText("Auto (quality-first, local fallback)").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
+            composeRule.onNodeWithText("Check for app updates").assertIsDisplayed()
         } finally {
             JarvisAiModePreferences.save(context, previousMode)
         }
@@ -413,8 +418,8 @@ class JarvisLaunchTest {
                 "Research this source: https://example.com/reports/food-safety?q=2026, then summarize it."
             )
         )
-        assertEquals(
-            "http://example.org/page",
+        assertNull(
+            "Background browser research must reject HTTP downgrade targets.",
             JarvisTaskWorker.extractResearchUrl("Open http://example.org/page.")
         )
         assertNull(JarvisTaskWorker.extractResearchUrl("Research food safety regulations without a link."))
