@@ -48,7 +48,11 @@ class AppUpdaterUrlPolicyTest {
         assertTrue(AppUpdater.isSafeVersionName("1.2.3-rc.1"))
         assertFalse(AppUpdater.isSafeVersionName("../0.3.3"))
         assertFalse(AppUpdater.isSafeVersionName("latest"))
-        assertFalse(AppUpdater.isSafeVersionName("999999999999999999999.1"))
+        assertFalse(AppUpdater.isSafeVersionName("999999999999999999999.1.0"))
+        assertFalse(AppUpdater.isSafeVersionName("01.2.3"))
+        assertFalse(AppUpdater.isSafeVersionName("1.2"))
+        assertFalse(AppUpdater.isSafeVersionName("1.2.3.4"))
+        assertFalse(AppUpdater.isSafeVersionName("1.2.3-01"))
     }
 
     @Test
@@ -67,6 +71,12 @@ class AppUpdaterUrlPolicyTest {
         assertTrue(AppUpdater.compareVersions("1.0.0", "1.0.0-rc.1") > 0)
         assertTrue(AppUpdater.compareVersions("1.0.0-rc.2", "1.0.0-rc.10") < 0)
         assertTrue(AppUpdater.compareVersions("1.0.0-alpha", "1.0.0-beta") < 0)
+        assertTrue(
+            AppUpdater.compareVersions(
+                "1.0.0-rc.999999999999999999999",
+                "1.0.0-rc.99999999999999999999"
+            ) > 0
+        )
         assertEquals(0, AppUpdater.compareVersions("1.2.3+build.1", "1.2.3+build.2"))
     }
 }
