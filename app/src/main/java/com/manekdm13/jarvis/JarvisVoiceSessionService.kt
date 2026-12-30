@@ -41,6 +41,15 @@ class JarvisVoiceSessionService : Service() {
     private var listening = false
     private val restartGate = VoiceRecognitionRestartGate()
     private var languageTag: String = Locale.getDefault().toLanguageTag()
+    private val settings by lazy { getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE) }
+    private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+        if (key == "ai_mode" && preferences.getString("ai_mode", "AUTO") == "OFFLINE_ONLY" && restartGate.isActive) {
+            handler.post {
+                publishError("Offline-only mode was enabled. The current voice call was stopped to prevent any in-flight network speech recognition. Restart the call to use on-device recognition only.")
+                stopSession()
+            }
+        }
+    }
 
     // The Activity can reattach after rotation/process recreation and ask for the
     // current session state without restarting microphone capture.
@@ -59,6 +68,7 @@ class JarvisVoiceSessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        settings.registerOnSharedPreferenceChangeListener(settingsListener)
         val filter = android.content.IntentFilter(ACTION_QUERY_STATE)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(stateQueryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -163,18 +173,34 @@ class JarvisVoiceSessionService : Service() {
 
     private fun startRecognition() {
         if (!restartGate.isActive || !audioFocusHeld || listening) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        val offlineOnly = VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(settings.getString("ai_mode", "AUTO"))
+        val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
+        val useOnDevice = runCatching {
+            VoiceRecognitionPolicy.shouldUseOnDeviceRecognizer(
+                settings.getString("ai_mode", "AUTO"),
+                Build.VERSION.SDK_INT,
+                onDeviceAvailable
+            )
+        }.getOrElse {
+            publishError(it.message ?: "Offline speech recognition is unavailable.")
+            stopSession()
+            return
+        }
+        if (!useOnDevice && !SpeechRecognizer.isRecognitionAvailable(this)) {
             publishError("Speech recognition is unavailable on this device.")
+            stopSession()
+            return
+        }
+        if (offlineOnly && !useOnDevice) {
+            publishError("Offline-only mode cannot use network speech recognition.")
             stopSession()
             return
         }
         if (recognizer == null) {
             recognizer = runCatching {
-                if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                } else {
-                    SpeechRecognizer.createSpeechRecognizer(this)
-                }
+                if (useOnDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                else SpeechRecognizer.createSpeechRecognizer(this)
             }.getOrElse {
                 publishError("Could not initialize speech recognition: " + (it.message ?: "unknown error"))
                 stopSession()
