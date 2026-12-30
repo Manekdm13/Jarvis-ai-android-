@@ -547,6 +547,97 @@ class JarvisOfflineNetworkBoundaryTest {
         }
     }
 
+    @Test
+    fun pendingUpdateDescriptorSurvivesProcessRecreationAndBindsExactArtifactMetadata() {
+        val preferences = context.getSharedPreferences("jarvis_update_downloads", Context.MODE_PRIVATE)
+        val previous = preferences.getString("pending_update_descriptor", null)
+        val update = JarvisUpdate(
+            versionName = "0.3.3",
+            apkUrl = "https://github.com/Manekdm13/Jarvis-ai-android-/releases/download/v0.3.3/app-release.apk",
+            sha256 = "a".repeat(64),
+            expectedBytes = 123456L
+        )
+        try {
+            assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, update))
+            assertEquals(update, AppUpdater.readPendingUpdateDescriptor(context))
+
+            // A reconstructed descriptor is equal only when every trust-bound field
+            // (version, URL, SHA-256 and exact byte size) matches.
+            assertEquals(update, JarvisUpdate(
+                "0.3.3", update.apkUrl, update.sha256, update.expectedBytes
+            ))
+            assertFalse(update == update.copy(sha256 = "b".repeat(64)))
+            assertFalse(update == update.copy(expectedBytes = update.expectedBytes + 1))
+            assertFalse(update == update.copy(versionName = "0.3.4"))
+        } finally {
+            val editor = preferences.edit()
+            if (previous == null) editor.remove("pending_update_descriptor")
+            else editor.putString("pending_update_descriptor", previous)
+            editor.commit()
+        }
+    }
+
+    @Test
+    fun explicitRetrySelectsRunningOrCompletedDownloadAndNeverReusesFailedRows() {
+        val statuses = mapOf(
+            10L to android.app.DownloadManager.STATUS_FAILED,
+            11L to android.app.DownloadManager.STATUS_RUNNING,
+            12L to android.app.DownloadManager.STATUS_SUCCESSFUL
+        )
+        assertEquals(
+            11L,
+            AppUpdater.selectReusableDownloadId(setOf(10L, 11L)) { statuses[it] }
+        )
+        assertEquals(
+            12L,
+            AppUpdater.selectReusableDownloadId(setOf(10L, 12L)) { statuses[it] }
+        )
+        assertEquals(
+            null,
+            AppUpdater.selectReusableDownloadId(setOf(10L)) { statuses[it] }
+        )
+    }
+
+    @Test
+    fun aSuccessfulTransferIsReusableAfterProcessDeathUntilOwnerRetriesInstallerFlow() {
+        val update = JarvisUpdate(
+            versionName = "0.3.3",
+            apkUrl = "https://github.com/Manekdm13/Jarvis-ai-android-/releases/download/v0.3.3/app-release.apk",
+            sha256 = "c".repeat(64),
+            expectedBytes = 654321L
+        )
+        val preferences = context.getSharedPreferences("jarvis_update_downloads", Context.MODE_PRIVATE)
+        val previousDescriptor = preferences.getString("pending_update_descriptor", null)
+        val previousIds = preferences.getStringSet("active_download_ids", emptySet()).orEmpty().toSet()
+        val previousTokens = preferences.getStringSet("pending_download_tokens", emptySet()).orEmpty().toSet()
+        try {
+            assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, update))
+            assertTrue(preferences.edit()
+                .putStringSet("active_download_ids", setOf("7654321"))
+                .putStringSet("pending_download_tokens", emptySet())
+                .commit())
+
+            // A fresh updater instance sees the durable descriptor and recognizes
+            // STATUS_SUCCESSFUL as a reusable artifact. It still must perform the
+            // hash/package/signature checks before opening Android's installer.
+            val recovered = AppUpdater.readPendingUpdateDescriptor(context)
+            assertEquals(update, recovered)
+            assertEquals(
+                7654321L,
+                AppUpdater.selectReusableDownloadId(
+                    AppUpdater.trackedDownloadIds(context)
+                ) { android.app.DownloadManager.STATUS_SUCCESSFUL }
+            )
+        } finally {
+            val editor = preferences.edit()
+                .putStringSet("active_download_ids", previousIds)
+                .putStringSet("pending_download_tokens", previousTokens)
+            if (previousDescriptor == null) editor.remove("pending_update_descriptor")
+            else editor.putString("pending_update_descriptor", previousDescriptor)
+            editor.commit()
+        }
+    }
+
     private fun assertOfflineBlocked(operation: suspend () -> Any?) = runBlocking {
         val error = runCatching { operation() }.exceptionOrNull()
         assertTrue(
