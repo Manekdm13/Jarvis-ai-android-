@@ -9,6 +9,7 @@ import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -484,7 +485,7 @@ class JarvisOfflineNetworkBoundaryTest {
 
             val remaining = AppUpdater.cancelPending(
                 context = context,
-                cancelDownload = { candidate -> candidate == id && false },
+                cancelDownload = { _ -> false },
                 findPendingDownloads = { emptyMap() }
             )
 
