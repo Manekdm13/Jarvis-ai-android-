@@ -24,7 +24,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
 
-data class JarvisUpdate(val versionName: String, val apkUrl: String)
+data class JarvisUpdate(val versionName: String, val apkUrl: String, val sha256: String = "", val expectedBytes: Long = -1L)
 
 object AppUpdater {
     private const val RELEASE_API =
@@ -47,14 +47,28 @@ object AppUpdater {
             val version = release.optString("tag_name").removePrefix("v")
             val assets = release.optJSONArray("assets") ?: return@withContext null
             var apkUrl: String? = null
+            var apkSha256: String? = null
+            var apkSize = -1L
             for (index in 0 until assets.length()) {
                 val asset = assets.getJSONObject(index)
                 if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
-                    apkUrl = asset.optString("browser_download_url")
-                    break
+                    val candidateUrl = asset.optString("browser_download_url")
+                    val candidateDigest = asset.optString("digest")
+                    val candidateSize = asset.optLong("size", -1L)
+                    if (isSafeReleaseDigest(candidateDigest) &&
+                        candidateSize in 1L..MAX_UPDATE_APK_BYTES &&
+                        isTrustedReleaseAssetUrl(candidateUrl, version)
+                    ) {
+                        apkUrl = candidateUrl
+                        apkSha256 = candidateDigest.substringAfter(":").lowercase()
+                        apkSize = candidateSize
+                        break
+                    }
                 }
             }
-            if (apkUrl.isNullOrBlank() || compareVersions(version, BuildConfig.VERSION_NAME) <= 0) {
+            if (apkUrl.isNullOrBlank() || apkSha256.isNullOrBlank() || apkSize <= 0L ||
+                compareVersions(version, BuildConfig.VERSION_NAME) <= 0
+            ) {
                 null
             } else {
                 check(isSafeVersionName(version)) {
@@ -63,7 +77,7 @@ object AppUpdater {
                 check(isTrustedReleaseAssetUrl(apkUrl, version)) {
                     "The latest GitHub release points to an APK outside JARVIS's official release asset path."
                 }
-                JarvisUpdate(version, apkUrl)
+                JarvisUpdate(version, apkUrl, apkSha256, apkSize)
             }
         } finally {
             JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
@@ -78,6 +92,11 @@ object AppUpdater {
             }
             require(isTrustedReleaseAssetUrl(update.apkUrl, update.versionName)) {
                 "JARVIS updates must use an APK asset from the official GitHub repository release path."
+            }
+            require(isSafeReleaseDigest("sha256:" + update.sha256) &&
+                update.expectedBytes in 1L..MAX_UPDATE_APK_BYTES
+            ) {
+                "The GitHub release did not provide a valid pinned APK SHA-256 and size."
             }
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             // Serialize the mode check, pre-enqueue recovery marker, enqueue and
