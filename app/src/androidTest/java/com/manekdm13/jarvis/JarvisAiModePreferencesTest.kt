@@ -107,6 +107,20 @@ class JarvisAiModePreferencesTest {
                 "Worker cancellation did not disconnect its own gateway socket.",
                 connection.wasDisconnected
             )
+            val admissionError = runCatching {
+                JarvisAiModePreferences.requireNetworkRequestAdmitted(
+                    context,
+                    "Worker gateway request",
+                    connection
+                )
+            }.exceptionOrNull()
+            assertTrue(
+                "A cancelled request must lose admission before a resumed caller can write its body.",
+                admissionError is IllegalStateException
+            )
+            assertTrue(
+                admissionError?.message.orEmpty().contains("no longer has an active network admission")
+            )
             val failure = runCatching { request.await() }.exceptionOrNull()
             assertTrue("The blocked response read must abort after cancellation.", failure is IOException)
         } finally {
