@@ -345,4 +345,79 @@ class JarvisTaskLedgerRecoveryTest {
             editor.commit()
         }
     }
+    @Test
+    fun onlineWorkManagerStopReleasesLeaseWithoutPausingOrRevokingApproval() {
+        val modePreferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            android.content.Context.MODE_PRIVATE
+        )
+        val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Send an email after owner approval")
+        try {
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
+            assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            assertFalse("Sensitive work must wait for owner approval", engine.claimForExecution(task.id))
+            val approved = engine.approveForExecution(task.id)
+            assertTrue("Approval must be persisted", approved?.approvalGranted == true)
+            val token = engine.claimExecutionLease(task.id, ownerId = "workmanager-stop-test")
+            assertNotNull("Approved task must receive an execution lease", token)
+
+            assertEquals(
+                JarvisWorkerInterruptionDisposition.RELEASE_LEASE,
+                JarvisWorkerInterruptionPolicy.resolve(isStopped = true, offlineOnly = false)
+            )
+            assertTrue(engine.releaseExecutionLease(task.id, token))
+
+            val recovered = JarvisTaskEngine(context).load().first { it.id == task.id }
+            assertEquals(JarvisTaskStatus.IN_PROGRESS, recovered.status)
+            assertTrue("Ordinary scheduler stops must preserve one-time owner approval", recovered.approvalGranted)
+            assertEquals(0L, recovered.executionLeaseUntilMillis)
+            assertEquals(null, recovered.executionLeaseToken)
+        } finally {
+            val editor = modePreferences.edit()
+            if (previousMode == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previousMode)
+            editor.commit()
+            engine.delete(task.id)
+        }
+    }
+
+    @Test
+    fun offlineInterruptionPausesApprovedTaskAndRevokesItsLease() {
+        val modePreferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            android.content.Context.MODE_PRIVATE
+        )
+        val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Send an email after owner approval")
+        try {
+            assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            assertFalse(engine.claimForExecution(task.id))
+            assertTrue(engine.approveForExecution(task.id)?.approvalGranted == true)
+            val token = engine.claimExecutionLease(task.id, ownerId = "offline-stop-test")
+            assertNotNull(token)
+
+            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+            assertEquals(
+                JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE,
+                JarvisWorkerInterruptionPolicy.resolve(isStopped = true, offlineOnly = true)
+            )
+            engine.pauseInProgressForOffline()
+
+            val paused = JarvisTaskEngine(context).load().first { it.id == task.id }
+            assertEquals(JarvisTaskStatus.PLANNED, paused.status)
+            assertFalse("Offline-only must revoke the one-time approval", paused.approvalGranted)
+            assertEquals(0L, paused.executionLeaseUntilMillis)
+            assertEquals(null, paused.executionLeaseToken)
+        } finally {
+            val editor = modePreferences.edit()
+            if (previousMode == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previousMode)
+            editor.commit()
+            engine.delete(task.id)
+        }
+    }
+
 }
