@@ -1143,24 +1143,58 @@ export async function readBoundedResponseText(
   }
 }
 
-async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
+function requestAbortError(signal?: AbortSignal): Error {
+  const reason = signal?.reason;
+  if (reason instanceof Error) return reason;
+  const error = new Error("The client cancelled this JARVIS request.");
+  error.name = "AbortError";
+  return error;
+}
+
+function throwIfRequestAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw requestAbortError(signal);
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 25_000,
+  parentSignal?: AbortSignal,
+): Promise<Response> {
   const controller = new AbortController();
+  let timedOut = false;
+  let cleanedUp = false;
   const timeoutError = () => new Error("Provider request timed out after " + timeoutMs + " ms");
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    clearTimeout(timer);
+    parentSignal?.removeEventListener("abort", abortFromParent);
+  };
+  const abortFromParent = () => controller.abort(parentSignal?.reason);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  if (parentSignal?.aborted) abortFromParent();
+  else parentSignal?.addEventListener("abort", abortFromParent, { once: true });
 
   let response: Response;
   try {
+    throwIfRequestAborted(parentSignal);
     response = await fetch(input, { ...init, signal: controller.signal });
   } catch (error) {
-    clearTimeout(timer);
-    if (controller.signal.aborted) throw timeoutError();
+    cleanup();
+    if (parentSignal?.aborted) throw requestAbortError(parentSignal);
+    if (timedOut) throw timeoutError();
     throw error;
   }
 
   // Fetch resolves when headers arrive, not when response.json()/text() finishes.
-  // Keep the deadline active until the response body has been fully consumed.
+  // Keep both the deadline and client cancellation active until the body is consumed.
   if (!response.body) {
-    clearTimeout(timer);
+    cleanup();
     return response;
   }
 
@@ -1170,18 +1204,21 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
       try {
         const chunk = await reader.read();
         if (chunk.done) {
-          clearTimeout(timer);
+          cleanup();
           streamController.close();
         } else {
           streamController.enqueue(chunk.value);
         }
       } catch (error) {
-        clearTimeout(timer);
-        streamController.error(controller.signal.aborted ? timeoutError() : error);
+        cleanup();
+        streamController.error(
+          parentSignal?.aborted ? requestAbortError(parentSignal) :
+            timedOut ? timeoutError() : error,
+        );
       }
     },
     async cancel(reason) {
-      clearTimeout(timer);
+      cleanup();
       await reader.cancel(reason);
     },
   });
@@ -1393,7 +1430,7 @@ const JARVIS_PATCH_RESPONSE_SCHEMA = {
   additionalProperties: false,
 };
 
-async function askOpenAI(env: Env, system: string, prompt: string, jsonPatchMode = false): Promise<{ reply: string; model: string }> {
+async function askOpenAI(env: Env, system: string, prompt: string, jsonPatchMode = false, signal?: AbortSignal): Promise<{ reply: string; model: string }> {
   const apiKey = openAiApiKey(env);
   if (!apiKey) throw new Error("OpenAI API key is not configured.");
   const model = env.OPENAI_MODEL || "gpt-6.2-sol";
@@ -1420,7 +1457,8 @@ async function askOpenAI(env: Env, system: string, prompt: string, jsonPatchMode
         },
       } : {}),
     }),
-  });
+  }, 25_000, signal);
+  throwIfRequestAborted(signal);
   const raw = await readBoundedResponseText(response, 1_048_576, "OpenAI");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
@@ -1443,7 +1481,7 @@ async function askOpenAI(env: Env, system: string, prompt: string, jsonPatchMode
   return { reply, model: data?.model || model };
 }
 
-async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode = false): Promise<{ reply: string; model: string }> {
+async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode = false, signal?: AbortSignal): Promise<{ reply: string; model: string }> {
   const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   // Gemini 3.x uses the Interactions API; generateContent is the legacy API path.
   const response = await fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/interactions", {
@@ -1460,7 +1498,8 @@ async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode
       generation_config: { temperature: jsonPatchMode ? 0.1 : 0.7, max_output_tokens: 3200 },
       ...(jsonPatchMode ? { response_format: { type: "text", mime_type: "application/json", schema: JARVIS_PATCH_RESPONSE_SCHEMA } } : {}),
     }),
-  });
+  }, 25_000, signal);
+  throwIfRequestAborted(signal);
   const raw = await readBoundedResponseText(response, 1_048_576, "Gemini");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
@@ -1484,7 +1523,7 @@ async function askGemini(env: Env, system: string, prompt: string, jsonPatchMode
   return { reply, model: data?.model || model };
 }
 
-async function askGroq(env: Env, system: string, prompt: string, jsonPatchMode = false): Promise<{ reply: string; model: string }> {
+async function askGroq(env: Env, system: string, prompt: string, jsonPatchMode = false, signal?: AbortSignal): Promise<{ reply: string; model: string }> {
   const model = env.GROQ_MODEL || "openai/gpt-oss-20b";
   const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
@@ -1499,7 +1538,8 @@ async function askGroq(env: Env, system: string, prompt: string, jsonPatchMode =
       max_completion_tokens: 3200,
       ...(jsonPatchMode ? { response_format: { type: "json_object" } } : {}),
     }),
-  });
+  }, 25_000, signal);
+  throwIfRequestAborted(signal);
   const raw = await readBoundedResponseText(response, 1_048_576, "Groq");
   if (!response.ok) {
     throw new Error(`Groq HTTP ${response.status}: ${raw.slice(0, 300)}`);
@@ -1513,7 +1553,7 @@ async function askGroq(env: Env, system: string, prompt: string, jsonPatchMode =
   return { reply: reply.trim(), model: data?.model || model };
 }
 
-async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode = false): Promise<{ reply: string; model: string }> {
+async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode = false, signal?: AbortSignal): Promise<{ reply: string; model: string }> {
   const apiKey = cleanSecret(env.GROK_API_KEY);
   if (!apiKey) throw new Error("Grok API key is not configured");
   const model = env.GROK_MODEL || "grok-4.7";
@@ -1534,7 +1574,8 @@ async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode =
       max_output_tokens: 3200,
       ...(jsonPatchMode ? { text: { format: { type: "json_schema", name: "jarvis_patch_v1", schema: JARVIS_PATCH_RESPONSE_SCHEMA, strict: true } } } : {}),
     }),
-  });
+  }, 25_000, signal);
+  throwIfRequestAborted(signal);
   const raw = await readBoundedResponseText(response, 1_048_576, "Grok");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
@@ -1557,13 +1598,15 @@ async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode =
   return { reply, model: data?.model || model };
 }
 
-async function askWorkersAI(env: Env, system: string, prompt: string, _jsonPatchMode = false): Promise<{ reply: string; model: string }> {
+async function askWorkersAI(env: Env, system: string, prompt: string, _jsonPatchMode = false, signal?: AbortSignal): Promise<{ reply: string; model: string }> {
   if (!workersAiEnabled(env) || !env.AI) throw new Error("Cloudflare Workers AI fallback is disabled or unavailable");
   const model = env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash";
+  throwIfRequestAborted(signal);
   const result = await env.AI.run(model, {
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,
   });
+  throwIfRequestAborted(signal);
   const reply = typeof result?.response === "string" ? result.response.trim() : "";
   if (!reply) throw new Error("Cloudflare Workers AI returned an empty response");
   return { reply, model };
@@ -1615,23 +1658,29 @@ async function askProvider(
   system: string,
   prompt: string,
   jsonPatchMode = false,
+  signal?: AbortSignal,
 ): Promise<{ reply: string; model: string }> {
+  throwIfRequestAborted(signal);
   const config = providerHealthConfig(env, provider);
   const fingerprint = await providerConfigFingerprint(provider, config.model, config.credential);
   const gate = await providerCanAttempt(env.DEVICE_DB, provider, fingerprint);
+  throwIfRequestAborted(signal);
   if (!gate.allowed) {
     throw new Error("Provider " + provider + " skipped: " + (gate.reason || "health gate denied this attempt"));
   }
   const startedAt = Date.now();
   try {
-    const result = provider === "openai" ? await askOpenAI(env, system, prompt, jsonPatchMode)
-      : provider === "gemini" ? await askGemini(env, system, prompt, jsonPatchMode)
-      : provider === "groq" ? await askGroq(env, system, prompt, jsonPatchMode)
-      : provider === "grok" ? await askGrok(env, system, prompt, jsonPatchMode)
-      : await askWorkersAI(env, system, prompt, jsonPatchMode);
+    const result = provider === "openai" ? await askOpenAI(env, system, prompt, jsonPatchMode, signal)
+      : provider === "gemini" ? await askGemini(env, system, prompt, jsonPatchMode, signal)
+      : provider === "groq" ? await askGroq(env, system, prompt, jsonPatchMode, signal)
+      : provider === "grok" ? await askGrok(env, system, prompt, jsonPatchMode, signal)
+      : await askWorkersAI(env, system, prompt, jsonPatchMode, signal);
+    throwIfRequestAborted(signal);
     await recordProviderSuccess(env.DEVICE_DB, provider, fingerprint, Date.now() - startedAt);
     return result;
   } catch (error) {
+    // Cancellation is not provider health failure and must never start a fallback.
+    if (signal?.aborted) throw requestAbortError(signal);
     await recordProviderFailure(env.DEVICE_DB, provider, fingerprint, error);
     // Emit bounded, structured diagnostics without prompts, credentials, or provider response bodies.
     console.error(JSON.stringify({
@@ -1650,14 +1699,17 @@ async function runLlmCouncil(
   order: Provider[],
   system: string,
   prompt: string,
+  signal?: AbortSignal,
 ): Promise<{ reply: string; provider: Provider; model: string; peers: Provider[] } | null> {
+  throwIfRequestAborted(signal);
   if (order.length < 3) return null;
   const peerProviders = order.slice(0, 2);
   const chairProvider = order[2];
   const peerSystem = system + "\n\nCOUNCIL ROLE: You are an independent first-pass council member. Solve the user's task directly. Do not assume another model agrees with you. State important assumptions and uncertainty.";
   const peerResults = await Promise.allSettled(
-    peerProviders.map((provider) => askProvider(env, provider, peerSystem, prompt)),
+    peerProviders.map((provider) => askProvider(env, provider, peerSystem, prompt, false, signal)),
   );
+  throwIfRequestAborted(signal);
   const candidates = peerResults.flatMap((result, index) =>
     result.status === "fulfilled"
       ? [{ provider: peerProviders[index], model: result.value.model, answer: result.value.reply.slice(0, 6000) }]
@@ -1671,15 +1723,19 @@ async function runLlmCouncil(
       "Candidate " + (index + 1) + " (" + candidate.provider + ", " + candidate.model + "):\n" + candidate.answer,
     ).join("\n\n");
   try {
-    const chaired = await askProvider(env, chairProvider, chairSystem, chairPrompt);
+    const chaired = await askProvider(env, chairProvider, chairSystem, chairPrompt, false, signal);
+    throwIfRequestAborted(signal);
     return { reply: chaired.reply, provider: chairProvider, model: chaired.model, peers: candidates.map((candidate) => candidate.provider) };
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw requestAbortError(signal);
     return null;
   }
 }
 
-async function handleTts(request: Request, env: Env): Promise<Response> {
+async function handleTts(request: Request, env: Env, signal?: AbortSignal): Promise<Response> {
+  throwIfRequestAborted(signal);
   const raw = await request.text();
+  throwIfRequestAborted(signal);
   if (new TextEncoder().encode(raw).byteLength > 8000) return json({ error: "Speech text is too long." }, 413);
   let body: any;
   try { body = JSON.parse(raw); } catch { return json({ error: "Invalid JSON." }, 400); }
@@ -1706,8 +1762,10 @@ async function handleTts(request: Request, env: Env): Promise<Response> {
         }
       }),
     },
-    45_000
+    45_000,
+    signal
   );
+  throwIfRequestAborted(signal);
   let result: any = {};
   try {
     const raw = await readBoundedResponseText(response, 16 * 1024 * 1024, "Gemini TTS");
@@ -1901,6 +1959,8 @@ async function handleFoodCalculation(request: Request, env: Env): Promise<Respon
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    // Preserve the original disconnect signal before authentication rebuilds the body.
+    const clientSignal = request.signal;
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (url.pathname.startsWith("/v1/artifacts/")) return handleCsvArtifactDownload(request, url, env);
@@ -1946,13 +2006,14 @@ export default {
     // Rebuild it from those exact signed bytes so route parsers get a fresh
     // stream without a cloned tee retaining an unconsumed branch.
     request = new Request(request, { body: authentication.bodyText });
+    throwIfRequestAborted(clientSignal);
     const rate = await env.CHAT_LIMITER.limit({ key: "device:" + authentication.deviceId });
     if (!rate.success) return json({ error: "Rate limit reached for this paired device. Please wait and try again." }, 429);
     if (url.pathname === "/v1/missions/create") return handleMissionCreate(request, env, authentication.deviceId);
     if (url.pathname === "/v1/owner/actions/execute") return handleOwnerActionExecution(request, env, authentication.deviceId, url.origin);
     if (url.pathname === "/v1/missions/status") return handleMissionStatus(request, env, authentication.deviceId);
     if (url.pathname === "/v1/missions/host/status") return handleMissionHostStatus(env);
-    if (url.pathname === "/v1/tts") return handleTts(request, env);
+    if (url.pathname === "/v1/tts") return handleTts(request, env, clientSignal);
     if (url.pathname === "/v1/food/calculate") return handleFoodCalculation(request, env);
     if (!rate.success) return json({ error: "Rate limit reached for this network. Please wait and try again." }, 429);
 
@@ -1976,20 +2037,27 @@ export default {
 
       if (env.BROWSER) {
         let browser: any;
+        const closeOnClientAbort = () => {
+          try { void Promise.resolve(browser?.close()).catch(() => undefined); } catch { /* Best-effort teardown. */ }
+        };
+        clientSignal.addEventListener("abort", closeOnClientAbort, { once: true });
         try {
+          throwIfRequestAborted(clientSignal);
           browser = await puppeteer.launch(env.BROWSER, {
             guardrails: publicPageBrowserGuardrails(parsedTarget.href),
           });
+          throwIfRequestAborted(clientSignal);
           const page = await browser.newPage();
           page.setDefaultNavigationTimeout(20_000);
           await page.setRequestInterception(true);
           page.on("request", (request: any) => {
-            let allowed = false;
-            try { allowed = isAllowedPublicPageRequestUrl(request.url()); } catch { allowed = false; }
+            let allowed = !clientSignal.aborted;
+            try { allowed = allowed && isAllowedPublicPageRequestUrl(request.url()); } catch { allowed = false; }
             const resolution = allowed ? request.continue() : request.abort("blockedbyclient");
             void resolution.catch(() => { /* Browser may close while an intercepted request is resolving. */ });
           });
           await page.goto(parsedTarget.href, { waitUntil: "domcontentloaded", timeout: 20_000 });
+          throwIfRequestAborted(clientSignal);
           const finalUrl = page.url();
           const finalParsed = new URL(finalUrl);
           if (!isAllowedPublicPageRequestUrl(finalParsed.href)) {
@@ -2025,12 +2093,17 @@ export default {
           let answer = pageData.text.slice(0, 5000) || "The page loaded but contained no readable text.";
           let model = "raw-page-extraction";
           for (const provider of providerOrder(goal, env).filter((item) => available[item])) {
+            throwIfRequestAborted(clientSignal);
             try {
-              const result = await askProvider(env, provider, system, prompt);
+              const result = await askProvider(env, provider, system, prompt, false, clientSignal);
+              throwIfRequestAborted(clientSignal);
               answer = result.reply;
               model = result.model;
               break;
-            } catch { /* Keep extracted page text as a usable fallback. */ }
+            } catch (error) {
+              if (clientSignal.aborted) throw requestAbortError(clientSignal);
+              /* Keep extracted page text as a usable fallback for ordinary provider failures. */
+            }
           }
           return json({
             result: { url: finalUrl, title: pageData.title, answer, pageText: pageData.text, links: pageData.links },
@@ -2040,11 +2113,13 @@ export default {
             status: "completed",
           });
         } catch (error) {
+          if (clientSignal.aborted) throw requestAbortError(clientSignal);
           return json({
             error: "Cloudflare Browser Run could not complete the page read.",
             details: error instanceof Error ? error.message.slice(0, 300) : "Browser error",
           }, 502);
         } finally {
+          clientSignal.removeEventListener("abort", closeOnClientAbort);
           try { await browser?.close(); } catch { /* Best-effort cleanup. */ }
         }
       }
@@ -2089,7 +2164,7 @@ export default {
     if (mathExpression) {
       const routed = await brainToolRouter.route(
         { tool: "math.calculate", input: { expression: mathExpression } },
-        { grantedScopes: [], requestId: crypto.randomUUID() },
+        { grantedScopes: [], requestId: crypto.randomUUID(), signal: clientSignal },
       );
       const calculatedValue = routed.routed && routed.result.ok &&
         routed.result.data !== null && typeof routed.result.data === "object" &&
@@ -2188,11 +2263,14 @@ export default {
       const selectionPrompt = "Plan the registered tool work needed for this user goal:\n" + message;
       for (const provider of order) {
         try {
-          const proposal = await askProvider(env, provider, selectionSystem, selectionPrompt);
+          const proposal = await askProvider(env, provider, selectionSystem, selectionPrompt, false, clientSignal);
+          throwIfRequestAborted(clientSignal);
           const routed = await brainToolRouter.routeMission(proposal.reply, {
             grantedScopes: [],
             requestId: crypto.randomUUID(),
+            signal: clientSignal,
           });
+          throwIfRequestAborted(clientSignal);
           if (routed.routed) {
             const lines: string[] = [];
             for (const step of routed.results) {
@@ -2528,7 +2606,7 @@ export default {
     }
     const failures: string[] = [];
     if (!jsonPatchMode && shouldUseCouncil(message)) {
-      const council = await runLlmCouncil(env, order, system, prompt);
+      const council = await runLlmCouncil(env, order, system, prompt, clientSignal);
       if (council) {
         return json({
           reply: council.reply,
@@ -2542,9 +2620,11 @@ export default {
     }
     for (const provider of order) {
       try {
-        const result = await askProvider(env, provider, system, prompt, jsonPatchMode);
+        const result = await askProvider(env, provider, system, prompt, jsonPatchMode, clientSignal);
+        throwIfRequestAborted(clientSignal);
         return json({ reply: result.reply, provider, model: result.model, strategy: "task-aware-free-first", council: { used: false }, specialistId: specialistId || null });
       } catch (error) {
+        if (clientSignal.aborted) throw requestAbortError(clientSignal);
         failures.push(error instanceof Error ? error.message : `${provider} request failed`);
       }
     }
