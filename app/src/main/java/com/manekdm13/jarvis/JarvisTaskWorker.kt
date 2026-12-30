@@ -298,11 +298,7 @@ internal class JarvisTaskWorker(
                 .find(text)?.value
                 ?.trimEnd('.', ',', ';', ')', ']', '}')
                 ?: return null
-            return runCatching { java.net.URI(candidate) }.getOrNull()
-                ?.takeIf {
-                    (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
-                        !it.host.isNullOrBlank() && it.userInfo == null
-                }?.toASCIIString()
+            return runCatching { JarvisNetworkUrlPolicy.requireHttpTargetUrl(candidate) }.getOrNull()
         }
 
         const val KEY_TASK_ID = "jarvis_task_id"
