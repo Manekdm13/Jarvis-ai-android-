@@ -232,10 +232,11 @@ internal class JarvisTaskWorker(
                 }
                 JarvisWorkerInterruptionDisposition.RELEASE_LEASE -> {
                     // WorkManager may stop a worker while the device is still online
-                    // (replacement, cancellation or scheduler shutdown). Preserve the
-                    // task and its approval; only release this execution's lease.
+                    // (constraint loss or scheduler interruption). Preserve the task and
+                    // its approval, release this lease, and ask WorkManager to retry so
+                    // the durable request is not marked successful and orphaned.
                     engine.releaseExecutionLease(taskId, leaseToken)
-                    Result.success()
+                    Result.retry()
                 }
                 JarvisWorkerInterruptionDisposition.ACTIVE -> {
                     if (!JarvisTaskFailurePolicy.isRetryable(error)) {
