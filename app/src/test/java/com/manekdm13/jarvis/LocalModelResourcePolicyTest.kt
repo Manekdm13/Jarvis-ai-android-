@@ -10,7 +10,7 @@ class LocalModelResourcePolicyTest {
         assertFalse(LocalModelResourcePolicy.canInitialize(4_000_000_000L, true))
     }
 
-    @Test fun permitsInitializationOnlyAboveTheMeasuredSafetyFloor() {
+    @Test fun permitsInitializationOnlyAboveTheConfiguredSafetyFloor() {
         assertTrue(LocalModelResourcePolicy.canInitialize(2_750_000_000L, false))
         assertTrue(LocalModelResourcePolicy.canInitialize(3_500_000_000L, false))
     }
