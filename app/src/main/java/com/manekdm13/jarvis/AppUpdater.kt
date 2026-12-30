@@ -157,7 +157,7 @@ object AppUpdater {
                 // URI to Android's installer, independently copy and inspect the bytes:
                 // package identity, exact version, increasing versionCode and signing
                 // lineage must all match the currently installed JARVIS package.
-                verifyDownloadedApk(context, apkUri, update.versionName)
+                verifyDownloadedApk(context, apkUri, update.versionName, update.sha256, update.expectedBytes)
                 JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
                 withContext(Dispatchers.Main) {
                     JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
@@ -307,12 +307,19 @@ object AppUpdater {
     }
 
 
-    private fun verifyDownloadedApk(context: Context, apkUri: Uri, expectedVersionName: String) {
+    private fun verifyDownloadedApk(
+        context: Context,
+        apkUri: Uri,
+        expectedVersionName: String,
+        expectedSha256: String,
+        expectedBytes: Long
+    ) {
         val validationCopy = File.createTempFile("jarvis-update-", ".apk", context.cacheDir)
         try {
             val input = context.contentResolver.openInputStream(apkUri)
                 ?: throw IllegalStateException("Android could not read the downloaded JARVIS APK.")
             var totalBytes = 0L
+            val apkDigest = MessageDigest.getInstance("SHA-256")
             input.use { source ->
                 FileOutputStream(validationCopy).use { destination ->
                     val buffer = ByteArray(64 * 1024)
@@ -321,16 +328,21 @@ object AppUpdater {
                         if (read < 0) break
                         if (read == 0) continue
                         totalBytes += read
-                        check(totalBytes <= MAX_UPDATE_APK_BYTES) {
-                            "The downloaded APK exceeds the JARVIS update size limit."
+                        check(totalBytes <= expectedBytes && totalBytes <= MAX_UPDATE_APK_BYTES) {
+                            "The downloaded APK exceeds the size pinned in the GitHub release metadata."
                         }
+                        apkDigest.update(buffer, 0, read)
                         destination.write(buffer, 0, read)
                     }
                     destination.fd.sync()
                 }
             }
-            check(totalBytes > 0L && validationCopy.length() == totalBytes) {
-                "The downloaded JARVIS APK is empty or incomplete."
+            check(totalBytes == expectedBytes && validationCopy.length() == expectedBytes) {
+                "The downloaded JARVIS APK size does not match the GitHub release metadata."
+            }
+            val actualSha256 = apkDigest.digest().joinToString("") { byte -> "%02x".format(byte) }
+            check(actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                "The downloaded JARVIS APK SHA-256 does not match the GitHub release metadata."
             }
 
             val packageManager = context.packageManager
@@ -423,6 +435,9 @@ object AppUpdater {
             throw IllegalStateException("GitHub release metadata was not valid UTF-8.", error)
         }
     }
+
+    internal fun isSafeReleaseDigest(value: String): Boolean =
+        value.matches(Regex("sha256:[0-9a-fA-F]{64}"))
 
     internal fun isSafeVersionName(version: String): Boolean {
         if (!version.matches(Regex("[0-9]+(?:\\.[0-9]+){1,3}(?:-[A-Za-z0-9][A-Za-z0-9.-]{0,31})?(?:\\+[A-Za-z0-9][A-Za-z0-9.-]{0,31})?"))) {
