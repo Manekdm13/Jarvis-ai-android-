@@ -9,6 +9,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.Role
+import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
@@ -47,7 +48,11 @@ internal class LiteRtLocalAiProvider(
             var turnConversation: Conversation? = null
             try {
                 val conversation = activeEngine.createConversation(
-                    ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
+                    ConversationConfig(
+                        systemInstruction = Contents.of(SYSTEM_INSTRUCTION),
+                        maxOutputToken = MAX_OUTPUT_TOKENS,
+                        thinkingConfig = ThinkingConfig(enableThinking = true, thinkingTokenBudget = MAX_THINKING_TOKENS)
+                    )
                 )
                 turnConversation = conversation
                 val answer = StringBuilder()
@@ -121,6 +126,8 @@ internal class LiteRtLocalAiProvider(
     companion object {
         private const val MAX_PROMPT_CHARS = 10_000
         private const val MAX_OUTPUT_CHARS = 16_000
+        private const val MAX_OUTPUT_TOKENS = 1_024
+        private const val MAX_THINKING_TOKENS = 512
         private const val SYSTEM_INSTRUCTION =
             "You are JARVIS, a private on-device assistant. Be accurate, concise, helpful, and honest about uncertainty. " +
                 "Do not claim to have used the internet or performed actions unless you actually did. " +
