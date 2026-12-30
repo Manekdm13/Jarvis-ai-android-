@@ -1053,17 +1053,17 @@ private fun JarvisApp(
             else -> {
                 val history = buildString {
                     if (activeUserProfile.isNotBlank()) {
-                        append("USER PROFILE (saved by the user):\\n")
+                        append("USER PROFILE (saved by the user):\n")
                         append(activeUserProfile.trim())
-                        append("\\n\\n")
+                        append("\n\n")
                     }
-                    append("RECENT CONVERSATION:\\n")
-                    append(messages.takeLast(20).joinToString("\\n"))
+                    append("RECENT CONVERSATION:\n")
+                    append(messages.takeLast(20).joinToString("\n"))
                 }
                 val localPrompt = buildString {
-                    append("You are JARVIS, the user's private on-device assistant. Be accurate, concise, helpful, and honest about uncertainty. Do not claim to have used the internet or performed actions unless you actually did. Never expose private reasoning.\\n\\n")
+                    append("You are JARVIS, the user's private on-device assistant. Be accurate, concise, helpful, and honest about uncertainty. Do not claim to have used the internet or performed actions unless you actually did. Never expose private reasoning.\n\n")
                     append(history.takeLast(8_000))
-                    append("\\n\\nUSER REQUEST:\\n")
+                    append("\n\nUSER REQUEST:\n")
                     append(question)
                 }.takeLast(12_000)
 
@@ -1122,7 +1122,7 @@ private fun JarvisApp(
                                 val gaps = assessment?.optJSONArray("capabilityGaps")
                                 if (gaps != null && gaps.length() > 0) {
                                     val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
-                                    "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \\"Jarvis improve $goal\\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\\n\\n${response.reply}"
+                                    "I identified ${gaps.length()} missing JARVIS capabilities. No engineering mission was started. Ask explicitly to build and test missing internal capabilities; installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\\n\\n${response.reply}"
                                 } else {
                                     response.reply
                                 }
@@ -1500,6 +1500,92 @@ private fun JarvisApp(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Text("INTELLIGENCE", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { aiModeMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("AI mode: " + when (aiModeName) {
+                                        "ONLINE_ONLY" -> "Online only"
+                                        "OFFLINE_ONLY" -> "Offline only"
+                                        else -> "Automatic (online first)"
+                                    })
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = aiModeMenuExpanded,
+                                    onDismissRequest = { aiModeMenuExpanded = false }
+                                ) {
+                                    listOf(
+                                        "AUTO" to "Automatic — online first, local fallback",
+                                        "ONLINE_ONLY" to "Online only — use connected AI gateway",
+                                        "OFFLINE_ONLY" to "Offline only — block JARVIS cloud AI"
+                                    ).forEach { (mode, label) ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(label) },
+                                            onClick = {
+                                                aiModeName = mode
+                                                settings.edit().putString("ai_mode", mode).apply()
+                                                aiModeMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                when (aiModeName) {
+                                    "OFFLINE_ONLY" -> "Offline-only blocks JARVIS gateway calls, browser research, cloud AI and cloud speech. Android's installed text-to-speech remains available."
+                                    "ONLINE_ONLY" -> "Uses the connected JARVIS AI gateway. It does not fall back to local inference."
+                                    else -> "Uses the connected AI gateway first and falls back to the verified local model when online AI fails."
+                                },
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                if (localModelVerified) "Offline model: verified and ready (Qwen3 0.6B, INT4)"
+                                else "Offline model: not installed or not yet integrity-verified",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (!localModelDownloadActive) {
+                                        localModelDownloadActive = true
+                                        localModelDownloadPercent = 0
+                                        localModelDownloadStatus = "Downloading the pinned 329 MiB model…"
+                                        scope.launch {
+                                            try {
+                                                localModelManager.download { downloaded, total ->
+                                                    withContext(Dispatchers.Main) {
+                                                        localModelDownloadPercent =
+                                                            ((downloaded * 100L) / total.coerceAtLeast(1L)).toInt()
+                                                    }
+                                                }
+                                                localModelVerified = true
+                                                localModelDownloadStatus = "Model downloaded and SHA-256 verified. Offline inference is ready."
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                throw cancelled
+                                            } catch (error: Exception) {
+                                                localModelVerified = false
+                                                localModelDownloadStatus =
+                                                    "Model download failed safely: ${error.message ?: "unknown error"}. Retry from Settings."
+                                            } finally {
+                                                localModelDownloadActive = false
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !localModelDownloadActive,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(if (localModelDownloadActive) "Downloading offline model… $localModelDownloadPercent%" else if (localModelVerified) "Verify / reinstall offline model" else "Download offline model (329 MiB)")
+                            }
+                            if (localModelDownloadStatus.isNotBlank()) {
+                                Text(localModelDownloadStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             Text("VOICE", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
                                 "Natural conversational voice when online; the best installed Android voice is used offline.",
