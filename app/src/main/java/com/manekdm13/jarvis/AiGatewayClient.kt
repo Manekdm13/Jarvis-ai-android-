@@ -71,12 +71,26 @@ internal object AiGatewayClient {
     private const val MAX_TTS_RESPONSE_BYTES = 18 * 1024 * 1024
     private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
     @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
-    fun configure(context: Context) { pairedDeviceSigner = JarvisDevicePairingClient(context.applicationContext) }
-    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> =
-        (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized.")).signGatewayRequest(method, path, body)
+    @Volatile private var networkPolicyPreferences: android.content.SharedPreferences? = null
+    fun configure(context: Context) {
+        val appContext = context.applicationContext
+        pairedDeviceSigner = JarvisDevicePairingClient(appContext)
+        networkPolicyPreferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+    }
+    private fun requireOnlineAiEnabled() {
+        check(networkPolicyPreferences?.getString("ai_mode", "AUTO") != "OFFLINE_ONLY") {
+            "Online AI, web research, and cloud speech are disabled while Offline-only mode is active."
+        }
+    }
+    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> {
+        requireOnlineAiEnabled()
+        return (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized."))
+            .signGatewayRequest(method, path, body)
+    }
 
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
+        requireOnlineAiEnabled()
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val endpoint = when {
