@@ -167,6 +167,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val signedHeaders = signGatewayRequest("POST", path, body.toString())
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 20_000
             doOutput = true
@@ -275,6 +276,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val connection = (URL("$base/v1/device/tasks/status?$query").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/json")
@@ -485,6 +487,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             connectTimeout = 15_000
             readTimeout = 20_000
             doOutput = true
