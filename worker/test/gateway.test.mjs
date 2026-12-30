@@ -596,49 +596,60 @@ test("Cloudflare Workers AI is available as a provider fallback", async () => {
   assert.equal(data.model, "@cf/zai-org/glm-4.7-flash");
 });
 
-test("Workers AI receives the live request AbortSignal and stops before any fallback", async () => {
+test("Workers AI receives the live request AbortSignal and stops before a later provider fallback", async () => {
+  const originalFetch = globalThis.fetch;
   const controller = new AbortController();
   let providerSignal = null;
   let markStarted;
   const started = new Promise((resolve) => { markStarted = resolve; });
+  const laterProviderCalls = [];
+  globalThis.fetch = async (url) => {
+    laterProviderCalls.push(String(url));
+    throw new Error("A later provider must not start after client cancellation");
+  };
   const req = new Request("https://jarvis.example/v1/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
     body: JSON.stringify({ message: "hello" }),
     signal: controller.signal,
   });
-  const pending = gatewayFetch(req, env({
-    JARVIS_AI_KEY: undefined,
-    GEMINI_API_KEY: undefined,
-    GROQ_API_KEY: undefined,
-    GROK_API_KEY: undefined,
-    GROK_ENABLED: "false",
-    WORKERS_AI_ENABLED: "true",
-    AI: {
-      run: async (_model, _inputs, options) => {
-        providerSignal = options?.signal;
-        markStarted();
-        return new Promise((_resolve, reject) => {
-          const abort = () => {
-            const error = new Error("Workers AI observed request cancellation");
-            error.name = "AbortError";
-            reject(error);
-          };
-          if (providerSignal?.aborted) abort();
-          else providerSignal?.addEventListener("abort", abort, { once: true });
-        });
+  try {
+    const pending = gatewayFetch(req, env({
+      JARVIS_AI_KEY: undefined,
+      GEMINI_API_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      GROK_API_KEY: "test-grok-secret",
+      GROK_ENABLED: "true",
+      WORKERS_AI_ENABLED: "true",
+      AI: {
+        run: async (_model, _inputs, options) => {
+          providerSignal = options?.signal;
+          markStarted();
+          return new Promise((_resolve, reject) => {
+            const abort = () => {
+              const error = new Error("Workers AI observed request cancellation");
+              error.name = "AbortError";
+              reject(error);
+            };
+            if (providerSignal?.aborted) abort();
+            else providerSignal?.addEventListener("abort", abort, { once: true });
+          });
+        },
       },
-    },
-  }));
-  await started;
-  assert.ok(providerSignal instanceof AbortSignal, "the binding must receive an AbortSignal in AiOptions");
-  assert.equal(providerSignal.aborted, false);
+    }));
+    await started;
+    assert.ok(providerSignal instanceof AbortSignal, "the binding must receive an AbortSignal in AiOptions");
+    assert.equal(providerSignal.aborted, false);
 
-  controller.abort();
+    controller.abort();
 
-  await assert.rejects(pending, (error) =>
-    error?.name === "AbortError" || /cancelled/i.test(String(error?.message || "")));
-  assert.equal(providerSignal.aborted, true, "the exact Workers AI signal must observe client disconnect");
+    await assert.rejects(pending, (error) =>
+      error?.name === "AbortError" || /cancelled/i.test(String(error?.message || "")));
+    assert.equal(providerSignal.aborted, true, "the exact Workers AI signal must observe client disconnect");
+    assert.equal(laterProviderCalls.length, 0, "a cancelled AI run must not start the later Grok provider");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("actual oversized request bodies are rejected", async () => {
