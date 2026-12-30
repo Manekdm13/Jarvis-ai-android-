@@ -92,7 +92,12 @@ class JarvisAiModePreferencesTest {
                         connection,
                         cancellationJob
                     )
-                    connection.responseCode
+                    Result.success(connection.responseCode)
+                } catch (error: IOException) {
+                    // A disconnected response read is the expected socket-level
+                    // cancellation signal. Return it as data so this child does
+                    // not cancel the surrounding runBlocking test scope.
+                    Result.failure<Int>(error)
                 } finally {
                     JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
                 }
@@ -121,7 +126,7 @@ class JarvisAiModePreferencesTest {
             assertTrue(
                 admissionError?.message.orEmpty().contains("no longer has an active network admission")
             )
-            val failure = runCatching { request.await() }.exceptionOrNull()
+            val failure = request.await().exceptionOrNull()
             assertTrue("The blocked response read must abort after cancellation.", failure is IOException)
         } finally {
             cancellationJob.cancel()
