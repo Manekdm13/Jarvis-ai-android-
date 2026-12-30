@@ -204,7 +204,7 @@ internal object AppUpdateSecurity {
         "/Manekdm13/Jarvis-ai-android-/releases/download/"
 
     fun isValidVersion(value: String): Boolean =
-        value.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))
+        value.matches(Regex("[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}"))
 
     fun isTrustedReleaseUrl(value: String): Boolean = runCatching {
         val uri = java.net.URI(value)
