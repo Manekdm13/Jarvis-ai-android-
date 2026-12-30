@@ -161,11 +161,41 @@ object AppUpdater {
                 }
                 throw error
             } finally {
-                if (downloadTerminal && (!downloadedApkVerified || installerLaunched)) {
+                // Keep a verified completed transfer until the installed app version
+                // proves Android accepted the update. The owner may cancel the installer
+                // UI and retry later; startup reconciliation removes it after upgrade.
+                if (downloadTerminal && !downloadedApkVerified) {
                     forgetDownloadId(context, downloadId)
                 }
             }
         }
+
+    /**
+     * A successful installer launch does not prove the owner accepted the install.
+     * Keep the completed DownloadManager row until the new app version actually
+     * starts; if the owner cancels Android Installer, the existing APK remains reusable.
+     */
+    internal fun reconcileInstalledUpdate(context: Context) = synchronized(DOWNLOAD_LOCK) {
+        val descriptor = readPendingUpdateDescriptor(context) ?: return@synchronized
+        if (compareVersions(BuildConfig.VERSION_NAME, descriptor.versionName) < 0) return@synchronized
+        val tokens = pendingDownloadTokens(context)
+        val recovered = findDownloadsByRecoveryToken(context, tokens)
+        val ids = trackedDownloadIds(context) + recovered.values.flatten()
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val unresolved = ids.filterNot { removeDownloadAndConfirm(manager, it) }
+        if (unresolved.isNotEmpty()) {
+            android.util.Log.w("JARVIS", "Installed update is active but stale DownloadManager rows could not be removed: $unresolved")
+            return@synchronized
+        }
+        val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
+        check(
+            preferences.edit()
+                .remove(PENDING_UPDATE_KEY)
+                .putStringSet(DOWNLOAD_IDS_KEY, emptySet())
+                .putStringSet(DOWNLOAD_TOKENS_KEY, emptySet())
+                .commit()
+        ) { "Could not clear updater recovery metadata after the installed version was confirmed." }
+    }
 
     private fun prepareOrReuseDownload(
         context: Context,
