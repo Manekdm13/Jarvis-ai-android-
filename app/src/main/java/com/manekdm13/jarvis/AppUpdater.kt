@@ -307,10 +307,21 @@ object AppUpdater {
         remove: () -> Int,
         queryStatus: () -> Int?
     ): Boolean {
-        if (runCatching(remove).getOrDefault(0) > 0) return true
-        // A query error is not evidence that the row disappeared. Preserve the
-        // recovery handle so a later startup can retry cleanup.
-        return runCatching(queryStatus).getOrNull() == null
+        val removed = try {
+            remove()
+        } catch (_: Exception) {
+            // A transient provider exception may still be reconciled by a read.
+            0
+        }
+        if (removed > 0) return true
+        // Only a successful query returning null proves that the provider row is
+        // gone. A query exception is not evidence of deletion: keep the recovery
+        // handle so a later startup can retry cleanup.
+        return try {
+            queryStatus() == null
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun removeDownloadAndConfirm(manager: DownloadManager, id: Long): Boolean {
