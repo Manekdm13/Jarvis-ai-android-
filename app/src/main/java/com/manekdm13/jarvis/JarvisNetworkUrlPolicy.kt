@@ -9,7 +9,7 @@ import java.util.Locale
  * Strict parsing for user-configured gateway origins and browser target URLs.
  *
  * The gateway must be an HTTPS origin: callers append only fixed API paths.
- * Browser targets may use HTTP or HTTPS, but may not contain credentials,
+ * Browser targets must use HTTPS and may not contain credentials,
  * invalid ports, control characters, or fragments. Server-side browser workers
  * must still enforce DNS/IP egress policy to prevent rebinding and SSRF.
  */
@@ -45,13 +45,12 @@ internal object JarvisNetworkUrlPolicy {
         }
         val uri = parse(raw)
         val scheme = uri.scheme?.lowercase(Locale.ROOT)
-        val expectedPort = 443
         require(
             !uri.isOpaque &&
                 scheme == "https" &&
                 !uri.host.isNullOrBlank() &&
                 uri.rawUserInfo == null &&
-                (uri.port == -1 || uri.port == expectedPort)
+                (uri.port == -1 || uri.port == 443)
         ) {
             "Browser research links must use HTTPS, a valid host and the default port, without embedded credentials."
         }
