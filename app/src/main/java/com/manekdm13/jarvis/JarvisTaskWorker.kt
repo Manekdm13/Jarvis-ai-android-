@@ -258,7 +258,8 @@ internal class JarvisTaskWorker(
                     )
                 }
                 Result.failure()
-            }        } finally {
+            }
+        } finally {
             // Do not let a final heartbeat race the result/lease transition.
             withContext(NonCancellable) { leaseHeartbeat.cancelAndJoin() }
         }
