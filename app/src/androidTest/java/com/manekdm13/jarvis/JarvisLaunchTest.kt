@@ -3,6 +3,8 @@ package com.manekdm13.jarvis
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -53,13 +55,13 @@ class JarvisLaunchTest {
             composeRule.onNodeWithText("AI mode:", substring = true).performScrollTo().performClick()
             composeRule.onNodeWithText("Offline only").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Updates unavailable in Offline-only").assertIsDisplayed()
+            composeRule.onNodeWithText("Updates unavailable in Offline-only").assertIsDisplayed().assertIsNotEnabled()
 
             composeRule.onNodeWithText("AI mode:", substring = true).performScrollTo().performClick()
             composeRule.onNodeWithText("Auto (quality-first, local fallback)").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
-            composeRule.onNodeWithText("Check for app updates").assertIsDisplayed()
+            composeRule.onNodeWithText("Check for app updates").assertIsDisplayed().assertIsEnabled()
         } finally {
             JarvisAiModePreferences.save(context, previousMode)
         }
