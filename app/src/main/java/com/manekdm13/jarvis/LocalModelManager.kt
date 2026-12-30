@@ -86,7 +86,7 @@ internal class LocalModelManager(context: Context) {
                     check(total == MODEL_SIZE_BYTES) {
                         "The downloaded model is incomplete ($total of $MODEL_SIZE_BYTES bytes)."
                     }
-                    val actualDigest = digest.digest().joinToString("") { "%02x".format(it) }
+                    val actualDigest = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                     check(actualDigest == MODEL_SHA256) {
                         "The downloaded model failed its pinned SHA-256 integrity check."
                     }
@@ -179,6 +179,6 @@ internal object LocalModelSecurity {
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 }
