@@ -18,7 +18,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-data class JarvisUpdate(val versionName: String, val apkUrl: String, val sha256: String)
+data class JarvisUpdate(val versionName: String, val apkUrl: String, val sha256: String, val sizeBytes: Long)
 
 object AppUpdater {
     private const val RELEASE_API =
@@ -28,6 +28,7 @@ object AppUpdater {
     private const val RELEASE_CERT_SHA256 =
         "ac77bd88ea8743994e3a77e84998a52808009273a5e63ecde2589d4946e2b7ae"
     private const val MAX_RELEASE_METADATA_BYTES = 256 * 1024
+    private const val MAX_APK_BYTES = 250L * 1024 * 1024
     private const val MAX_DOWNLOAD_POLLS = 600
 
     suspend fun check(): JarvisUpdate? = withContext(Dispatchers.IO) {
@@ -65,10 +66,13 @@ object AppUpdater {
                 if (asset.optString("name") != "app-release.apk") continue
                 val url = asset.optString("browser_download_url")
                 val digest = AppUpdateSecurity.normalizeSha256(asset.optString("digest"))
-                if (digest == null || !AppUpdateSecurity.isTrustedReleaseUrl(url)) {
+                val sizeBytes = asset.optLong("size", -1L)
+                if (digest == null || !AppUpdateSecurity.isTrustedReleaseUrl(url) ||
+                    !AppUpdateSecurity.isValidApkSize(sizeBytes, MAX_APK_BYTES)
+                ) {
                     return@withContext null
                 }
-                return@withContext JarvisUpdate(version, url, digest)
+                return@withContext JarvisUpdate(version, url, digest, sizeBytes)
             }
             null
         } finally {
@@ -86,6 +90,9 @@ object AppUpdater {
             }
             val expectedDigest = AppUpdateSecurity.normalizeSha256(update.sha256)
                 ?: throw IllegalArgumentException("Update has no valid SHA-256 digest.")
+            require(AppUpdateSecurity.isValidApkSize(update.sizeBytes, MAX_APK_BYTES)) {
+                "Update APK size is outside the permitted range."
+            }
 
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val fileName = "jarvis-update-${update.versionName}.apk"
@@ -127,8 +134,8 @@ object AppUpdater {
                 }
                 val apkUri = completedUri
                     ?: throw IllegalStateException("The update download timed out.")
-                check(destination.isFile && destination.length() > 0L) {
-                    "Downloaded update APK is missing or empty."
+                check(destination.isFile && destination.length() == update.sizeBytes) {
+                    "Downloaded update APK size does not match the signed release metadata."
                 }
                 check(AppUpdateSecurity.sha256(destination) == expectedDigest) {
                     "Downloaded update failed its published SHA-256 integrity check."
@@ -217,6 +224,8 @@ internal object AppUpdateSecurity {
             uri.path.startsWith(RELEASE_PATH_PREFIX) &&
             uri.path.endsWith("/app-release.apk")
     }.getOrDefault(false)
+
+    fun isValidApkSize(value: Long, maxBytes: Long): Boolean = value in 1L..maxBytes
 
     fun normalizeSha256(value: String): String? {
         val normalized = value.removePrefix("sha256:").lowercase()
