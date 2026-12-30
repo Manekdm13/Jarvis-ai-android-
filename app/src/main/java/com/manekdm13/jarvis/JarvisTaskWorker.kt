@@ -12,8 +12,10 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -207,17 +209,36 @@ internal class JarvisTaskWorker(
                 "The background task is complete. Here are the findings:\n\n" + result.take(MAX_STORED_RESULT_CHARS))
             Result.success()
         } catch (cancelled: CancellationException) {
-            if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.pauseInProgressForOffline()
-            } else {
-                engine.releaseExecutionLease(taskId, leaseToken)
+            when (JarvisWorkerInterruptionPolicy.resolve(
+                isStopped = isStopped,
+                offlineOnly = !JarvisAiModePreferences.allowsNetwork(applicationContext)
+            )) {
+                JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE ->
+                    engine.pauseInProgressForOffline()
+                JarvisWorkerInterruptionDisposition.RELEASE_LEASE ->
+                    engine.releaseExecutionLease(taskId, leaseToken)
+                JarvisWorkerInterruptionDisposition.ACTIVE ->
+                    engine.releaseExecutionLease(taskId, leaseToken)
             }
             throw cancelled
         } catch (error: Exception) {
-            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.pauseInProgressForOffline()
-                Result.success()
-            } else if (!JarvisTaskFailurePolicy.isRetryable(error)) {
+            when (JarvisWorkerInterruptionPolicy.resolve(
+                isStopped = isStopped,
+                offlineOnly = !JarvisAiModePreferences.allowsNetwork(applicationContext)
+            )) {
+                JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE -> {
+                    engine.pauseInProgressForOffline()
+                    Result.success()
+                }
+                JarvisWorkerInterruptionDisposition.RELEASE_LEASE -> {
+                    // WorkManager may stop a worker while the device is still online
+                    // (replacement, cancellation or scheduler shutdown). Preserve the
+                    // task and its approval; only release this execution's lease.
+                    engine.releaseExecutionLease(taskId, leaseToken)
+                    Result.success()
+                }
+                JarvisWorkerInterruptionDisposition.ACTIVE -> {
+                    if (!JarvisTaskFailurePolicy.isRetryable(error)) {
                 val failed = engine.finishIfInProgress(
                     taskId,
                     JarvisTaskStatus.FAILED,
@@ -241,9 +262,12 @@ internal class JarvisTaskWorker(
                 if (failed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.FAILED,
                     "I couldn’t complete the background task after the retry limit: $diagnostic")
                 Result.failure()
+                    }
+                }
             }
         } finally {
-            leaseHeartbeat.cancel()
+            // Do not let a final heartbeat race the result/lease transition.
+            withContext(NonCancellable) { leaseHeartbeat.cancelAndJoin() }
         }
     }
 
@@ -368,4 +392,23 @@ internal fun recoverInterruptedTasks(
     val interrupted = tasks.filter { it.status == JarvisTaskStatus.IN_PROGRESS }
     interrupted.forEach { task -> enqueueTask(task.id) }
     return interrupted.map { it.id }
+}
+
+
+internal enum class JarvisWorkerInterruptionDisposition {
+    ACTIVE,
+    RELEASE_LEASE,
+    PAUSE_FOR_OFFLINE
+}
+
+/** Separates WorkManager stop events from the owner's explicit Offline-only transition. */
+internal object JarvisWorkerInterruptionPolicy {
+    fun resolve(
+        isStopped: Boolean,
+        offlineOnly: Boolean
+    ): JarvisWorkerInterruptionDisposition = when {
+        offlineOnly -> JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE
+        isStopped -> JarvisWorkerInterruptionDisposition.RELEASE_LEASE
+        else -> JarvisWorkerInterruptionDisposition.ACTIVE
+    }
 }
