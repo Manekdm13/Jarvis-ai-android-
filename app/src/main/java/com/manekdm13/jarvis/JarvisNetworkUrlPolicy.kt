@@ -1,7 +1,5 @@
 package com.manekdm13.jarvis
 
-import java.net.Inet6Address
-import java.net.InetAddress
 import java.net.URI
 import java.util.Locale
 
@@ -73,41 +71,28 @@ internal object JarvisNetworkUrlPolicy {
 
     private fun isNotLocalTargetHost(hostValue: String): Boolean {
         val host = hostValue.trimEnd('.').lowercase(Locale.ROOT)
-        if (host == "localhost" || host.endsWith(".localhost") ||
-            host.endsWith(".local") || host.endsWith(".internal")
+        val blockedSuffixes = listOf(
+            ".localhost", ".local", ".internal", ".test", ".invalid", ".example",
+            ".onion", ".home.arpa", ".lan", ".corp", ".nip.io", ".sslip.io",
+            ".xip.io", ".localtest.me", ".lvh.me", ".vcap.me", ".traefik.me"
+        )
+        if (!host.contains('.') || host.length > 253 ||
+            host == "localhost" || host == "metadata" ||
+            host == "metadata.google.internal" ||
+            blockedSuffixes.any { suffix -> host == suffix.removePrefix(".") || host.endsWith(suffix) }
         ) return false
 
-        // URI.host returns DNS names or IP literals. Avoid DNS lookups here:
-        // destination-address filtering must also be enforced by the remote worker.
-        if (host.matches(Regex("(?i)0x[0-9a-f]+")) || host.matches(Regex("[0-9]+"))) return false
-        val looksLikeIpv4 = host.matches(Regex("[0-9.]+"))
-        if (looksLikeIpv4) {
-            val octets = host.split('.').mapNotNull { it.toIntOrNull() }
-            if (octets.size != 4 || host.split('.').size != 4 || octets.any { it !in 0..255 }) return false
-            val (a, b) = octets
-            return !(
-                a == 0 || a == 10 || a == 127 ||
-                    (a == 100 && b in 64..127) ||
-                    (a == 169 && b == 254) ||
-                    (a == 172 && b in 16..31) ||
-                    (a == 192 && (b == 0 || b == 168 || (b == 88 && octets[2] == 99))) ||
-                    (a == 198 && (b == 18 || b == 19 || b == 51)) ||
-                    (a == 203 && b == 0) ||
-                    a >= 224
-                )
+        // The gateway browser policy accepts only DNS hostnames, never IP literals
+        // or alternate numeric encodings. DNS rebinding must additionally be blocked
+        // by the Browser binding's platform-level public-egress isolation.
+        if (host.contains(':') || host.matches(Regex("[0-9.]+")) ||
+            host.matches(Regex("(?i)0x[0-9a-f]+"))
+        ) return false
+
+        val labels = host.split('.')
+        return labels.all { label ->
+            label.isNotEmpty() && label.length <= 63 &&
+                Regex("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", RegexOption.IGNORE_CASE).matches(label)
         }
-        if (host.contains(':')) {
-            val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
-            if (address !is Inet6Address) return false
-            return !(
-                address.isAnyLocalAddress ||
-                    address.isLoopbackAddress ||
-                    address.isLinkLocalAddress ||
-                    address.isSiteLocalAddress ||
-                    address.isMulticastAddress ||
-                    (address.address.first().toInt() and 0xfe) == 0xfc
-                )
-        }
-        return true
     }
 }
