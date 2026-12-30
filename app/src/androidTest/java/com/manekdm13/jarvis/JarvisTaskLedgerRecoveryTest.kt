@@ -145,20 +145,76 @@ class JarvisTaskLedgerRecoveryTest {
         val task = engine.create("Lease fencing stale worker test")
         try {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
-            val firstToken = engine.claimExecutionLease(task.id, 1_000_000L)
-            assertNotNull("First worker must receive a lease token", firstToken)
+            val firstClaimTime = 1_000_000L
+            val firstToken = requireNotNull(engine.claimExecutionLease(task.id, firstClaimTime))
 
-            val secondToken = engine.claimExecutionLease(task.id, 1_000_000L + 31 * 60 * 1_000L)
-            assertNotNull("A worker must be able to reclaim an expired lease", secondToken)
+            val firstLeaseExpiry = firstClaimTime + 30 * 60 * 1_000L
+            assertFalse("An expired worker cannot commit before another worker reclaims the task",
+                engine.finishIfInProgress(
+                    task.id, JarvisTaskStatus.COMPLETED, "expired", firstToken, firstLeaseExpiry
+                ))
+
+            val secondClaimTime = firstLeaseExpiry + 1L
+            val secondToken = requireNotNull(engine.claimExecutionLease(task.id, secondClaimTime))
             assertFalse("Old worker cannot release the newer lease",
                 engine.releaseExecutionLease(task.id, firstToken))
             assertFalse("Old worker cannot commit a result after lease expiry",
-                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "stale", firstToken))
-            assertTrue("Current worker can commit using its own lease",
-                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "fresh", secondToken))
+                engine.finishIfInProgress(
+                    task.id, JarvisTaskStatus.COMPLETED, "stale", firstToken, secondClaimTime
+                ))
+            assertTrue("Current worker can commit using its own active lease",
+                engine.finishIfInProgress(
+                    task.id, JarvisTaskStatus.COMPLETED, "fresh", secondToken, secondClaimTime
+                ))
             val saved = JarvisTaskEngine(context).load().first { it.id == task.id }
             assertEquals(JarvisTaskStatus.COMPLETED, saved.status)
             assertEquals("fresh", saved.notes)
+        } finally {
+            engine.delete(task.id)
+        }
+    }
+
+    @Test
+    fun staleWorkerCannotCompleteAfterOfflinePauseAndFreshOwnerApproval() {
+        val engine = JarvisTaskEngine(context)
+        val task = engine.create("Send an email after owner approval")
+        try {
+            assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            assertEquals(JarvisTaskStatus.WAITING_FOR_APPROVAL,
+                engine.load().first { it.id == task.id }.status)
+            val firstToken = run {
+                assertTrue("First run must wait for explicit owner approval",
+                    engine.approveForExecution(task.id)?.approvalGranted == true)
+                requireNotNull(engine.claimExecutionLease(task.id, ownerId = "old-worker"))
+            }
+
+            assertEquals(listOf(task.id), engine.pauseInProgressForOffline())
+            assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            assertEquals("Offline pause must revoke the old one-time approval",
+                JarvisTaskStatus.WAITING_FOR_APPROVAL,
+                engine.load().first { it.id == task.id }.status)
+            assertTrue("A restarted sensitive task needs fresh owner approval",
+                engine.approveForExecution(task.id)?.approvalGranted == true)
+
+            // The task is IN_PROGRESS again, but the new worker has not claimed it yet.
+            // A stale worker must not treat a cleared/null lease as permission to finish.
+            assertFalse("Old worker cannot finish during the fresh approval-to-claim window",
+                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "stale result", firstToken))
+            val awaitingNewLease = engine.load().first { it.id == task.id }
+            assertEquals(JarvisTaskStatus.IN_PROGRESS, awaitingNewLease.status)
+            assertTrue(awaitingNewLease.approvalGranted)
+            assertEquals(null, awaitingNewLease.executionLeaseToken)
+
+            val secondToken = requireNotNull(engine.claimExecutionLease(task.id, ownerId = "new-worker"))
+            assertFalse("Old worker cannot release the replacement worker's lease",
+                engine.releaseExecutionLease(task.id, firstToken))
+            assertFalse("Old worker cannot overwrite the replacement worker's result",
+                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "stale result", firstToken))
+            assertTrue("Only the newly approved worker can complete the task",
+                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "fresh result", secondToken))
+            val saved = JarvisTaskEngine(context).load().first { it.id == task.id }
+            assertEquals(JarvisTaskStatus.COMPLETED, saved.status)
+            assertEquals("fresh result", saved.notes)
         } finally {
             engine.delete(task.id)
         }
@@ -170,10 +226,10 @@ class JarvisTaskLedgerRecoveryTest {
         val task = engine.create("Cancellation race recovery test")
         try {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
-            assertTrue(engine.claimForExecution(task.id))
+            val leaseToken = requireNotNull(engine.claimExecutionLease(task.id))
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.CANCELLED))
             assertFalse("Late completion must not overwrite cancellation",
-                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "late result"))
+                engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "late result", leaseToken))
             assertEquals(JarvisTaskStatus.CANCELLED,
                 JarvisTaskEngine(context).load().first { it.id == task.id }.status)
         } finally {
@@ -240,9 +296,12 @@ class JarvisTaskLedgerRecoveryTest {
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
         try {
             setup.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
+            val leaseToken = requireNotNull(setup.claimExecutionLease(task.id))
             val completion = pool.submit<Boolean> {
                 gate.await()
-                JarvisTaskEngine(context).finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "done")
+                JarvisTaskEngine(context).finishIfInProgress(
+                    task.id, JarvisTaskStatus.COMPLETED, "done", leaseToken
+                )
             }
             val cancellation = pool.submit<JarvisTask?> {
                 gate.await()
