@@ -675,6 +675,52 @@ test("web-agent reports missing Cloudflare Browser configuration clearly", async
   assert.match((await res.json()).error, /Cloudflare Browser Run binding/);
 });
 
+test("client disconnect aborts the active provider request and prevents billable fallback", async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  const providerCalls = [];
+  let upstreamSignal = null;
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  globalThis.fetch = async (url, init) => {
+    providerCalls.push(String(url));
+    upstreamSignal = init.signal;
+    markStarted();
+    return new Promise((_resolve, reject) => {
+      const abort = () => {
+        const error = new Error("upstream fetch observed client cancellation");
+        error.name = "AbortError";
+        reject(error);
+      };
+      if (init.signal.aborted) abort();
+      else init.signal.addEventListener("abort", abort, { once: true });
+    });
+  };
+
+  try {
+    const requestController = controller;
+    const req = new Request("https://jarvis.example/v1/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+      body: JSON.stringify({ message: "Hello JARVIS, explain the project state." }),
+      signal: requestController.signal,
+    });
+    const pending = gatewayFetch(req, env());
+    await started;
+    assert.equal(providerCalls.length, 1, "only the first provider should be active");
+    assert.equal(upstreamSignal.aborted, false);
+
+    controller.abort();
+
+    await assert.rejects(pending, (error) =>
+      error?.name === "AbortError" || /cancelled/i.test(String(error?.message || "")));
+    assert.equal(upstreamSignal.aborted, true, "the provider HTTP request must receive cancellation");
+    assert.equal(providerCalls.length, 1, "cancellation must not start another provider");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("provider timeout remains active while reading the response body and allows fallback", async () => {
   const originalFetch = globalThis.fetch;
   const originalSetTimeout = globalThis.setTimeout;
