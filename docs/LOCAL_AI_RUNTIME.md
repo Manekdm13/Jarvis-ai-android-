@@ -18,7 +18,7 @@
 - Serialize inference through a mutex. On coroutine cancellation, call LiteRT's `cancelProcess()` before closing the conversation.
 - Verify exact byte count and SHA-256 before atomically moving a completed download into place. Failed or cancelled downloads remove the partial file.
 - Restrict redirects to HTTPS Hugging Face/Xet delivery hosts. The pinned digest remains the integrity authority for the model bytes.
-- Offline-only mode is enforced at the shared AI gateway boundary. It blocks gateway AI, browser research, and cloud TTS; Android's installed on-device TTS remains available. Voice recognition requires Android's on-device recognizer and fails closed if unavailable; it never falls back to network recognition. Switching to offline-only stops an active voice call so it can be restarted with the on-device recognizer. Model download is a separate, explicit user action.
+- Offline-only mode is enforced at the shared AI gateway boundary. It blocks gateway AI, browser research, and cloud TTS; Android on-device TTS is used only when a local English or Urdu voice is installed; otherwise speech output is unavailable. Voice recognition requires Android's on-device recognizer and fails closed if unavailable; it never falls back to network recognition. Switching to offline-only stops an active voice call so it can be restarted with the on-device recognizer. Model download is a separate, explicit user action.
 - Never execute model tool calls automatically. The local model is currently a text-response provider and has no direct Android action privileges.
 
 ## Qualification limits
