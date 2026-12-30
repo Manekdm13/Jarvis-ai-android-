@@ -21,6 +21,10 @@
 - Offline-only mode is enforced at the shared AI gateway boundary. It blocks new gateway AI, browser research, and cloud TTS requests, and disconnects tracked in-flight gateway requests when the mode changes; Android on-device TTS is used only when a local English or Urdu voice is installed; otherwise speech output is unavailable. Voice recognition requires Android's on-device recognizer and fails closed if unavailable; it never falls back to network recognition. Switching to offline-only stops an active voice call so it can be restarted with the on-device recognizer. Model download is a separate, explicit user action.
 - Never execute model tool calls automatically. The local model is currently a text-response provider and has no direct Android action privileges.
 
+## Voice behavior in offline-only mode
+
+The existing user-started voice session now selects Android's on-device SpeechRecognizer on API 31+ and stops rather than falling back to a network recognizer when unavailable. If offline-only is enabled during a voice call, the active call is stopped and must be restarted. Speech output uses a local English or Urdu TTS voice only when one is installed. This does not yet implement an always-on wake word, a standalone offline ASR engine, or a full-duplex voice pipeline.
+
 ## Qualification limits
 
 This is the compact local foundation, not a claim of parity with a large cloud model. The model card's device benchmarks were collected on other phones and are not evidence of performance on the Redmi Note 13 4G. Before enabling it by default for all users, qualify the target phone for:
