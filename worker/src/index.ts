@@ -4,7 +4,14 @@ export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
 import { D1OwnerApprovalConsumptionStore } from "./owner_approval_store.ts";
 import { verifyOwnerActionApprovalEnvelope } from "./owner_action_approval.ts";
-import { isAllowedPublicPageRequestUrl, publicPageBrowserGuardrails } from "./public_page_url_policy.ts";
+import {
+  googleSearchBrowserGuardrails,
+  isAllowedGoogleSearchRequestUrl,
+  isAllowedPublicPageRequestUrl,
+  isAllowedPublicPageRequestUrlForHost,
+  isPublicPageEgressQualified,
+  publicPageBrowserGuardrails,
+} from "./public_page_url_policy.ts";
 import { BrainToolRouter } from "./tool_router.ts";
 import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.ts";
 import { registerFoodScienceTools } from "./food_science_tools.ts";
@@ -42,6 +49,7 @@ export interface Env {
   JARVIS_OWNER_APPROVAL_OWNER_ID?: string;
   JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
   BROWSER?: any;
+  BROWSER_PUBLIC_EGRESS_ISOLATION_QUALIFIED?: string;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
   OPENAI_API_KEY?: string;
@@ -60,7 +68,13 @@ export interface Env {
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
   WORKERS_AI_ENABLED?: string;
-  AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<any> };
+  AI?: {
+    run: (
+      model: string,
+      inputs: Record<string, unknown>,
+      options?: { signal?: AbortSignal },
+    ) => Promise<any>;
+  };
   CHAT_LIMITER: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
 }
 
@@ -76,19 +90,30 @@ async function searchPublicWeb(
   signal: AbortSignal,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
   if (!env.BROWSER) throw new Error("No web research provider is configured.");
-  const browser: any = await puppeteer.launch(env.BROWSER, {
-    guardrails: {
-      allowedDomains: ["google.com", "*.google.com"],
-      allowedDomainSets: ["common-cdns"],
-    },
-  });
-  const closeOnAbort = () => { void browser.close(); };
+  throwIfRequestAborted(signal);
+  let browser: any;
+  const closeOnAbort = () => { try { void Promise.resolve(browser?.close()).catch(() => undefined); } catch { /* Best-effort teardown. */ } };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
+    browser = await puppeteer.launch(env.BROWSER, {
+      guardrails: googleSearchBrowserGuardrails(),
+    });
+    throwIfRequestAborted(signal);
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(18_000);
+    // The search browser is confined to the fixed Google search surface and
+    // explicitly named Google static hosts. Never allow result destinations to
+    // load in this session; they are opened separately under the page-read gate.
+    await page.setRequestInterception(true);
+    page.on("request", (request: any) => {
+      let allowed = !signal.aborted;
+      try { allowed = allowed && isAllowedGoogleSearchRequestUrl(request.url()); } catch { allowed = false; }
+      const resolution = allowed ? request.continue() : request.abort("blockedbyclient");
+      void resolution.catch(() => { /* Browser may close while an intercepted request is resolving. */ });
+    });
     const searchUrl = "https://www.google.com/search?q=" + encodeURIComponent(query);
     await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 18_000 });
+    throwIfRequestAborted(signal);
     const extracted = await page.evaluate(() => {
       const doc = (globalThis as any).document;
       const anchors = Array.from(doc.querySelectorAll("a"));
@@ -107,7 +132,7 @@ async function searchPublicWeb(
         return [{
           title: String(heading.textContent || "").trim().slice(0, 240),
           url: href,
-          snippet: String(container?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 600),
+          snippet: String(container?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 600),
         }];
       });
     });
@@ -125,57 +150,61 @@ async function searchPublicWeb(
         if (results.length >= 8) break;
       } catch { /* Ignore malformed search-result URLs. */ }
     }
-    if (signal.aborted) throw new Error("Web search was cancelled.");
+    throwIfRequestAborted(signal);
     return { query, results };
   } finally {
     signal.removeEventListener("abort", closeOnAbort);
-    try { await browser.close(); } catch { /* Best-effort browser cleanup. */ }
+    try { await browser?.close(); } catch { /* Best-effort browser cleanup. */ }
   }
 }
-
 
 async function readPublicOfficialPage(
   env: Env,
   sourceUrl: string,
   signal: AbortSignal,
 ): Promise<{ finalUrl: string; httpStatus: number | null; title: string; text: string }> {
+  if (!isPublicPageEgressQualified(env.BROWSER_PUBLIC_EGRESS_ISOLATION_QUALIFIED)) {
+    throw new Error("Public page reading is disabled until a network-layer public-IP egress boundary is independently qualified.");
+  }
   if (!env.BROWSER) throw new Error("Public page reader requires the trusted Cloudflare Browser binding.");
   const target = new URL(sourceUrl);
   if (!isAllowedPublicPageRequestUrl(target.href)) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
-  const browser: any = await puppeteer.launch(env.BROWSER, {
-    guardrails: publicPageBrowserGuardrails(target.href),
-  });
-  const closeOnAbort = () => { void browser.close(); };
+  throwIfRequestAborted(signal);
+  let browser: any;
+  const closeOnAbort = () => { try { void Promise.resolve(browser?.close()).catch(() => undefined); } catch { /* Best-effort teardown. */ } };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
+    browser = await puppeteer.launch(env.BROWSER, {
+      guardrails: publicPageBrowserGuardrails(target.href),
+    });
+    throwIfRequestAborted(signal);
     const page = await browser.newPage();
     page.setDefaultNavigationTimeout(18_000);
-    // Intercept every network request. Redirects and page-generated subresources
-    // are separate requests, so each is checked before the browser opens it.
-    // Fail closed if request interception is unavailable in the browser binding.
+    // Every redirect and subresource must remain on the exact source hostname.
+    // This reduces authority but does not pin DNS; the deployment gate above is
+    // still mandatory to defend against public-host DNS rebinding.
     await page.setRequestInterception(true);
     page.on("request", (request: any) => {
-      let allowed = false;
-      try { allowed = isAllowedPublicPageRequestUrl(request.url()); } catch { allowed = false; }
+      let allowed = !signal.aborted;
+      try { allowed = allowed && isAllowedPublicPageRequestUrlForHost(request.url(), target.hostname); } catch { allowed = false; }
       const resolution = allowed ? request.continue() : request.abort("blockedbyclient");
       void resolution.catch(() => { /* Browser may close while an intercepted request is resolving. */ });
     });
     const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
-    if (signal.aborted) throw new Error("Official source read was cancelled.");
+    throwIfRequestAborted(signal);
     const extracted = await page.evaluate(() => {
       const doc = (globalThis as any).document;
       const body = doc?.body;
       const title = String(doc?.title || "").trim();
       const text = String(body?.innerText || body?.textContent || "")
-        .replace(/\s+/g, " ").trim();
+        .replace(/\\s+/g, " ").trim();
       return { title, text };
     });
     const finalUrl = page.url();
-    const final = new URL(finalUrl);
-    if (!isAllowedPublicPageRequestUrl(final.href)) {
-      throw new Error("Official source redirected to an unsafe URL.");
+    if (!isAllowedPublicPageRequestUrlForHost(finalUrl, target.hostname)) {
+      throw new Error("Official source redirected outside its exact approved hostname.");
     }
     return {
       finalUrl,
@@ -185,10 +214,9 @@ async function readPublicOfficialPage(
     };
   } finally {
     signal.removeEventListener("abort", closeOnAbort);
-    try { await browser.close(); } catch { /* Best-effort browser cleanup. */ }
+    try { await browser?.close(); } catch { /* Best-effort cleanup. */ }
   }
 }
-
 
 
 type D1StatementLike = {
@@ -1605,7 +1633,7 @@ async function askWorkersAI(env: Env, system: string, prompt: string, _jsonPatch
   const result = await env.AI.run(model, {
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     max_tokens: 3200,
-  });
+  }, signal ? { signal } : undefined);
   throwIfRequestAborted(signal);
   const reply = typeof result?.response === "string" ? result.response.trim() : "";
   if (!reply) throw new Error("Cloudflare Workers AI returned an empty response");
@@ -2037,6 +2065,11 @@ export default {
       if (!goal) return json({ error: "Describe what the web agent should do." }, 400);
 
       if (env.BROWSER) {
+        if (!isPublicPageEgressQualified(env.BROWSER_PUBLIC_EGRESS_ISOLATION_QUALIFIED)) {
+          return json({
+            error: "Public page reading is disabled until a network-layer public-IP egress boundary is independently qualified."
+          }, 503);
+        }
         let browser: any;
         const closeOnClientAbort = () => {
           try { void Promise.resolve(browser?.close()).catch(() => undefined); } catch { /* Best-effort teardown. */ }
@@ -2053,16 +2086,15 @@ export default {
           await page.setRequestInterception(true);
           page.on("request", (request: any) => {
             let allowed = !clientSignal.aborted;
-            try { allowed = allowed && isAllowedPublicPageRequestUrl(request.url()); } catch { allowed = false; }
+            try { allowed = allowed && isAllowedPublicPageRequestUrlForHost(request.url(), parsedTarget.hostname); } catch { allowed = false; }
             const resolution = allowed ? request.continue() : request.abort("blockedbyclient");
             void resolution.catch(() => { /* Browser may close while an intercepted request is resolving. */ });
           });
           await page.goto(parsedTarget.href, { waitUntil: "domcontentloaded", timeout: 20_000 });
           throwIfRequestAborted(clientSignal);
           const finalUrl = page.url();
-          const finalParsed = new URL(finalUrl);
-          if (!isAllowedPublicPageRequestUrl(finalParsed.href)) {
-            return json({ error: "The website redirected to a restricted destination; navigation was stopped." }, 400);
+          if (!isAllowedPublicPageRequestUrlForHost(finalUrl, parsedTarget.hostname)) {
+            return json({ error: "The website redirected outside its exact approved hostname; navigation was stopped." }, 400);
           }
           const pageData = await page.evaluate(() => {
             const doc = (globalThis as any).document;
