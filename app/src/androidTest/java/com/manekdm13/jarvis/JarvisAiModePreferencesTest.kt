@@ -2,15 +2,51 @@ package com.manekdm13.jarvis
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class JarvisAiModePreferencesTest {
+    private class BlockingResponseConnection(url: URL) : HttpURLConnection(url) {
+        val responseReadStarted = CountDownLatch(1)
+        private val disconnected = CountDownLatch(1)
+        @Volatile var wasDisconnected = false
+            private set
+
+        override fun connect() {
+            connected = true
+        }
+
+        override fun disconnect() {
+            wasDisconnected = true
+            connected = false
+            disconnected.countDown()
+        }
+
+        override fun usingProxy(): Boolean = false
+
+        override fun getResponseCode(): Int {
+            responseReadStarted.countDown()
+            if (!disconnected.await(5, TimeUnit.SECONDS)) {
+                throw IOException("Gateway response read did not unblock after Worker cancellation.")
+            }
+            throw IOException("Gateway socket was disconnected by its owning Worker.")
+        }
+    }
+
     @Test
     fun firstInstallDefaultsToOfflineOnlyAndNetworkRequiresExplicitOptIn() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -29,6 +65,53 @@ class JarvisAiModePreferencesTest {
             assertEquals(AiMode.AUTO, JarvisAiModePreferences.current(context))
             assertTrue(JarvisAiModePreferences.allowsNetwork(context))
         } finally {
+            val editor = preferences.edit()
+            if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
+            editor.commit()
+        }
+    }
+
+    @Test
+    fun cancellingWorkerJobDisconnectsItsBlockedGatewayResponseRead() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            android.content.Context.MODE_PRIVATE
+        )
+        val previous = preferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val cancellationJob = Job()
+        val connection = BlockingResponseConnection(URL("https://gateway.example.invalid/v1/chat"))
+        try {
+            JarvisAiModePreferences.save(context, AiMode.AUTO)
+            val request = async(Dispatchers.IO) {
+                try {
+                    JarvisAiModePreferences.connectAdmittedNetworkRequest(
+                        context,
+                        "Worker gateway request",
+                        connection,
+                        cancellationJob
+                    )
+                    connection.responseCode
+                } finally {
+                    JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
+                }
+            }
+
+            assertTrue(
+                "The fake gateway never entered its blocked response read.",
+                connection.responseReadStarted.await(3, TimeUnit.SECONDS)
+            )
+            cancellationJob.cancel(CancellationException("WorkManager stopped this task."))
+            assertTrue(
+                "Worker cancellation did not disconnect its own gateway socket.",
+                connection.wasDisconnected
+            )
+            val failure = runCatching { request.await() }.exceptionOrNull()
+            assertTrue("The blocked response read must abort after cancellation.", failure is IOException)
+        } finally {
+            cancellationJob.cancel()
+            JarvisAiModePreferences.disconnectAdmittedNetworkRequest(connection)
             val editor = preferences.edit()
             if (previous == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
             else editor.putString(JarvisAiModePreferences.MODE_KEY, previous)
