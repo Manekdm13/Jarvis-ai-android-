@@ -154,8 +154,13 @@ object AppUpdater {
                 // downloading again. Unverified/incomplete transfers are removed only
                 // when Android confirms removal.
                 if (!downloadedApkVerified) {
-                    downloadTerminal = runCatching { manager.remove(downloadId) > 0 }.getOrDefault(false) ||
-                        downloadTerminal
+                    // A terminal status does not prove the provider deleted the row.
+                    // Keep the durable ID unless removal succeeds or a follow-up query
+                    // confirms that the row is already gone.
+                    downloadTerminal = removeDownloadAndConfirmGone(
+                        remove = { manager.remove(downloadId) },
+                        queryStatus = { queryDownloadStatus(manager, downloadId) }
+                    )
                 }
                 throw error
             } finally {
@@ -273,6 +278,16 @@ object AppUpdater {
             if (!result.moveToFirst()) null
             else result.getInt(result.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
         }
+    }
+
+    internal fun removeDownloadAndConfirmGone(
+        remove: () -> Int,
+        queryStatus: () -> Int?
+    ): Boolean {
+        if (runCatching(remove).getOrDefault(0) > 0) return true
+        // A query error is not evidence that the row disappeared. Preserve the
+        // recovery handle so a later startup can retry cleanup.
+        return runCatching(queryStatus).getOrNull() == null
     }
 
     private fun removeDownloadAndConfirm(manager: DownloadManager, id: Long): Boolean {
