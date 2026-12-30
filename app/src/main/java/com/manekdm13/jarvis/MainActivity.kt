@@ -304,7 +304,7 @@ class MainActivity : ComponentActivity() {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val offlineOnly = settings.getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
+        val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
         if (offlineOnly && !selectOfflineTtsVoice()) {
             Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
