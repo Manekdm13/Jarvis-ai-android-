@@ -240,29 +240,42 @@ internal class JarvisTaskWorker(
                 }
                 JarvisWorkerInterruptionDisposition.ACTIVE -> {
                     if (!JarvisTaskFailurePolicy.isRetryable(error)) {
-                val failed = engine.finishIfInProgress(
-                    taskId,
-                    JarvisTaskStatus.FAILED,
-                    JarvisTaskFailurePolicy.diagnostic(error),
-                    leaseToken
-                )
-                if (failed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.FAILED,
-                    "I couldn’t complete the background task: " + JarvisTaskFailurePolicy.diagnostic(error))
-                Result.failure()
-            } else if (runAttemptCount < MAX_RETRIES) {
-                engine.releaseExecutionLease(taskId, leaseToken)
-                Result.retry()
-            } else {
-                val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
-                val failed = engine.finishIfInProgress(
-                    taskId,
-                    JarvisTaskStatus.FAILED,
-                    diagnostic,
-                    leaseToken
-                )
-                if (failed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.FAILED,
-                    "I couldn’t complete the background task after the retry limit: $diagnostic")
-                Result.failure()
+                        val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
+                        val failed = engine.finishIfInProgress(
+                            taskId,
+                            JarvisTaskStatus.FAILED,
+                            diagnostic,
+                            leaseToken
+                        )
+                        if (failed) {
+                            publishConversationEvent(
+                                taskId,
+                                task.title,
+                                TaskConversationEventStore.Kind.FAILED,
+                                "I couldn’t complete the background task: $diagnostic"
+                            )
+                        }
+                        Result.failure()
+                    } else if (runAttemptCount < MAX_RETRIES) {
+                        engine.releaseExecutionLease(taskId, leaseToken)
+                        Result.retry()
+                    } else {
+                        val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
+                        val failed = engine.finishIfInProgress(
+                            taskId,
+                            JarvisTaskStatus.FAILED,
+                            diagnostic,
+                            leaseToken
+                        )
+                        if (failed) {
+                            publishConversationEvent(
+                                taskId,
+                                task.title,
+                                TaskConversationEventStore.Kind.FAILED,
+                                "I couldn’t complete the background task after the retry limit: $diagnostic"
+                            )
+                        }
+                        Result.failure()
                     }
                 }
             }
