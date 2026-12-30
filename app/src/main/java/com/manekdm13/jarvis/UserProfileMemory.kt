@@ -16,14 +16,18 @@ import javax.crypto.spec.GCMParameterSpec
  * The suggested profile is display-only until explicitly saved. Only saved data is sent as context.
  */
 internal class UserProfileMemory(context: Context) {
+    var loadError: String? = null
+        private set
+
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     fun load(): String {
+        loadError = null
         val encoded = preferences.getString(CIPHERTEXT_KEY, null)
         if (encoded == null) {
-            return if (preferences.getBoolean(INITIALIZED_KEY, false)) "" else DEFAULT_PROFILE
+            return ""
         }
-        return runCatching {
+        return try {
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
             require(packed.size > IV_LENGTH) { "Stored profile is incomplete" }
             val iv = packed.copyOfRange(0, IV_LENGTH)
@@ -31,8 +35,10 @@ internal class UserProfileMemory(context: Context) {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
             String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
-        }.getOrElse {
-            preferences.edit().remove(CIPHERTEXT_KEY).putBoolean(INITIALIZED_KEY, true).apply()
+        } catch (_: Exception) {
+            // Keep the only stored copy. A missing Keystore key or damaged ciphertext
+            // requires explicit recovery; silently deleting it would be irreversible.
+            loadError = "Saved profile could not be decrypted. Stored data was preserved."
             ""
         }
     }
@@ -44,6 +50,9 @@ internal class UserProfileMemory(context: Context) {
     }
 
     fun save(profile: String) {
+        check(loadError == null) {
+            "The existing saved profile could not be decrypted. Clear it explicitly before saving a replacement."
+        }
         require(profile.length <= MAX_PROFILE_CHARS) { "Profile is too long (maximum $MAX_PROFILE_CHARS characters)." }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -59,7 +68,10 @@ internal class UserProfileMemory(context: Context) {
     }
 
     fun clear() {
-        preferences.edit().remove(CIPHERTEXT_KEY).putBoolean(INITIALIZED_KEY, true).apply()
+        check(preferences.edit().remove(CIPHERTEXT_KEY).putBoolean(INITIALIZED_KEY, true).commit()) {
+            "Could not clear the saved profile from device storage."
+        }
+        loadError = null
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -90,13 +102,5 @@ internal class UserProfileMemory(context: Context) {
         const val TAG_LENGTH_BITS = 128
         const val MAX_PROFILE_CHARS = 4000
 
-        const val DEFAULT_PROFILE = """Country: Pakistan
-Education: BS (Hons) Food Science and Technology, University of Agriculture Faisalabad (UAF); started 2023; expected graduation 2027; CGPA 3.11/4.00.
-Academic interests: food science and technology, food safety and quality, biotechnology, microbiology, nutrition, agricultural sciences, sustainable food systems, and scientific research.
-Practical experience: HACCP, CCP, food analysis, dairy, spectroscopy, food quality and acceptability, and food safety.
-Skills: MS Word, Excel, PowerPoint, and food laboratory skills. Languages: Urdu and English.
-Activities: Food Fest 2025 and Entrepreneur Competition 2025 at UAF; HP LIFE Project Manager and Business Email certificates; athletics, cricket, and football tournament awards.
-Goals: fully funded international Master's opportunities for the 2027 cycle, scientific research, and building JARVIS AI.
-Other interests: AI engineering, programming, global stock markets, financial literacy, entrepreneurship, online income opportunities, and food product research and development."""
     }
 }
