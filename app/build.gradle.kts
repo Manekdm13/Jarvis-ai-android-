@@ -89,6 +89,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("Fixes CVE-2026-102554 in LiteRT-LM transitive Guava.")
+        }
+    }
 
     testImplementation("junit:junit:4.13.2")
 
