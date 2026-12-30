@@ -9,6 +9,7 @@ import android.os.Build
 import android.net.Uri
 import androidx.core.content.FileProvider
 import android.os.Environment
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -441,18 +442,35 @@ object AppUpdater {
         val ids = synchronized(DOWNLOAD_LOCK) {
             trackedDownloadIds(context) + recovered.values.flatten()
         }
-        // Completed transfers consume no network and may be needed if the owner
-        // cancels Android's installer UI. Preserve these artifacts and their durable
-        // descriptor; cancel only pending/running/paused transfers.
-        val retainedCompleted = ids.filter { id ->
-            runCatching { isCompletedDownload(id) }.getOrDefault(false)
-        }.toSet()
+        // A completed transfer may be needed if the owner cancels Android's installer
+        // UI. Preserve it. More importantly, an unavailable provider query is UNKNOWN,
+        // not proof that the transfer is incomplete: never remove an artifact whose
+        // completion state could not be inspected.
+        val completionById = ids.associateWith { id ->
+            try {
+                isCompletedDownload(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val retainedCompleted = completionById.filterValues { it == true }.keys
+        val uninspectable = completionById.filterValues { it == null }.keys
+        val protectedIds = retainedCompleted + uninspectable
         val cancelled = mutableSetOf<Long>()
-        ids.filterNot { it in retainedCompleted }.forEach { id ->
-            if (runCatching { cancelDownload(id) }.getOrDefault(false)) cancelled += id
+        ids.filterNot { it in protectedIds }.forEach { id ->
+            val removed = try {
+                cancelDownload(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (removed) cancelled += id
         }
         synchronized(DOWNLOAD_LOCK) {
-            val remainingIds = trackedDownloadIds(context) - cancelled + retainedCompleted
+            val remainingIds = trackedDownloadIds(context) - cancelled + protectedIds
             val clearedTokens = if (recoveryScanError == null) {
                 tokens.filter { token ->
                     val recoveredIds = recovered[token].orEmpty()
