@@ -83,7 +83,15 @@ internal object JarvisAiModePreferences {
                 // WorkManager cancellation must interrupt a synchronous connect or
                 // response read immediately. Only this request is disconnected;
                 // unrelated foreground and background requests remain untouched.
-                if (cause != null) runCatching { connection.disconnect() }
+                if (cause != null) {
+                    // Revoke admission as well as closing the socket. A caller
+                    // paused immediately after connect() must fail its next
+                    // pre-body admission check instead of writing to a stopped request.
+                    synchronized(MODE_LOCK) {
+                        ACTIVE_NETWORK_CONNECTIONS.remove(connection)
+                    }
+                    runCatching { connection.disconnect() }
+                }
             }
             val retained = synchronized(MODE_LOCK) {
                 if (ACTIVE_NETWORK_CONNECTIONS.containsKey(connection)) {
