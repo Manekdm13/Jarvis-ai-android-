@@ -3,6 +3,9 @@ package com.manekdm13.jarvis
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.Uri
 import android.os.Environment
 import kotlinx.coroutines.Dispatchers
@@ -10,12 +13,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import java.util.UUID
 
 data class JarvisUpdate(val versionName: String, val apkUrl: String)
@@ -128,6 +134,11 @@ object AppUpdater {
                     delay(500)
                 }
                 val apkUri = completedUri ?: throw IllegalStateException("The update download timed out.")
+                // DownloadManager follows redirects itself. Before handing its content
+                // URI to Android's installer, independently copy and inspect the bytes:
+                // package identity, exact version, increasing versionCode and signing
+                // lineage must all match the currently installed JARVIS package.
+                verifyDownloadedApk(context, apkUri, update.versionName)
                 JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
                 withContext(Dispatchers.Main) {
                     JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
@@ -277,6 +288,96 @@ object AppUpdater {
     }
 
 
+    private fun verifyDownloadedApk(context: Context, apkUri: Uri, expectedVersionName: String) {
+        val validationCopy = File.createTempFile("jarvis-update-", ".apk", context.cacheDir)
+        try {
+            val input = context.contentResolver.openInputStream(apkUri)
+                ?: throw IllegalStateException("Android could not read the downloaded JARVIS APK.")
+            var totalBytes = 0L
+            input.use { source ->
+                FileOutputStream(validationCopy).use { destination ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        totalBytes += read
+                        check(totalBytes <= MAX_UPDATE_APK_BYTES) {
+                            "The downloaded APK exceeds the JARVIS update size limit."
+                        }
+                        destination.write(buffer, 0, read)
+                    }
+                    destination.fd.sync()
+                }
+            }
+            check(totalBytes > 0L && validationCopy.length() == totalBytes) {
+                "The downloaded JARVIS APK is empty or incomplete."
+            }
+
+            val packageManager = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val archive = packageManager.getPackageArchiveInfo(validationCopy.absolutePath, flags)
+                ?: throw IllegalStateException("The downloaded file is not a valid Android APK.")
+            check(archive.packageName == BuildConfig.APPLICATION_ID) {
+                "The downloaded APK is for a different Android application."
+            }
+            check(archive.versionName == expectedVersionName) {
+                "The downloaded APK version does not match the GitHub release tag."
+            }
+            val installed = packageManager.getPackageInfo(BuildConfig.APPLICATION_ID, flags)
+            check(archive.versionCode > installed.versionCode) {
+                "The downloaded APK does not have a newer Android version code."
+            }
+            verifySigningContinuity(installed, archive)
+        } finally {
+            validationCopy.delete()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifySigningContinuity(installed: PackageInfo, archive: PackageInfo) {
+        val installedSignerDigests: Set<String>
+        val acceptableArchiveDigests: Set<String>
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val installedSigning = installed.signingInfo
+                ?: throw IllegalStateException("The installed JARVIS signing identity is unavailable.")
+            val archiveSigning = archive.signingInfo
+                ?: throw IllegalStateException("The downloaded APK signing identity is unavailable.")
+            installedSignerDigests = installedSigning.apkContentsSigners
+                .map(::certificateSha256).toSet()
+            // For a single-signer APK, signingCertificateHistory proves a valid
+            // rotation lineage. Multi-signer APKs must match all current signers.
+            val candidateSigners = if (archiveSigning.hasMultipleSigners()) {
+                archiveSigning.apkContentsSigners
+            } else {
+                archiveSigning.signingCertificateHistory
+            }
+            acceptableArchiveDigests = candidateSigners.map(::certificateSha256).toSet()
+        } else {
+            val installedSigners = installed.signatures
+                ?: throw IllegalStateException("The installed JARVIS signing identity is unavailable.")
+            val archiveSigners = archive.signatures
+                ?: throw IllegalStateException("The downloaded APK signing identity is unavailable.")
+            installedSignerDigests = installedSigners.map(::certificateSha256).toSet()
+            acceptableArchiveDigests = archiveSigners.map(::certificateSha256).toSet()
+        }
+        check(installedSignerDigests.isNotEmpty() &&
+            acceptableArchiveDigests.containsAll(installedSignerDigests)
+        ) {
+            "The downloaded APK is not signed by the installed JARVIS signing identity or its valid rotation lineage."
+        }
+    }
+
+    private fun certificateSha256(signature: android.content.pm.Signature): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(signature.toByteArray())
+            .joinToString("") { byte -> "%02x".format(byte) }
+
     internal fun readBoundedUpdateMetadata(input: InputStream, maxBytes: Int = MAX_RELEASE_METADATA_BYTES): String {
         require(maxBytes > 0) { "The update metadata size limit must be positive." }
         val output = ByteArrayOutputStream(minOf(maxBytes, 4096))
@@ -331,6 +432,7 @@ object AppUpdater {
     }.getOrDefault(false)
 
     private const val MAX_RELEASE_METADATA_BYTES = 1_048_576
+    private const val MAX_UPDATE_APK_BYTES = 512L * 1024L * 1024L
     private const val DOWNLOAD_PREFERENCES = "jarvis_update_downloads"
     private const val DOWNLOAD_IDS_KEY = "active_download_ids"
     private const val DOWNLOAD_TOKENS_KEY = "pending_download_tokens"
