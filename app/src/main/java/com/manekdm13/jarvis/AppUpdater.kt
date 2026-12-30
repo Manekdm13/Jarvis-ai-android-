@@ -341,34 +341,33 @@ object AppUpdater {
 
     @Suppress("DEPRECATION")
     private fun verifySigningContinuity(installed: PackageInfo, archive: PackageInfo) {
-        val installedSignerDigests: Set<String>
-        val acceptableArchiveDigests: Set<String>
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val isCompatible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val installedSigning = installed.signingInfo
                 ?: throw IllegalStateException("The installed JARVIS signing identity is unavailable.")
             val archiveSigning = archive.signingInfo
                 ?: throw IllegalStateException("The downloaded APK signing identity is unavailable.")
-            installedSignerDigests = installedSigning.apkContentsSigners
-                .map(::certificateSha256).toSet()
-            // For a single-signer APK, signingCertificateHistory proves a valid
-            // rotation lineage. Multi-signer APKs must match all current signers.
-            val candidateSigners = if (archiveSigning.hasMultipleSigners()) {
-                archiveSigning.apkContentsSigners
+            val installedCurrent = installedSigning.apkContentsSigners.map(::certificateSha256).toSet()
+            val archiveCurrent = archiveSigning.apkContentsSigners.map(::certificateSha256).toSet()
+            if (installedSigning.hasMultipleSigners()) {
+                // Multiple-signer packages cannot use the single-signer rotation lineage.
+                archiveSigning.hasMultipleSigners() && installedCurrent == archiveCurrent
             } else {
-                archiveSigning.signingCertificateHistory
+                // A single-signer update may rotate its signing key only when the new
+                // APK's verified lineage includes the currently installed signer.
+                !archiveSigning.hasMultipleSigners() &&
+                    installedCurrent.size == 1 &&
+                    archiveSigning.signingCertificateHistory
+                        .map(::certificateSha256).toSet().containsAll(installedCurrent)
             }
-            acceptableArchiveDigests = candidateSigners.map(::certificateSha256).toSet()
         } else {
             val installedSigners = installed.signatures
                 ?: throw IllegalStateException("The installed JARVIS signing identity is unavailable.")
             val archiveSigners = archive.signatures
                 ?: throw IllegalStateException("The downloaded APK signing identity is unavailable.")
-            installedSignerDigests = installedSigners.map(::certificateSha256).toSet()
-            acceptableArchiveDigests = archiveSigners.map(::certificateSha256).toSet()
+            installedSigners.map(::certificateSha256).toSet() ==
+                archiveSigners.map(::certificateSha256).toSet()
         }
-        check(installedSignerDigests.isNotEmpty() &&
-            acceptableArchiveDigests.containsAll(installedSignerDigests)
-        ) {
+        check(isCompatible) {
             "The downloaded APK is not signed by the installed JARVIS signing identity or its valid rotation lineage."
         }
     }
@@ -439,11 +438,40 @@ object AppUpdater {
     private val DOWNLOAD_LOCK = Any()
 
     private fun compareVersions(first: String, second: String): Int {
-        val a = first.split(".").map { it.toIntOrNull() ?: 0 }
-        val b = second.split(".").map { it.toIntOrNull() ?: 0 }
-        for (index in 0 until maxOf(a.size, b.size)) {
-            val difference = (a.getOrElse(index) { 0 }).compareTo(b.getOrElse(index) { 0 })
+        fun parts(value: String): Pair<List<Long>, String?> {
+            val withoutBuild = value.substringBefore('+')
+            val coreAndPre = withoutBuild.split('-', limit = 2)
+            val core = coreAndPre[0].split('.').map { segment ->
+                segment.toLongOrNull() ?: throw IllegalArgumentException("Invalid release version.")
+            }
+            return core to coreAndPre.getOrNull(1)
+        }
+
+        val (firstCore, firstPre) = parts(first)
+        val (secondCore, secondPre) = parts(second)
+        for (index in 0 until maxOf(firstCore.size, secondCore.size)) {
+            val difference = firstCore.getOrElse(index) { 0L }
+                .compareTo(secondCore.getOrElse(index) { 0L })
             if (difference != 0) return difference
+        }
+        if (firstPre == null && secondPre == null) return 0
+        if (firstPre == null) return 1
+        if (secondPre == null) return -1
+
+        val firstIdentifiers = firstPre.split('.')
+        val secondIdentifiers = secondPre.split('.')
+        for (index in 0 until maxOf(firstIdentifiers.size, secondIdentifiers.size)) {
+            if (index >= firstIdentifiers.size) return -1
+            if (index >= secondIdentifiers.size) return 1
+            val a = firstIdentifiers[index]
+            val b = secondIdentifiers[index]
+            if (a == b) continue
+            val aNumber = a.toLongOrNull()
+            val bNumber = b.toLongOrNull()
+            if (aNumber != null && bNumber != null) return aNumber.compareTo(bNumber)
+            if (aNumber != null) return -1
+            if (bNumber != null) return 1
+            return a.compareTo(b)
         }
         return 0
     }
