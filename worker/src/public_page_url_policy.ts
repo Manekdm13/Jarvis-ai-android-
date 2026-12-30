@@ -23,7 +23,7 @@ const GOOGLE_SEARCH_ALLOWED_HOSTS = [
 ] as const;
 
 function normalizedHostname(value: string): string {
-  return value.trim().toLowerCase().replace(/\\.$/, "");
+  return value.trim().toLowerCase().replace(/\.$/, "");
 }
 
 function parseNetworkUrl(value: string): URL | null {
@@ -69,7 +69,7 @@ export function isAllowedPublicPageRequestUrl(value: string): boolean {
   // WHATWG treats a numeric or hexadecimal final label as an IPv4 address
   // candidate, including mixed forms such as 0x7f.0.0.1 and service.0x7f.
   const lastLabel = host.substring(host.lastIndexOf(".") + 1);
-  if (/^\\d+$/.test(lastLabel) || /^0x[0-9a-f]+$/i.test(lastLabel)) return false;
+  if (/^\d+$/.test(lastLabel) || /^0x[0-9a-f]+$/i.test(lastLabel)) return false;
   if (BLOCKED_SUFFIXES.some((suffix) => host === suffix.slice(1) || host.endsWith(suffix))) return false;
   if (host === "localhost" || host === "metadata" || host === "metadata.google.internal") return false;
 
