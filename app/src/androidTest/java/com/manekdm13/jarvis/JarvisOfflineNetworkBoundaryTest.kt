@@ -738,20 +738,28 @@ class JarvisOfflineNetworkBoundaryTest {
             versionName = "0.1.0",
             apkUrl = "https://github.com/Manekdm13/Jarvis-ai-android-/releases/download/v0.1.0/app-release.apk"
         )
+        val verifiedDirectory = java.io.File(context.filesDir, "verified-updates")
+        val verifiedCopy = java.io.File(verifiedDirectory, "verified-update-test.apk")
         try {
             assertTrue(preferences.edit()
                 .putStringSet("active_download_ids", emptySet())
                 .putStringSet("pending_download_tokens", emptySet())
                 .commit())
+            assertTrue(verifiedDirectory.mkdirs() || verifiedDirectory.isDirectory)
+            verifiedCopy.writeBytes(byteArrayOf(1, 2, 3))
             assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, pendingUpdate))
             AppUpdater.reconcileInstalledUpdate(context)
             assertEquals("A not-yet-installed update must remain recoverable", pendingUpdate,
                 AppUpdater.readPendingUpdateDescriptor(context))
+            assertTrue("A verified APK must remain available while the old app version is running",
+                verifiedCopy.isFile)
 
             assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, alreadyInstalled))
             AppUpdater.reconcileInstalledUpdate(context)
             assertEquals("The old transfer metadata is cleared after the matching/newer app starts",
                 null, AppUpdater.readPendingUpdateDescriptor(context))
+            assertFalse("Private verified APK copies are removed only after installation is confirmed",
+                verifiedDirectory.exists())
         } finally {
             val editor = preferences.edit()
                 .putStringSet("active_download_ids", previousIds)
