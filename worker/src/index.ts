@@ -1771,6 +1771,7 @@ async function handleTts(request: Request, env: Env, signal?: AbortSignal): Prom
     const raw = await readBoundedResponseText(response, 16 * 1024 * 1024, "Gemini TTS");
     result = raw ? JSON.parse(raw) : {};
   } catch (error) {
+    if (signal?.aborted) throw requestAbortError(signal);
     const message = error instanceof Error ? error.message : "Gemini TTS response was invalid.";
     return json({ error: message.slice(0, 400) }, 502);
   }
@@ -2074,6 +2075,7 @@ export default {
               })).filter((item: any) => /^https?:\/\//i.test(item.href)),
             };
           });
+          throwIfRequestAborted(clientSignal);
           const system = [
             "You are JARVIS's read-only web research assistant.",
             "Use only the supplied webpage title, text, and links to answer the user's goal.",
@@ -2105,6 +2107,7 @@ export default {
               /* Keep extracted page text as a usable fallback for ordinary provider failures. */
             }
           }
+          throwIfRequestAborted(clientSignal);
           return json({
             result: { url: finalUrl, title: pageData.title, answer, pageText: pageData.text, links: pageData.links },
             provider: "cloudflare_browser",
@@ -2599,8 +2602,9 @@ export default {
           }
           // Malformed, unsupported, or empty plans never execute.
           break;
-        } catch {
-          // Provider selection failures fall through to ordinary chat.
+        } catch (error) {
+          if (clientSignal.aborted) throw requestAbortError(clientSignal);
+          // Ordinary provider selection failures fall through to chat.
         }
       }
     }
