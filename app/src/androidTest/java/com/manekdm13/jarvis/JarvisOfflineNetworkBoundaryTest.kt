@@ -463,6 +463,89 @@ class JarvisOfflineNetworkBoundaryTest {
         }
     }
 
+
+    @Test
+    fun offlineCancellationRetainsTrackedDownloadWhenProviderDoesNotConfirmRemoval() {
+        val modePreferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val downloadPreferences = context.getSharedPreferences("jarvis_update_downloads", Context.MODE_PRIVATE)
+        val previousIds = downloadPreferences.getStringSet("active_download_ids", emptySet()).orEmpty().toSet()
+        val previousTokens = downloadPreferences.getStringSet("pending_download_tokens", emptySet()).orEmpty().toSet()
+        val id = 987654322L
+        try {
+            assertTrue(downloadPreferences.edit()
+                .putStringSet("active_download_ids", setOf(id.toString()))
+                .putStringSet("pending_download_tokens", emptySet())
+                .commit())
+            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+
+            val remaining = AppUpdater.cancelPending(
+                context = context,
+                cancelDownload = { candidate -> candidate == id && false },
+                findPendingDownloads = { emptyMap() }
+            )
+
+            assertEquals(setOf(id), remaining)
+            assertEquals(setOf(id), AppUpdater.trackedDownloadIds(context))
+        } finally {
+            downloadPreferences.edit()
+                .putStringSet("active_download_ids", previousIds.map { it.toString() }.toSet())
+                .putStringSet("pending_download_tokens", previousTokens)
+                .commit()
+            val editor = modePreferences.edit()
+            if (previousMode == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previousMode)
+            editor.commit()
+        }
+    }
+
+    @Test
+    fun offlineCancellationRetainsPreEnqueueTokenWhenRecoveredTransferIsNotConfirmed() {
+        val modePreferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val downloadPreferences = context.getSharedPreferences("jarvis_update_downloads", Context.MODE_PRIVATE)
+        val previousIds = downloadPreferences.getStringSet("active_download_ids", emptySet()).orEmpty().toSet()
+        val previousTokens = downloadPreferences.getStringSet("pending_download_tokens", emptySet()).orEmpty().toSet()
+        val token = "failed-cancel-recovery-test-${System.nanoTime()}"
+        val recoveredId = 987654323L
+        try {
+            assertTrue(downloadPreferences.edit()
+                .putStringSet("active_download_ids", emptySet())
+                .putStringSet("pending_download_tokens", emptySet())
+                .commit())
+            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+            assertTrue(AppUpdater.trackPendingDownloadToken(context, token))
+
+            val remaining = AppUpdater.cancelPending(
+                context = context,
+                cancelDownload = { false },
+                findPendingDownloads = { tokens ->
+                    assertTrue(tokens.contains(token))
+                    mapOf(token to setOf(recoveredId))
+                }
+            )
+
+            assertEquals(setOf(recoveredId), remaining)
+            assertTrue("An unconfirmed cancellation must retain its recovery token",
+                AppUpdater.pendingDownloadTokens(context).contains(token))
+        } finally {
+            downloadPreferences.edit()
+                .putStringSet("active_download_ids", previousIds.map { it.toString() }.toSet())
+                .putStringSet("pending_download_tokens", previousTokens)
+                .commit()
+            val editor = modePreferences.edit()
+            if (previousMode == null) editor.remove(JarvisAiModePreferences.MODE_KEY)
+            else editor.putString(JarvisAiModePreferences.MODE_KEY, previousMode)
+            editor.commit()
+        }
+    }
+
     private fun assertOfflineBlocked(operation: suspend () -> Any?) = runBlocking {
         val error = runCatching { operation() }.exceptionOrNull()
         assertTrue(
