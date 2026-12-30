@@ -257,6 +257,9 @@ class JarvisVoiceSessionService : Service() {
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         publishError("Microphone permission was revoked.")
                         stopSession()
+                    } else if (VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(settings.getString("ai_mode", "AUTO"))) {
+                        publishError("On-device speech recognition failed (code $error). Check that an offline language pack is installed. No network recognition fallback was used.")
+                        stopSession()
                     } else if (audioFocusHeld) {
                         scheduleRecognitionRestart(650)
                     }
