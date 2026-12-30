@@ -37,11 +37,9 @@ class JarvisNetworkUrlPolicyTest {
     fun browserTargetsAllowPublicHttpAndHttpsAndStripFragments() {
         assertEquals(
             "https://example.com/research?q=food%20science",
-            JarvisNetworkUrlPolicy.requireHttpTargetUrl("https://example.com/research?q=food%20science#top")
+            JarvisNetworkUrlPolicy.requireHttpsTargetUrl("https://example.com/research?q=food%20science#top")
         )
         assertEquals(
-            "http://8.8.8.8/report",
-            JarvisNetworkUrlPolicy.requireHttpTargetUrl("http://8.8.8.8/report")
         )
     }
 
@@ -53,11 +51,12 @@ class JarvisNetworkUrlPolicyTest {
             "https://user@example.com/path",
             "https://example.com:8443/path",
             "https:///missing-host",
-            "https://example.com\\\\evil"
+            "https://example.com\\\\evil",
+            "http://8.8.8.8/report"
         )
         invalid.forEach { value ->
             assertFalse("Unexpected browser target accepted: $value", runCatching {
-                JarvisNetworkUrlPolicy.requireHttpTargetUrl(value)
+                JarvisNetworkUrlPolicy.requireHttpsTargetUrl(value)
             }.isSuccess)
         }
     }
@@ -80,14 +79,14 @@ class JarvisNetworkUrlPolicyTest {
         )
         invalid.forEach { value ->
             assertFalse("Unexpected local browser target accepted: $value", runCatching {
-                JarvisNetworkUrlPolicy.requireHttpTargetUrl(value)
+                JarvisNetworkUrlPolicy.requireHttpsTargetUrl(value)
             }.isSuccess)
         }
     }
 
     @Test
     fun browserTargetsPreservePathAndQueryWithoutForwardingFragment() {
-        val value = JarvisNetworkUrlPolicy.requireHttpTargetUrl(
+        val value = JarvisNetworkUrlPolicy.requireHttpsTargetUrl(
             "https://research.example.org/a/../b?key=value#private-fragment"
         )
         assertTrue(value.startsWith("https://research.example.org/b?key=value"))
