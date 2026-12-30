@@ -44,10 +44,11 @@ internal class LiteRtLocalAiProvider(
         inferenceMutex.withLock {
             val activeEngine = ensureInitialized()
             currentStatus = LocalModelStatus.BUSY
-            val turnConversation = activeEngine.createConversation(
-                ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
-            )
+            var turnConversation: Conversation? = null
             try {
+                turnConversation = activeEngine.createConversation(
+                    ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
+                )
                 val answer = StringBuilder()
                 turnConversation.sendMessageStream(prompt).collect { message ->
                     if (isUserVisibleAnswer(message)) {
@@ -61,10 +62,10 @@ internal class LiteRtLocalAiProvider(
                     check(it.isNotEmpty()) { "The local model returned an empty answer." }
                 }
             } catch (cancelled: CancellationException) {
-                runCatching { turnConversation.cancelProcess() }
+                turnConversation?.let { runCatching { it.cancelProcess() } }
                 throw cancelled
             } finally {
-                runCatching { turnConversation.close() }
+                turnConversation?.let { runCatching { it.close() } }
                 currentStatus = if (modelManager.isDownloaded()) LocalModelStatus.READY else LocalModelStatus.FAILED
             }
         }
