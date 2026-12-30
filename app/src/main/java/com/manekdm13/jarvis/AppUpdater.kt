@@ -105,7 +105,6 @@ object AppUpdater {
 
             var downloadTerminal = false
             var downloadedApkVerified = false
-            var installerLaunched = false
             try {
                 // Close the race where Offline-only is selected between the initial
                 // policy check and DownloadManager accepting the request.
@@ -149,7 +148,6 @@ object AppUpdater {
                     }
                     context.startActivity(installIntent)
                 }
-                installerLaunched = true
             } catch (error: Throwable) {
                 // Retain a completed, verified transfer when the installer handoff
                 // fails or Offline-only wins the race, so the owner can retry without
