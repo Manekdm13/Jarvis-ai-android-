@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
-import java.io.Closeable
+
 import java.io.File
 
 /**
@@ -22,7 +22,7 @@ import java.io.File
 internal class LiteRtLocalAiProvider(
     context: Context,
     private val modelManager: LocalModelManager
-) : LocalAiProvider, Closeable {
+) : LocalAiProvider {
     private val appContext = context.applicationContext
     private val inferenceMutex = Mutex()
     @Volatile private var currentStatus = LocalModelStatus.NOT_DOWNLOADED
@@ -104,12 +104,14 @@ internal class LiteRtLocalAiProvider(
         return channels.isEmpty() || channels.any { it.equals("final", true) || it.equals("answer", true) }
     }
 
-    override fun close() {
-        runCatching { conversation?.close() }
-        conversation = null
-        runCatching { engine?.close() }
-        engine = null
-        currentStatus = if (modelManager.isDownloaded()) LocalModelStatus.READY else LocalModelStatus.NOT_DOWNLOADED
+    suspend fun shutdown() = withContext(Dispatchers.IO) {
+        inferenceMutex.withLock {
+            runCatching { conversation?.close() }
+            conversation = null
+            runCatching { engine?.close() }
+            engine = null
+            currentStatus = if (modelManager.isDownloaded()) LocalModelStatus.READY else LocalModelStatus.NOT_DOWNLOADED
+        }
     }
 
     companion object {
