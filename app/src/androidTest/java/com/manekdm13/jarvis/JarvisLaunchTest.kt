@@ -420,13 +420,18 @@ class JarvisLaunchTest {
                 "Research this source: https://example.com/reports/food-safety?q=2026, then summarize it."
             )
         )
-        assertNull(
-            "Background browser research must reject HTTP downgrade targets.",
-            JarvisTaskWorker.extractResearchUrl("Open http://example.org/page.")
+        assertTrue(
+            "Background browser research must fail closed on HTTP downgrade targets.",
+            runCatching { JarvisTaskWorker.extractResearchUrl("Open http://example.org/page.") }.isFailure
         )
         assertNull(JarvisTaskWorker.extractResearchUrl("Research food safety regulations without a link."))
         assertNull(JarvisTaskWorker.extractResearchUrl("Read ftp://example.com/private.txt"))
-        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://user:password@example.com/private"))
+        assertTrue(
+            "Credentialed research URLs must not silently fall back to chat.",
+            runCatching {
+                JarvisTaskWorker.extractResearchUrl("Open https://user:password@example.com/private")
+            }.isFailure
+        )
     }
 
     private fun assertNotNullAndGet(value: String?): String {
