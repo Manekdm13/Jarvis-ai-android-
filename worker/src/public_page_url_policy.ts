@@ -66,8 +66,10 @@ export function isAllowedPublicPageRequestUrl(value: string): boolean {
   const host = normalizedHostname(target.hostname);
   if (!host || !host.includes(".") || host.length > 253) return false;
   if (host.includes(":") || host.startsWith("[") || host.endsWith("]")) return false;
-  // Reject WHATWG URL parser forms such as 127.1, 0x7f000001 and integer IPv4.
-  if (/^\\d+(?:\\.\\d+)*$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
+  // WHATWG treats a numeric or hexadecimal final label as an IPv4 address
+  // candidate, including mixed forms such as 0x7f.0.0.1 and service.0x7f.
+  const lastLabel = host.substring(host.lastIndexOf(".") + 1);
+  if (/^\\d+$/.test(lastLabel) || /^0x[0-9a-f]+$/i.test(lastLabel)) return false;
   if (BLOCKED_SUFFIXES.some((suffix) => host === suffix.slice(1) || host.endsWith(suffix))) return false;
   if (host === "localhost" || host === "metadata" || host === "metadata.google.internal") return false;
 
