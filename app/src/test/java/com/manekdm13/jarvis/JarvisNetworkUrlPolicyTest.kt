@@ -34,12 +34,10 @@ class JarvisNetworkUrlPolicyTest {
     }
 
     @Test
-    fun browserTargetsAllowPublicHttpAndHttpsAndStripFragments() {
+    fun browserTargetsAcceptPublicHttpsAndStripFragments() {
         assertEquals(
             "https://example.com/research?q=food%20science",
             JarvisNetworkUrlPolicy.requireHttpsTargetUrl("https://example.com/research?q=food%20science#top")
-        )
-        assertEquals(
         )
     }
 
@@ -48,11 +46,11 @@ class JarvisNetworkUrlPolicyTest {
         val invalid = listOf(
             "file:///etc/passwd",
             "javascript:alert(1)",
+            "http://example.com/path",
             "https://user@example.com/path",
             "https://example.com:8443/path",
             "https:///missing-host",
-            "https://example.com\\\\evil",
-            "http://8.8.8.8/report"
+            "https://example.com\\\\evil"
         )
         invalid.forEach { value ->
             assertFalse("Unexpected browser target accepted: $value", runCatching {
@@ -64,18 +62,18 @@ class JarvisNetworkUrlPolicyTest {
     @Test
     fun browserTargetsRejectLocalPrivateSpecialAndAlternateNumericHosts() {
         val invalid = listOf(
-            "http://localhost/",
-            "http://service.local/",
-            "http://127.0.0.1/",
-            "http://10.1.2.3/",
-            "http://172.20.0.2/",
-            "http://192.168.1.5/",
-            "http://169.254.10.20/",
-            "http://100.64.0.1/",
-            "http://2130706433/",
-            "http://0x7f000001/",
-            "http://[::1]/",
-            "http://[fc00::1]/"
+            "https://localhost/",
+            "https://service.local/",
+            "https://127.0.0.1/",
+            "https://10.1.2.3/",
+            "https://172.20.0.2/",
+            "https://192.168.1.5/",
+            "https://169.254.10.20/",
+            "https://100.64.0.1/",
+            "https://2130706433/",
+            "https://0x7f000001/",
+            "https://[::1]/",
+            "https://[fc00::1]/"
         )
         invalid.forEach { value ->
             assertFalse("Unexpected local browser target accepted: $value", runCatching {
@@ -85,7 +83,7 @@ class JarvisNetworkUrlPolicyTest {
     }
 
     @Test
-    fun browserTargetsPreservePathAndQueryWithoutForwardingFragment() {
+    fun browserTargetsPreserveNormalizedPathAndQueryWithoutForwardingFragment() {
         val value = JarvisNetworkUrlPolicy.requireHttpsTargetUrl(
             "https://research.example.org/a/../b?key=value#private-fragment"
         )
