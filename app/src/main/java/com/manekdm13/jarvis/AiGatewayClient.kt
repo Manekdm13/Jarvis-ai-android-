@@ -427,7 +427,7 @@ internal object AiGatewayClient {
     fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
         requireNetworkAllowed("Browser research")
         val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
-        val safeTargetUrl = JarvisNetworkUrlPolicy.requireHttpTargetUrl(targetUrl)
+        val safeTargetUrl = JarvisNetworkUrlPolicy.requireHttpsTargetUrl(targetUrl)
         require(goal.isNotBlank()) { "Describe the browser task first." }
         val endpoint = if (cleanBase.endsWith("/v1/web-agent")) cleanBase else "$cleanBase/v1/web-agent"
         val payload = JSONObject().put("url", safeTargetUrl).put("goal", goal.trim())
