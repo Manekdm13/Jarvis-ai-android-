@@ -45,6 +45,7 @@ object AppUpdater {
             if (connection.responseCode !in 200..299) return@withContext null
             val release = JSONObject(readBoundedUpdateMetadata(connection.inputStream, MAX_RELEASE_METADATA_BYTES))
             val version = release.optString("tag_name").removePrefix("v")
+            if (!isSafeVersionName(version)) return@withContext null
             val assets = release.optJSONArray("assets") ?: return@withContext null
             var apkUrl: String? = null
             var apkSha256: String? = null
@@ -71,9 +72,6 @@ object AppUpdater {
             ) {
                 null
             } else {
-                check(isSafeVersionName(version)) {
-                    "The GitHub release tag contains characters that are unsafe for an update filename."
-                }
                 check(isTrustedReleaseAssetUrl(apkUrl, version)) {
                     "The latest GitHub release points to an APK outside JARVIS's official release asset path."
                 }
@@ -440,11 +438,14 @@ object AppUpdater {
         value.matches(Regex("sha256:[0-9a-fA-F]{64}"))
 
     internal fun isSafeVersionName(version: String): Boolean {
-        if (!version.matches(Regex("[0-9]+(?:\\.[0-9]+){1,3}(?:-[A-Za-z0-9][A-Za-z0-9.-]{0,31})?(?:\\+[A-Za-z0-9][A-Za-z0-9.-]{0,31})?"))) {
-            return false
+        val match = Regex(
+            """^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"""
+        ).matchEntire(version) ?: return false
+        if ((1..3).any { match.groupValues[it].toLongOrNull() == null }) return false
+        val prerelease = match.groupValues[4]
+        return prerelease.isEmpty() || prerelease.split('.').none { identifier ->
+            identifier.length > 1 && identifier.all { it in '0'..'9' } && identifier.startsWith('0')
         }
-        return version.substringBefore('-').substringBefore('+')
-            .split('.').all { it.toLongOrNull() != null }
     }
 
     internal fun isTrustedReleaseAssetUrl(value: String, expectedVersionName: String? = null): Boolean = runCatching {
@@ -500,11 +501,14 @@ object AppUpdater {
             val a = firstIdentifiers[index]
             val b = secondIdentifiers[index]
             if (a == b) continue
-            val aNumber = a.toLongOrNull()
-            val bNumber = b.toLongOrNull()
-            if (aNumber != null && bNumber != null) return aNumber.compareTo(bNumber)
-            if (aNumber != null) return -1
-            if (bNumber != null) return 1
+            val aIsNumeric = a.all { it in '0'..'9' }
+            val bIsNumeric = b.all { it in '0'..'9' }
+            if (aIsNumeric && bIsNumeric) {
+                val lengthOrder = a.length.compareTo(b.length)
+                return if (lengthOrder != 0) lengthOrder else a.compareTo(b)
+            }
+            if (aIsNumeric) return -1
+            if (bIsNumeric) return 1
             return a.compareTo(b)
         }
         return 0
