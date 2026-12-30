@@ -92,7 +92,8 @@ dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
     constraints {
         implementation("com.google.guava:guava:33.7.2-android") {
-            because("Fixes CVE-2026-102554 in LiteRT-LM transitive Guava.")
+            version { strictly("33.7.2-android") }
+            because("Pins the reviewed, patched Guava version for LiteRT-LM; fail the build on an incompatible request.")
         }
     }
 
