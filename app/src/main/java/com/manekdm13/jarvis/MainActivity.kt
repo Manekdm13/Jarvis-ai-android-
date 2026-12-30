@@ -288,9 +288,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun selectOfflineTtsVoice(): Boolean {
+        val engine = tts ?: return false
+        val localVoices = engine.voices.orEmpty().filter { voice ->
+            !voice.isNetworkConnectionRequired && voice.locale?.language in setOf("en", "ur")
+        }
+        val selected = localVoices.firstOrNull { it.name == engine.voice?.name }
+            ?: localVoices.maxByOrNull { it.quality }
+            ?: return false
+        engine.voice = selected
+        return engine.voice?.isNetworkConnectionRequired == false
+    }
+
     private fun speak(message: String) {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
+        val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+        val offlineOnly = settings.getString("ai_mode", "AUTO") == "OFFLINE_ONLY"
+        if (offlineOnly && !selectOfflineTtsVoice()) {
+            Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
+            return
+        }
         val playbackToken = playbackGenerationGate.begin()
         val utteranceId = "jarvis_reply_$playbackToken"
         currentSpokenText = text
@@ -299,11 +317,12 @@ class MainActivity : ComponentActivity() {
         cloudAudioTrack = null
         cloudPlaybackActive = false
         Thread {
-            val gateway = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                .getString("ai_gateway_url", null)
+            val gateway = settings.getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird") }.getOrNull()
+            val cloudAudio = if (offlineOnly) null else runCatching {
+                AiGatewayClient.synthesizeSpeech(gateway, text, settings.getString("jarvis_voice", "Achird") ?: "Achird")
+            }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
