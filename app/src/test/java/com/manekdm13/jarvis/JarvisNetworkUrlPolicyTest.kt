@@ -72,6 +72,10 @@ class JarvisNetworkUrlPolicyTest {
             "https://100.64.0.1/",
             "https://2130706433/",
             "https://0x7f000001/",
+            "https://0x7f.0.0.1/",
+            "https://0x7f.0x0.0x0.1/",
+            "https://127.0x0.0.1/",
+            "https://service.0x7f/",
             "https://[::1]/",
             "https://[fc00::1]/"
         )
