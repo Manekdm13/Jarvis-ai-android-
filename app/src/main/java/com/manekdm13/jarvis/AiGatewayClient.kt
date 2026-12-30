@@ -367,7 +367,6 @@ internal object AiGatewayClient {
             instanceFollowRedirects = false
             connectTimeout = 20_000
             readTimeout = 30_000
-            instanceFollowRedirects = false
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             signedHeaders("POST", "/v1/owner/actions/execute", payload.toString())
