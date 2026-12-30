@@ -193,6 +193,9 @@ object AppUpdater {
                 .putStringSet(DOWNLOAD_TOKENS_KEY, emptySet())
                 .commit()
         ) { "Could not clear updater recovery metadata after the installed version was confirmed." }
+        // The installer has replaced the old package only when this process runs
+        // with the newer BuildConfig version. Its verified APK copies are now stale.
+        File(context.applicationContext.filesDir, "verified-updates").deleteRecursively()
     }
 
     private fun prepareOrReuseDownload(
@@ -476,7 +479,7 @@ object AppUpdater {
         expectedSha256: String,
         expectedBytes: Long
     ): Uri {
-        val verifiedDirectory = File(context.cacheDir, "verified-updates")
+        val verifiedDirectory = File(context.filesDir, "verified-updates")
         check(verifiedDirectory.mkdirs() || verifiedDirectory.isDirectory) {
             "Could not create JARVIS's private verified-update cache."
         }
