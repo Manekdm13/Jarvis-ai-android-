@@ -34,7 +34,7 @@ internal class LocalModelManager(context: Context) {
         val file = modelFile
         file.isFile &&
             file.length() == MODEL_SIZE_BYTES &&
-            sha256(file) == MODEL_SHA256
+            LocalModelSecurity.sha256(file) == MODEL_SHA256
     }
 
     suspend fun download(onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }) {
@@ -90,12 +90,14 @@ internal class LocalModelManager(context: Context) {
                     check(actualDigest == MODEL_SHA256) {
                         "The downloaded model failed its pinned SHA-256 integrity check."
                     }
-                    Files.move(
-                        temporary.toPath(),
-                        modelFile.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING
-                    )
+                    try {
+                        Files.move(
+                            temporary.toPath(), modelFile.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+                        )
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
                     check(modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES) {
                         "The verified model could not be committed to private storage."
                     }
@@ -117,7 +119,7 @@ internal class LocalModelManager(context: Context) {
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
             val uri = current.toURI()
             require(uri.scheme == "https" && uri.userInfo == null && uri.port == -1 &&
-                isAllowedModelHost(uri.host.orEmpty())) {
+                LocalModelSecurity.isAllowedRedirectHost(uri.host.orEmpty())) {
                 "The model server redirected to an untrusted HTTPS host."
             }
             val connection = (current.openConnection() as HttpURLConnection).apply {
@@ -144,25 +146,7 @@ internal class LocalModelManager(context: Context) {
         error("The model server returned too many redirects.")
     }
 
-    private fun isAllowedModelHost(host: String): Boolean {
-        val normalized = host.lowercase()
-        return normalized == "huggingface.co" ||
-            normalized.endsWith(".huggingface.co") ||
-            normalized.endsWith(".xethub.hf.co")
-    }
-
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    
 
     companion object {
         const val MODEL_FILE_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
@@ -176,5 +160,27 @@ internal class LocalModelManager(context: Context) {
         private const val READ_TIMEOUT_MS = 60_000
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+    }
+}
+
+internal object LocalModelSecurity {
+    fun isAllowedRedirectHost(host: String): Boolean {
+        val normalized = host.lowercase()
+        return normalized == "huggingface.co" ||
+            normalized.endsWith(".huggingface.co") ||
+            normalized.endsWith(".xethub.hf.co")
+    }
+
+    fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 }
