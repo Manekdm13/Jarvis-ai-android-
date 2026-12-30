@@ -596,6 +596,51 @@ test("Cloudflare Workers AI is available as a provider fallback", async () => {
   assert.equal(data.model, "@cf/zai-org/glm-4.7-flash");
 });
 
+test("Workers AI receives the live request AbortSignal and stops before any fallback", async () => {
+  const controller = new AbortController();
+  let providerSignal = null;
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const req = new Request("https://jarvis.example/v1/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.10" },
+    body: JSON.stringify({ message: "hello" }),
+    signal: controller.signal,
+  });
+  const pending = gatewayFetch(req, env({
+    JARVIS_AI_KEY: undefined,
+    GEMINI_API_KEY: undefined,
+    GROQ_API_KEY: undefined,
+    GROK_API_KEY: undefined,
+    GROK_ENABLED: "false",
+    WORKERS_AI_ENABLED: "true",
+    AI: {
+      run: async (_model, _inputs, options) => {
+        providerSignal = options?.signal;
+        markStarted();
+        return new Promise((_resolve, reject) => {
+          const abort = () => {
+            const error = new Error("Workers AI observed request cancellation");
+            error.name = "AbortError";
+            reject(error);
+          };
+          if (providerSignal?.aborted) abort();
+          else providerSignal?.addEventListener("abort", abort, { once: true });
+        });
+      },
+    },
+  }));
+  await started;
+  assert.ok(providerSignal instanceof AbortSignal, "the binding must receive an AbortSignal in AiOptions");
+  assert.equal(providerSignal.aborted, false);
+
+  controller.abort();
+
+  await assert.rejects(pending, (error) =>
+    error?.name === "AbortError" || /cancelled/i.test(String(error?.message || "")));
+  assert.equal(providerSignal.aborted, true, "the exact Workers AI signal must observe client disconnect");
+});
+
 test("actual oversized request bodies are rejected", async () => {
   const res = await gatewayFetch(request({ message: "x".repeat(24_100) }), env());
   assert.equal(res.status, 413);
@@ -673,6 +718,26 @@ test("web-agent reports missing Cloudflare Browser configuration clearly", async
     env({ BROWSER: undefined }));
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /Cloudflare Browser Run binding/);
+});
+
+test("web-agent fails closed before Browser Run when public-IP egress is not independently qualified", async () => {
+  let browserLaunchCalls = 0;
+  const res = await gatewayFetch(new Request("https://jarvis.example/v1/web-agent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: "https://public.example.org/article", goal: "Read this page." }),
+  }), env({
+    BROWSER: {
+      fetch: async () => {
+        browserLaunchCalls++;
+        return new Response("unexpected Browser Run launch");
+      },
+    },
+    BROWSER_PUBLIC_EGRESS_ISOLATION_QUALIFIED: "false",
+  }));
+  assert.equal(res.status, 503);
+  assert.match((await res.json()).error, /network-layer public-IP egress boundary/i);
+  assert.equal(browserLaunchCalls, 0, "unqualified arbitrary page requests must not start a browser session");
 });
 
 test("client disconnect aborts the active provider request and prevents billable fallback", async () => {
