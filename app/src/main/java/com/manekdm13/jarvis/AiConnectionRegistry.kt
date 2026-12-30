@@ -16,7 +16,7 @@ internal class AiConnectionRegistry {
         ensureAllowed: () -> Unit
     ): HttpURLConnection = synchronized(lock) {
         ensureAllowed()
-        connectionFactory().also(activeConnections::add)
+        connectionFactory().also { activeConnections.add(it) }
     }
 
     fun release(connection: HttpURLConnection) = synchronized(lock) {
