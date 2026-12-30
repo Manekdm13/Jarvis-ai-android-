@@ -22,7 +22,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.net.URI
@@ -40,7 +39,7 @@ object AppUpdater {
         val operationJob = currentCoroutineContext()[Job]
             ?: error("JARVIS update check has no cancellation owner.")
         JarvisAiModePreferences.requireNetworkAllowed(context, "Application update checks")
-        val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
+        val connection = JarvisHttpConnectionPolicy.openNoRedirect(URL(RELEASE_API)).apply {
             requestMethod = "GET"
             connectTimeout = 12_000
             readTimeout = 12_000
