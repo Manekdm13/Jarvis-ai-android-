@@ -176,7 +176,7 @@ internal object LocalModelSecurity {
     fun isAllowedRedirectUri(uri: URI): Boolean =
         uri.scheme?.equals("https", ignoreCase = true) == true &&
             uri.userInfo == null &&
-            uri.port == -1 &&
+            (uri.port == -1 || uri.port == 443) &&
             isAllowedRedirectHost(uri.host.orEmpty())
 
     fun sha256(file: File): String {
