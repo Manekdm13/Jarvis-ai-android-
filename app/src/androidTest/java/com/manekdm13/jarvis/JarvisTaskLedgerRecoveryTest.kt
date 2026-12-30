@@ -180,6 +180,7 @@ class JarvisTaskLedgerRecoveryTest {
         val task = engine.create("Send an email after owner approval")
         try {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            assertEquals(null, engine.claimExecutionLease(task.id, ownerId = "old-worker"))
             assertEquals(JarvisTaskStatus.WAITING_FOR_APPROVAL,
                 engine.load().first { it.id == task.id }.status)
             val firstToken = run {
@@ -190,6 +191,7 @@ class JarvisTaskLedgerRecoveryTest {
 
             assertEquals(listOf(task.id), engine.pauseInProgressForOffline())
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
+            assertEquals(null, engine.claimExecutionLease(task.id, ownerId = "new-worker"))
             assertEquals("Offline pause must revoke the old one-time approval",
                 JarvisTaskStatus.WAITING_FOR_APPROVAL,
                 engine.load().first { it.id == task.id }.status)
