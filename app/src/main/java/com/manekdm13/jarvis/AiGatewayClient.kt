@@ -72,14 +72,45 @@ internal object AiGatewayClient {
     private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
     @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
     @Volatile private var networkPolicyPreferences: android.content.SharedPreferences? = null
+    private val connectionRegistry = AiConnectionRegistry()
+    private val networkPolicyListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+            if (key == "ai_mode" &&
+                !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
+            ) {
+                connectionRegistry.abortAll()
+            }
+        }
     fun configure(context: Context) {
         val appContext = context.applicationContext
         pairedDeviceSigner = JarvisDevicePairingClient(appContext)
-        networkPolicyPreferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val preferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        networkPolicyPreferences = preferences
+        preferences.registerOnSharedPreferenceChangeListener(networkPolicyListener)
+        if (!AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))) {
+            connectionRegistry.abortAll()
+        }
     }
     private fun requireOnlineAiEnabled() {
         AiNetworkPolicy.requireOnlineAiEnabled(networkPolicyPreferences?.getString("ai_mode", "AUTO"))
     }
+    private fun openTrackedConnection(url: URL, configure: HttpURLConnection.() -> Unit): HttpURLConnection {
+        val connection = connectionRegistry.open(
+            connectionFactory = { url.openConnection() as HttpURLConnection },
+            ensureAllowed = { requireOnlineAiEnabled() }
+        )
+        return try {
+            connection.apply(configure)
+        } catch (error: Throwable) {
+            connectionRegistry.release(connection)
+            throw error
+        }
+    }
+
+    private fun releaseConnection(connection: HttpURLConnection) {
+        connectionRegistry.release(connection)
+    }
+
     private fun signedHeaders(method: String, path: String, body: String): Map<String, String> {
         requireOnlineAiEnabled()
         return (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized."))
@@ -96,7 +127,7 @@ internal object AiGatewayClient {
             cleanBase.endsWith("/v1/chat") -> cleanBase.removeSuffix("/v1/chat") + "/v1/health"
             else -> "$cleanBase/v1/health"
         }
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 15_000
@@ -125,7 +156,7 @@ internal object AiGatewayClient {
             }
             return "Public gateway health is reachable and reports paired-device authentication is required. This check does not verify that this Android installation is paired or that a signed request succeeds. $providerStatus $browserStatus"
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -248,7 +279,7 @@ internal object AiGatewayClient {
                 .put("max_output_bytes", 5_000_000))
             .put("allowed_paths", JSONArray(mission.allowedPaths.sorted()))
             .put("retry_budget", 2)
-        val connection = (URL("$cleanBase/v1/missions/create").openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL("$cleanBase/v1/missions/create")) {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 30_000
@@ -285,7 +316,7 @@ internal object AiGatewayClient {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val payload = JSONObject().put("mission_id", missionId)
-        val connection = (URL("$cleanBase/v1/missions/status").openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL("$cleanBase/v1/missions/status")) {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 20_000
