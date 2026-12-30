@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Encrypted, editable user context stored only in app-private preferences.
- * The suggested profile is display-only until explicitly saved. Only saved data is sent as context.
+ * Profiles are opt-in: no personal profile is bundled or prefilled. Only saved data is sent as context.
  */
 internal class UserProfileMemory(context: Context) {
     var loadError: String? = null
@@ -61,14 +61,16 @@ internal class UserProfileMemory(context: Context) {
         val packed = ByteArray(iv.size + ciphertext.size)
         System.arraycopy(iv, 0, packed, 0, iv.size)
         System.arraycopy(ciphertext, 0, packed, iv.size, ciphertext.size)
-        preferences.edit()
+        check(preferences.edit()
             .putString(CIPHERTEXT_KEY, Base64.encodeToString(packed, Base64.NO_WRAP))
-            .putBoolean(INITIALIZED_KEY, true)
-            .apply()
+            .remove(INITIALIZED_KEY)
+            .commit()) {
+            "Could not save the encrypted profile to device storage."
+        }
     }
 
     fun clear() {
-        check(preferences.edit().remove(CIPHERTEXT_KEY).putBoolean(INITIALIZED_KEY, true).commit()) {
+        check(preferences.edit().remove(CIPHERTEXT_KEY).remove(INITIALIZED_KEY).commit()) {
             "Could not clear the saved profile from device storage."
         }
         loadError = null
