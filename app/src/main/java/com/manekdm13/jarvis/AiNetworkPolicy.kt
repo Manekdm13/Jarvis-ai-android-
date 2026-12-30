@@ -1,7 +1,7 @@
 package com.manekdm13.jarvis
 
 internal object AiNetworkPolicy {
-    fun isOnlineAiAllowed(mode: String?): Boolean = mode != "OFFLINE_ONLY"
+    fun isOnlineAiAllowed(mode: String?): Boolean = mode == null || mode == "AUTO" || mode == "ONLINE_ONLY"
 
     fun requireOnlineAiEnabled(mode: String?) {
         check(isOnlineAiAllowed(mode)) {
