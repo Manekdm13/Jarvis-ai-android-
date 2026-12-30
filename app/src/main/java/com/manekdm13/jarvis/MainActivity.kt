@@ -235,6 +235,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AiGatewayClient.configure(applicationContext)
+        runCatching { AppUpdater.reconcileInstalledUpdate(applicationContext) }
+            .onFailure { error ->
+                android.util.Log.e("JARVIS", "Could not reconcile a previously installed JARVIS update.", error)
+            }
         if (JarvisAiModePreferences.isOfflineOnly(applicationContext)) {
             runCatching { AppUpdater.cancelPending(applicationContext) }
                 .onSuccess { remaining ->
