@@ -1,0 +1,33 @@
+# JARVIS on-device language model
+
+## Current compact model
+
+- Runtime: Google LiteRT-LM Android Kotlin API, pinned to `0.21.0`.
+- Model: `litert-community/Qwen3-0.6B`, dynamic INT4 block-32 artifact.
+- Artifact: `Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm`.
+- Immutable Hugging Face revision: `2c9a88113a6df8304211fd4c472e01f6d62f874b`.
+- Expected size: `344686592` bytes.
+- Expected SHA-256: `96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9`.
+- Model license: Apache-2.0 (see the [model card](https://huggingface.co/litert-community/Qwen3-0.6B)).
+- The model is downloaded only after an explicit user action and is stored in the app's private internal files directory. It is not bundled into the APK.
+
+## Runtime and safety decisions
+
+- Use the CPU backend as the compatibility baseline. GPU/NPU acceleration is not enabled until it is qualified on the target device.
+- Initialize the LiteRT engine on an IO dispatcher and reuse one engine. Create a fresh conversation for each turn so app-persisted history is supplied once, context does not grow without bound, and per-turn native resources are closed.
+- Serialize inference through a mutex. On coroutine cancellation, call LiteRT's `cancelProcess()` before closing the conversation.
+- Verify exact byte count and SHA-256 before atomically moving a completed download into place. Failed or cancelled downloads remove the partial file.
+- Restrict redirects to HTTPS Hugging Face/Xet delivery hosts. The pinned digest remains the integrity authority for the model bytes.
+- Offline-only mode is enforced at the shared AI gateway boundary. It blocks gateway AI, browser research, and cloud TTS; Android's installed on-device TTS remains available. Model download is a separate, explicit user action.
+- Never execute model tool calls automatically. The local model is currently a text-response provider and has no direct Android action privileges.
+
+## Qualification limits
+
+This is the compact local foundation, not a claim of parity with a large cloud model. The model card's device benchmarks were collected on other phones and are not evidence of performance on the Redmi Note 13 4G. Before enabling it by default for all users, qualify the target phone for:
+- cold/warm engine initialization and time-to-first-token;
+- peak native and total process memory, low-memory recovery, and thermal throttling;
+- sustained generation, cancellation, process death, and conversation recovery;
+- English and Urdu quality, instruction following, hallucination rate, and refusal behavior;
+- battery drain, storage pressure, and HyperOS background restrictions.
+
+A larger local model may improve answer quality but requires a separate memory/latency qualification. Do not silently replace this compact model with a larger artifact or claim target-device readiness without measurements.
