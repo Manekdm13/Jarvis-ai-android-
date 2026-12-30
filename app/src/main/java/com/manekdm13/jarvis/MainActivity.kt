@@ -1061,11 +1061,10 @@ private fun JarvisApp(
                     append(messages.takeLast(20).joinToString("\n"))
                 }
                 val localPrompt = buildString {
-                    append("You are JARVIS, the user's private on-device assistant. Be accurate, concise, helpful, and honest about uncertainty. Do not claim to have used the internet or performed actions unless you actually did. Never expose private reasoning.\n\n")
                     append(history.takeLast(8_000))
                     append("\n\nUSER REQUEST:\n")
                     append(question)
-                }.takeLast(12_000)
+                }.takeLast(10_000)
 
                 if (aiModeName == "OFFLINE_ONLY") {
                     if (!localModelManager.isDownloaded() || !localModelVerified) {
