@@ -474,7 +474,7 @@ private fun JarvisApp(
     val profileMemory = remember(context) { UserProfileMemory(context.applicationContext) }
     var userProfile by remember(profileMemory) { mutableStateOf(profileMemory.load()) }
     var activeUserProfile by remember(profileMemory) { mutableStateOf(profileMemory.loadSaved()) }
-    var profileStatus by remember { mutableStateOf("") }
+    var profileStatus by remember(profileMemory) { mutableStateOf(profileMemory.loadError.orEmpty()) }
     var input by remember { mutableStateOf("") }
     val settings = remember(context) {
         context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
