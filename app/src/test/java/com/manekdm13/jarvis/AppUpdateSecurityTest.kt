@@ -55,6 +55,15 @@ class AppUpdateSecurityTest {
         )
     }
 
+    @Test fun rejectsMissingEmptyAndOversizedApkAssets() {
+        val limit = 250L * 1024 * 1024
+        assertTrue(AppUpdateSecurity.isValidApkSize(1024L, limit))
+        assertTrue(AppUpdateSecurity.isValidApkSize(limit, limit))
+        assertFalse(AppUpdateSecurity.isValidApkSize(0L, limit))
+        assertFalse(AppUpdateSecurity.isValidApkSize(-1L, limit))
+        assertFalse(AppUpdateSecurity.isValidApkSize(limit + 1L, limit))
+    }
+
     @Test fun acceptsOnlyWellFormedSha256Digests() {
         val expected = "a".repeat(64)
         assertEquals(expected, AppUpdateSecurity.normalizeSha256("sha256:$expected"))
