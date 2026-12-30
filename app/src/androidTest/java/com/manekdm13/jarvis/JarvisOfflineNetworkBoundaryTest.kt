@@ -505,6 +505,54 @@ class JarvisOfflineNetworkBoundaryTest {
     }
 
     @Test
+    fun offlineCancellationDoesNotRemoveUpdateWhenProviderStatusIsUnknown() {
+        val modePreferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME,
+            Context.MODE_PRIVATE
+        )
+        val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val downloadPreferences = context.getSharedPreferences("jarvis_update_downloads", Context.MODE_PRIVATE)
+        val previousIds = downloadPreferences.getStringSet("active_download_ids", emptySet()).orEmpty().toSet()
+        val previousTokens = downloadPreferences.getStringSet("pending_download_tokens", emptySet()).orEmpty().toSet()
+        val previousDescriptor = downloadPreferences.getString("pending_update_descriptor", null)
+        val id = 987654324L
+        var removalAttempted = false
+        try {
+            assertTrue(downloadPreferences.edit()
+                .putStringSet("active_download_ids", setOf(id.toString()))
+                .putStringSet("pending_download_tokens", emptySet())
+                .commit())
+            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+
+            val remaining = AppUpdater.cancelPending(
+                context = context,
+                cancelDownload = {
+                    removalAttempted = true
+                    true
+                },
+                findPendingDownloads = { emptyMap() },
+                isCompletedDownload = { throw IllegalStateException("Download provider unavailable") }
+            )
+
+            assertFalse("JARVIS must not remove a download whose completion state is unknown.", removalAttempted)
+            assertEquals(setOf(id), remaining)
+            assertEquals(setOf(id), AppUpdater.trackedDownloadIds(context))
+        } finally {
+            val downloadEditor = downloadPreferences.edit()
+                .putStringSet("active_download_ids", previousIds.map { it.toString() }.toSet())
+                .putStringSet("pending_download_tokens", previousTokens)
+            if (previousDescriptor == null) downloadEditor.remove("pending_update_descriptor")
+            else downloadEditor.putString("pending_update_descriptor", previousDescriptor)
+            downloadEditor.commit()
+
+            val modeEditor = modePreferences.edit()
+            if (previousMode == null) modeEditor.remove(JarvisAiModePreferences.MODE_KEY)
+            else modeEditor.putString(JarvisAiModePreferences.MODE_KEY, previousMode)
+            modeEditor.commit()
+        }
+    }
+
+    @Test
     fun offlineCancellationRetainsPreEnqueueTokenWhenRecoveredTransferIsNotConfirmed() {
         val modePreferences = context.getSharedPreferences(
             JarvisAiModePreferences.PREFERENCES_NAME,
