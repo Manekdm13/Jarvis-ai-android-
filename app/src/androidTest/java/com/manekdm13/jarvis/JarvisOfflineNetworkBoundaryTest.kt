@@ -670,6 +670,58 @@ class JarvisOfflineNetworkBoundaryTest {
         }
     }
 
+    @Test
+    fun offlineCancellationClearsUpdateDescriptorOnlyAfterAllTransfersAreConfirmed() {
+        val modePreferences = context.getSharedPreferences(
+            JarvisAiModePreferences.PREFERENCES_NAME, Context.MODE_PRIVATE
+        )
+        val previousMode = modePreferences.getString(JarvisAiModePreferences.MODE_KEY, null)
+        val preferences = context.getSharedPreferences("jarvis_update_downloads", Context.MODE_PRIVATE)
+        val previousIds = preferences.getStringSet("active_download_ids", emptySet()).orEmpty().toSet()
+        val previousTokens = preferences.getStringSet("pending_download_tokens", emptySet()).orEmpty().toSet()
+        val previousDescriptor = preferences.getString("pending_update_descriptor", null)
+        val token = "descriptor-cleanup-test-${System.nanoTime()}"
+        val update = JarvisUpdate(
+            "0.3.3",
+            "https://github.com/Manekdm13/Jarvis-ai-android-/releases/download/v0.3.3/app-release.apk",
+            "d".repeat(64),
+            456789L
+        )
+        try {
+            assertTrue(preferences.edit()
+                .putStringSet("active_download_ids", emptySet())
+                .putStringSet("pending_download_tokens", emptySet())
+                .commit())
+            JarvisAiModePreferences.save(context, AiMode.OFFLINE_ONLY)
+            assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, update))
+            assertTrue(AppUpdater.trackPendingDownloadToken(context, token))
+
+            val remaining = AppUpdater.cancelPending(
+                context = context,
+                cancelDownload = { true },
+                findPendingDownloads = { tokens ->
+                    assertTrue(tokens.contains(token))
+                    mapOf(token to setOf(987654329L))
+                }
+            )
+
+            assertTrue(remaining.isEmpty())
+            assertEquals(null, AppUpdater.readPendingUpdateDescriptor(context))
+            assertTrue(AppUpdater.pendingDownloadTokens(context).isEmpty())
+        } finally {
+            val editor = preferences.edit()
+                .putStringSet("active_download_ids", previousIds.map { it.toString() }.toSet())
+                .putStringSet("pending_download_tokens", previousTokens)
+            if (previousDescriptor == null) editor.remove("pending_update_descriptor")
+            else editor.putString("pending_update_descriptor", previousDescriptor)
+            editor.commit()
+            val modeEditor = modePreferences.edit()
+            if (previousMode == null) modeEditor.remove(JarvisAiModePreferences.MODE_KEY)
+            else modeEditor.putString(JarvisAiModePreferences.MODE_KEY, previousMode)
+            modeEditor.commit()
+        }
+    }
+
     private fun assertOfflineBlocked(operation: suspend () -> Any?) = runBlocking {
         val error = runCatching { operation() }.exceptionOrNull()
         assertTrue(
