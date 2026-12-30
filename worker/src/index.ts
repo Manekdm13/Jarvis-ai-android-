@@ -132,7 +132,7 @@ async function searchPublicWeb(
         return [{
           title: String(heading.textContent || "").trim().slice(0, 240),
           url: href,
-          snippet: String(container?.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 600),
+          snippet: String(container?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 600),
         }];
       });
     });
@@ -199,7 +199,7 @@ async function readPublicOfficialPage(
       const body = doc?.body;
       const title = String(doc?.title || "").trim();
       const text = String(body?.innerText || body?.textContent || "")
-        .replace(/\\s+/g, " ").trim();
+        .replace(/\s+/g, " ").trim();
       return { title, text };
     });
     const finalUrl = page.url();
