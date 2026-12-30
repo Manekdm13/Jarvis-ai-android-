@@ -14,6 +14,7 @@ class AppUpdateSecurityTest {
         assertFalse(AppUpdateSecurity.isValidVersion("latest"))
         assertFalse(AppUpdateSecurity.isValidVersion("../0.3.4"))
         assertFalse(AppUpdateSecurity.isValidVersion("0.3"))
+        assertFalse(AppUpdateSecurity.isValidVersion("999999999999.3.4"))
     }
 
     @Test fun acceptsOnlyOfficialHttpsReleaseAssetUrls() {
