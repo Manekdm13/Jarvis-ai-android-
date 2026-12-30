@@ -48,24 +48,23 @@ internal class LiteRtLocalAiProvider(
                 ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
             )
             try {
-                turnConversation.use { conversation ->
-                    val answer = StringBuilder()
-                    conversation.sendMessageStream(prompt).collect { message ->
-                        if (isUserVisibleAnswer(message)) {
-                            answer.append(message.toString())
-                            check(answer.length <= MAX_OUTPUT_CHARS) {
-                                "The local model response exceeded JARVIS's output safety limit."
-                            }
+                val answer = StringBuilder()
+                turnConversation.sendMessageStream(prompt).collect { message ->
+                    if (isUserVisibleAnswer(message)) {
+                        answer.append(message.toString())
+                        check(answer.length <= MAX_OUTPUT_CHARS) {
+                            "The local model response exceeded JARVIS's output safety limit."
                         }
                     }
-                    answer.toString().trim().also {
-                        check(it.isNotEmpty()) { "The local model returned an empty answer." }
-                    }
+                }
+                answer.toString().trim().also {
+                    check(it.isNotEmpty()) { "The local model returned an empty answer." }
                 }
             } catch (cancelled: CancellationException) {
                 runCatching { turnConversation.cancelProcess() }
                 throw cancelled
             } finally {
+                runCatching { turnConversation.close() }
                 currentStatus = if (modelManager.isDownloaded()) LocalModelStatus.READY else LocalModelStatus.FAILED
             }
         }
