@@ -22,7 +22,8 @@ class LocalModelManagerSecurityTest {
         assertTrue(LocalModelSecurity.isAllowedRedirectUri(URI("https://cas-bridge.xethub.hf.co/file?token=opaque")))
         assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("http://huggingface.co/model")))
         assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://user@huggingface.co/model")))
-        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co:443/model")))
+        assertTrue(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co:443/model")))
+        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co:8443/model")))
         assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co.attacker.example/model")))
     }
 
