@@ -165,7 +165,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val body = JSONObject()
         val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val signedHeaders = signGatewayRequest("POST", path, body.toString())
-        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+        val connection = JarvisHttpConnectionPolicy.openNoRedirect(URL(base + path)).apply {
             requestMethod = "POST"
             instanceFollowRedirects = false
             connectTimeout = 15_000
@@ -274,7 +274,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             "&task_id=${java.net.URLEncoder.encode(taskId, "UTF-8")}" +
             "&timestamp=$timestamp&nonce=$nonce&signature=${java.net.URLEncoder.encode(signature, "UTF-8")}"
         val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
-        val connection = (URL("$base/v1/device/tasks/status?$query").openConnection() as HttpURLConnection).apply {
+        val connection = JarvisHttpConnectionPolicy.openNoRedirect(URL("$base/v1/device/tasks/status?$query")).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
             connectTimeout = 15_000
@@ -485,7 +485,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     private fun post(baseUrl: String, path: String, body: JSONObject): JSONObject {
         val base = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
-        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+        val connection = JarvisHttpConnectionPolicy.openNoRedirect(URL(base + path)).apply {
             requestMethod = "POST"
             instanceFollowRedirects = false
             connectTimeout = 15_000
