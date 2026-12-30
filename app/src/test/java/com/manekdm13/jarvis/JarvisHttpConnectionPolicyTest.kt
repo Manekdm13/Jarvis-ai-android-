@@ -31,14 +31,14 @@ class JarvisHttpConnectionPolicyTest {
                             // Consume request headers before writing the response.
                         }
                         val response = if (requestIndex == 0) {
-                            "HTTP/1.1 302 Found\\r\\n" +
-                                "Location: http://127.0.0.1:${server.localPort}/redirected\\r\\n" +
-                                "Content-Length: 0\\r\\n" +
-                                "Connection: close\\r\\n\\r\\n"
+                            "HTTP/1.1 302 Found\r\n" +
+                                "Location: http://127.0.0.1:${server.localPort}/redirected\r\n" +
+                                "Content-Length: 0\r\n" +
+                                "Connection: close\r\n\r\n"
                         } else {
-                            "HTTP/1.1 200 OK\\r\\n" +
-                                "Content-Length: 0\\r\\n" +
-                                "Connection: close\\r\\n\\r\\n"
+                            "HTTP/1.1 200 OK\r\n" +
+                                "Content-Length: 0\r\n" +
+                                "Connection: close\r\n\r\n"
                         }
                         it.getOutputStream().apply {
                             write(response.toByteArray(Charsets.US_ASCII))
