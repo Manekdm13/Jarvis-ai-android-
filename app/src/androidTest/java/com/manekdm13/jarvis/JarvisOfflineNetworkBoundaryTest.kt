@@ -722,6 +722,46 @@ class JarvisOfflineNetworkBoundaryTest {
         }
     }
 
+    @Test
+    fun completedInstallerHandoffIsReconciledOnlyAfterNewVersionStarts() {
+        val preferences = context.getSharedPreferences("jarvis_update_downloads", Context.MODE_PRIVATE)
+        val previousIds = preferences.getStringSet("active_download_ids", emptySet()).orEmpty().toSet()
+        val previousTokens = preferences.getStringSet("pending_download_tokens", emptySet()).orEmpty().toSet()
+        val previousDescriptor = preferences.getString("pending_update_descriptor", null)
+        val pendingUpdate = JarvisUpdate(
+            "99.0.0",
+            "https://github.com/Manekdm13/Jarvis-ai-android-/releases/download/v99.0.0/app-release.apk",
+            "e".repeat(64),
+            123456L
+        )
+        val alreadyInstalled = pendingUpdate.copy(
+            versionName = "0.1.0",
+            apkUrl = "https://github.com/Manekdm13/Jarvis-ai-android-/releases/download/v0.1.0/app-release.apk"
+        )
+        try {
+            assertTrue(preferences.edit()
+                .putStringSet("active_download_ids", emptySet())
+                .putStringSet("pending_download_tokens", emptySet())
+                .commit())
+            assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, pendingUpdate))
+            AppUpdater.reconcileInstalledUpdate(context)
+            assertEquals("A not-yet-installed update must remain recoverable", pendingUpdate,
+                AppUpdater.readPendingUpdateDescriptor(context))
+
+            assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, alreadyInstalled))
+            AppUpdater.reconcileInstalledUpdate(context)
+            assertEquals("The old transfer metadata is cleared after the matching/newer app starts",
+                null, AppUpdater.readPendingUpdateDescriptor(context))
+        } finally {
+            val editor = preferences.edit()
+                .putStringSet("active_download_ids", previousIds)
+                .putStringSet("pending_download_tokens", previousTokens)
+            if (previousDescriptor == null) editor.remove("pending_update_descriptor")
+            else editor.putString("pending_update_descriptor", previousDescriptor)
+            editor.commit()
+        }
+    }
+
     private fun assertOfflineBlocked(operation: suspend () -> Any?) = runBlocking {
         val error = runCatching { operation() }.exceptionOrNull()
         assertTrue(
