@@ -46,11 +46,12 @@ internal class LiteRtLocalAiProvider(
             currentStatus = LocalModelStatus.BUSY
             var turnConversation: Conversation? = null
             try {
-                turnConversation = activeEngine.createConversation(
+                val conversation = activeEngine.createConversation(
                     ConversationConfig(systemInstruction = Contents.of(SYSTEM_INSTRUCTION))
                 )
+                turnConversation = conversation
                 val answer = StringBuilder()
-                turnConversation.sendMessageStream(prompt).collect { message ->
+                conversation.sendMessageStream(prompt).collect { message ->
                     if (isUserVisibleAnswer(message)) {
                         answer.append(message.toString())
                         check(answer.length <= MAX_OUTPUT_CHARS) {
