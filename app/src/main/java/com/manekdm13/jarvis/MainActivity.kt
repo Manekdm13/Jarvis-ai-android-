@@ -1545,6 +1545,15 @@ private fun JarvisApp(
                                             onClick = {
                                                 aiModeName = mode
                                                 settings.edit().putString("ai_mode", mode).apply()
+                                                if (mode == "OFFLINE_ONLY") {
+                                                    playbackGenerationGate.begin()
+                                                    tts?.stop()
+                                                    cloudAudioTrack?.let { track ->
+                                                        runCatching { track.pause(); track.flush(); track.stop(); track.release() }
+                                                    }
+                                                    cloudAudioTrack = null
+                                                    cloudPlaybackActive = false
+                                                }
                                                 aiModeMenuExpanded = false
                                             }
                                         )
