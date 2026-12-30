@@ -174,7 +174,7 @@ internal object LocalModelSecurity {
     }
 
     fun isAllowedRedirectUri(uri: URI): Boolean =
-        uri.scheme.equals("https", ignoreCase = true) &&
+        uri.scheme?.equals("https", ignoreCase = true) == true &&
             uri.userInfo == null &&
             uri.port == -1 &&
             isAllowedRedirectHost(uri.host.orEmpty())
