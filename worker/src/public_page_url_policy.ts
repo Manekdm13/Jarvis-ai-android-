@@ -94,6 +94,18 @@ export function isAllowedPublicPageRequestUrlForHost(value: string, expectedHost
 }
 
 /**
+ * A completed top-level navigation must end at a real HTTPS URL on the exact
+ * source hostname. Browser-local schemes are permitted only as subrequests,
+ * never as evidence that a public page was read.
+ */
+export function isAllowedPublicPageNavigationUrlForHost(value: string, expectedHostname: string): boolean {
+  const target = parseNetworkUrl(value);
+  if (!target || NON_NETWORK_SCHEMES.has(target.protocol.toLowerCase())) return false;
+  return isAllowedPublicPageRequestUrl(value) &&
+    normalizedHostname(target.hostname) === normalizedHostname(expectedHostname);
+}
+
+/**
  * Browser Run provides hostname allowlists, not an IP-pinning guarantee.
  * The independent deployment gate must remain false until private-IP egress
  * filtering is proved at the network layer. The exact-host allowlist is
