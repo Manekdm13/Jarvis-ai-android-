@@ -641,10 +641,10 @@ class JarvisOfflineNetworkBoundaryTest {
 
     @Test
     fun updateFileProviderSharesOnlyThePrivateVerifiedUpdateCache() {
-        val verifiedDirectory = java.io.File(context.cacheDir, "verified-updates")
+        val verifiedDirectory = java.io.File(context.filesDir, "verified-updates")
         assertTrue(verifiedDirectory.mkdirs() || verifiedDirectory.isDirectory)
         val verifiedApk = java.io.File(verifiedDirectory, "provider-policy-test.apk")
-        val outsideApk = java.io.File(context.cacheDir, "unverified-outside-cache.apk")
+        val outsideApk = java.io.File(context.filesDir, "unverified-outside-cache.apk")
         try {
             verifiedApk.writeBytes(byteArrayOf(1, 2, 3, 4))
             outsideApk.writeBytes(byteArrayOf(5, 6, 7, 8))
