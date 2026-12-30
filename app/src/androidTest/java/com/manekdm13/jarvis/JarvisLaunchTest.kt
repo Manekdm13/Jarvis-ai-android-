@@ -331,7 +331,8 @@ class JarvisLaunchTest {
             task.id,
             JarvisTaskStatus.COMPLETED,
             "Recovered result",
-            newToken
+            newToken,
+            nowMillis = 2_001_000L
         ))
     }
 
