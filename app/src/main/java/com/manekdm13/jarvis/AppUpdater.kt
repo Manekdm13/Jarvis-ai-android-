@@ -581,6 +581,7 @@ object AppUpdater {
                 "The downloaded APK does not have a newer Android version code."
             }
             verifySigningContinuity(installed, archive)
+            operationJob.ensureActive()
 
             // Move the exact bytes that were hashed and inspected into app-private
             // cache, then share only this copy with Android. The DownloadManager URI
@@ -592,11 +593,21 @@ object AppUpdater {
             check(validationCopy.renameTo(verifiedCopy)) {
                 "Could not preserve the verified APK for Android's installer."
             }
-            FileProvider.getUriForFile(
-                context,
-                BuildConfig.APPLICATION_ID + ".fileprovider",
-                verifiedCopy
-            )
+            try {
+                operationJob.ensureActive()
+                val installerUri = FileProvider.getUriForFile(
+                    context,
+                    BuildConfig.APPLICATION_ID + ".fileprovider",
+                    verifiedCopy
+                )
+                operationJob.ensureActive()
+                installerUri
+            } catch (error: Throwable) {
+                // Cancellation or URI-provider failure before handoff must not
+                // strand a private full-sized APK copy.
+                runCatching { verifiedCopy.delete() }
+                throw error
+            }
         } finally {
             validationCopy.delete()
         }
