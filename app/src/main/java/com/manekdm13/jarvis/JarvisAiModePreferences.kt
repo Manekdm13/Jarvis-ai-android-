@@ -113,7 +113,7 @@ internal object JarvisAiModePreferences {
                 ACTIVE_NETWORK_CONNECTIONS.containsKey(connection) && allowsNetwork(context)
             }
             check(admittedBeforeConnect) {
-                "$operation was cancelled because Offline-only mode was enabled."
+                "$operation no longer has an active network admission. The request was cancelled or network access was revoked."
             }
             connection.connect()
             cancellationJob?.ensureActive()
@@ -121,7 +121,7 @@ internal object JarvisAiModePreferences {
                 ACTIVE_NETWORK_CONNECTIONS.containsKey(connection) && allowsNetwork(context)
             }
             check(stillAdmitted) {
-                "$operation was cancelled because Offline-only mode was enabled."
+                "$operation no longer has an active network admission. The request was cancelled or network access was revoked."
             }
         } catch (error: Throwable) {
             val registeredHandle = synchronized(MODE_LOCK) {
