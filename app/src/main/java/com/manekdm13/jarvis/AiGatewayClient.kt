@@ -78,9 +78,7 @@ internal object AiGatewayClient {
         networkPolicyPreferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
     }
     private fun requireOnlineAiEnabled() {
-        check(networkPolicyPreferences?.getString("ai_mode", "AUTO") != "OFFLINE_ONLY") {
-            "Online AI, web research, and cloud speech are disabled while Offline-only mode is active."
-        }
+        AiNetworkPolicy.requireOnlineAiEnabled(networkPolicyPreferences?.getString("ai_mode", "AUTO"))
     }
     private fun signedHeaders(method: String, path: String, body: String): Map<String, String> {
         requireOnlineAiEnabled()
