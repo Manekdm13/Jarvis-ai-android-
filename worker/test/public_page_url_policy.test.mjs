@@ -5,6 +5,7 @@ import {
   isAllowedGoogleSearchRequestUrl,
   isAllowedPublicPageRequestUrl,
   isAllowedPublicPageRequestUrlForHost,
+  isAllowedPublicPageNavigationUrlForHost,
   isPublicPageEgressQualified,
   publicPageBrowserGuardrails,
 } from "../src/public_page_url_policy.ts";
@@ -68,6 +69,14 @@ test("page navigation, redirects and subresources must use the exact original ho
   assert.equal(isAllowedPublicPageRequestUrlForHost("http://news.example.com/article", "news.example.com"), false);
   assert.equal(isAllowedPublicPageRequestUrlForHost("https://127.0.0.1/article", "news.example.com"), false);
   assert.equal(isAllowedPublicPageRequestUrlForHost("about:blank", "news.example.com"), true);
+});
+
+test("completed page navigation must finish on public HTTPS at the exact host", () => {
+  assert.equal(isAllowedPublicPageNavigationUrlForHost("https://news.example.com/article", "news.example.com"), true);
+  assert.equal(isAllowedPublicPageNavigationUrlForHost("https://other.example.com/article", "news.example.com"), false);
+  assert.equal(isAllowedPublicPageNavigationUrlForHost("about:blank", "news.example.com"), false);
+  assert.equal(isAllowedPublicPageNavigationUrlForHost("data:text/html,hello", "news.example.com"), false);
+  assert.equal(isAllowedPublicPageNavigationUrlForHost("blob:https://news.example.com/id", "news.example.com"), false);
 });
 
 test("Browser Run source guardrails contain only the exact target hostname", () => {
