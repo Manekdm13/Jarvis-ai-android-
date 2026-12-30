@@ -1,5 +1,6 @@
 package com.manekdm13.jarvis
 
+import android.app.ActivityManager
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
@@ -83,6 +84,13 @@ internal class LiteRtLocalAiProvider(
         check(modelManager.verifyInstalledModel()) {
             currentStatus = LocalModelStatus.NOT_DOWNLOADED
             "The offline model is missing or failed its SHA-256 integrity check. Download it again in Settings."
+        }
+        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memoryInfo)
+        check(LocalModelResourcePolicy.canInitialize(memoryInfo.availMem, memoryInfo.lowMemory)) {
+            currentStatus = LocalModelStatus.READY
+            "JARVIS is protecting the phone from low-memory failure. Close other apps and retry offline AI when at least 2.75 GB of memory is available."
         }
         val cacheDirectory = File(appContext.cacheDir, "litert-model-cache")
         check(cacheDirectory.exists() || cacheDirectory.mkdirs()) {
