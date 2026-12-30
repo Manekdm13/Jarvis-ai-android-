@@ -767,6 +767,8 @@ class JarvisOfflineNetworkBoundaryTest {
             if (previousDescriptor == null) editor.remove("pending_update_descriptor")
             else editor.putString("pending_update_descriptor", previousDescriptor)
             editor.commit()
+            verifiedCopy.delete()
+            verifiedDirectory.delete()
         }
     }
 
