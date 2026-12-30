@@ -554,6 +554,8 @@ private fun JarvisApp(
     var voiceMenuExpanded by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var pendingUpdate by remember { mutableStateOf<JarvisUpdate?>(null) }
     var updateStatus by remember { mutableStateOf("") }
     var showWebAgentDialog by remember { mutableStateOf(false) }
     var webAgentUrl by remember { mutableStateOf("https://") }
@@ -1725,6 +1727,84 @@ private fun JarvisApp(
                                     color = Color(0xFFC0C0C0),
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                            }
+
+                            androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
+                            Text("APP UPDATES", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "JARVIS checks its official GitHub release metadata. Downloads are verified against the published APK SHA-256, package identity, version and signing lineage before Android's installer is opened. You must confirm installation in Android; JARVIS never installs silently.",
+                                color = Color(0xFFB2B2B2),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(
+                                enabled = selectedAiMode != AiMode.OFFLINE_ONLY && !isCheckingUpdate && !isDownloadingUpdate,
+                                onClick = {
+                                    isCheckingUpdate = true
+                                    pendingUpdate = null
+                                    updateStatus = "Checking the official JARVIS release…"
+                                    scope.launch {
+                                        try {
+                                            val update = withContext(Dispatchers.IO) { AppUpdater.check(context) }
+                                            pendingUpdate = update
+                                            updateStatus = if (update == null) {
+                                                "No verified newer JARVIS release is currently available."
+                                            } else {
+                                                "Verified update available: JARVIS ${update.versionName}."
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            updateStatus = "Update check cancelled."
+                                            throw cancelled
+                                        } catch (error: Exception) {
+                                            pendingUpdate = null
+                                            updateStatus = "Update check failed: ${error.message ?: error.javaClass.simpleName}"
+                                        } finally {
+                                            isCheckingUpdate = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    when {
+                                        isCheckingUpdate -> "Checking for updates…"
+                                        isDownloadingUpdate -> "Update download in progress…"
+                                        selectedAiMode == AiMode.OFFLINE_ONLY -> "Updates unavailable in Offline-only"
+                                        else -> "Check for app updates"
+                                    }
+                                )
+                            }
+                            pendingUpdate?.let { update ->
+                                Text(
+                                    "JARVIS ${update.versionName} is ready to download (${update.expectedBytes / (1024L * 1024L)} MiB).",
+                                    color = Color(0xFFB2B2B2),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Button(
+                                    enabled = selectedAiMode != AiMode.OFFLINE_ONLY && !isCheckingUpdate && !isDownloadingUpdate,
+                                    onClick = {
+                                        isDownloadingUpdate = true
+                                        updateStatus = "Downloading and verifying JARVIS ${update.versionName}…"
+                                        scope.launch {
+                                            try {
+                                                AppUpdater.downloadAndInstall(context, update)
+                                                updateStatus = "The verified APK was handed to Android's installer. Review the details and confirm installation there."
+                                                pendingUpdate = null
+                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                updateStatus = "Update download cancelled. Any remaining transfer will be reconciled when JARVIS next opens Offline-only."
+                                                throw cancelled
+                                            } catch (error: Exception) {
+                                                updateStatus = "Update download or verification failed: ${error.message ?: error.javaClass.simpleName}"
+                                            } finally {
+                                                isDownloadingUpdate = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(if (isDownloadingUpdate) "Downloading / verifying…" else "Download update and open Android installer")
+                                }
                             }
 
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
