@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,6 +38,10 @@ internal class JarvisTaskWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        // Bind each synchronous gateway socket to this exact WorkManager run.
+        // Cancelling this Worker must interrupt its blocked network read.
+        val workerJob = currentCoroutineContext().job
+
         // Load the durable ledger before the Offline-only fast path so a worker
         // starting without an Activity can pause stale work and revoke its approval.
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
@@ -171,10 +177,20 @@ internal class JarvisTaskWorker(
             val result = if (targetUrl != null) {
                 // A successful read-only browser response is itself the execution receipt.
                 JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Background browser research")
-                AiGatewayClient.runWebAgent(gatewayUrl, targetUrl, researchGoal)
+                AiGatewayClient.runWebAgent(
+                    gatewayUrl,
+                    targetUrl,
+                    researchGoal,
+                    cancellationJob = workerJob
+                )
             } else {
                 JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Background AI task")
-                val response = AiGatewayClient.chat(gatewayUrl, prompt, "")
+                val response = AiGatewayClient.chat(
+                    gatewayUrl,
+                    prompt,
+                    "",
+                    cancellationJob = workerJob
+                )
                 if (!JarvisTaskExecutionPolicy.isVerifiedCompletion(
                         goal = researchGoal,
                         strategy = response.strategy,
