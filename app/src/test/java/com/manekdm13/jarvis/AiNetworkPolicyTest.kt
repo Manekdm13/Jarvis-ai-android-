@@ -1,0 +1,19 @@
+package com.manekdm13.jarvis
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AiNetworkPolicyTest {
+    @Test fun offlineOnlyBlocksAllGatewayAiTraffic() {
+        assertFalse(AiNetworkPolicy.isOnlineAiAllowed("OFFLINE_ONLY"))
+        val error = runCatching { AiNetworkPolicy.requireOnlineAiEnabled("OFFLINE_ONLY") }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+    }
+
+    @Test fun automaticAndOnlineOnlyAllowGatewayTraffic() {
+        assertTrue(AiNetworkPolicy.isOnlineAiAllowed("AUTO"))
+        assertTrue(AiNetworkPolicy.isOnlineAiAllowed("ONLINE_ONLY"))
+        assertTrue(AiNetworkPolicy.isOnlineAiAllowed(null))
+    }
+}
