@@ -134,9 +134,8 @@ class JarvisLaunchTest {
         // the asynchronous disk-write result: some emulator images report false
         // here even though the isolated preferences are correctly cleared.
         preferences.edit().clear().apply()
-        val suggestedProfile = profileMemory.load()
-        assertTrue("The editable suggestion should be available", suggestedProfile.isNotBlank())
-        assertEquals("An unsaved suggestion must not be sent to online AI", "", profileMemory.loadSaved())
+        assertEquals("No personal profile is bundled or prefilled", "", profileMemory.load())
+        assertEquals("An unsaved profile must not be sent to online AI", "", profileMemory.loadSaved())
 
         val privateText = "JARVIS profile encryption test"
         profileMemory.save(privateText)
@@ -149,6 +148,20 @@ class JarvisLaunchTest {
 
         profileMemory.clear()
         assertEquals("Clearing must disable profile context", "", profileMemory.loadSaved())
+
+        // A corrupt profile or unavailable Keystore key must never cause silent deletion
+        // or permit a subsequent save to overwrite the only remaining ciphertext.
+        preferences.edit().putString("profile_ciphertext", "AQID").commit()
+        val damagedMemory = UserProfileMemory(testContext)
+        assertEquals("", damagedMemory.load())
+        assertNotNull("Unreadable profile must expose a recovery diagnostic", damagedMemory.loadError)
+        assertEquals("Damaged ciphertext must remain available for recovery",
+            "AQID", preferences.getString("profile_ciphertext", null))
+        val saveFailure = runCatching { damagedMemory.save("replacement profile") }.exceptionOrNull()
+        assertNotNull("A replacement must not overwrite unreadable profile data", saveFailure)
+        assertEquals("AQID", preferences.getString("profile_ciphertext", null))
+        damagedMemory.clear()
+        assertNull(damagedMemory.loadError)
     }
 
     @Test
