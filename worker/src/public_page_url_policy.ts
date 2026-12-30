@@ -1,12 +1,11 @@
 /**
- * Request URL policy for pages loaded by the public-source browser reader.
+ * Request URL policy for JARVIS's read-only browser routes.
  *
- * Every browser request (navigation, redirect and subresource) must pass this
- * policy before the browser is allowed to issue it. This blocks private IP
- * literals, special-use hostnames, non-HTTPS schemes and nonstandard ports.
- * The browser binding must also retain its platform-level public egress
- * isolation; hostname checks alone cannot prevent a public DNS name from
- * resolving to a private address (DNS rebinding).
+ * Hostname checks reject local literals and special-use DNS names, but they do
+ * not pin DNS resolution and cannot prevent a public hostname from rebinding to
+ * a private address. Public page reading therefore has a separate, default-off
+ * deployment gate which may be enabled only after an independent network-layer
+ * public-egress control has been qualified.
  */
 const NON_NETWORK_SCHEMES = new Set(["about:", "blob:", "data:"]);
 const BLOCKED_SUFFIXES = [
@@ -15,22 +14,60 @@ const BLOCKED_SUFFIXES = [
   ".xip.io", ".localtest.me", ".lvh.me", ".vcap.me", ".traefik.me",
 ];
 
+const GOOGLE_SEARCH_ALLOWED_HOSTS = [
+  "www.google.com",
+  "google.com",
+  "www.gstatic.com",
+  "ssl.gstatic.com",
+  "fonts.gstatic.com",
+] as const;
+
+function normalizedHostname(value: string): string {
+  return value.trim().toLowerCase().replace(/\\.$/, "");
+}
+
+function parseNetworkUrl(value: string): URL | null {
+  try { return new URL(value); } catch { return null; }
+}
+
+/** Exact operator opt-in; absent, malformed, or differently-cased values fail closed. */
+export function isPublicPageEgressQualified(value: string | undefined): boolean {
+  return value === "true";
+}
+
+/** True only for the fixed Google search origin and its explicitly named static hosts. */
+export function isAllowedGoogleSearchRequestUrl(value: string): boolean {
+  const target = parseNetworkUrl(value);
+  if (!target) return false;
+  if (NON_NETWORK_SCHEMES.has(target.protocol.toLowerCase())) return true;
+  if (target.protocol !== "https:" || target.username || target.password) return false;
+  if (target.port !== "" && target.port !== "443") return false;
+  return (GOOGLE_SEARCH_ALLOWED_HOSTS as readonly string[]).includes(normalizedHostname(target.hostname));
+}
+
+export function googleSearchBrowserGuardrails(): {
+  allowedDomains: string[];
+  allowedDomainSets: string[];
+} {
+  return {
+    allowedDomains: [...GOOGLE_SEARCH_ALLOWED_HOSTS],
+    allowedDomainSets: [],
+  };
+}
+
 export function isAllowedPublicPageRequestUrl(value: string): boolean {
-  let target: URL;
-  try {
-    target = new URL(value);
-  } catch {
-    return false;
-  }
+  const target = parseNetworkUrl(value);
+  if (!target) return false;
 
   if (NON_NETWORK_SCHEMES.has(target.protocol.toLowerCase())) return true;
   if (target.protocol !== "https:" || target.username || target.password) return false;
   if (target.port !== "" && target.port !== "443") return false;
 
-  const host = target.hostname.toLowerCase().replace(/\.$/, "");
+  const host = normalizedHostname(target.hostname);
   if (!host || !host.includes(".") || host.length > 253) return false;
   if (host.includes(":") || host.startsWith("[") || host.endsWith("]")) return false;
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
+  // Reject WHATWG URL parser forms such as 127.1, 0x7f000001 and integer IPv4.
+  if (/^\\d+(?:\\.\\d+)*$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
   if (BLOCKED_SUFFIXES.some((suffix) => host === suffix.slice(1) || host.endsWith(suffix))) return false;
   if (host === "localhost" || host === "metadata" || host === "metadata.google.internal") return false;
 
@@ -42,11 +79,23 @@ export function isAllowedPublicPageRequestUrl(value: string): boolean {
 }
 
 /**
- * Server-side Browser Run hostname guardrails for one public-page read.
- * Cloudflare fixes these at session creation and applies them to navigation,
- * redirects and page dependencies. This is independent defense-in-depth;
- * do not treat hostname policy as proof against DNS rebinding or private-IP
- * resolution unless the Browser Run platform contract explicitly guarantees it.
+ * Require every browser request, redirect and subresource to remain on the
+ * original exact hostname. This deliberately rejects wildcard subdomains and
+ * third-party CDN sets: they expand the session's outbound authority.
+ */
+export function isAllowedPublicPageRequestUrlForHost(value: string, expectedHostname: string): boolean {
+  const target = parseNetworkUrl(value);
+  if (!target) return false;
+  if (NON_NETWORK_SCHEMES.has(target.protocol.toLowerCase())) return true;
+  if (!isAllowedPublicPageRequestUrl(value)) return false;
+  return normalizedHostname(target.hostname) === normalizedHostname(expectedHostname);
+}
+
+/**
+ * Browser Run provides hostname allowlists, not an IP-pinning guarantee.
+ * The independent deployment gate must remain false until private-IP egress
+ * filtering is proved at the network layer. The exact-host allowlist is
+ * defense-in-depth, not a substitute for that control.
  */
 export function publicPageBrowserGuardrails(value: string): {
   allowedDomains: string[];
@@ -56,9 +105,8 @@ export function publicPageBrowserGuardrails(value: string): {
     throw new Error("Only public HTTPS source pages can be given browser guardrails.");
   }
   const target = new URL(value);
-  const host = target.hostname.toLowerCase().replace(/\.$/, "");
   return {
-    allowedDomains: [host, "*." + host],
-    allowedDomainSets: ["common-cdns"],
+    allowedDomains: [normalizedHostname(target.hostname)],
+    allowedDomainSets: [],
   };
 }
