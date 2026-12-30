@@ -66,6 +66,17 @@ internal object JarvisNetworkUrlPolicy {
         throw IllegalArgumentException("The supplied URL is malformed.", error)
     }
 
+    private fun isPotentialIpv4Number(value: String): Boolean {
+        val label = value.lowercase(Locale.ROOT)
+        // WHATWG URL parsers accept decimal, octal, and hexadecimal IPv4
+        // components, including mixed forms such as 0x7f.0.0.1. A numeric
+        // final label can make an otherwise hostname-looking value an IPv4 host.
+        return label.all { it in '0'..'9' } ||
+            (label.startsWith("0x") && label.drop(2).all {
+                it in '0'..'9' || it in 'a'..'f'
+            })
+    }
+
     private fun hasNoUnsafeCharacters(value: String): Boolean =
         value.none { it.isWhitespace() || it.code < 0x20 || it == '\\' }
 
@@ -86,7 +97,8 @@ internal object JarvisNetworkUrlPolicy {
         // or alternate numeric encodings. DNS rebinding must additionally be blocked
         // by the Browser binding's platform-level public-egress isolation.
         if (host.contains(':') || host.matches(Regex("[0-9.]+")) ||
-            host.matches(Regex("(?i)0x[0-9a-f]+"))
+            host.matches(Regex("(?i)0x[0-9a-f]+")) ||
+            isPotentialIpv4Number(host.substringAfterLast('.'))
         ) return false
 
         val labels = host.split('.')
