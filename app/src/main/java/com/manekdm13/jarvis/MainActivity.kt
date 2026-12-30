@@ -564,6 +564,7 @@ private fun JarvisApp(
     var isThinking by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var pendingUpdate by remember { mutableStateOf<JarvisUpdate?>(null) }
     var updateStatus by remember { mutableStateOf("") }
     var showWebAgentDialog by remember { mutableStateOf(false) }
@@ -1794,25 +1795,42 @@ private fun JarvisApp(
                                     onClick = {
                                         isDownloadingUpdate = true
                                         updateStatus = "Downloading and verifying JARVIS ${update.versionName}…"
-                                        scope.launch {
+                                        val downloadJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                                             try {
                                                 AppUpdater.downloadAndInstall(context, update)
                                                 updateStatus = "The verified APK was handed to Android's installer. Review the details and confirm installation there."
                                                 pendingUpdate = null
                                             } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                                updateStatus = "Update download cancelled. Any remaining transfer will be reconciled when JARVIS next opens Offline-only."
+                                                updateStatus = "Update cancelled. JARVIS stopped the operation and retained any completed, verified APK for retry."
                                                 throw cancelled
                                             } catch (error: Exception) {
                                                 updateStatus = "Update download or verification failed: ${error.message ?: error.javaClass.simpleName}"
                                             } finally {
                                                 isDownloadingUpdate = false
+                                                updateDownloadJob = null
                                             }
                                         }
+                                        updateDownloadJob = downloadJob
+                                        downloadJob.start()
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
                                     Text(if (isDownloadingUpdate) "Downloading / verifying…" else "Download update and open Android installer")
+                                }
+                                if (isDownloadingUpdate) {
+                                    OutlinedButton(
+                                        enabled = updateDownloadJob?.isActive == true,
+                                        onClick = {
+                                            updateDownloadJob?.cancel(
+                                                kotlinx.coroutines.CancellationException("Update cancelled by the owner.")
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Cancel update")
+                                    }
                                 }
                             }
 
