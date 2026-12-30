@@ -250,8 +250,9 @@ class JarvisLaunchTest {
 
         val approved = engine.approveForExecution(task.id)
         assertTrue(approved?.approvalGranted == true)
-        val leaseToken = engine.claimExecutionLease(task.id)
-        assertNotNull("Approved task must receive an execution lease", leaseToken)
+        val leaseToken = requireNotNull(engine.claimExecutionLease(task.id)) {
+            "Approved task must receive an execution lease"
+        }
         assertTrue(engine.finishIfInProgress(
             task.id,
             JarvisTaskStatus.COMPLETED,
@@ -342,10 +343,17 @@ class JarvisLaunchTest {
         val engine = JarvisTaskEngine(testContext)
         val task = engine.create("Research food safety regulations")
         engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
-        assertTrue(engine.claimForExecution(task.id))
+        val leaseToken = requireNotNull(engine.claimExecutionLease(task.id)) {
+            "Task must receive a lease before cancellation"
+        }
 
         engine.updateStatus(task.id, JarvisTaskStatus.CANCELLED, "Cancelled by the user.")
-        assertFalse(engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "Late result"))
+        assertFalse(engine.finishIfInProgress(
+            task.id,
+            JarvisTaskStatus.COMPLETED,
+            "Late result",
+            leaseToken
+        ))
         assertEquals(JarvisTaskStatus.CANCELLED, engine.load().firstOrNull { it.id == task.id }?.status)
     }
 
