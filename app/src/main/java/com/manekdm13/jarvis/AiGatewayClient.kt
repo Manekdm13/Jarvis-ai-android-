@@ -173,7 +173,7 @@ internal object AiGatewayClient {
             .put("history", history.takeLast(12_000))
             .put("specialistId", specialistId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
 
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 30_000
             readTimeout = 60_000
@@ -225,7 +225,7 @@ internal object AiGatewayClient {
                 capabilityGaps = capabilityGaps
             )
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -306,7 +306,7 @@ internal object AiGatewayClient {
             }
             return confirmedResponse
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -339,7 +339,7 @@ internal object AiGatewayClient {
             require(confirmedResponse.optBoolean("ok", false)) { "Gateway returned an invalid mission status response." }
             return confirmedResponse
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -349,7 +349,7 @@ internal object AiGatewayClient {
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val payload = JSONObject(signedApproval.toString())
         val endpoint = "$cleanBase/v1/owner/actions/execute"
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 30_000
@@ -381,7 +381,7 @@ internal object AiGatewayClient {
             }
             return confirmed
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -392,7 +392,7 @@ internal object AiGatewayClient {
         require(text.isNotBlank()) { "Speech text is empty." }
         val endpoint = if (cleanBase.endsWith("/v1/tts")) cleanBase else "$cleanBase/v1/tts"
         val payload = JSONObject().put("text", text.take(3200)).put("voice", voice)
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 50_000
@@ -415,7 +415,7 @@ internal object AiGatewayClient {
             val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
             return android.util.Base64.decode(encoded, android.util.Base64.DEFAULT) to rate
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -429,7 +429,7 @@ internal object AiGatewayClient {
         require(goal.isNotBlank()) { "Describe the browser task first." }
         val endpoint = if (cleanBase.endsWith("/v1/web-agent")) cleanBase else "$cleanBase/v1/web-agent"
         val payload = JSONObject().put("url", targetUrl.trim()).put("goal", goal.trim())
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 30_000
             readTimeout = 180_000
@@ -485,7 +485,7 @@ internal object AiGatewayClient {
                 else -> result.toString()
             }
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
