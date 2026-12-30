@@ -1,6 +1,7 @@
 package com.manekdm13.jarvis
 
 import android.content.Context
+import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -635,6 +636,37 @@ class JarvisOfflineNetworkBoundaryTest {
             if (previousDescriptor == null) editor.remove("pending_update_descriptor")
             else editor.putString("pending_update_descriptor", previousDescriptor)
             editor.commit()
+        }
+    }
+
+    @Test
+    fun updateFileProviderSharesOnlyThePrivateVerifiedUpdateCache() {
+        val verifiedDirectory = java.io.File(context.cacheDir, "verified-updates")
+        assertTrue(verifiedDirectory.mkdirs() || verifiedDirectory.isDirectory)
+        val verifiedApk = java.io.File(verifiedDirectory, "provider-policy-test.apk")
+        val outsideApk = java.io.File(context.cacheDir, "unverified-outside-cache.apk")
+        try {
+            verifiedApk.writeBytes(byteArrayOf(1, 2, 3, 4))
+            outsideApk.writeBytes(byteArrayOf(5, 6, 7, 8))
+            val uri = FileProvider.getUriForFile(
+                context,
+                BuildConfig.APPLICATION_ID + ".fileprovider",
+                verifiedApk
+            )
+            assertEquals("content", uri.scheme)
+            assertEquals(BuildConfig.APPLICATION_ID + ".fileprovider", uri.authority)
+            assertTrue(context.contentResolver.openInputStream(uri)?.use { it.read() == 1 } == true)
+            assertTrue("Files outside the verified-update directory must not be shared", runCatching {
+                FileProvider.getUriForFile(
+                    context,
+                    BuildConfig.APPLICATION_ID + ".fileprovider",
+                    outsideApk
+                )
+            }.isFailure)
+        } finally {
+            verifiedApk.delete()
+            outsideApk.delete()
+            verifiedDirectory.delete()
         }
     }
 
