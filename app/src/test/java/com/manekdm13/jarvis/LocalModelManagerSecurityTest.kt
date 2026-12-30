@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.net.URI
 
 class LocalModelManagerSecurityTest {
     @Test fun acceptsOnlyPinnedModelDeliveryHosts() {
@@ -14,6 +15,15 @@ class LocalModelManagerSecurityTest {
         assertFalse(LocalModelSecurity.isAllowedRedirectHost("huggingface.co.attacker.example"))
         assertFalse(LocalModelSecurity.isAllowedRedirectHost("attacker.example"))
         assertFalse(LocalModelSecurity.isAllowedRedirectHost("xethub.hf.co.attacker.example"))
+    }
+
+    @Test fun rejectsUnsafeRedirectSchemesCredentialsPortsAndHosts() {
+        assertTrue(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co/model")))
+        assertTrue(LocalModelSecurity.isAllowedRedirectUri(URI("https://cas-bridge.xethub.hf.co/file?token=opaque")))
+        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("http://huggingface.co/model")))
+        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://user@huggingface.co/model")))
+        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co:443/model")))
+        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co.attacker.example/model")))
     }
 
     @Test fun verifiesStreamingSha256() {
