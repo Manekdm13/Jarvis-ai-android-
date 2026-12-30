@@ -471,7 +471,7 @@ object AppUpdater {
     private const val DOWNLOAD_TOKENS_KEY = "pending_download_tokens"
     private val DOWNLOAD_LOCK = Any()
 
-    private fun compareVersions(first: String, second: String): Int {
+    internal fun compareVersions(first: String, second: String): Int {
         fun parts(value: String): Pair<List<Long>, String?> {
             val withoutBuild = value.substringBefore('+')
             val coreAndPre = withoutBuild.split('-', limit = 2)
