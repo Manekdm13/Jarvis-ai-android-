@@ -358,6 +358,12 @@ object AppUpdater {
         },
         findPendingDownloads: (Set<String>) -> Map<String, Set<Long>> = { tokens ->
             findDownloadsByRecoveryToken(context, tokens)
+        },
+        isCompletedDownload: (Long) -> Boolean = { id ->
+            queryDownloadStatus(
+                context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager,
+                id
+            ) == DownloadManager.STATUS_SUCCESSFUL
         }
     ): Set<Long> {
         check(JarvisAiModePreferences.isOfflineOnly(context)) {
@@ -370,15 +376,21 @@ object AppUpdater {
         val ids = synchronized(DOWNLOAD_LOCK) {
             trackedDownloadIds(context) + recovered.values.flatten()
         }
+        // Completed transfers consume no network and may be needed if the owner
+        // cancels Android's installer UI. Preserve these artifacts and their durable
+        // descriptor; cancel only pending/running/paused transfers.
+        val retainedCompleted = ids.filter { id ->
+            runCatching { isCompletedDownload(id) }.getOrDefault(false)
+        }.toSet()
         val cancelled = mutableSetOf<Long>()
-        ids.forEach { id ->
+        ids.filterNot { it in retainedCompleted }.forEach { id ->
             if (runCatching { cancelDownload(id) }.getOrDefault(false)) cancelled += id
         }
         synchronized(DOWNLOAD_LOCK) {
-            val remainingIds = trackedDownloadIds(context) - cancelled
+            val remainingIds = trackedDownloadIds(context) - cancelled + retainedCompleted
             val clearedTokens = tokens.filter { token ->
                 val recoveredIds = recovered[token].orEmpty()
-                recoveredIds.isEmpty() || recoveredIds.all { it in cancelled }
+                recoveredIds.isEmpty() || recoveredIds.all { it in cancelled || it in retainedCompleted }
             }.toSet()
             val remainingTokens = pendingDownloadTokens(context) - clearedTokens
             val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
@@ -390,7 +402,7 @@ object AppUpdater {
                 "Could not persist the remaining JARVIS updater downloads after cancellation."
             }
         }
-        return ids - cancelled
+        return ids - cancelled - retainedCompleted
     }
 
     private fun findDownloadsByRecoveryToken(
