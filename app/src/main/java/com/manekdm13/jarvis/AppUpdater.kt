@@ -484,7 +484,7 @@ object AppUpdater {
             "Could not create JARVIS's private verified-update cache."
         }
         val validationCopy = File.createTempFile("jarvis-update-", ".tmp", verifiedDirectory)
-        try {
+        return try {
             val input = context.contentResolver.openInputStream(apkUri)
                 ?: throw IllegalStateException("Android could not read the downloaded JARVIS APK.")
             var totalBytes = 0L
