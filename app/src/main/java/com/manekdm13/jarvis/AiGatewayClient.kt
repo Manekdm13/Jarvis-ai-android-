@@ -435,6 +435,7 @@ internal object AiGatewayClient {
     }
 
     /** Runs a user-requested read-only browser task through the Worker; provider credentials stay server-side. */
+    @JvmOverloads
     fun runWebAgent(
         baseUrl: String,
         targetUrl: String,
