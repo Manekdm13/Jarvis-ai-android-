@@ -7,6 +7,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.net.Uri
+import androidx.core.content.FileProvider
 import android.os.Environment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -103,6 +104,8 @@ object AppUpdater {
             val downloadId = prepareOrReuseDownload(context, manager, update)
 
             var downloadTerminal = false
+            var downloadedApkVerified = false
+            var installerLaunched = false
             try {
                 // Close the race where Offline-only is selected between the initial
                 // policy check and DownloadManager accepting the request.
@@ -133,24 +136,34 @@ object AppUpdater {
                 // URI to Android's installer, independently copy and inspect the bytes:
                 // package identity, exact version, increasing versionCode and signing
                 // lineage must all match the currently installed JARVIS package.
-                verifyDownloadedApk(context, apkUri, update.versionName, update.sha256, update.expectedBytes)
+                val verifiedApkUri = verifyDownloadedApk(
+                    context, apkUri, update.versionName, update.sha256, update.expectedBytes
+                )
+                downloadedApkVerified = true
                 JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
                 withContext(Dispatchers.Main) {
                     JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
                     val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        setDataAndType(verifiedApkUri, "application/vnd.android.package-archive")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     context.startActivity(installIntent)
                 }
+                installerLaunched = true
             } catch (error: Throwable) {
-                // Keep the durable ID unless DownloadManager confirms that it
-                // removed the transfer. Offline-only startup can retry otherwise.
-                downloadTerminal = runCatching { manager.remove(downloadId) > 0 }.getOrDefault(false) ||
-                    downloadTerminal
+                // Retain a completed, verified transfer when the installer handoff
+                // fails or Offline-only wins the race, so the owner can retry without
+                // downloading again. Unverified/incomplete transfers are removed only
+                // when Android confirms removal.
+                if (!downloadedApkVerified) {
+                    downloadTerminal = runCatching { manager.remove(downloadId) > 0 }.getOrDefault(false) ||
+                        downloadTerminal
+                }
                 throw error
             } finally {
-                if (downloadTerminal) forgetDownloadId(context, downloadId)
+                if (downloadTerminal && (!downloadedApkVerified || installerLaunched)) {
+                    forgetDownloadId(context, downloadId)
+                }
             }
         }
 
@@ -422,8 +435,12 @@ object AppUpdater {
         expectedVersionName: String,
         expectedSha256: String,
         expectedBytes: Long
-    ) {
-        val validationCopy = File.createTempFile("jarvis-update-", ".apk", context.cacheDir)
+    ): Uri {
+        val verifiedDirectory = File(context.cacheDir, "verified-updates")
+        check(verifiedDirectory.mkdirs() || verifiedDirectory.isDirectory) {
+            "Could not create JARVIS's private verified-update cache."
+        }
+        val validationCopy = File.createTempFile("jarvis-update-", ".tmp", verifiedDirectory)
         try {
             val input = context.contentResolver.openInputStream(apkUri)
                 ?: throw IllegalStateException("Android could not read the downloaded JARVIS APK.")
@@ -474,6 +491,22 @@ object AppUpdater {
                 "The downloaded APK does not have a newer Android version code."
             }
             verifySigningContinuity(installed, archive)
+
+            // Move the exact bytes that were hashed and inspected into app-private
+            // cache, then share only this copy with Android. The DownloadManager URI
+            // itself is never handed to the installer.
+            val verifiedCopy = File(
+                verifiedDirectory,
+                "jarvis-update-" + expectedVersionName + "-" + UUID.randomUUID() + ".apk"
+            )
+            check(validationCopy.renameTo(verifiedCopy)) {
+                "Could not preserve the verified APK for Android's installer."
+            }
+            FileProvider.getUriForFile(
+                context,
+                BuildConfig.APPLICATION_ID + ".fileprovider",
+                verifiedCopy
+            )
         } finally {
             validationCopy.delete()
         }
