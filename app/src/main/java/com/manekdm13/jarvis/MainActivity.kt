@@ -1534,7 +1534,7 @@ private fun JarvisApp(
                             }
                             Text(
                                 when (aiModeName) {
-                                    "OFFLINE_ONLY" -> "Offline-only blocks JARVIS gateway calls, browser research, cloud AI and cloud speech. Android's installed text-to-speech remains available."
+                                    "OFFLINE_ONLY" -> "Offline-only blocks JARVIS gateway calls, browser research, cloud AI and cloud speech. Voice recognition uses Android's on-device recognizer only; if unavailable, the call stops. Android on-device text-to-speech remains available."
                                     "ONLINE_ONLY" -> "Uses the connected JARVIS AI gateway. It does not fall back to local inference."
                                     else -> "Uses the connected AI gateway first and falls back to the verified local model when online AI fails."
                                 },
