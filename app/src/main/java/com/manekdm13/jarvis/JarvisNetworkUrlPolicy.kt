@@ -24,7 +24,7 @@ internal object JarvisNetworkUrlPolicy {
         require(
             validScheme &&
                 !uri.isOpaque &&
-                uri.host.isNullOrBlank().not() &&
+                !uri.host.isNullOrBlank() &&
                 uri.rawUserInfo == null &&
                 (uri.port == -1 || uri.port == 443) &&
                 uri.rawQuery == null &&
@@ -84,6 +84,7 @@ internal object JarvisNetworkUrlPolicy {
 
         // URI.host returns DNS names or IP literals. Avoid DNS lookups here:
         // destination-address filtering must also be enforced by the remote worker.
+        if (host.matches(Regex("(?i)0x[0-9a-f]+")) || host.matches(Regex("[0-9]+"))) return false
         val looksLikeIpv4 = host.matches(Regex("[0-9.]+"))
         if (looksLikeIpv4) {
             val octets = host.split('.').mapNotNull { it.toIntOrNull() }
@@ -94,7 +95,9 @@ internal object JarvisNetworkUrlPolicy {
                     (a == 100 && b in 64..127) ||
                     (a == 169 && b == 254) ||
                     (a == 172 && b in 16..31) ||
-                    (a == 192 && b == 168) ||
+                    (a == 192 && (b == 0 || b == 168 || (b == 88 && octets[2] == 99))) ||
+                    (a == 198 && (b == 18 || b == 19 || b == 51)) ||
+                    (a == 203 && b == 0) ||
                     a >= 224
                 )
         }
@@ -107,7 +110,7 @@ internal object JarvisNetworkUrlPolicy {
                     address.isLinkLocalAddress ||
                     address.isSiteLocalAddress ||
                     address.isMulticastAddress ||
-                    address.address.first().toInt() and 0xfe == 0xfc
+                    (address.address.first().toInt() and 0xfe) == 0xfc
                 )
         }
         return true
