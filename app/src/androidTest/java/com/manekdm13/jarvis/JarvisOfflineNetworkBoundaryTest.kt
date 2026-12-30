@@ -120,7 +120,7 @@ class JarvisOfflineNetworkBoundaryTest {
             val failure = workerFailure.get()
             assertTrue(
                 "The cancelled request was not rejected before returning to its caller: $failure",
-                failure is IllegalStateException && failure.message.orEmpty().contains("Offline-only")
+                failure is IllegalStateException && failure.message.orEmpty().contains("no longer has an active network admission")
             )
         } finally {
             releaseConnect.countDown()
@@ -225,7 +225,7 @@ class JarvisOfflineNetworkBoundaryTest {
             }.exceptionOrNull()
             assertTrue(
                 "A revoked request lease was still allowed to perform more network I/O.",
-                revokedLease is IllegalStateException && revokedLease.message.orEmpty().contains("Offline-only")
+                revokedLease is IllegalStateException && revokedLease.message.orEmpty().contains("no longer has an active network admission")
             )
             requestThread.join(5_000)
             modeSwitchThread.join(5_000)
