@@ -10,6 +10,9 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import android.os.Environment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -17,6 +20,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -85,6 +89,8 @@ object AppUpdater {
 
     suspend fun downloadAndInstall(context: Context, update: JarvisUpdate) =
         withContext(Dispatchers.IO) {
+            val operationJob = currentCoroutineContext()[Job]
+                ?: error("JARVIS update operation has no cancellation owner.")
             JarvisAiModePreferences.requireNetworkAllowed(context, "Application update downloads")
             require(isSafeVersionName(update.versionName)) {
                 "The update version contains characters that are unsafe for an update filename."
@@ -136,11 +142,18 @@ object AppUpdater {
                 // package identity, exact version, increasing versionCode and signing
                 // lineage must all match the currently installed JARVIS package.
                 val verifiedApkUri = verifyDownloadedApk(
-                    context, apkUri, update.versionName, update.sha256, update.expectedBytes
+                    context,
+                    apkUri,
+                    update.versionName,
+                    update.sha256,
+                    update.expectedBytes,
+                    operationJob
                 )
+                operationJob.ensureActive()
                 downloadedApkVerified = true
                 JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
                 withContext(Dispatchers.Main) {
+                    operationJob.ensureActive()
                     JarvisAiModePreferences.requireNetworkAllowed(context, "Application update installation")
                     val installIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(verifiedApkUri, "application/vnd.android.package-archive")
@@ -516,7 +529,8 @@ object AppUpdater {
         apkUri: Uri,
         expectedVersionName: String,
         expectedSha256: String,
-        expectedBytes: Long
+        expectedBytes: Long,
+        operationJob: Job
     ): Uri {
         val verifiedDirectory = File(context.filesDir, "verified-updates")
         check(verifiedDirectory.mkdirs() || verifiedDirectory.isDirectory) {
@@ -526,29 +540,23 @@ object AppUpdater {
         return try {
             val input = context.contentResolver.openInputStream(apkUri)
                 ?: throw IllegalStateException("Android could not read the downloaded JARVIS APK.")
-            var totalBytes = 0L
-            val apkDigest = MessageDigest.getInstance("SHA-256")
-            input.use { source ->
+            val copied = input.use { source ->
                 FileOutputStream(validationCopy).use { destination ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = source.read(buffer)
-                        if (read < 0) break
-                        if (read == 0) continue
-                        totalBytes += read
-                        check(totalBytes <= expectedBytes && totalBytes <= MAX_UPDATE_APK_BYTES) {
-                            "The downloaded APK exceeds the size pinned in the GitHub release metadata."
-                        }
-                        apkDigest.update(buffer, 0, read)
-                        destination.write(buffer, 0, read)
-                    }
+                    val result = copyAndDigestApk(
+                        source,
+                        destination,
+                        expectedBytes,
+                        operationJob
+                    )
                     destination.fd.sync()
+                    result
                 }
             }
+            val totalBytes = copied.byteCount
             check(totalBytes == expectedBytes && validationCopy.length() == expectedBytes) {
                 "The downloaded JARVIS APK size does not match the GitHub release metadata."
             }
-            val actualSha256 = apkDigest.digest().joinToString("") { byte -> "%02x".format(byte) }
+            val actualSha256 = copied.sha256
             check(actualSha256.equals(expectedSha256, ignoreCase = true)) {
                 "The downloaded JARVIS APK SHA-256 does not match the GitHub release metadata."
             }
@@ -592,6 +600,44 @@ object AppUpdater {
         } finally {
             validationCopy.delete()
         }
+    }
+
+    internal data class ApkCopyDigest(val byteCount: Long, val sha256: String)
+
+    /**
+     * Copy and hash in bounded chunks, observing the owning update coroutine's
+     * cancellation before every read. A cancelled verification never promotes
+     * its temporary APK copy to an installer-visible file.
+     */
+    internal fun copyAndDigestApk(
+        source: InputStream,
+        destination: OutputStream,
+        expectedBytes: Long,
+        operationJob: Job
+    ): ApkCopyDigest {
+        require(expectedBytes in 1L..MAX_UPDATE_APK_BYTES) {
+            "The expected APK size is outside JARVIS's bounded update limit."
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        var totalBytes = 0L
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            operationJob.ensureActive()
+            val read = source.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            totalBytes += read
+            check(totalBytes <= expectedBytes && totalBytes <= MAX_UPDATE_APK_BYTES) {
+                "The downloaded APK exceeds the size pinned in the GitHub release metadata."
+            }
+            digest.update(buffer, 0, read)
+            destination.write(buffer, 0, read)
+        }
+        operationJob.ensureActive()
+        return ApkCopyDigest(
+            byteCount = totalBytes,
+            sha256 = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+        )
     }
 
     @Suppress("DEPRECATION")
