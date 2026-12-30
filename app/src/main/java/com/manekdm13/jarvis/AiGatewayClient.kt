@@ -10,6 +10,7 @@ import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.net.URL
+import kotlinx.coroutines.Job
 
 /** Structured Worker response used when Brain identifies a missing capability. */
 internal data class GatewayChatResponse(
@@ -82,9 +83,13 @@ internal object AiGatewayClient {
     }
 
     /** Establish the socket under the mode gate; never wait for a remote response while holding it. */
-    private fun connectAdmittedNetworkRequest(operation: String, connection: HttpURLConnection) {
+    private fun connectAdmittedNetworkRequest(
+        operation: String,
+        connection: HttpURLConnection,
+        cancellationJob: Job? = null
+    ) {
         val app = applicationContext ?: throw IllegalStateException("JARVIS gateway client is not initialized.")
-        JarvisAiModePreferences.connectAdmittedNetworkRequest(app, operation, connection)
+        JarvisAiModePreferences.connectAdmittedNetworkRequest(app, operation, connection, cancellationJob)
     }
 
     private fun requireAdmittedNetworkRequest(operation: String, connection: HttpURLConnection) {
@@ -153,7 +158,13 @@ internal object AiGatewayClient {
         chat(baseUrl, message, history, specialistId).reply
 
     /** Preserves the structured capability inventory returned by Brain for approval-gated acquisition. */
-    fun chat(baseUrl: String, message: String, history: String, specialistId: String? = null): GatewayChatResponse {
+    fun chat(
+        baseUrl: String,
+        message: String,
+        history: String,
+        specialistId: String? = null,
+        cancellationJob: Job? = null
+    ): GatewayChatResponse {
         requireNetworkAllowed("Online AI chat")
         val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val endpoint = if (cleanBase.endsWith("/v1/chat")) cleanBase else "$cleanBase/v1/chat"
@@ -171,7 +182,7 @@ internal object AiGatewayClient {
             signedHeaders("POST", "/v1/chat", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
-            connectAdmittedNetworkRequest("Gateway request", connection)
+            connectAdmittedNetworkRequest("Gateway request", connection, cancellationJob)
             requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             requireAdmittedNetworkRequest("Gateway request", connection)
@@ -424,7 +435,12 @@ internal object AiGatewayClient {
     }
 
     /** Runs a user-requested read-only browser task through the Worker; provider credentials stay server-side. */
-    fun runWebAgent(baseUrl: String, targetUrl: String, goal: String): String {
+    fun runWebAgent(
+        baseUrl: String,
+        targetUrl: String,
+        goal: String,
+        cancellationJob: Job? = null
+    ): String {
         requireNetworkAllowed("Browser research")
         val cleanBase = JarvisNetworkUrlPolicy.requireHttpsBaseUrl(baseUrl)
         val safeTargetUrl = JarvisNetworkUrlPolicy.requireHttpsTargetUrl(targetUrl)
@@ -440,7 +456,7 @@ internal object AiGatewayClient {
             signedHeaders("POST", "/v1/web-agent", payload.toString()).forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
-            connectAdmittedNetworkRequest("Gateway request", connection)
+            connectAdmittedNetworkRequest("Gateway request", connection, cancellationJob)
             requireAdmittedNetworkRequest("Gateway request", connection)
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             requireAdmittedNetworkRequest("Gateway request", connection)
