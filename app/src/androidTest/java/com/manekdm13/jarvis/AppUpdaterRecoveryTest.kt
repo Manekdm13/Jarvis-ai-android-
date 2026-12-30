@@ -70,6 +70,36 @@ class AppUpdaterRecoveryTest {
     }
 
     @Test
+    fun tokenScanFailureStillCancelsKnownRowsAndRetainsTheToken() = withOfflineOnlyState {
+        val update = sampleUpdate()
+        val recoveryToken = "provider-unavailable-token-789"
+        val knownDownloadId = 8104L
+        val cancelledIds = mutableListOf<Long>()
+
+        assertTrue(AppUpdater.persistPendingUpdateDescriptor(context, update))
+        assertTrue(AppUpdater.trackPendingDownloadToken(context, recoveryToken))
+        assertTrue(AppUpdater.trackDownloadId(context, knownDownloadId))
+
+        val error = runCatching {
+            AppUpdater.cancelPending(
+                context = context,
+                cancelDownload = { id ->
+                    cancelledIds += id
+                    true
+                },
+                findPendingDownloads = { throw IllegalStateException("Download provider unavailable") },
+                isCompletedDownload = { false }
+            )
+        }.exceptionOrNull()
+
+        assertTrue("A token-only recovery failure must be surfaced.", error is IllegalStateException)
+        assertEquals(listOf(knownDownloadId), cancelledIds)
+        assertTrue(AppUpdater.trackedDownloadIds(context).isEmpty())
+        assertEquals(setOf(recoveryToken), AppUpdater.pendingDownloadTokens(context))
+        assertEquals(update, AppUpdater.readPendingUpdateDescriptor(context))
+    }
+
+    @Test
     fun failedCancellationKeepsTokenOnlyRecoveryHandle() = withOfflineOnlyState {
         val update = sampleUpdate()
         val recoveryToken = "failed-cancel-token-456"
