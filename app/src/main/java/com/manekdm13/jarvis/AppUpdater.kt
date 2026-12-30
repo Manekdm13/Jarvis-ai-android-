@@ -222,11 +222,14 @@ object AppUpdater {
         }
     }
 
-    private fun queryDownloadStatus(manager: DownloadManager, id: Long): Int? =
-        manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
-            if (!cursor.moveToFirst()) null
-            else cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-        } ?: error("Android could not inspect JARVIS update download $id.")
+    private fun queryDownloadStatus(manager: DownloadManager, id: Long): Int? {
+        val cursor = manager.query(DownloadManager.Query().setFilterById(id))
+            ?: error("Android could not inspect JARVIS update download $id.")
+        return cursor.use { result ->
+            if (!result.moveToFirst()) null
+            else result.getInt(result.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+        }
+    }
 
     private fun removeDownloadAndConfirm(manager: DownloadManager, id: Long): Boolean {
         if (manager.remove(id) > 0) return true
