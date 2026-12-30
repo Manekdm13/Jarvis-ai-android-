@@ -143,7 +143,7 @@ jobs:
           for attempt in 1 2 3 4 5; do
             echo "Android build attempt $attempt/5"
             attempt_log="app-build-attempt-${attempt}.log"
-            gradle testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
+            gradle testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
             build_status=${PIPESTATUS[0]}
             cat "$attempt_log" >> app-build.log
             if [ "$build_status" -eq 0 ]; then
@@ -192,6 +192,30 @@ jobs:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Verify unsigned release APK package, version, and alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort -V | tail -n 1)"
+          test -s "$APK"
+          test -n "$AAPT"
+          test -n "$ZIPALIGN"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\\n' "$BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          printf '%s\\n' "$BADGING" | grep -F "versionName='0.3.3'"
+          CODE="$(printf '%s\\n' "$BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          test "$CODE" -ge 302
+          "$ZIPALIGN" -c -v 4 "$APK"
+          echo "Verified unsigned release candidate package, version 0.3.3 (code $CODE), and 4-byte alignment."
+      - name: Upload unsigned release APK candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jarvis-unsigned-release-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify APK version, package identity, and required UI markers
         shell: bash
         run: |
