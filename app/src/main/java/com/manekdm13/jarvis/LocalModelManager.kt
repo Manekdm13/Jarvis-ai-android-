@@ -118,8 +118,7 @@ internal class LocalModelManager(context: Context) {
         var current = URL(initialUrl)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
             val uri = current.toURI()
-            require(uri.scheme == "https" && uri.userInfo == null && uri.port == -1 &&
-                LocalModelSecurity.isAllowedRedirectHost(uri.host.orEmpty())) {
+            require(LocalModelSecurity.isAllowedRedirectUri(uri)) {
                 "The model server redirected to an untrusted HTTPS host."
             }
             val connection = (current.openConnection() as HttpURLConnection).apply {
@@ -131,7 +130,12 @@ internal class LocalModelManager(context: Context) {
                 setRequestProperty("Accept-Encoding", "identity")
                 setRequestProperty("User-Agent", "JARVIS-Android-Model-Installer")
             }
-            val status = connection.responseCode
+            val status = try {
+                connection.responseCode
+            } catch (error: Throwable) {
+                connection.disconnect()
+                throw error
+            }
             if (status in REDIRECT_CODES) {
                 val location = connection.getHeaderField("Location")
                 connection.disconnect()
@@ -168,6 +172,12 @@ internal object LocalModelSecurity {
             normalized.endsWith(".huggingface.co") ||
             normalized.endsWith(".xethub.hf.co")
     }
+
+    fun isAllowedRedirectUri(uri: URI): Boolean =
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.userInfo == null &&
+            uri.port == -1 &&
+            isAllowedRedirectHost(uri.host.orEmpty())
 
     fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
