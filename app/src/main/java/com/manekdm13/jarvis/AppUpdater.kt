@@ -390,7 +390,20 @@ object AppUpdater {
         val tokens = synchronized(DOWNLOAD_LOCK) { pendingDownloadTokens(context) }
         // If querying DownloadManager fails, keep every token so a later startup
         // can retry. Never silently discard the only recovery handle.
-        val recovered = findPendingDownloads(tokens)
+        var recoveryScanError: Exception? = null
+        val recovered: Map<String, Set<Long>> = if (tokens.isEmpty()) {
+            emptyMap()
+        } else {
+            try {
+                findPendingDownloads(tokens)
+            } catch (error: Exception) {
+                // Continue cancelling numeric IDs that were persisted successfully.
+                // Keep every token when the provider scan is unavailable; it may be
+                // the only handle for an enqueue that preceded process death.
+                recoveryScanError = error
+                emptyMap()
+            }
+        }
         val ids = synchronized(DOWNLOAD_LOCK) {
             trackedDownloadIds(context) + recovered.values.flatten()
         }
@@ -406,10 +419,14 @@ object AppUpdater {
         }
         synchronized(DOWNLOAD_LOCK) {
             val remainingIds = trackedDownloadIds(context) - cancelled + retainedCompleted
-            val clearedTokens = tokens.filter { token ->
-                val recoveredIds = recovered[token].orEmpty()
-                recoveredIds.isEmpty() || recoveredIds.all { it in cancelled || it in retainedCompleted }
-            }.toSet()
+            val clearedTokens = if (recoveryScanError == null) {
+                tokens.filter { token ->
+                    val recoveredIds = recovered[token].orEmpty()
+                    recoveredIds.isEmpty() || recoveredIds.all { it in cancelled || it in retainedCompleted }
+                }.toSet()
+            } else {
+                emptySet()
+            }
             val remainingTokens = pendingDownloadTokens(context) - clearedTokens
             val preferences = context.applicationContext.getSharedPreferences(DOWNLOAD_PREFERENCES, Context.MODE_PRIVATE)
             val editor = preferences.edit()
@@ -419,6 +436,13 @@ object AppUpdater {
             check(editor.commit()) {
                 "Could not persist the remaining JARVIS updater downloads after cancellation."
             }
+        }
+        recoveryScanError?.let { error ->
+            throw IllegalStateException(
+                "Known updater downloads were reconciled, but token-only recovery could not be inspected. " +
+                    "Its durable recovery token was retained; retry when Android DownloadManager is available.",
+                error
+            )
         }
         return ids - cancelled - retainedCompleted
     }
