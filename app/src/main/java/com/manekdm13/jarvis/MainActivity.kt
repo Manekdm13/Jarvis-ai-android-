@@ -248,6 +248,11 @@ class MainActivity : ComponentActivity() {
                 }
                 .onFailure { error ->
                     android.util.Log.e("JARVIS", "Offline-only startup could not cancel a persisted updater download.", error)
+                    Toast.makeText(
+                        this,
+                        "Offline-only is active, but JARVIS could not verify every updater transfer. Retry from Settings when Android Download Manager is available.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
         }
         // The shared recovery entry point either resumes authorized in-progress work
