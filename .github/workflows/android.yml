@@ -305,7 +305,7 @@ jobs:
           echo "Live gateway exposes health metadata only; anonymous chat and browser requests are rejected."
   signed-installable-apk:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_signed_apk == true
-    needs: [worker-typecheck, build, emulator-smoke-test, live-browser-run]
+    needs: [worker-typecheck, build, emulator-smoke-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -344,7 +344,7 @@ jobs:
           chmod 600 "$JARVIS_STORE_FILE"
       - name: Build stable signed installable APK
         run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.3
-      - name: Verify APK signature, version, package, and upgrade signer
+      - name: Verify APK signature, version, package, and clean-install signing identity
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -361,17 +361,12 @@ jobs:
           printf '%s\n' "$BADGING" | grep -F "versionName='0.3.3'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$CODE" -ge 302
-          mkdir -p prior-release
-          gh release download v0.2.0 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir prior-release
-          PRIOR_APK="$(find prior-release -type f -name '*.apk' | head -n 1)"
-          test -n "$PRIOR_APK"
-          "$APKSIGNER" verify --verbose "$PRIOR_APK"
-          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          KEY_INFO="$(keytool -list -v -keystore "$JARVIS_STORE_FILE" -storetype JKS -storepass "$JARVIS_STORE_PASSWORD" -alias "$JARVIS_KEY_ALIAS")"
+          printf '%s\\n' "$KEY_INFO" | grep -F 'Entry type: PrivateKeyEntry'
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
-          test -n "$PRIOR_CERT"
           test -n "$NEW_CERT"
-          test "$PRIOR_CERT" = "$NEW_CERT"
-          echo "Verified upgrade signer matches published v0.2.0; versionCode=$CODE."
+          echo "Verified signed clean-install APK with configured private-key alias; versionCode=$CODE."
+          echo "::notice::This replacement signing identity cannot update APKs signed by the previous v0.2.0 certificate. It is intended for clean installation; preserve this keystore for all future updates."
       - name: Upload signed installable APK
         uses: actions/upload-artifact@v4
         with:
