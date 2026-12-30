@@ -36,12 +36,8 @@ internal class JarvisTaskWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        // Offline-only is an app-wide network boundary, including durable workers
-        // that may have been scheduled before the user changed AI mode.
-        if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-            return@withContext Result.success()
-        }
-        AiGatewayClient.configure(applicationContext)
+        // Load the durable ledger before the Offline-only fast path so a worker
+        // starting without an Activity can pause stale work and revoke its approval.
         val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
         val engine = JarvisTaskEngine(applicationContext)
         val tasks = engine.load()
@@ -49,6 +45,16 @@ internal class JarvisTaskWorker(
             android.util.Log.e("JarvisTaskWorker", "Refusing to execute task because ledger could not be read: $ledgerError")
             return@withContext Result.failure()
         }
+        if (!JarvisAiModePreferences.allowsNetwork(applicationContext)) {
+            return@withContext runCatching {
+                engine.pauseInProgressForOffline()
+                Result.success()
+            }.getOrElse { error ->
+                android.util.Log.e("JarvisTaskWorker", "Offline-only worker startup could not pause the durable task ledger.", error)
+                Result.failure()
+            }
+        }
+        AiGatewayClient.configure(applicationContext)
         val task = tasks.firstOrNull { it.id == taskId } ?: return@withContext Result.failure()
 
         if (task.status == JarvisTaskStatus.WAITING_FOR_APPROVAL ||
@@ -72,10 +78,7 @@ internal class JarvisTaskWorker(
             return@withContext if (latest?.status == JarvisTaskStatus.IN_PROGRESS) Result.retry()
             else Result.success()
         }
-        if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-            engine.releaseExecutionLease(taskId, leaseToken)
-            return@withContext Result.success()
-        }
+        interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
@@ -163,10 +166,7 @@ internal class JarvisTaskWorker(
                 .putString(KEY_STATUS, "Researching and reasoning")
                 .build())
 
-            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.releaseExecutionLease(taskId, leaseToken)
-                return@withContext Result.success()
-            }
+            interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
             val result = if (targetUrl != null) {
                 // A successful read-only browser response is itself the execution receipt.
                 JarvisAiModePreferences.requireNetworkAllowed(applicationContext, "Background browser research")
@@ -193,10 +193,7 @@ internal class JarvisTaskWorker(
                 response.reply
             }
 
-            if (isStopped || !JarvisAiModePreferences.allowsNetwork(applicationContext)) {
-                engine.releaseExecutionLease(taskId, leaseToken)
-                return@withContext Result.success()
-            }
+            interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
             publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS,
                 "The response has arrived. I'm saving the findings and checking that the task can be marked complete.")
             setProgress(Data.Builder()
@@ -222,69 +219,77 @@ internal class JarvisTaskWorker(
             }
             throw cancelled
         } catch (error: Exception) {
-            when (JarvisWorkerInterruptionPolicy.resolve(
-                isStopped = isStopped,
-                offlineOnly = !JarvisAiModePreferences.allowsNetwork(applicationContext)
-            )) {
-                JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE -> {
-                    engine.pauseInProgressForOffline()
-                    Result.success()
+            // Stop/mode transitions take precedence over ordinary retry/failure handling.
+            interruptionResult(engine, taskId, leaseToken)?.let { return@withContext it }
+            if (!JarvisTaskFailurePolicy.isRetryable(error)) {
+                val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
+                val failed = engine.finishIfInProgress(
+                    taskId,
+                    JarvisTaskStatus.FAILED,
+                    diagnostic,
+                    leaseToken
+                )
+                if (failed) {
+                    publishConversationEvent(
+                        taskId,
+                        task.title,
+                        TaskConversationEventStore.Kind.FAILED,
+                        "I couldn’t complete the background task: $diagnostic"
+                    )
                 }
-                JarvisWorkerInterruptionDisposition.RELEASE_LEASE -> {
-                    // WorkManager may stop a worker while the device is still online
-                    // (constraint loss or scheduler interruption). Preserve the task and
-                    // its approval, release this lease, and ask WorkManager to retry so
-                    // the durable request is not marked successful and orphaned.
-                    engine.releaseExecutionLease(taskId, leaseToken)
-                    Result.retry()
+                Result.failure()
+            } else if (runAttemptCount < MAX_RETRIES) {
+                engine.releaseExecutionLease(taskId, leaseToken)
+                Result.retry()
+            } else {
+                val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
+                val failed = engine.finishIfInProgress(
+                    taskId,
+                    JarvisTaskStatus.FAILED,
+                    diagnostic,
+                    leaseToken
+                )
+                if (failed) {
+                    publishConversationEvent(
+                        taskId,
+                        task.title,
+                        TaskConversationEventStore.Kind.FAILED,
+                        "I couldn’t complete the background task after the retry limit: $diagnostic"
+                    )
                 }
-                JarvisWorkerInterruptionDisposition.ACTIVE -> {
-                    if (!JarvisTaskFailurePolicy.isRetryable(error)) {
-                        val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
-                        val failed = engine.finishIfInProgress(
-                            taskId,
-                            JarvisTaskStatus.FAILED,
-                            diagnostic,
-                            leaseToken
-                        )
-                        if (failed) {
-                            publishConversationEvent(
-                                taskId,
-                                task.title,
-                                TaskConversationEventStore.Kind.FAILED,
-                                "I couldn’t complete the background task: $diagnostic"
-                            )
-                        }
-                        Result.failure()
-                    } else if (runAttemptCount < MAX_RETRIES) {
-                        engine.releaseExecutionLease(taskId, leaseToken)
-                        Result.retry()
-                    } else {
-                        val diagnostic = JarvisTaskFailurePolicy.diagnostic(error)
-                        val failed = engine.finishIfInProgress(
-                            taskId,
-                            JarvisTaskStatus.FAILED,
-                            diagnostic,
-                            leaseToken
-                        )
-                        if (failed) {
-                            publishConversationEvent(
-                                taskId,
-                                task.title,
-                                TaskConversationEventStore.Kind.FAILED,
-                                "I couldn’t complete the background task after the retry limit: $diagnostic"
-                            )
-                        }
-                        Result.failure()
-                    }
-                }
-            }
-        } finally {
+                Result.failure()
+            }        } finally {
             // Do not let a final heartbeat race the result/lease transition.
             withContext(NonCancellable) { leaseHeartbeat.cancelAndJoin() }
         }
     }
 
+
+    /**
+     * Centralize interruption handling at every Worker checkpoint. Offline-only
+     * pauses the ledger and revokes approval; an online scheduler stop releases
+     * this lease and retries the durable WorkManager request.
+     */
+    private fun interruptionResult(
+        engine: JarvisTaskEngine,
+        taskId: String,
+        leaseToken: String
+    ): Result? = when (
+        JarvisWorkerInterruptionPolicy.resolve(
+            isStopped = isStopped,
+            offlineOnly = !JarvisAiModePreferences.allowsNetwork(applicationContext)
+        )
+    ) {
+        JarvisWorkerInterruptionDisposition.ACTIVE -> null
+        JarvisWorkerInterruptionDisposition.RELEASE_LEASE -> {
+            engine.releaseExecutionLease(taskId, leaseToken)
+            Result.retry()
+        }
+        JarvisWorkerInterruptionDisposition.PAUSE_FOR_OFFLINE -> {
+            engine.pauseInProgressForOffline()
+            Result.success()
+        }
+    }
 
     private fun publishConversationEvent(
         taskId: String,
