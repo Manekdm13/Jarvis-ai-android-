@@ -45,7 +45,7 @@ internal class LocalModelManager(context: Context) {
                     return@withLock
                 }
                 check(availableBytes() >= MODEL_SIZE_BYTES + MINIMUM_DOWNLOAD_HEADROOM_BYTES) {
-                    "JARVIS needs at least 450 MB of free internal storage to download the offline model."
+                    "JARVIS needs at least 480 MB of free internal storage to download the offline model."
                 }
                 check(modelDirectory.exists() || modelDirectory.mkdirs()) {
                     "JARVIS could not create its private model storage directory."
@@ -145,8 +145,6 @@ internal class LocalModelManager(context: Context) {
         }
         error("The model server returned too many redirects.")
     }
-
-    
 
     companion object {
         const val MODEL_FILE_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
