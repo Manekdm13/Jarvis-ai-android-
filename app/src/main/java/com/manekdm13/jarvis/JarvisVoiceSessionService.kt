@@ -45,7 +45,7 @@ class JarvisVoiceSessionService : Service() {
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
         if (key == "ai_mode" && preferences.getString("ai_mode", "AUTO") == "OFFLINE_ONLY" && restartGate.isActive) {
             handler.post {
-                publishError("Offline-only mode was enabled. The current voice call was stopped to prevent any in-flight network speech recognition. Restart the call to use on-device recognition only.")
+                publishError("Offline-only mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
                 stopSession()
             }
         }
@@ -342,6 +342,7 @@ class JarvisVoiceSessionService : Service() {
     }
 
     override fun onDestroy() {
+        settings.unregisterOnSharedPreferenceChangeListener(settingsListener)
         restartGate.deactivate()
         handler.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(stateQueryReceiver) }
