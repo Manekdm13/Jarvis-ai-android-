@@ -54,7 +54,7 @@ object AppUpdater {
                 check(isSafeVersionName(version)) {
                     "The GitHub release tag contains characters that are unsafe for an update filename."
                 }
-                check(isTrustedReleaseAssetUrl(apkUrl)) {
+                check(isTrustedReleaseAssetUrl(apkUrl, version)) {
                     "The latest GitHub release points to an APK outside JARVIS's official release asset path."
                 }
                 JarvisUpdate(version, apkUrl)
@@ -70,7 +70,7 @@ object AppUpdater {
             require(isSafeVersionName(update.versionName)) {
                 "The update version contains characters that are unsafe for an update filename."
             }
-            require(isTrustedReleaseAssetUrl(update.apkUrl)) {
+            require(isTrustedReleaseAssetUrl(update.apkUrl, update.versionName)) {
                 "JARVIS updates must use an APK asset from the official GitHub repository release path."
             }
             val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -305,25 +305,29 @@ object AppUpdater {
         }
     }
 
-    internal fun isSafeVersionName(version: String): Boolean =
-        version.matches(Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}"))
+    internal fun isSafeVersionName(version: String): Boolean {
+        if (!version.matches(Regex("[0-9]+(?:\\.[0-9]+){1,3}(?:-[A-Za-z0-9][A-Za-z0-9.-]{0,31})?(?:\\+[A-Za-z0-9][A-Za-z0-9.-]{0,31})?"))) {
+            return false
+        }
+        return version.substringBefore('-').substringBefore('+')
+            .split('.').all { it.toLongOrNull() != null }
+    }
 
-    internal fun isTrustedReleaseAssetUrl(value: String): Boolean = runCatching {
+    internal fun isTrustedReleaseAssetUrl(value: String, expectedVersionName: String? = null): Boolean = runCatching {
         val uri = URI(value)
-        val segments = uri.path.split('/').filter { it.isNotEmpty() }
+        val rawPath = uri.rawPath ?: return@runCatching false
+        val match = Regex(
+            "^/Manekdm13/Jarvis-ai-android-/releases/download/(v?)([0-9]+(?:\\.[0-9]+){1,3}(?:-[A-Za-z0-9][A-Za-z0-9.-]{0,31})?(?:\\+[A-Za-z0-9][A-Za-z0-9.-]{0,31})?)/([A-Za-z0-9][A-Za-z0-9._+-]{0,127}\\.apk)$",
+            RegexOption.IGNORE_CASE
+        ).matchEntire(rawPath) ?: return@runCatching false
+        val assetVersion = match.groupValues[2]
         uri.scheme.equals("https", ignoreCase = true) &&
             uri.host.equals("github.com", ignoreCase = true) &&
-            uri.userInfo == null &&
+            uri.rawUserInfo == null &&
             (uri.port == -1 || uri.port == 443) &&
             uri.rawQuery == null &&
             uri.rawFragment == null &&
-            segments.size == 6 &&
-            segments[0] == "Manekdm13" &&
-            segments[1] == "Jarvis-ai-android-" &&
-            segments[2] == "releases" &&
-            segments[3] == "download" &&
-            segments[4].isNotBlank() &&
-            segments[5].endsWith(".apk", ignoreCase = true)
+            (expectedVersionName == null || assetVersion == expectedVersionName)
     }.getOrDefault(false)
 
     private const val MAX_RELEASE_METADATA_BYTES = 1_048_576
