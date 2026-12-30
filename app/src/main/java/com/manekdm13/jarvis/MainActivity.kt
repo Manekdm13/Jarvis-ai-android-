@@ -63,7 +63,10 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
@@ -486,6 +489,34 @@ private fun JarvisApp(
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
+    var aiModeName by remember(settings) {
+        val saved = settings.getString("ai_mode", "AUTO")
+        mutableStateOf(saved?.takeIf { it in setOf("AUTO", "ONLINE_ONLY", "OFFLINE_ONLY") } ?: "AUTO")
+    }
+    var aiModeMenuExpanded by remember { mutableStateOf(false) }
+    val localModelManager = remember(context) { LocalModelManager(context.applicationContext) }
+    val localAiProvider = remember(context) { LiteRtLocalAiProvider(context.applicationContext, localModelManager) }
+    var localModelVerified by remember { mutableStateOf(false) }
+    var localModelDownloadActive by remember { mutableStateOf(false) }
+    var localModelDownloadPercent by remember { mutableIntStateOf(0) }
+    var localModelDownloadStatus by remember { mutableStateOf("") }
+    LaunchedEffect(localModelManager) {
+        localModelVerified = withContext(Dispatchers.IO) { localModelManager.verifyInstalledModel() }
+    }
+    val localAiCleanupScope = remember(localAiProvider) {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
+    DisposableEffect(localAiProvider) {
+        onDispose {
+            localAiCleanupScope.launch {
+                try {
+                    localAiProvider.shutdown()
+                } finally {
+                    localAiCleanupScope.cancel()
+                }
+            }
+        }
+    }
     var voiceChoice by remember {
         val savedVoice = settings.getString("jarvis_voice", null)
         // Achird is the friendly natural default; preserve any other explicit user choice.
@@ -1020,38 +1051,99 @@ private fun JarvisApp(
                 }
             }
             else -> {
-                if (gatewayUrl.isBlank()) {
-                    record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above.")
+                val history = buildString {
+                    if (activeUserProfile.isNotBlank()) {
+                        append("USER PROFILE (saved by the user):\\n")
+                        append(activeUserProfile.trim())
+                        append("\\n\\n")
+                    }
+                    append("RECENT CONVERSATION:\\n")
+                    append(messages.takeLast(20).joinToString("\\n"))
+                }
+                val localPrompt = buildString {
+                    append("You are JARVIS, the user's private on-device assistant. Be accurate, concise, helpful, and honest about uncertainty. Do not claim to have used the internet or performed actions unless you actually did. Never expose private reasoning.\\n\\n")
+                    append(history.takeLast(8_000))
+                    append("\\n\\nUSER REQUEST:\\n")
+                    append(question)
+                }.takeLast(12_000)
+
+                if (aiModeName == "OFFLINE_ONLY") {
+                    if (!localModelManager.isDownloaded() || !localModelVerified) {
+                        record(question, "Offline-only mode is active, but the verified local model is not installed. Open Settings and download the offline model. No online AI, web research, or cloud speech was used.")
+                    } else {
+                        isThinking = true
+                        scope.launch {
+                            val answer = try {
+                                Result.success(withContext(Dispatchers.IO) {
+                                    AiRouter(
+                                        GatewayOnlineAiProvider(gatewayUrl, "", activeSectionId),
+                                        localAiProvider
+                                    ).generate(localPrompt, AiMode.OFFLINE_ONLY).text
+                                })
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                Result.failure(error)
+                            } finally {
+                                isThinking = false
+                            }
+                            record(question, answer.getOrElse { error ->
+                                "Offline JARVIS could not generate a response: ${error.message ?: "unknown local inference error"}. No online fallback was attempted."
+                            })
+                        }
+                    }
+                } else if (gatewayUrl.isBlank()) {
+                    if (aiModeName == "AUTO" && localModelVerified) {
+                        isThinking = true
+                        scope.launch {
+                            val answer = try {
+                                Result.success(localAiProvider.generate(localPrompt))
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                Result.failure(error)
+                            } finally {
+                                isThinking = false
+                            }
+                            record(question, answer.getOrElse { error ->
+                                "No online gateway is configured and local inference failed: ${error.message ?: "unknown error"}"
+                            })
+                        }
+                    } else {
+                        record(question, "Online AI is not configured yet. Paste your Cloudflare Worker URL into the AI gateway URL field above, or install the local model and choose Offline-only mode.")
+                    }
                 } else {
                     isThinking = true
-                    val history = buildString {
-                        if (activeUserProfile.isNotBlank()) {
-                            append("USER PROFILE (saved by the user):\n")
-                            append(activeUserProfile.trim())
-                            append("\n\n")
-                        }
-                        append("RECENT CONVERSATION:\n")
-                        append(messages.takeLast(20).joinToString("\n"))
-                    }
                     scope.launch {
                         val answer: Result<String> = try {
                             Result.success(withContext(Dispatchers.IO) {
-                                run {
-                                    val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
-                                    val assessment = response.capabilityAssessment
-                                    val gaps = assessment?.optJSONArray("capabilityGaps")
-                                    if (gaps != null && gaps.length() > 0) {
-                                        val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
-                                        "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \"Jarvis improve $goal\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
-                                    } else {
-                                        response.reply
-                                    }
+                                val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
+                                val assessment = response.capabilityAssessment
+                                val gaps = assessment?.optJSONArray("capabilityGaps")
+                                if (gaps != null && gaps.length() > 0) {
+                                    val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
+                                    "I identified ${gaps.length()} missing JARVIS capabilities for this goal. I have not started an engineering mission because a capability assessment is not permission to modify the system. If you want me to build and test the missing internal capabilities, explicitly say: \\"Jarvis improve $goal\\". That authorizes internal repository work and validation only; app installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\\n\\n${response.reply}"
+                                } else {
+                                    response.reply
                                 }
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            Result.failure(error)
+                            if (aiModeName == "AUTO" && localModelVerified) {
+                                try {
+                                    Result.success(localAiProvider.generate(localPrompt))
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (localError: Exception) {
+                                    Result.failure(IllegalStateException(
+                                        "Online AI failed (${error.message ?: "unknown error"}); local fallback also failed (${localError.message ?: "unknown error"}).",
+                                        localError
+                                    ))
+                                }
+                            } else {
+                                Result.failure(error)
+                            }
                         } finally {
                             isThinking = false
                         }
