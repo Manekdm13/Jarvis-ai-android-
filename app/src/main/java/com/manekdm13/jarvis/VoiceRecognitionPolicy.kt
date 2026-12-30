@@ -1,7 +1,8 @@
 package com.manekdm13.jarvis
 
 internal object VoiceRecognitionPolicy {
-    fun mustUseOnDeviceRecognizer(aiMode: String?): Boolean = aiMode == "OFFLINE_ONLY"
+    fun mustUseOnDeviceRecognizer(aiMode: String?): Boolean =
+        aiMode == "OFFLINE_ONLY" || (aiMode != null && aiMode != "AUTO" && aiMode != "ONLINE_ONLY")
 
     fun shouldUseOnDeviceRecognizer(aiMode: String?, sdkInt: Int, available: Boolean): Boolean {
         if (mustUseOnDeviceRecognizer(aiMode)) {
