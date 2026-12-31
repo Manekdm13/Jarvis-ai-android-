@@ -239,7 +239,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile private var instance: JarvisAccessibilityService? = null
         fun isRunning(): Boolean = instance != null
 
-        fun readScreen(
+        internal fun readScreen(
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
         ): String {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.READ_SCREEN)) {
@@ -249,7 +249,7 @@ class JarvisAccessibilityService : AccessibilityService() {
                 ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
         }
 
-        fun tapText(
+        internal fun tapText(
             label: String,
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
             userApproved: Boolean = false,
@@ -259,7 +259,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
 
         /** The approval surface does not take input focus away from the target app. */
-        fun requestTextEntryApproval(
+        internal fun requestTextEntryApproval(
             text: String,
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
             onResult: (Boolean?) -> Unit,
@@ -283,7 +283,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             }
         }
 
-        fun scroll(
+        internal fun scroll(
             forward: Boolean,
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
         ): Boolean {
@@ -291,14 +291,14 @@ class JarvisAccessibilityService : AccessibilityService() {
             return instance?.scroll(forward) ?: false
         }
 
-        fun globalBack(
+        internal fun globalBack(
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
         ): Boolean {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.GLOBAL_NAVIGATION)) return false
             return instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
         }
 
-        fun globalHome(
+        internal fun globalHome(
             origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
         ): Boolean {
             if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.GLOBAL_NAVIGATION)) return false
