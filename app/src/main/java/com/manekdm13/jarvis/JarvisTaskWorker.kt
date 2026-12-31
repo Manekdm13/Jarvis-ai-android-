@@ -269,11 +269,11 @@ internal class JarvisTaskWorker(
                         ".example", ".lan", ".home", ".corp", ".private",
                         ".intranet", ".home.arpa", ".onion"
                     ).any(host::endsWith)
-                    val ipv4Literal = Regex("""\d{1,3}(?:\.\d{1,3}){3}""").matches(host)
+                    val numericHost = Regex("""[0-9.]+""").matches(host)
                     it.scheme.equals("https", true) &&
                         host.isNotBlank() && !host.endsWith(".") && host.contains(".") &&
                         !host.contains(":") && host != "localhost" && !restrictedSuffix &&
-                        !ipv4Literal && it.userInfo == null &&
+                        !numericHost && it.userInfo == null &&
                         (it.port == -1 || it.port == 443)
                 }?.toASCIIString()
         }
