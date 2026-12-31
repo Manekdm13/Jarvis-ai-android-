@@ -4,6 +4,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import java.security.KeyStore
 import org.junit.Test
 import java.util.UUID
 
@@ -22,6 +24,27 @@ class JarvisEncryptedPreferencesTest {
         assertFalse(raw.contains("approved private work"))
         assertEquals(secret, JarvisEncryptedPreferences(context, name, alias)
             .getString("mission_payload", null))
+    }
+
+    @Test
+    fun missingKeystoreKeyDoesNotCreateReplacementOrDestroyCiphertext() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "jarvis_missing_key_test_" + UUID.randomUUID()
+        val alias = "jarvis_missing_key_test_" + UUID.randomUUID().toString().replace("-", "")
+        val preferences = context.getSharedPreferences(name, 0)
+        val store = JarvisEncryptedPreferences(context, name, alias)
+        assertTrue(store.putStrings(mapOf("mission_payload" to "keep this encrypted data")))
+        val originalCiphertext = preferences.getString("mission_payload", null)
+
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        keyStore.deleteEntry(alias)
+
+        assertThrows(IllegalStateException::class.java) {
+            JarvisEncryptedPreferences(context, name, alias).getString("mission_payload", null)
+        }
+        assertEquals(originalCiphertext, preferences.getString("mission_payload", null))
+        assertFalse(keyStore.containsAlias(alias))
+        preferences.edit().clear().commit()
     }
 
     @Test
