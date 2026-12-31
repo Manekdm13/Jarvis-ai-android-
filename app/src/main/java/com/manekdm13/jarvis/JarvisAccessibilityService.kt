@@ -18,10 +18,17 @@ import java.util.ArrayDeque
 
 /** User-enabled bridge for explicit, user-directed Android UI assistance. */
 class JarvisAccessibilityService : AccessibilityService() {
+    private var dismissPendingApproval: (() -> Unit)? = null
+
     override fun onServiceConnected() { super.onServiceConnected(); instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = Unit
-    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    override fun onDestroy() {
+        dismissPendingApproval?.invoke()
+        dismissPendingApproval = null
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
 
     fun readVisibleScreen(): String {
         val root = rootInActiveWindow ?: return "No accessible screen is currently available."
@@ -81,8 +88,10 @@ class JarvisAccessibilityService : AccessibilityService() {
     /** Shows a touchable but non-focusable approval surface over the target app. */
     private fun showTextEntryApproval(text: String, expectedTarget: AccessibilityNodeInfo, onResult: (Boolean?) -> Unit): Boolean {
         if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
+        dismissPendingApproval?.invoke()
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
         var finished = false
+        lateinit var dismiss: () -> Unit
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(16))
@@ -129,6 +138,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         fun finish(approved: Boolean) {
             if (finished) return
             finished = true
+            if (dismissPendingApproval === dismiss) dismissPendingApproval = null
             runCatching { manager.removeView(overlay) }
             // Removing the non-focusable overlay leaves the underlying app's input focus intact.
             try {
@@ -137,6 +147,8 @@ class JarvisAccessibilityService : AccessibilityService() {
                 expectedTarget.recycle()
             }
         }
+        dismiss = { finish(false) }
+        dismissPendingApproval = dismiss
         val deny = Button(this).apply {
             this.text = "Deny"
             setOnClickListener { finish(false) }
@@ -167,6 +179,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             manager.addView(overlay, params)
             true
         } catch (_: Exception) {
+            if (dismissPendingApproval === dismiss) dismissPendingApproval = null
             expectedTarget.recycle()
             false
         }
