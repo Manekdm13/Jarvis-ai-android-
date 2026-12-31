@@ -340,8 +340,9 @@ class MainActivity : ComponentActivity() {
             OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language) &&
                 voice.locale?.language == preferredLanguage
         }
-        val savedVoice = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-            .getString("device_tts_voice", null)
+        val savedVoice = runCatching {
+            getSharedPreferences("jarvis_settings", MODE_PRIVATE).readStringOrThrow("device_tts_voice")
+        }.getOrNull()
         val selected = localVoices.firstOrNull { it.name == savedVoice }
             ?: localVoices.firstOrNull { it.name == engine.voice?.name }
             ?: localVoices.maxByOrNull { it.quality }
