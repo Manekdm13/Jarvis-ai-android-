@@ -273,7 +273,9 @@ internal object JarvisAccessibilityTapResolver {
                 if (exactLabelMatch && matchedNode.isVisibleToUser && matchedNode.isEnabled) {
                     var clickableAncestor: AccessibilityNodeInfo? = matchedNode
                     while (clickableAncestor != null && !clickableAncestor.isClickable) {
-                        clickableAncestor = clickableAncestor.parent?.also(ownedNodes::add)
+                        val parent = clickableAncestor.parent
+                        if (parent != null) ownedNodes.add(parent)
+                        clickableAncestor = parent
                     }
                     val actionTarget = clickableAncestor
                     if (actionTarget != null &&
