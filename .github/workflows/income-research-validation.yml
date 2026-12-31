@@ -37,7 +37,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Worker dependencies from the committed lockfile
+      - name: Bootstrap lockfile only if the owner lockfile commit has not landed yet
+        run: |
+          if [ ! -f package-lock.json ]; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          fi
+      - name: Install Worker dependencies from the lockfile
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit locked Worker dependencies
         run: npm audit --audit-level=high
