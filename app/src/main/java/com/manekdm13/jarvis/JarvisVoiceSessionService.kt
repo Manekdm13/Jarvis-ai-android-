@@ -47,10 +47,19 @@ class JarvisVoiceSessionService : Service() {
             !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO")) &&
             restartGate.isActive
         ) {
-            handler.post {
-                publishError("A network-disabled AI mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
-                stopSession()
+            val stopForOfflinePolicy = Runnable {
+                // Re-read the persisted value to avoid stopping a session after a
+                // rapid mode change back to AUTO/ONLINE_ONLY. If Offline-only
+                // remains selected, stop on the main thread immediately.
+                if (restartGate.isActive &&
+                    !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                ) {
+                    publishError("A network-disabled AI mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
+                    stopSession()
+                }
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) stopForOfflinePolicy.run()
+            else handler.post(stopForOfflinePolicy)
         }
     }
 
