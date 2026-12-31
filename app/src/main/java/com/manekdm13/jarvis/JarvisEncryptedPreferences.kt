@@ -52,37 +52,37 @@ internal class JarvisEncryptedPreferences(
         stored
     }
 
-    fun putStrings(values: Map<String, String>): Boolean {
-        if (values.isEmpty()) return true
+    fun putStrings(values: Map<String, String>): Boolean = synchronized(preferences) {
+        if (values.isEmpty()) return@synchronized true
         try {
+            values.keys.forEach { require(it.isNotBlank()) }
             if (preferences.all.values.any { it is String && it.startsWith(PREFIX) }) getExistingKey()
             values.keys.filter(preferences::contains).forEach { key -> getString(key, null) }
         } catch (_: Exception) {
-            return false
+            return@synchronized false
         }
         val editor = preferences.edit()
         values.forEach { (key, value) ->
-            require(key.isNotBlank())
             editor.putString(key, PREFIX + encrypt(key, value))
         }
-        return editor.commit()
+        editor.commit()
     }
 
-    fun allStringEntries(): Map<String, String> {
-        return preferences.all.keys.mapNotNull { key ->
+    fun allStringEntries(): Map<String, String> = synchronized(preferences) {
+        preferences.all.keys.mapNotNull { key ->
             getString(key, null)?.let { key to it }
         }.toMap()
     }
 
-    private fun migrateLegacyPlaintext() {
+    private fun migrateLegacyPlaintext() = synchronized(preferences) {
         val entries = preferences.all
         val hasEncryptedValues = entries.values.any { it is String && it.startsWith(PREFIX) }
-        if (hasEncryptedValues && runCatching { getExistingKey() }.isFailure) return
+        if (hasEncryptedValues && runCatching { getExistingKey() }.isFailure) return@synchronized
         val legacy = entries.entries.mapNotNull { entry ->
             val value = entry.value as? String ?: return@mapNotNull null
             if (value.startsWith(PREFIX)) null else entry.key to value
         }
-        if (legacy.isEmpty()) return
+        if (legacy.isEmpty()) return@synchronized
         try {
             val editor = preferences.edit()
             legacy.forEach { (key, value) -> editor.putString(key, PREFIX + encrypt(key, value)) }
