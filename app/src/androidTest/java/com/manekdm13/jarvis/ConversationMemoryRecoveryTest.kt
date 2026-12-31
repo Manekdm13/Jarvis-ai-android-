@@ -7,6 +7,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.KeyStore
+import java.util.UUID
 
 class ConversationMemoryRecoveryTest {
     private val context
@@ -53,4 +55,30 @@ class ConversationMemoryRecoveryTest {
             editor.commit()
         }
     }
+    @Test
+    fun saveWithoutPriorLoadCannotReplaceCiphertextAfterKeystoreKeyLoss() {
+        val preferencesName = "jarvis_conversation_key_loss_" + UUID.randomUUID()
+        val keyAlias = "jarvis_conversation_key_loss_" + UUID.randomUUID().toString().replace("-", "")
+        val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+        try {
+            val memory = ConversationMemory(context, preferencesName, keyAlias)
+            assertTrue(memory.save(listOf("original private history")))
+            val originalCiphertext = preferences.getString("conversation_ciphertext", null)
+            assertNotNull(originalCiphertext)
+
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+
+            val restored = ConversationMemory(context, preferencesName, keyAlias)
+            assertFalse("A save without load must not overwrite data encrypted by a missing key.",
+                restored.save(listOf("replacement history")))
+            assertNotNull(restored.loadError)
+            assertEquals(originalCiphertext, preferences.getString("conversation_ciphertext", null))
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            assertFalse(keyStore.containsAlias(keyAlias))
+        } finally {
+            preferences.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+        }
+    }
+
 }
