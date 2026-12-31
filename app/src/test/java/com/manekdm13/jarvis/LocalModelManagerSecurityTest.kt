@@ -12,6 +12,11 @@ class LocalModelManagerSecurityTest {
         assertTrue(LocalModelSecurity.isAllowedRedirectHost("huggingface.co"))
         assertTrue(LocalModelSecurity.isAllowedRedirectHost("cdn-lfs.huggingface.co"))
         assertTrue(LocalModelSecurity.isAllowedRedirectHost("cas-bridge.xethub.hf.co"))
+        assertTrue(LocalModelSecurity.isAllowedRedirectHost("cas-server.xethub.hf.co"))
+        assertFalse(LocalModelSecurity.isAllowedRedirectHost("user-content.huggingface.co"))
+        assertFalse(LocalModelSecurity.isAllowedRedirectHost("attacker.cdn-lfs.huggingface.co"))
+        assertFalse(LocalModelSecurity.isAllowedRedirectHost("anything.xethub.hf.co"))
+        assertFalse(LocalModelSecurity.isAllowedRedirectHost("huggingface.co.")) 
         assertFalse(LocalModelSecurity.isAllowedRedirectHost("huggingface.co.attacker.example"))
         assertFalse(LocalModelSecurity.isAllowedRedirectHost("attacker.example"))
         assertFalse(LocalModelSecurity.isAllowedRedirectHost("xethub.hf.co.attacker.example"))
@@ -25,6 +30,8 @@ class LocalModelManagerSecurityTest {
         assertTrue(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co:443/model")))
         assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co:8443/model")))
         assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://huggingface.co.attacker.example/model")))
+        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://user-content.huggingface.co/model")))
+        assertFalse(LocalModelSecurity.isAllowedRedirectUri(URI("https://anything.xethub.hf.co/model")))
     }
 
     @Test fun verifiesStreamingSha256() {
@@ -37,6 +44,45 @@ class LocalModelManagerSecurityTest {
             )
         } finally {
             file.delete()
+        }
+    }
+
+    @Test fun atomicPromotionReplacesOnlyAfterACompleteTemporaryArtifactExists() {
+        val directory = createTempDir(prefix = "jarvis-model-promotion-")
+        val temporary = File(directory, "model.part")
+        val destination = File(directory, "model.litertlm")
+        try {
+            temporary.writeText("verified-new-model")
+            destination.writeText("previous-model")
+
+            LocalModelSecurity.promoteAtomically(temporary, destination)
+
+            assertEquals("verified-new-model", destination.readText())
+            assertFalse("Temporary artifact must be removed after promotion", temporary.exists())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun atomicPromotionRejectsFilesOutsideThePrivateModelDirectory() {
+        val sourceDirectory = createTempDir(prefix = "jarvis-model-source-")
+        val destinationDirectory = createTempDir(prefix = "jarvis-model-destination-")
+        val temporary = File(sourceDirectory, "model.part")
+        val destination = File(destinationDirectory, "model.litertlm")
+        try {
+            temporary.writeText("verified-model")
+            destination.writeText("previous-model")
+
+            val error = runCatching {
+                LocalModelSecurity.promoteAtomically(temporary, destination)
+            }.exceptionOrNull()
+
+            assertTrue(error is IllegalArgumentException)
+            assertEquals("previous-model", destination.readText())
+            assertEquals("verified-model", temporary.readText())
+        } finally {
+            sourceDirectory.deleteRecursively()
+            destinationDirectory.deleteRecursively()
         }
     }
 
