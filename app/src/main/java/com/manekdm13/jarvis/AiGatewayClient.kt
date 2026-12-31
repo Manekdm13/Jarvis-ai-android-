@@ -95,16 +95,11 @@ internal object AiGatewayClient {
         AiNetworkPolicy.requireOnlineAiEnabled(networkPolicyPreferences?.getString("ai_mode", "AUTO"))
     }
     private fun openTrackedConnection(url: URL, configure: HttpURLConnection.() -> Unit): HttpURLConnection {
-        val connection = connectionRegistry.open(
+        return connectionRegistry.open(
             connectionFactory = { url.openConnection() as HttpURLConnection },
-            ensureAllowed = { requireOnlineAiEnabled() }
+            ensureAllowed = { requireOnlineAiEnabled() },
+            configure = { it.configure() }
         )
-        return try {
-            connection.apply(configure)
-        } catch (error: Throwable) {
-            connectionRegistry.release(connection)
-            throw error
-        }
     }
 
     private fun releaseConnection(connection: HttpURLConnection) {
