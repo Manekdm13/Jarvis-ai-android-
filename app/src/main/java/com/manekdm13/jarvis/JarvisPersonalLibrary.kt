@@ -131,15 +131,17 @@ object JarvisPersonalLibrary {
             check(secure.putStrings(mapOf(LIBRARY_TREE_URI_KEY to uri.toString()))) {
                 "Could not securely save the library folder permission."
             }
-            check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
-                "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
-            }
+            // The encrypted replacement is now durable; release superseded grants
+            // before attempting legacy cleanup so a cleanup failure cannot leak them.
             previousUris.filter { it != uri }.forEach { previousUri ->
                 runCatching {
                     context.contentResolver.releasePersistableUriPermission(
                         previousUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                     )
                 }
+            }
+            check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
+                "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
             }
         } catch (error: Throwable) {
             val persisted = runCatching {
