@@ -98,7 +98,10 @@ internal object AiGatewayClient {
         return connectionRegistry.open(
             connectionFactory = { url.openConnection() as HttpURLConnection },
             ensureAllowed = { requireOnlineAiEnabled() },
-            configure = { it.configure() }
+            configure = {
+                it.instanceFollowRedirects = false
+                it.configure()
+            }
         )
     }
 
