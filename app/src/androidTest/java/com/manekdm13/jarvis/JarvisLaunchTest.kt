@@ -185,6 +185,28 @@ class JarvisLaunchTest {
     }
 
     @Test
+    fun encryptedPreferencesFailClosedOnWrongStoredTypeAndPreserveValue() {
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = testContext.getSharedPreferences("jarvis_library_secure", Context.MODE_PRIVATE)
+        preferences.edit().clear().putInt("library_tree_uri", 42).commit()
+
+        val store = JarvisEncryptedPreferences(
+            testContext,
+            "jarvis_library_secure",
+            "jarvis_library_tree_uri_v1",
+        )
+        val failure = runCatching { store.getString("library_tree_uri", null) }.exceptionOrNull()
+
+        assertNotNull("Wrong-type secure preference must fail closed with a diagnostic", failure)
+        assertTrue(failure is IllegalStateException)
+        assertEquals(
+            "Wrong-type data must remain available for recovery",
+            42,
+            preferences.getInt("library_tree_uri", -1),
+        )
+    }
+
+    @Test
     fun legacyLibraryFolderUriMigratesToEncryptedPreferences() {
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         val legacy = testContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
