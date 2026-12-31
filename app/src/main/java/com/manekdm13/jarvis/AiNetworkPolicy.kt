@@ -1,6 +1,14 @@
 package com.manekdm13.jarvis
 
+import android.content.SharedPreferences
+
 internal object AiNetworkPolicy {
+    /** Missing mode keeps the legacy AUTO default; malformed stored types fail closed. */
+    fun readMode(preferences: SharedPreferences): String? {
+        if (!preferences.contains("ai_mode")) return null
+        return preferences.all["ai_mode"] as? String ?: "INVALID"
+    }
+
     fun isOnlineAiAllowed(mode: String?): Boolean = mode == null || mode == "AUTO" || mode == "ONLINE_ONLY"
 
     fun requireOnlineAiEnabled(mode: String?) {
