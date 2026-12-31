@@ -30,7 +30,7 @@ internal class UserProfileMemory(
         return try {
             // Include the preference read in the recovery boundary: SharedPreferences
             // throws ClassCastException if a damaged or migrated entry has the wrong type.
-            val encoded = preferences.getString(CIPHERTEXT_KEY, null) ?: return ""
+            val encoded = preferences.readStringOrThrow(CIPHERTEXT_KEY) ?: return ""
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
             require(packed.size > IV_LENGTH) { "Stored profile is incomplete" }
             val iv = packed.copyOfRange(0, IV_LENGTH)
