@@ -108,6 +108,9 @@ internal class LiteRtLocalAiProvider(
                     if (runtime.modelIntegrityVerified) LocalModelStatus.READY else LocalModelStatus.FAILED
                 throw cancelled
             } catch (error: OutOfMemoryError) {
+                // Native state after an allocation failure is not assumed reusable.
+                // Fail closed instead of risking a second OOM or unsafe native reuse.
+                runtime.nativeRuntimePoisoned = true
                 runtime.currentStatus = LocalModelStatus.FAILED
                 throw IllegalStateException(
                     "Android ran out of memory while running the offline model. Close memory-heavy apps and retry; no phone action was performed.",
