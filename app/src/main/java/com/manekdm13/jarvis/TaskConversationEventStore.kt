@@ -101,7 +101,7 @@ internal class TaskConversationEventStore(context: Context) {
         val packed = Base64.decode(value, Base64.NO_WRAP)
         require(packed.size > IV_LENGTH)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, packed.copyOfRange(0, IV_LENGTH)))
+        cipher.init(Cipher.DECRYPT_MODE, JarvisAndroidKeystore.requireExistingAesKey(KEY_ALIAS), GCMParameterSpec(TAG_LENGTH_BITS, packed.copyOfRange(0, IV_LENGTH)))
         return String(cipher.doFinal(packed.copyOfRange(IV_LENGTH, packed.size)), StandardCharsets.UTF_8)
     }
 
