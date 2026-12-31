@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   browserGuardrailsForUrl,
   installBrowserRequestPolicy,
+  isPublicIpAddress,
   isSafePublicBrowserUrl,
+  resolvesOnlyToPublicAddresses,
 } from "../src/browser_url_policy.ts";
 
 test("browser URL policy accepts only public HTTPS DNS names", () => {
@@ -28,6 +30,9 @@ test("browser URL policy accepts only public HTTPS DNS names", () => {
     "https://service.private/",
     "https://service.onion/",
     "https://127.0.0.1/",
+    "https://127.0.0.1.nip.io/",
+    "https://10.0.0.1.sslip.io/",
+    "https://127.0.0.1.localtest.me/",
     "https://10.0.0.1/",
     "https://192.168.1.1/",
     "https://169.254.169.254/",
@@ -42,6 +47,52 @@ test("browser URL policy accepts only public HTTPS DNS names", () => {
   ];
   for (const url of rejected) {
     assert.equal(isSafePublicBrowserUrl(url), false, url);
+  }
+});
+
+test("DNS address policy rejects private, special-purpose and non-global addresses", () => {
+  for (const address of [
+    "0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1", "169.254.169.254",
+    "172.16.0.1", "192.0.2.1", "192.168.1.1", "198.18.0.1", "224.0.0.1",
+    "::", "::1", "::ffff:127.0.0.1", "fc00::1", "fd12:3456::1",
+    "fe80::1", "ff02::1", "2001:db8::1", "2002:7f00:1::1", "64:ff9b::7f00:1",
+  ]) {
+    assert.equal(isPublicIpAddress(address), false, address);
+  }
+  for (const address of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "2001:4860:4860::8888"]) {
+    assert.equal(isPublicIpAddress(address), true, address);
+  }
+});
+
+test("DNS policy fails closed on private or missing answers", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      const type = url.searchParams.get("type");
+      const answer = type === "A"
+        ? [{ type: 1, data: "203.0.113.9" }]
+        : [];
+      return new Response(JSON.stringify({ Status: 0, Answer: answer }), {
+        status: 200,
+        headers: { "content-type": "application/dns-json" },
+      });
+    };
+    assert.equal(await resolvesOnlyToPublicAddresses("example.com"), false);
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      const type = url.searchParams.get("type");
+      const answer = type === "A"
+        ? [{ type: 1, data: "93.184.216.34" }]
+        : [{ type: 28, data: "2606:2800:220:1:248:1893:25c8:1946" }];
+      return new Response(JSON.stringify({ Status: 0, Answer: answer }), {
+        status: 200,
+        headers: { "content-type": "application/dns-json" },
+      });
+    };
+    assert.equal(await resolvesOnlyToPublicAddresses("example.com"), true);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
@@ -67,7 +118,7 @@ test("browser interception blocks unsafe redirect and subresource requests befor
       handler = callback;
     },
   };
-  await installBrowserRequestPolicy(page);
+  await installBrowserRequestPolicy(page, async hostname => hostname === "www.example.com");
   assert.equal(interceptionEnabled, true);
   assert.equal(serviceWorkersBypassed, true);
   assert.equal(typeof handler, "function");
@@ -96,6 +147,10 @@ test("browser interception blocks unsafe redirect and subresource requests befor
     aborted: true,
   });
   assert.deepEqual(await check("http://example.com/redirect"), {
+    continued: false,
+    aborted: true,
+  });
+  assert.deepEqual(await check("https://rebind.example.com/private"), {
     continued: false,
     aborted: true,
   });
