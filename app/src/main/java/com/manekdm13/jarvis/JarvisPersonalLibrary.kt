@@ -96,9 +96,10 @@ object JarvisPersonalLibrary {
                     val legacyUri = when (legacyValue) {
                         null -> null
                         is String -> Uri.parse(legacyValue)
-                        else -> throw IllegalStateException(
-                            "The legacy folder permission has an unexpected stored type. Original data was preserved."
-                        )
+                        else -> {
+                            folderStorageError = "The encrypted folder permission is usable, but a malformed legacy preference was preserved and could not be cleaned up."
+                            return Uri.parse(encryptedUri)
+                        }
                     }
                     if (!legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
                         folderStorageError = "The encrypted folder permission is available, but legacy plaintext cleanup is still blocked."
