@@ -61,6 +61,7 @@ internal class LiteRtLocalAiProvider(
     override val status: LocalModelStatus
         get() = when {
             runtime.nativeRuntimePoisoned -> LocalModelStatus.FAILED
+            runtime.providerLeases.isShutdownInProgress() -> LocalModelStatus.LOADING
             runtime.pendingConversation != null &&
                 runtime.pendingConversationCompletion?.isCompleted != true -> LocalModelStatus.BUSY
             runtime.currentStatus == LocalModelStatus.LOADING ||
@@ -77,6 +78,7 @@ internal class LiteRtLocalAiProvider(
             "Offline prompt is too long for the local model."
         }
 
+        providerLease.awaitReady()
         return runtime.operationLock.withLock {
             check(!providerLease.isReleased) { "This local AI provider lifecycle has been shut down." }
             requireLocalAiEnabled()
