@@ -124,7 +124,7 @@ export async function resolvesOnlyToPublicAddresses(hostname: string): Promise<b
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3_000);
   try {
-    const payloads = await Promise.all(["A", "AAAA"].map(async type => {
+    const payloads = await Promise.all(["A", "AAAA", "HTTPS"].map(async type => {
       const query = new URL(endpoint);
       query.searchParams.set("name", hostname);
       query.searchParams.set("type", type);
