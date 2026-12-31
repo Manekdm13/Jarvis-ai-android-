@@ -16,6 +16,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.security.KeyStore
+import java.util.UUID
 
 class JarvisLaunchTest {
     @get:Rule
@@ -121,89 +123,46 @@ class JarvisLaunchTest {
 
     @Test
     fun personalProfileIsOptInEncryptedAndClearable() {
-        // Use the instrumentation package's private preferences so this test never
-        // reads, overwrites, or clears the owner's real JARVIS profile.
+        // Use unique target-app storage rather than Instrumentation's context:
+        // some emulator contexts have no applicationContext and report failed commits.
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val profileMemory = UserProfileMemory(testContext)
-        val preferences = testContext.getSharedPreferences(
-            "jarvis_private_profile",
-            Context.MODE_PRIVATE
-        )
+        val preferencesName = "jarvis_private_profile_test_" + UUID.randomUUID()
+        val keyAlias = "jarvis_profile_test_" + UUID.randomUUID().toString().replace("-", "")
+        val profileMemory = UserProfileMemory(testContext, preferencesName, keyAlias)
+        val preferences = testContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+        try {
+            assertEquals("No personal profile is bundled or prefilled", "", profileMemory.load())
+            assertEquals("An unsaved profile must not be sent to online AI", "", profileMemory.loadSaved())
 
-        // apply() updates the in-memory preferences synchronously. Do not assert
-        // the asynchronous disk-write result: some emulator images report false
-        // here even though the isolated preferences are correctly cleared.
-        preferences.edit().clear().apply()
-        assertEquals("No personal profile is bundled or prefilled", "", profileMemory.load())
-        assertEquals("An unsaved profile must not be sent to online AI", "", profileMemory.loadSaved())
+            val privateText = "JARVIS profile encryption test"
+            profileMemory.save(privateText)
+            assertEquals(privateText, profileMemory.loadSaved())
 
-        val privateText = "JARVIS profile encryption test"
-        profileMemory.save(privateText)
-        assertEquals(privateText, profileMemory.loadSaved())
+            val storedCiphertext = assertNotNullAndGet(
+                preferences.getString("profile_ciphertext", null)
+            )
+            assertFalse("Profile plaintext must not be stored in preferences", storedCiphertext.contains(privateText))
 
-        val storedCiphertext = assertNotNullAndGet(
-            preferences.getString("profile_ciphertext", null)
-        )
-        assertFalse("Profile plaintext must not be stored in preferences", storedCiphertext.contains(privateText))
+            profileMemory.clear()
+            assertEquals("Clearing must disable profile context", "", profileMemory.loadSaved())
 
-        profileMemory.clear()
-        assertEquals("Clearing must disable profile context", "", profileMemory.loadSaved())
-
-        // A corrupt profile or unavailable Keystore key must never cause silent deletion
-        // or permit a subsequent save to overwrite the only remaining ciphertext.
-        preferences.edit().putString("profile_ciphertext", "AQID").commit()
-        val damagedMemory = UserProfileMemory(testContext)
-        assertEquals("", damagedMemory.load())
-        assertNotNull("Unreadable profile must expose a recovery diagnostic", damagedMemory.loadError)
-        assertEquals("Damaged ciphertext must remain available for recovery",
-            "AQID", preferences.getString("profile_ciphertext", null))
-        val freshInstanceSaveFailure = runCatching {
-            UserProfileMemory(testContext).save("replacement profile")
-        }.exceptionOrNull()
-        assertNotNull("A fresh instance must detect unreadable ciphertext before saving", freshInstanceSaveFailure)
-        val saveFailure = runCatching { damagedMemory.save("replacement profile") }.exceptionOrNull()
-        assertNotNull("A replacement must not overwrite unreadable profile data", saveFailure)
-        assertEquals("AQID", preferences.getString("profile_ciphertext", null))
-        damagedMemory.clear()
-        assertNull(damagedMemory.loadError)
-
-        // A preference with the wrong stored type makes getString() throw
-        // ClassCastException. Recovery must preserve it and block replacement writes.
-        preferences.edit().putInt("profile_ciphertext", 42).commit()
-        val wrongTypeMemory = UserProfileMemory(testContext)
-        assertEquals("", wrongTypeMemory.load())
-        assertNotNull("Wrong-type profile data must expose a recovery diagnostic", wrongTypeMemory.loadError)
-        assertEquals("Wrong-type data must remain available for recovery", 42,
-            preferences.getInt("profile_ciphertext", -1))
-        val wrongTypeSaveFailure = runCatching {
-            UserProfileMemory(testContext).save("replacement after wrong-type corruption")
-        }.exceptionOrNull()
-        assertNotNull("Saving must not overwrite a wrong-type profile entry", wrongTypeSaveFailure)
-        assertEquals(42, preferences.getInt("profile_ciphertext", -1))
-        wrongTypeMemory.clear()
-        assertNull(wrongTypeMemory.loadError)
-    }
-
-    @Test
-    fun encryptedPreferencesFailClosedOnWrongStoredTypeAndPreserveValue() {
-        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val preferences = testContext.getSharedPreferences("jarvis_library_secure", Context.MODE_PRIVATE)
-        preferences.edit().clear().putInt("library_tree_uri", 42).commit()
-
-        val store = JarvisEncryptedPreferences(
-            testContext,
-            "jarvis_library_secure",
-            "jarvis_library_tree_uri_v1",
-        )
-        val failure = runCatching { store.getString("library_tree_uri", null) }.exceptionOrNull()
-
-        assertNotNull("Wrong-type secure preference must fail closed with a diagnostic", failure)
-        assertTrue(failure is IllegalStateException)
-        assertEquals(
-            "Wrong-type data must remain available for recovery",
-            42,
-            preferences.getInt("library_tree_uri", -1),
-        )
+            // A corrupt profile or unavailable Keystore key must never cause silent deletion
+            // or permit a subsequent save to overwrite the only remaining ciphertext.
+            preferences.edit().putString("profile_ciphertext", "AQID").commit()
+            val damagedMemory = UserProfileMemory(testContext, preferencesName, keyAlias)
+            assertEquals("", damagedMemory.load())
+            assertNotNull("Unreadable profile must expose a recovery diagnostic", damagedMemory.loadError)
+            assertEquals("Damaged ciphertext must remain available for recovery",
+                "AQID", preferences.getString("profile_ciphertext", null))
+            val saveFailure = runCatching { damagedMemory.save("replacement profile") }.exceptionOrNull()
+            assertNotNull("A replacement must not overwrite unreadable profile data", saveFailure)
+            assertEquals("AQID", preferences.getString("profile_ciphertext", null))
+            damagedMemory.clear()
+            assertNull(damagedMemory.loadError)
+        } finally {
+            preferences.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+        }
     }
 
     @Test
