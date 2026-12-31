@@ -47,6 +47,8 @@ jobs:
           retention-days: 1
       - name: Install Worker dependencies from the generated lockfile
         run: npm ci --no-audit --no-fund
+      - name: Audit locked Worker dependencies
+        run: npm audit --audit-level=high
       - name: Run all Worker tests
         run: npm test
       - name: Type-check Worker
