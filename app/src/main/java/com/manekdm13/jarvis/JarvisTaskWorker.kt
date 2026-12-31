@@ -189,9 +189,6 @@ internal class JarvisTaskWorker(
                 response.reply
             }
 
-            check(AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
-                "Offline-only mode was enabled while the background task was running. The cloud result was discarded and was not saved."
-            }
             publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS,
                 "The response has arrived. I'm saving the findings and checking that the task can be marked complete.")
             setProgress(Data.Builder()
@@ -199,6 +196,12 @@ internal class JarvisTaskWorker(
                 .putString(KEY_STATUS, "Saving task results")
                 .build())
 
+            // Keep the policy check adjacent to the only durable result write.
+            // If Offline-only is selected while the cloud result is being prepared,
+            // discard it before the task can be marked complete.
+            check(AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                "Offline-only mode was enabled while the background task was running. The cloud result was discarded and was not saved."
+            }
             val completed = engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
             if (completed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.COMPLETED,
                 "The background task is complete. Here are the findings:\n\n" + result.take(MAX_STORED_RESULT_CHARS))
