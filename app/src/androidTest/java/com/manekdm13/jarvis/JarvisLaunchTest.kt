@@ -3,6 +3,8 @@ package com.manekdm13.jarvis
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +31,7 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("Chat").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Message your assistant…").assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
         composeRule.onNodeWithText("Send  ➤").assertIsDisplayed()
         composeRule.onNodeWithText("Voice chat", substring = true).assertIsDisplayed()
     }
