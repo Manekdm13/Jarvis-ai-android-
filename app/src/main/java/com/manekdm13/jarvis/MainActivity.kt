@@ -153,7 +153,7 @@ class MainActivity : ComponentActivity() {
     /** Recover queued Termux missions whenever the app returns to the foreground. */
     private fun reconcileRemoteDispatches() {
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val gateway = settings.getString("ai_gateway_url", null)
+        val gateway = runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull()
             ?.takeIf { it.startsWith("https://") }
             ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
         synchronized(this) {
@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
                 engine.language = Locale.US
                 // Prefer the best installed English voice; the online natural voice is used when available.
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                val savedVoice = preferences.getString("device_tts_voice", null)
+                val savedVoice = runCatching { preferences.readStringOrThrow("device_tts_voice") }.getOrNull()
                 val englishVoices = engine.voices.orEmpty().filter { it.locale?.language == "en" }
                 val selected = englishVoices.firstOrNull { it.name == savedVoice }
                     ?: englishVoices.maxByOrNull { voice ->
@@ -296,11 +296,13 @@ class MainActivity : ComponentActivity() {
         cloudAudioTrack = null
         cloudPlaybackActive = false
         Thread {
-            val gateway = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                .getString("ai_gateway_url", null)
+            val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            val gateway = runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull()
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("jarvis_voice", "Achird") ?: "Achird") }.getOrNull()
+            val voice = runCatching { settings.readStringOrThrow("jarvis_voice") }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: "Achird"
+            val cloudAudio = runCatching { AiGatewayClient.synthesizeSpeech(gateway, text, voice) }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
                 val pcm = cloudAudio.first
@@ -481,16 +483,22 @@ private fun JarvisApp(
     }
     var gatewayUrl by remember {
         mutableStateOf(
-            settings.getString("ai_gateway_url", null)?.takeIf { it.isNotBlank() }
+            runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
     var voiceChoice by remember {
-        val savedVoice = settings.getString("jarvis_voice", null)
+        val savedVoiceResult = runCatching { settings.readStringOrThrow("jarvis_voice") }
+        val savedVoice = savedVoiceResult.getOrNull()
+        // Do not overwrite a malformed stored value while applying the friendly default.
+        val malformedSavedVoice = settings.contains("jarvis_voice") && savedVoiceResult.isFailure
         // Achird is the friendly natural default; preserve any other explicit user choice.
         val initialVoice = if (savedVoice == null || savedVoice == "Aoede") "Achird" else savedVoice
-        if (initialVoice != savedVoice) settings.edit().putString("jarvis_voice", initialVoice).apply()
+        if (!malformedSavedVoice && initialVoice != savedVoice) {
+            settings.edit().putString("jarvis_voice", initialVoice).apply()
+        }
         mutableStateOf(initialVoice)
     }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
