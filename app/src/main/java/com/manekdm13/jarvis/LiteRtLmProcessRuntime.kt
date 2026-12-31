@@ -18,23 +18,22 @@ internal class LiteRtLmProviderLeaseRegistry {
     private var activeProviders = 0
     private var shutdownPending = false
     private var shutdownInProgress = false
+    private var shutdownCompletion: CompletableDeferred<Unit>? = null
 
     fun acquire(): Lease = synchronized(lock) {
-        // Engine.close() runs outside this monitor. Do not hand a new Activity a
-        // provider while the final lease is actively disposing that same Engine.
-        while (shutdownInProgress) {
-            try {
-                (lock as java.lang.Object).wait()
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IllegalStateException(
-                    "JARVIS was interrupted while waiting for offline runtime cleanup.",
-                    interrupted
-                )
-            }
-        }
+        // Acquiring a UI lease is non-blocking. The provider suspends before native
+        // use if a previous generation is still closing its Engine.
         activeProviders++
         Lease(this)
+    }
+
+    fun isShutdownInProgress(): Boolean = synchronized(lock) { shutdownInProgress }
+
+    private suspend fun awaitReady(lease: Lease) {
+        check(!lease.isReleased) { "This local AI provider lifecycle has been shut down." }
+        val completion = synchronized(lock) { shutdownCompletion }
+        completion?.await()
+        check(!lease.isReleased) { "This local AI provider lifecycle has been shut down." }
     }
 
     private fun release(lease: Lease): Boolean = synchronized(lock) {
@@ -62,23 +61,29 @@ internal class LiteRtLmProviderLeaseRegistry {
         shutdownPending = false
         if (activeProviders != 0) return@synchronized false
         shutdownInProgress = true
+        shutdownCompletion = CompletableDeferred()
         true
     }
 
-    private fun finishShutdown(committed: Boolean) = synchronized(lock) {
-        if (committed) {
-            check(shutdownInProgress) { "LiteRT shutdown permit state became inconsistent." }
-            shutdownInProgress = false
-        } else {
-            shutdownPending = false
+    private fun finishShutdown(committed: Boolean) {
+        val completion = synchronized(lock) {
+            if (committed) {
+                check(shutdownInProgress) { "LiteRT shutdown permit state became inconsistent." }
+                shutdownInProgress = false
+                shutdownCompletion.also { shutdownCompletion = null }
+            } else {
+                shutdownPending = false
+                null
+            }
         }
-        (lock as java.lang.Object).notifyAll()
+        completion?.complete(Unit)
     }
 
     class Lease internal constructor(private val registry: LiteRtLmProviderLeaseRegistry) {
         internal var released = false
         fun release(): Boolean = registry.release(this)
         fun beginShutdown(): ShutdownPermit? = registry.beginShutdown(this)
+        suspend fun awaitReady() = registry.awaitReady(this)
         val isReleased: Boolean get() = synchronized(registry.lock) { released }
     }
 
