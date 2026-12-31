@@ -266,7 +266,8 @@ internal class JarvisTaskWorker(
                     val host = it.host?.lowercase(java.util.Locale.ROOT).orEmpty()
                     val restrictedSuffix = listOf(
                         ".localhost", ".local", ".internal", ".test", ".invalid",
-                        ".example", ".lan", ".home.arpa", ".onion"
+                        ".example", ".lan", ".home", ".corp", ".private",
+                        ".intranet", ".home.arpa", ".onion"
                     ).any(host::endsWith)
                     val ipv4Literal = Regex("""\d{1,3}(?:\.\d{1,3}){3}""").matches(host)
                     it.scheme.equals("https", true) &&
