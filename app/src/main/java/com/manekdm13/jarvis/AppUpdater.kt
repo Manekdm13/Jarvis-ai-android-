@@ -182,6 +182,12 @@ object AppUpdater {
                 verifyApkIdentityAndSigner(context, destination, update.versionName)
 
                 withContext(Dispatchers.Main) {
+                    // Close the race where Offline-only is selected while hashing or
+                    // inspecting the APK after the download has already completed.
+                    check(!offlineModeCancelled.get()) {
+                        "Offline-only mode was enabled. JARVIS cancelled the update before opening the installer."
+                    }
+                    requireOnlineAiEnabled(context)
                     val installIntent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(apkUri, "application/vnd.android.package-archive")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
