@@ -148,6 +148,7 @@ internal class JarvisDevicePairingClient(context: Context) {
      * exact owner approval before running any guest.
      */
     fun dedicatedHostReadiness(baseUrl: String): JSONObject {
+        requireOnlineAiEnabled()
         val path = "/v1/missions/host/status"
         val body = JSONObject()
         val base = baseUrl.trim().trimEnd('/')
@@ -240,6 +241,7 @@ internal class JarvisDevicePairingClient(context: Context) {
 
     /** Read queue state for either the paired Termux identity or the separate host identity. */
     private fun taskStatusForDevice(baseUrl: String, taskId: String, deviceId: String): JSONObject {
+        requireOnlineAiEnabled()
         require(taskId.isNotBlank() && taskId.length <= 80) { "Invalid task ID." }
         require(deviceId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid device ID." }
         val keyPair = getOrCreateKeyPair(deviceId)
@@ -439,6 +441,12 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
     }
 
+    private fun requireOnlineAiEnabled() {
+        val mode = app.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+            .getString("ai_mode", "AUTO")
+        AiNetworkPolicy.requireOnlineAiEnabled(mode)
+    }
+
     private fun getOrCreateKeyPair(deviceId: String): java.security.KeyPair {
         val alias = aliasFor(deviceId)
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -462,6 +470,7 @@ internal class JarvisDevicePairingClient(context: Context) {
     }
 
     private fun post(baseUrl: String, path: String, body: JSONObject): JSONObject {
+        requireOnlineAiEnabled()
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "JARVIS pairing requires an HTTPS gateway URL." }
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
