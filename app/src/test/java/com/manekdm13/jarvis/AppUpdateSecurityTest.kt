@@ -12,6 +12,11 @@ class AppUpdateSecurityTest {
     @Test
     fun acceptsOnlyBoundedSemanticVersionTriples() {
         assertTrue(AppUpdateSecurity.isValidVersion("0.3.4"))
+        assertTrue(AppUpdateSecurity.isValidVersion("9999.99.99"))
+        assertFalse(AppUpdateSecurity.isValidVersion("10000.0.0"))
+        assertFalse(AppUpdateSecurity.isValidVersion("0.100.0"))
+        assertFalse(AppUpdateSecurity.isValidVersion("0.0.100"))
+        assertFalse(AppUpdateSecurity.isValidVersion("01.3.4"))
         assertFalse(AppUpdateSecurity.isValidVersion("latest"))
         assertFalse(AppUpdateSecurity.isValidVersion("../0.3.4"))
         assertFalse(AppUpdateSecurity.isValidVersion("0.3"))
