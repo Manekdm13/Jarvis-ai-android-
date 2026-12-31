@@ -112,8 +112,10 @@ object JarvisPersonalLibrary {
         }
         val secure = secureFolderPreferences(context)
         val legacy = context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE)
-        val previousUri = secure.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse)
-            ?: legacy.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse)
+        val previousUris = listOfNotNull(
+            secure.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse),
+            legacy.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse),
+        ).distinct()
         context.contentResolver.takePersistableUriPermission(
             uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
         )
@@ -124,7 +126,7 @@ object JarvisPersonalLibrary {
             check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
                 "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
             }
-            if (previousUri != null && previousUri != uri) {
+            previousUris.filter { it != uri }.forEach { previousUri ->
                 runCatching {
                     context.contentResolver.releasePersistableUriPermission(
                         previousUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
