@@ -237,7 +237,7 @@ test("browser research endpoint authenticates the paired Android device", async 
     body: JSON.stringify({ url: "file:///etc/passwd", goal: "Read this" })
     }), env());
   assert.equal(res.status, 400);
-  assert.match((await res.json()).error, /public HTTP or HTTPS/);
+  assert.match((await res.json()).error, /public HTTPS/);
 });
 
 test("paired-device chat returns a provider response without a shared bearer token", async () => {
