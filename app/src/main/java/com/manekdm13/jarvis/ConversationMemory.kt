@@ -19,11 +19,16 @@ import javax.crypto.spec.GCMParameterSpec
  * non-exportable, so the stored ciphertext cannot be read as plain text from
  * the app's private preferences.
  */
-internal class ConversationMemory(context: Context) {
+internal class ConversationMemory(
+    context: Context,
+    preferencesName: String = PREFERENCES_NAME,
+    private val keyAlias: String = KEY_ALIAS,
+) {
     var loadError: String? = null
         private set
 
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = (context.applicationContext ?: context)
+        .getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
     fun load(): List<String> {
         loadError = null
@@ -36,7 +41,7 @@ internal class ConversationMemory(context: Context) {
             val iv = packed.copyOfRange(0, IV_LENGTH)
             val ciphertext = packed.copyOfRange(IV_LENGTH, packed.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, JarvisAndroidKeystore.requireExistingAesKey(KEY_ALIAS), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, JarvisAndroidKeystore.requireExistingAesKey(keyAlias), GCMParameterSpec(TAG_LENGTH_BITS, iv))
 
             val json = String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
             val array = JSONArray(json)
@@ -52,7 +57,9 @@ internal class ConversationMemory(context: Context) {
     }
 
     fun save(messages: List<String>): Boolean {
-        // Do not overwrite an unreadable record with a new, incomplete history.
+        // Validate any existing ciphertext before allowing a write. This also
+        // protects callers that save before explicitly calling load().
+        if (loadError == null && preferences.contains(CIPHERTEXT_KEY)) load()
         if (loadError != null) return false
         return try {
             val array = JSONArray()
@@ -79,12 +86,12 @@ internal class ConversationMemory(context: Context) {
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        val existing = keyStore.getKey(keyAlias, null) as? SecretKey
         if (existing != null) return existing
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val specification = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
+            keyAlias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
