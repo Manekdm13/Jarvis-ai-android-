@@ -105,7 +105,7 @@ function isPublicIpv6Address(raw: string): boolean {
   // Exclude special-purpose/documentation/transition ranges within 2000::/3.
   if ((value >> 96n) === 0x20010db8n || // 2001:db8::/32 documentation
       (value >> 112n) === 0x2002n || // 2002::/16 6to4 transition
-      (value >> 108n) === 0x3fffn || // 3fff::/20 documentation
+      (value >> 108n) === 0x3fff0n || // 3fff::/20 documentation
       (value >> 105n) === (0x2001n << 7n)) return false; // 2001::/23 special-purpose
   return true;
 }
