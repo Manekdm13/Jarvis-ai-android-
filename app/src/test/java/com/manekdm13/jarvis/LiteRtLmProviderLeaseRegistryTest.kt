@@ -32,7 +32,10 @@ class LiteRtLmProviderLeaseRegistryTest {
 
         assertFalse(permit.commit())
         permit.finish()
-        assertFalse(replacement.beginShutdown()?.commit() ?: true)
+        val nextPermit = replacement.beginShutdown()
+        assertNotNull(nextPermit)
+        assertTrue(nextPermit!!.commit())
+        nextPermit.finish()
     }
 
     @Test
