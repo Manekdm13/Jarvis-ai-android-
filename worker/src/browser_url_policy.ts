@@ -125,26 +125,21 @@ export async function resolvesOnlyToPublicAddresses(hostname: string): Promise<b
     const endpoint = new URL("https://cloudflare-dns.com/dns-query");
     endpoint.searchParams.set("name", hostname);
     endpoint.searchParams.set("type", type);
-    let response: Response;
+    let payload: { Status?: number; Answer?: Array<{ type?: number; data?: string }> };
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 3_000);
     try {
-      response = await fetch(endpoint, {
+      const response = await fetch(endpoint, {
         headers: { Accept: "application/dns-json" },
         redirect: "error",
         signal: controller.signal,
       });
+      if (!response.ok) return false;
+      payload = await response.json() as typeof payload;
     } catch {
       return false;
     } finally {
       clearTimeout(timeoutId);
-    }
-    if (!response.ok) return false;
-    let payload: { Status?: number; Answer?: Array<{ type?: number; data?: string }> };
-    try {
-      payload = await response.json() as typeof payload;
-    } catch {
-      return false;
     }
     if (payload.Status !== 0) return false;
     for (const record of payload.Answer ?? []) {
