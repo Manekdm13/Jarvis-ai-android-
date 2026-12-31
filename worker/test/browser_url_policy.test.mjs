@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  browserGuardrailsForUrl,
   installBrowserRequestPolicy,
   isSafePublicBrowserUrl,
 } from "../src/browser_url_policy.ts";
@@ -39,6 +40,16 @@ test("browser URL policy accepts only public HTTPS DNS names", () => {
   for (const url of rejected) {
     assert.equal(isSafePublicBrowserUrl(url), false, url);
   }
+});
+
+test("Browser Run guardrails allow only the target hostname and its www alias", () => {
+  assert.deepEqual(browserGuardrailsForUrl("https://support.example.com/help"), {
+    allowedDomains: ["support.example.com", "www.support.example.com"],
+  });
+  assert.deepEqual(browserGuardrailsForUrl("https://www.example.com/help"), {
+    allowedDomains: ["www.example.com", "example.com"],
+  });
+  assert.throws(() => browserGuardrailsForUrl("http://example.com/"));
 });
 
 test("browser interception blocks unsafe redirect and subresource requests before navigation", async () => {
