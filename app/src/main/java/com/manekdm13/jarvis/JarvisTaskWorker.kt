@@ -265,7 +265,7 @@ internal class JarvisTaskWorker(
                 ?.takeIf {
                     it.scheme.equals("https", true) &&
                         !it.host.isNullOrBlank() && it.userInfo == null &&
-                        it.port in -1..443
+                        (it.port == -1 || it.port == 443)
                 }?.toASCIIString()
         }
 
