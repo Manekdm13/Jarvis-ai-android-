@@ -58,8 +58,9 @@ internal class VoiceEventInbox(
     }
 
     private fun loadForMutation(): List<TranscriptEvent> {
-        val encrypted = preferences.getString(KEY_CIPHERTEXT, null) ?: return emptyList()
         return try {
+            val encrypted = preferences.readStringPreservingType(KEY_CIPHERTEXT, null)
+                ?: return emptyList()
             decode(decrypt(encrypted))
         } catch (_: Exception) {
             loadError = "The encrypted voice inbox could not be opened. Pending transcripts were preserved."
