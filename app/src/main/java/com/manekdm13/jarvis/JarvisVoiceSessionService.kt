@@ -44,7 +44,7 @@ class JarvisVoiceSessionService : Service() {
     private val settings by lazy { getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE) }
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
         if (key == "ai_mode" &&
-            !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO")) &&
+            !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences)) &&
             restartGate.isActive
         ) {
             val stopForOfflinePolicy = Runnable {
@@ -52,7 +52,7 @@ class JarvisVoiceSessionService : Service() {
                 // rapid mode change back to AUTO/ONLINE_ONLY. If Offline-only
                 // remains selected, stop on the main thread immediately.
                 if (restartGate.isActive &&
-                    !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                    !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
                 ) {
                     publishError("A network-disabled AI mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
                     stopSession()
@@ -186,12 +186,12 @@ class JarvisVoiceSessionService : Service() {
 
     private fun startRecognition() {
         if (!restartGate.isActive || !audioFocusHeld || listening) return
-        val offlineOnly = VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(settings.getString("ai_mode", "AUTO"))
+        val offlineOnly = VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(AiNetworkPolicy.readMode(settings))
         val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
         val useOnDevice = runCatching {
             VoiceRecognitionPolicy.shouldUseOnDeviceRecognizer(
-                settings.getString("ai_mode", "AUTO"),
+                AiNetworkPolicy.readMode(settings),
                 Build.VERSION.SDK_INT,
                 onDeviceAvailable
             )
@@ -272,7 +272,7 @@ class JarvisVoiceSessionService : Service() {
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         publishError("Microphone permission was revoked.")
                         stopSession()
-                    } else if (VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(settings.getString("ai_mode", "AUTO"))) {
+                    } else if (VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(AiNetworkPolicy.readMode(settings))) {
                         publishError("On-device speech recognition failed (code $error). Check that an offline language pack is installed. No network recognition fallback was used.")
                         stopSession()
                     } else if (audioFocusHeld) {

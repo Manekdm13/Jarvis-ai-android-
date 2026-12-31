@@ -45,7 +45,7 @@ internal class LiteRtLocalAiProvider(
     private val providerLease = runtime.providerLeases.acquire()
     private val modeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == "ai_mode" &&
-            !AiNetworkPolicy.isLocalAiAllowed(prefs.getString("ai_mode", "AUTO"))
+            !AiNetworkPolicy.isLocalAiAllowed(AiNetworkPolicy.readMode(prefs))
         ) {
             // Native cancellation is serialized with Engine/Conversation access.
             runtime.cancellationScope.launch {
@@ -357,7 +357,7 @@ internal class LiteRtLocalAiProvider(
 
     private fun requireLocalAiEnabled() {
         check(!providerLease.isReleased) { "This local AI provider lifecycle has been shut down." }
-        AiNetworkPolicy.requireLocalAiEnabled(preferences.getString("ai_mode", "AUTO"))
+        AiNetworkPolicy.requireLocalAiEnabled(AiNetworkPolicy.readMode(preferences))
     }
 
     /**

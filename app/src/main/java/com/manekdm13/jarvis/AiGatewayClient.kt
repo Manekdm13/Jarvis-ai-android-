@@ -76,7 +76,7 @@ internal object AiGatewayClient {
     private val networkPolicyListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
             if (key == "ai_mode" &&
-                !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
+                !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences))
             ) {
                 connectionRegistry.abortAll()
             }
@@ -87,14 +87,14 @@ internal object AiGatewayClient {
         val preferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         networkPolicyPreferences = preferences
         preferences.registerOnSharedPreferenceChangeListener(networkPolicyListener)
-        if (!AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))) {
+        if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences))) {
             connectionRegistry.abortAll()
         }
     }
     private fun requireOnlineAiEnabled() {
         val preferences = networkPolicyPreferences
             ?: throw IllegalStateException("JARVIS network policy is not initialized; refusing gateway traffic.")
-        AiNetworkPolicy.requireOnlineAiEnabled(preferences.getString("ai_mode", "AUTO"))
+        AiNetworkPolicy.requireOnlineAiEnabled(AiNetworkPolicy.readMode(preferences))
     }
     private fun openTrackedConnection(url: URL, configure: HttpURLConnection.() -> Unit): HttpURLConnection {
         return connectionRegistry.open(

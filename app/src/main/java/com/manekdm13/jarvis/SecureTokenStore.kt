@@ -32,7 +32,7 @@ internal object SecureTokenStore {
         // A replacement must not destroy an existing token if its Keystore key
         // is missing or the ciphertext is corrupt. Clear explicitly to recover.
         if (prefs.contains(TOKEN)) {
-            decrypt(prefs.getString(TOKEN, null) ?: error("Stored gateway token has an unexpected type."), keyAlias)
+            decrypt(prefs.readStringOrThrow(TOKEN) ?: error("Stored gateway token has an unexpected type."), keyAlias)
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(keyAlias))
@@ -48,7 +48,7 @@ internal object SecureTokenStore {
         keyAlias: String = KEY_ALIAS,
     ): String {
         val prefs = (context.applicationContext ?: context).getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
-        val packed = prefs.getString(TOKEN, null) ?: return ""
+        val packed = prefs.readStringOrThrow(TOKEN) ?: return ""
         return decrypt(packed, keyAlias)
     }
 

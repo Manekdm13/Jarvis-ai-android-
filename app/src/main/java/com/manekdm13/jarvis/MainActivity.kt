@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
     private val aiModeListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
             if (key == "ai_mode" &&
-                !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
+                !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences))
             ) {
                 // Abort every registered HTTP request synchronously with the policy transition.
                 AiNetworkConnections.registry.abortAll()
@@ -185,10 +185,10 @@ class MainActivity : ComponentActivity() {
     /** Recover queued Termux missions whenever the app returns to the foreground. */
     private fun reconcileRemoteDispatches() {
         if (!AiNetworkPolicy.isOnlineAiAllowed(
-                getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("ai_mode", "AUTO")
+                AiNetworkPolicy.readMode(getSharedPreferences("jarvis_settings", MODE_PRIVATE))
             )) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val gateway = settings.getString("ai_gateway_url", null)
+        val gateway = runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull()
             ?.takeIf { it.startsWith("https://") }
             ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
         synchronized(this) {
@@ -278,9 +278,9 @@ class MainActivity : ComponentActivity() {
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-                val savedVoice = preferences.getString("device_tts_voice", null)
+                val savedVoice = runCatching { preferences.readStringOrThrow("device_tts_voice") }.getOrNull()
                 val availableVoices = engine.voices.orEmpty()
-                val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
+                val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences))
                 val selected = if (offlineOnly) {
                     // Do not even select a network-backed voice while Offline-only
                     // is active. If no local English/Urdu voice exists, speak()
@@ -355,7 +355,7 @@ class MainActivity : ComponentActivity() {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+        val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
         if (offlineOnly && !selectOfflineTtsVoice(text)) {
             Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
@@ -368,15 +368,19 @@ class MainActivity : ComponentActivity() {
         cloudAudioTrack = null
         cloudPlaybackActive = false
         Thread {
-            val gateway = settings.getString("ai_gateway_url", null)
+            val gateway = runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull()
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
             // Recheck immediately before opening a network request. The registry
             // checks again at connection creation to close the remaining race.
             val cloudAudio = if (
-                offlineOnly || !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                offlineOnly || !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
             ) null else runCatching {
-                AiGatewayClient.synthesizeSpeech(gateway, text, settings.getString("jarvis_voice", "Achird") ?: "Achird")
+                AiGatewayClient.synthesizeSpeech(
+                    gateway,
+                    text,
+                    runCatching { settings.readStringOrThrow("jarvis_voice") }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Achird"
+                )
             }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
             if (cloudAudio != null && cloudAudio.first.isNotEmpty()) {
@@ -410,7 +414,7 @@ class MainActivity : ComponentActivity() {
                     var modeAllowsCloudPlayback = false
                     val ownsPlayback = playbackGenerationGate.runIfCurrent(playbackToken) {
                         modeAllowsCloudPlayback =
-                            AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                            AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
                         if (modeAllowsCloudPlayback) {
                             cloudAudioTrack = track
                             cloudPlaybackActive = true
@@ -448,7 +452,7 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
-                val offlineNow = !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                val offlineNow = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
                 if (offlineNow && !selectOfflineTtsVoice(text)) {
                     localTtsPlaybackActive = false
                     Toast.makeText(
@@ -579,13 +583,15 @@ private fun JarvisApp(
     }
     var gatewayUrl by remember {
         mutableStateOf(
-            settings.getString("ai_gateway_url", null)?.takeIf { it.isNotBlank() }
-                ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+            runCatching { settings.readStringOrThrow("ai_gateway_url") }.fold(
+                onSuccess = { it?.takeIf(String::isNotBlank) ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev" },
+                onFailure = { "" }
+            )
         )
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
     var aiModeName by remember(settings) {
-        val saved = settings.getString("ai_mode", "AUTO")
+        val saved = AiNetworkPolicy.readMode(settings)
         mutableStateOf(
             if (saved == null) "AUTO"
             else saved.takeIf { it in setOf("AUTO", "ONLINE_ONLY", "OFFLINE_ONLY") } ?: "OFFLINE_ONLY"
@@ -616,7 +622,7 @@ private fun JarvisApp(
         }
     }
     var voiceChoice by remember {
-        val savedVoice = settings.getString("jarvis_voice", null)
+        val savedVoice = runCatching { settings.readStringOrThrow("jarvis_voice") }.getOrNull()
         // Achird is the friendly natural default; preserve any other explicit user choice.
         val initialVoice = if (savedVoice == null || savedVoice == "Aoede") "Achird" else savedVoice
         if (initialVoice != savedVoice) settings.edit().putString("jarvis_voice", initialVoice).apply()
@@ -1098,7 +1104,7 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             activeSectionId == "research" -> {
-                if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
                     record(question, "Offline-only mode is active. Web research is disabled and no browser or cloud AI request was made.")
                 } else if (gatewayUrl.isBlank()) {
                     record(question, "Web research is unavailable until an HTTPS AI gateway is configured.")
@@ -1124,7 +1130,7 @@ private fun JarvisApp(
                             } catch (error: Exception) {
                                 JarvisToolResult(ok = false, error = error.message ?: "Browser research failed.")
                             }
-                            val answer = if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                            val answer = if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
                                 "Offline-only mode was enabled while research was running. Cloud research evidence was discarded and was not added to conversation memory."
                             } else if (!result.ok) {
                                 "I couldn't complete live web research: ${result.error ?: "unknown browser error"}. I have not treated this as verified research."
@@ -1142,14 +1148,14 @@ private fun JarvisApp(
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                                    if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
                                         "Offline-only mode was enabled while research was running. Cloud research evidence was discarded."
                                     } else {
                                         "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\n\nRaw browser evidence:\n$evidence"
                                     }
                                 }
                             }
-                            val safeAnswer = if (AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                            val safeAnswer = if (AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
                                 answer
                             } else {
                                 "Offline-only mode was enabled while research was running. Cloud research output was discarded."
@@ -1232,7 +1238,7 @@ private fun JarvisApp(
                                 // A mode switch can race the final UI handoff after
                                 // the gateway has returned; discard cloud output if
                                 // Offline-only became active before the reply is used.
-                                AiNetworkPolicy.requireOnlineAiEnabled(settings.getString("ai_mode", "AUTO"))
+                                AiNetworkPolicy.requireOnlineAiEnabled(AiNetworkPolicy.readMode(settings))
                                 val assessment = response.capabilityAssessment
                                 val gaps = assessment?.optJSONArray("capabilityGaps")
                                 val reply = if (gaps != null && gaps.length() > 0) {
@@ -1250,7 +1256,7 @@ private fun JarvisApp(
                             // Re-read the persisted choice here: the user may have
                             // switched to Online-only while the gateway request was in flight.
                             val currentAiMode = runCatching {
-                                settings.getString("ai_mode", "AUTO")
+                                AiNetworkPolicy.readMode(settings)
                             }.getOrNull()
                             if (AiNetworkPolicy.isLocalAiAllowed(currentAiMode) && localModelVerified) {
                                 try {
@@ -1271,7 +1277,7 @@ private fun JarvisApp(
                         }
                         val safeAnswer = if (
                             answerCameFromCloud &&
-                            !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                            !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
                         ) {
                             "Offline-only mode was enabled before the cloud reply could be displayed. The cloud response was discarded."
                         } else {

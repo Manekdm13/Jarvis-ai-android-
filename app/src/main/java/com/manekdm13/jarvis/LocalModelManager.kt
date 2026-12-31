@@ -133,8 +133,9 @@ internal class LocalModelManager(context: Context) {
     }
 
     private fun requireOnlineAiEnabled() {
-        val mode = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-            .getString("ai_mode", "AUTO")
+        val mode = AiNetworkPolicy.readMode(
+            appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        )
         AiNetworkPolicy.requireOnlineAiEnabled(mode)
     }
 

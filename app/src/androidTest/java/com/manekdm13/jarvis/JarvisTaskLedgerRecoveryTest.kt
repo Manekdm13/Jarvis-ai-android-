@@ -5,7 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
+import java.security.KeyStore
+import java.util.UUID
 
 /**
  * Verifies durable task-state behavior across fresh engine instances.
@@ -15,16 +18,27 @@ import org.junit.Test
 class JarvisTaskLedgerRecoveryTest {
     private val context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val preferencesName = "jarvis_task_ledger_test_" + UUID.randomUUID()
+    private val keyAlias = "jarvis_task_ledger_test_" + UUID.randomUUID().toString().replace("-", "")
+
+    private fun engine() = JarvisTaskEngine(context, preferencesName, keyAlias)
+
+    @After
+    fun cleanIsolatedLedger() {
+        context.getSharedPreferences(preferencesName, android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+    }
 
     @Test
     fun startupRecoveryRefusesUnreadableLedgerAndPreservesOriginalData() {
-        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences(preferencesName, android.content.Context.MODE_PRIVATE)
         val encryptedOriginal = preferences.getString("tasks_ciphertext_v2", null)
         val legacyOriginal = preferences.getString("tasks_v1", null)
         val malformed = "[{}]"
         try {
             preferences.edit().remove("tasks_ciphertext_v2").putString("tasks_v1", malformed).commit()
-            val engine = JarvisTaskEngine(context)
+            val engine = engine()
             var blocked = false
             try {
                 recoverInterruptedTasks(context, engine) {
@@ -60,15 +74,47 @@ class JarvisTaskLedgerRecoveryTest {
     }
 
     @Test
+    fun wrongEncryptedPreferenceTypeIsReportedAndCannotBeOverwritten() {
+        val preferences = context.getSharedPreferences(preferencesName, android.content.Context.MODE_PRIVATE)
+        val original = preferences.all["tasks_ciphertext_v2"]
+        try {
+            assertTrue(preferences.edit().putInt("tasks_ciphertext_v2", 17).commit())
+            val engine = engine()
+            assertTrue(engine.load().isEmpty())
+            assertNotNull("Wrong preference type must be diagnosed", engine.loadError)
+            var blocked = false
+            try {
+                engine.create("Must not overwrite malformed typed data")
+            } catch (_: IllegalStateException) {
+                blocked = true
+            }
+            assertTrue("Mutations must fail closed for malformed preference types", blocked)
+            assertEquals(17, preferences.all["tasks_ciphertext_v2"])
+        } finally {
+            val editor = preferences.edit()
+            when (original) {
+                null -> editor.remove("tasks_ciphertext_v2")
+                is String -> editor.putString("tasks_ciphertext_v2", original)
+                is Int -> editor.putInt("tasks_ciphertext_v2", original)
+                is Long -> editor.putLong("tasks_ciphertext_v2", original)
+                is Boolean -> editor.putBoolean("tasks_ciphertext_v2", original)
+                is Float -> editor.putFloat("tasks_ciphertext_v2", original)
+                is Set<*> -> editor.putStringSet("tasks_ciphertext_v2", original.filterIsInstance<String>().toSet())
+            }
+            editor.commit()
+        }
+    }
+
+    @Test
     fun inProgressTaskCanBeRecoveredFromEncryptedLedgerByFreshEngine() {
-        val engine = JarvisTaskEngine(context)
+        val engine = engine()
         val task = engine.create("Research recovery test ${System.currentTimeMillis()}")
         try {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
             assertTrue("First worker claim should succeed", engine.claimForExecution(task.id))
 
             // Constructing a new engine forces a reload from persisted encrypted preferences.
-            val recoveredEngine = JarvisTaskEngine(context)
+            val recoveredEngine = engine()
             val recovered = recoveredEngine.load().firstOrNull { it.id == task.id }
             assertNotNull("Task must survive a fresh engine instance", recovered)
             assertEquals(JarvisTaskStatus.IN_PROGRESS, recovered?.status)
@@ -84,19 +130,19 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun sensitiveTaskRecoveryStillRequiresPersistedApproval() {
-        val engine = JarvisTaskEngine(context)
+        val engine = engine()
         val task = engine.create("Send an email recovery approval test")
         try {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
             assertFalse("Sensitive task must not run without approval",
                 engine.claimForExecution(task.id))
 
-            val afterCheckpoint = JarvisTaskEngine(context)
+            val afterCheckpoint = engine()
             assertEquals(JarvisTaskStatus.WAITING_FOR_APPROVAL,
                 afterCheckpoint.load().first { it.id == task.id }.status)
             assertNotNull(afterCheckpoint.approveForExecution(task.id))
 
-            val recoveredApproved = JarvisTaskEngine(context)
+            val recoveredApproved = engine()
             assertTrue("Persisted one-time approval should permit resumed task",
                 recoveredApproved.claimForExecution(task.id))
         } finally {
@@ -106,7 +152,7 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun expiredWorkerCannotFinishOrReleaseNewerWorkersLease() {
-        val engine = JarvisTaskEngine(context)
+        val engine = engine()
         val task = engine.create("Lease fencing stale worker test")
         try {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
@@ -121,7 +167,7 @@ class JarvisTaskLedgerRecoveryTest {
                 engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "stale", firstToken))
             assertTrue("Current worker can commit using its own lease",
                 engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "fresh", secondToken))
-            val saved = JarvisTaskEngine(context).load().first { it.id == task.id }
+            val saved = engine().load().first { it.id == task.id }
             assertEquals(JarvisTaskStatus.COMPLETED, saved.status)
             assertEquals("fresh", saved.notes)
         } finally {
@@ -131,7 +177,7 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun cancellationCannotBeOverwrittenByLateWorkerCompletion() {
-        val engine = JarvisTaskEngine(context)
+        val engine = engine()
         val task = engine.create("Cancellation race recovery test")
         try {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
@@ -140,7 +186,7 @@ class JarvisTaskLedgerRecoveryTest {
             assertFalse("Late completion must not overwrite cancellation",
                 engine.finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "late result"))
             assertEquals(JarvisTaskStatus.CANCELLED,
-                JarvisTaskEngine(context).load().first { it.id == task.id }.status)
+                engine().load().first { it.id == task.id }.status)
         } finally {
             engine.delete(task.id)
         }
@@ -148,7 +194,7 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun concurrentEngineInstancesCannotClaimTheSameTask() {
-        val engine = JarvisTaskEngine(context)
+        val engine = engine()
         val task = engine.create("Concurrent lease claim test")
         val start = java.util.concurrent.CountDownLatch(1)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
@@ -156,11 +202,11 @@ class JarvisTaskLedgerRecoveryTest {
             assertNotNull(engine.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS))
             val first = pool.submit<Boolean> {
                 start.await()
-                JarvisTaskEngine(context).claimForExecution(task.id)
+                engine().claimForExecution(task.id)
             }
             val second = pool.submit<Boolean> {
                 start.await()
-                JarvisTaskEngine(context).claimForExecution(task.id)
+                engine().claimForExecution(task.id)
             }
             start.countDown()
             val claims = listOf(first.get(10, java.util.concurrent.TimeUnit.SECONDS),
@@ -174,7 +220,7 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun concurrentEngineInstancesDoNotLoseTaskCreations() {
-        val setup = JarvisTaskEngine(context)
+        val setup = engine()
         val gate = java.util.concurrent.CountDownLatch(1)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
         val createdIds = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -182,13 +228,13 @@ class JarvisTaskLedgerRecoveryTest {
             val futures = (1..6).map { index ->
                 pool.submit {
                     gate.await()
-                    val created = JarvisTaskEngine(context).create("Concurrent creation $index")
+                    val created = engine().create("Concurrent creation $index")
                     createdIds += created.id
                 }
             }
             gate.countDown()
             futures.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
-            val persistedIds = JarvisTaskEngine(context).load().map { it.id }.toSet()
+            val persistedIds = engine().load().map { it.id }.toSet()
             assertEquals("Every concurrent creation must remain persisted", 6, createdIds.size)
             assertTrue("No task creation may be lost", persistedIds.containsAll(createdIds))
         } finally {
@@ -199,7 +245,7 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun concurrentCancellationAndCompletionCannotOverwriteTerminalState() {
-        val setup = JarvisTaskEngine(context)
+        val setup = engine()
         val task = setup.create("Concurrent terminal transition test")
         val gate = java.util.concurrent.CountDownLatch(1)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
@@ -207,16 +253,16 @@ class JarvisTaskLedgerRecoveryTest {
             setup.updateStatus(task.id, JarvisTaskStatus.IN_PROGRESS)
             val completion = pool.submit<Boolean> {
                 gate.await()
-                JarvisTaskEngine(context).finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "done")
+                engine().finishIfInProgress(task.id, JarvisTaskStatus.COMPLETED, "done")
             }
             val cancellation = pool.submit<JarvisTask?> {
                 gate.await()
-                JarvisTaskEngine(context).updateStatus(task.id, JarvisTaskStatus.CANCELLED, "cancelled")
+                engine().updateStatus(task.id, JarvisTaskStatus.CANCELLED, "cancelled")
             }
             gate.countDown()
             val completed = completion.get(10, java.util.concurrent.TimeUnit.SECONDS)
             val cancelled = cancellation.get(10, java.util.concurrent.TimeUnit.SECONDS)
-            val finalStatus = JarvisTaskEngine(context).load().first { it.id == task.id }.status
+            val finalStatus = engine().load().first { it.id == task.id }.status
             if (cancelled != null) {
                 assertEquals(JarvisTaskStatus.CANCELLED, finalStatus)
                 assertFalse("Completion must lose if cancellation committed first", completed)
@@ -232,12 +278,12 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun unreadableEncryptedLedgerIsPreservedAndWritesAreBlocked() {
-        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences(preferencesName, android.content.Context.MODE_PRIVATE)
         val original = preferences.getString("tasks_ciphertext_v2", null)
         val corruptValue = "not-a-valid-encrypted-ledger"
         try {
             assertTrue(preferences.edit().putString("tasks_ciphertext_v2", corruptValue).commit())
-            val damagedEngine = JarvisTaskEngine(context)
+            val damagedEngine = engine()
             assertTrue(damagedEngine.load().isEmpty())
             assertNotNull("Caller must be told recovery is needed", damagedEngine.loadError)
             assertEquals(corruptValue, preferences.getString("tasks_ciphertext_v2", null))
@@ -258,13 +304,13 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun structurallyInvalidLegacyRecordIsPreservedAndBlocksWrites() {
-        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences(preferencesName, android.content.Context.MODE_PRIVATE)
         val encryptedOriginal = preferences.getString("tasks_ciphertext_v2", null)
         val legacyOriginal = preferences.getString("tasks_v1", null)
         val malformedButValidJson = "[{}]"
         try {
             preferences.edit().remove("tasks_ciphertext_v2").putString("tasks_v1", malformedButValidJson).commit()
-            val engine = JarvisTaskEngine(context)
+            val engine = engine()
             assertTrue(engine.load().isEmpty())
             assertNotNull("Invalid task records must be reported, not silently skipped", engine.loadError)
             assertEquals(malformedButValidJson, preferences.getString("tasks_v1", null))
@@ -286,12 +332,12 @@ class JarvisTaskLedgerRecoveryTest {
 
     @Test
     fun unreadableLegacyLedgerIsNotDeletedDuringMigration() {
-        val preferences = context.getSharedPreferences("jarvis_task_ledger", android.content.Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences(preferencesName, android.content.Context.MODE_PRIVATE)
         val encryptedOriginal = preferences.getString("tasks_ciphertext_v2", null)
         val legacyOriginal = preferences.getString("tasks_v1", null)
         try {
             preferences.edit().remove("tasks_ciphertext_v2").putString("tasks_v1", "{broken-json").commit()
-            val engine = JarvisTaskEngine(context)
+            val engine = engine()
             assertTrue(engine.load().isEmpty())
             assertNotNull(engine.loadError)
             assertEquals("{broken-json", preferences.getString("tasks_v1", null))

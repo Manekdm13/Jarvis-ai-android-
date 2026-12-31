@@ -135,7 +135,7 @@ object AppUpdater {
             val modePreferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
             val offlineModeCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
             val modeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-                if (key == "ai_mode" && !AiNetworkPolicy.isOnlineAiAllowed(prefs.getString("ai_mode", "AUTO"))) {
+                if (key == "ai_mode" && !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(prefs))) {
                     offlineModeCancelled.set(true)
                     runCatching { manager.remove(downloadId) }
                 }
@@ -312,9 +312,8 @@ object AppUpdater {
     }
 
     private fun requireOnlineAiEnabled(context: Context) {
-        val mode = context.applicationContext
-            .getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-            .getString("ai_mode", "AUTO")
+        val mode = AiNetworkPolicy.readMode(context.applicationContext
+            .getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE))
         AiNetworkPolicy.requireOnlineAiEnabled(mode)
     }
 
