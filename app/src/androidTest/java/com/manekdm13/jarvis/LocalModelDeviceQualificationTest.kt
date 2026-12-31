@@ -73,7 +73,7 @@ class LocalModelDeviceQualificationTest {
             )
             assertTrue(
                 "The Urdu response must include Urdu script.",
-                urdu.any { it in '\\u0600'..'\\u06FF' }
+                urdu.any { it in '\u0600'..'\u06FF' }
             )
 
             val memoryAfter = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
