@@ -44,8 +44,9 @@ internal class JarvisSelfImprovementRunHistoryStore(context: Context) {
 
     fun loadAll(): List<JarvisImprovementEvent> = synchronized(LOCK) {
         loadError = null
-        val encrypted = preferences.getString(KEY_CIPHERTEXT, null) ?: return@synchronized emptyList()
         try {
+            val encrypted = preferences.readStringPreservingType(KEY_CIPHERTEXT, null)
+                ?: return@synchronized emptyList()
             decode(decrypt(encrypted))
         } catch (_: Exception) {
             loadError = "The encrypted self-improvement history could not be opened. Stored data was preserved."
