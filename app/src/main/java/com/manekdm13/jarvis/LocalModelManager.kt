@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -68,19 +69,28 @@ internal class LocalModelManager(context: Context) {
                     val digest = MessageDigest.getInstance("SHA-256")
                     var total = 0L
                     connection.inputStream.use { input ->
-                        temporary.outputStream().buffered(128 * 1024).use { output ->
-                            val buffer = ByteArray(128 * 1024)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                check(total <= MODEL_SIZE_BYTES) {
-                                    "The downloaded model exceeded its pinned size limit."
+                        FileOutputStream(temporary).use { fileOutput ->
+                            val output = fileOutput.buffered(128 * 1024)
+                            try {
+                                val buffer = ByteArray(128 * 1024)
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    check(total <= MODEL_SIZE_BYTES) {
+                                        "The downloaded model exceeded its pinned size limit."
+                                    }
+                                    digest.update(buffer, 0, count)
+                                    output.write(buffer, 0, count)
+                                    onProgress(total, MODEL_SIZE_BYTES)
                                 }
-                                digest.update(buffer, 0, count)
-                                output.write(buffer, 0, count)
-                                onProgress(total, MODEL_SIZE_BYTES)
+                                // Flush userspace buffers and ask the filesystem to
+                                // persist the verified bytes before the atomic rename.
+                                output.flush()
+                                fileOutput.fd.sync()
+                            } finally {
+                                output.close()
                             }
                         }
                     }
