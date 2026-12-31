@@ -99,13 +99,13 @@ class LocalModelManagerSecurityTest {
     }
 
     @Test fun modelArtifactIsPinnedToImmutableRevisionAndExpectedDigest() {
-        assertEquals(344_686_592L, LocalModelManager.MODEL_SIZE_BYTES)
+        assertEquals(343_490_560L, LocalModelManager.MODEL_SIZE_BYTES)
         assertEquals(
-            "96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9",
+            "bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0",
             LocalModelManager.MODEL_SHA256
         )
         assertEquals(
-            "e6bb3e4a1eb3f663153f0c1c12b735d64be657a7",
+            "8d42ab5f1db14cad987fac57aeb17d070f9e180d",
             LocalModelManager.MODEL_REVISION
         )
         assertTrue(LocalModelManager.MODEL_URL.contains(LocalModelManager.MODEL_REVISION))
