@@ -13,10 +13,22 @@ internal class AiConnectionRegistry {
 
     fun open(
         connectionFactory: () -> HttpURLConnection,
-        ensureAllowed: () -> Unit
+        ensureAllowed: () -> Unit,
+        configure: (HttpURLConnection) -> Unit = {}
     ): HttpURLConnection = synchronized(lock) {
         ensureAllowed()
-        connectionFactory().also { activeConnections.add(it) }
+        val connection = connectionFactory()
+        try {
+            configure(connection)
+            // Recheck while holding the same lock used by abortAll(). If policy changes
+            // after this point, abortAll() cannot miss the newly registered connection.
+            ensureAllowed()
+            activeConnections.add(connection)
+            connection
+        } catch (error: Throwable) {
+            runCatching { connection.disconnect() }
+            throw error
+        }
     }
 
     fun release(connection: HttpURLConnection) = synchronized(lock) {
