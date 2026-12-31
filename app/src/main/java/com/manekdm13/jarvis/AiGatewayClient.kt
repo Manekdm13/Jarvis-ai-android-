@@ -72,7 +72,7 @@ internal object AiGatewayClient {
     private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
     @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
     @Volatile private var networkPolicyPreferences: android.content.SharedPreferences? = null
-    private val connectionRegistry = AiConnectionRegistry()
+    private val connectionRegistry = AiNetworkConnections.registry
     private val networkPolicyListener =
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
             if (key == "ai_mode" &&
