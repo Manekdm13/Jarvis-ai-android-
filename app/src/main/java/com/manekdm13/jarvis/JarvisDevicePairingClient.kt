@@ -154,7 +154,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "Dedicated-host readiness requires an HTTPS gateway URL." }
         val signedHeaders = signGatewayRequest("POST", path, body.toString())
-        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(base + path)) {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -178,7 +178,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             }
             return result
         } finally {
-            connection.disconnect()
+            releaseTrackedConnection(connection)
         }
     }
 
@@ -259,7 +259,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             "&timestamp=$timestamp&nonce=$nonce&signature=${java.net.URLEncoder.encode(signature, "UTF-8")}"
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "JARVIS task status requires an HTTPS gateway URL." }
-        val connection = (URL("$base/v1/device/tasks/status?$query").openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL("$base/v1/device/tasks/status?$query")) {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -284,7 +284,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             }
             return result
         } finally {
-            connection.disconnect()
+            releaseTrackedConnection(connection)
         }
     }
 
@@ -441,6 +441,26 @@ internal class JarvisDevicePairingClient(context: Context) {
         }
     }
 
+    private fun openTrackedConnection(
+        url: URL,
+        configure: HttpURLConnection.() -> Unit
+    ): HttpURLConnection {
+        val connection = AiNetworkConnections.registry.open(
+            connectionFactory = { url.openConnection() as HttpURLConnection },
+            ensureAllowed = { requireOnlineAiEnabled() }
+        )
+        return try {
+            connection.apply(configure)
+        } catch (error: Throwable) {
+            AiNetworkConnections.registry.release(connection)
+            throw error
+        }
+    }
+
+    private fun releaseTrackedConnection(connection: HttpURLConnection) {
+        AiNetworkConnections.registry.release(connection)
+    }
+
     private fun requireOnlineAiEnabled() {
         val mode = app.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
             .getString("ai_mode", "AUTO")
@@ -494,7 +514,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             }
             return result
         } finally {
-            connection.disconnect()
+            releaseTrackedConnection(connection)
         }
     }
 
