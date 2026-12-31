@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -141,7 +143,8 @@ internal class LiteRtLocalAiProvider(
 
         runtime.activeConversation = conversation
         try {
-            suspendCancellableCoroutine<Unit> { continuation ->
+            withTimeout(MAX_INFERENCE_DURATION_MS) {
+                suspendCancellableCoroutine<Unit> { continuation ->
                 if (!continuation.isActive) {
                     callbackFinished.complete(Unit)
                     return@suspendCancellableCoroutine
@@ -183,6 +186,7 @@ internal class LiteRtLocalAiProvider(
                     callbackFinished.complete(Unit)
                     if (continuation.isActive) continuation.resumeWithException(error)
                 }
+                }
             }
 
             check(callbackFinished.isCompleted) {
@@ -210,6 +214,16 @@ internal class LiteRtLocalAiProvider(
                 runtime.pendingConversation = conversation
                 runtime.pendingConversationCompletion = callbackFinished
                 ownershipTransferred = true
+            }
+            if (cancelled is TimeoutCancellationException) {
+                throw IllegalStateException(
+                    if (completed) {
+                        "Offline inference exceeded the 180-second safety limit. Please shorten the request and try again."
+                    } else {
+                        "Offline inference timed out and native cancellation is not yet confirmed. JARVIS has retained the native session safely and will not start another turn until it stops."
+                    },
+                    cancelled
+                )
             }
             throw cancelled
         } finally {
@@ -370,6 +384,7 @@ internal class LiteRtLocalAiProvider(
         private const val MAX_OUTPUT_TOKENS = 1_024
         private const val MAX_THINKING_TOKENS = 512
         private const val CANCEL_WAIT_TIMEOUT_MS = 15_000L
+        private const val MAX_INFERENCE_DURATION_MS = 180_000L
         private const val SYSTEM_INSTRUCTION =
             "You are JARVIS, a private on-device assistant. Be accurate, concise, helpful, and honest about uncertainty. " +
                 "Do not claim to have used the internet or performed actions unless you actually did. " +
