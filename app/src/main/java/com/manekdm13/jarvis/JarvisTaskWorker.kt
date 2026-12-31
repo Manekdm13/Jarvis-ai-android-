@@ -268,7 +268,7 @@ internal class JarvisTaskWorker(
                         ".localhost", ".local", ".internal", ".test", ".invalid",
                         ".example", ".lan", ".home.arpa", ".onion"
                     ).any(host::endsWith)
-                    val ipv4Literal = Regex("""\\d{1,3}(?:\\.\\d{1,3}){3}""").matches(host)
+                    val ipv4Literal = Regex("""\d{1,3}(?:\.\d{1,3}){3}""").matches(host)
                     it.scheme.equals("https", true) &&
                         host.isNotBlank() && !host.endsWith(".") && host.contains(".") &&
                         !host.contains(":") && host != "localhost" && !restrictedSuffix &&
