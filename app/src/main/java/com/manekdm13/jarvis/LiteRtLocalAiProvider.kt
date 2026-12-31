@@ -355,7 +355,9 @@ internal class LiteRtLocalAiProvider(
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memoryInfo)
         check(LocalModelResourcePolicy.canInitialize(memoryInfo.availMem, memoryInfo.lowMemory)) {
-            runtime.currentStatus = LocalModelStatus.READY
+            // The model file may be verified, but no native Engine exists yet.
+            // Never expose READY when resource policy refused initialization.
+            runtime.currentStatus = LocalModelStatus.FAILED
             "JARVIS is protecting the phone from low-memory failure. Close other apps and retry offline AI when at least 2.75 GB of memory is available."
         }
 
