@@ -13,12 +13,20 @@ import com.google.ai.edge.litertlm.Role
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One lazily initialized native Engine, with an isolated short-lived Conversation per turn.
@@ -30,8 +38,16 @@ internal class LiteRtLocalAiProvider(
 ) : LocalAiProvider {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+    // LiteRT-LM's native Engine and Conversation are confined to one owner thread.
+    // A Mutex alone serializes calls but does not guarantee thread affinity.
+    private val nativeDispatcher = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "jarvis-litert-native").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+    private val nativeScope = CoroutineScope(SupervisorJob() + nativeDispatcher)
     private val inferenceMutex = Mutex()
+    private val shutdownStarted = AtomicBoolean(false)
     @Volatile private var currentStatus = LocalModelStatus.NOT_DOWNLOADED
+    @Volatile private var modelIntegrityVerified = false
     @Volatile private var activeConversation: Conversation? = null
     private var engine: Engine? = null
     private val modeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
@@ -51,12 +67,13 @@ internal class LiteRtLocalAiProvider(
     override val status: LocalModelStatus
         get() = when {
             currentStatus == LocalModelStatus.LOADING || currentStatus == LocalModelStatus.BUSY -> currentStatus
-            modelManager.isDownloaded() -> LocalModelStatus.READY
             currentStatus == LocalModelStatus.FAILED -> LocalModelStatus.FAILED
+            modelIntegrityVerified && modelManager.isDownloaded() -> LocalModelStatus.READY
             else -> LocalModelStatus.NOT_DOWNLOADED
         }
 
-    override suspend fun generate(prompt: String): String = withContext(Dispatchers.IO) {
+    override suspend fun generate(prompt: String): String = withContext(nativeDispatcher) {
+        check(!shutdownStarted.get()) { "The local AI provider has been shut down." }
         requireLocalAiEnabled()
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(prompt.length <= MAX_PROMPT_CHARS) { "Offline prompt is too long for the local model." }
@@ -80,7 +97,7 @@ internal class LiteRtLocalAiProvider(
                 // Conversation is being created.
                 requireLocalAiEnabled()
                 val answer = StringBuilder()
-                conversation.sendMessageStream(prompt).collect { message ->
+                conversation.sendMessageAsync(prompt).collect { message ->
                     if (isUserVisibleAnswer(message)) {
                         answer.append(message.toString())
                         check(answer.length <= MAX_OUTPUT_CHARS) {
@@ -100,12 +117,13 @@ internal class LiteRtLocalAiProvider(
             } finally {
                 activeConversation = null
                 turnConversation?.let { runCatching { it.close() } }
-                currentStatus = if (modelManager.isDownloaded()) LocalModelStatus.READY else LocalModelStatus.FAILED
+                currentStatus = if (modelIntegrityVerified) LocalModelStatus.READY else LocalModelStatus.NOT_DOWNLOADED
             }
         }
     }
 
     private fun requireLocalAiEnabled() {
+        check(!shutdownStarted.get()) { "The local AI provider has been shut down." }
         AiNetworkPolicy.requireLocalAiEnabled(preferences.getString("ai_mode", "AUTO"))
     }
 
@@ -113,7 +131,8 @@ internal class LiteRtLocalAiProvider(
         requireLocalAiEnabled()
         engine?.let { return it }
         currentStatus = LocalModelStatus.LOADING
-        check(modelManager.verifyInstalledModel()) {
+        modelIntegrityVerified = modelManager.verifyInstalledModel()
+        check(modelIntegrityVerified) {
             currentStatus = LocalModelStatus.NOT_DOWNLOADED
             "The offline model is missing or failed its SHA-256 integrity check. Download it again in Settings."
         }
@@ -142,7 +161,8 @@ internal class LiteRtLocalAiProvider(
             currentStatus = LocalModelStatus.READY
             return createdEngine
         } catch (error: Throwable) {
-            runCatching { createdEngine.close() }
+            // LiteRT-LM explicitly forbids closing an Engine whose initialize()
+            // failed. Never publish this instance; native cleanup is runtime-owned.
             currentStatus = LocalModelStatus.FAILED
             throw error
         }
@@ -155,13 +175,27 @@ internal class LiteRtLocalAiProvider(
         return channels.isEmpty() || channels.any { it.equals("final", true) || it.equals("answer", true) }
     }
 
-    suspend fun shutdown() = withContext(Dispatchers.IO) {
-        preferences.unregisterOnSharedPreferenceChangeListener(modeListener)
-        inferenceMutex.withLock {
-            runCatching { engine?.close() }
-            engine = null
-            currentStatus = if (modelManager.isDownloaded()) LocalModelStatus.READY else LocalModelStatus.NOT_DOWNLOADED
+    suspend fun shutdown() {
+        if (!shutdownStarted.compareAndSet(false, true)) return
+        // Queue cancellation on the same native owner before releasing resources.
+        nativeScope.launch {
+            activeConversation?.let { conversation -> runCatching { conversation.cancelProcess() } }
         }
+        withContext(NonCancellable + nativeDispatcher) {
+            preferences.unregisterOnSharedPreferenceChangeListener(modeListener)
+            inferenceMutex.withLock {
+                activeConversation?.let { conversation ->
+                    runCatching { conversation.cancelProcess() }
+                    runCatching { conversation.close() }
+                }
+                activeConversation = null
+                engine?.let { runCatching { it.close() } }
+                engine = null
+                currentStatus = if (modelIntegrityVerified) LocalModelStatus.READY else LocalModelStatus.NOT_DOWNLOADED
+            }
+        }
+        nativeScope.cancel()
+        nativeDispatcher.close()
     }
 
     companion object {
