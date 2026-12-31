@@ -407,6 +407,9 @@ class JarvisLaunchTest {
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://user:password@example.com/private"))
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://example.com:8443/private"))
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://192.168.1.1/private"))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://localhost/admin"))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://router.internal/admin"))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://example.com./path"))
     }
 
     private fun assertNotNullAndGet(value: String?): String {
