@@ -1,5 +1,9 @@
 import puppeteer from "@cloudflare/puppeteer";
-import { installBrowserRequestPolicy, isSafePublicBrowserUrl } from "./browser_url_policy.ts";
+import {
+  browserGuardrailsForUrl,
+  installBrowserRequestPolicy,
+  isSafePublicBrowserUrl,
+} from "./browser_url_policy.ts";
 import { createCanonicalMission, loadCanonicalMission, MissionContractError, type MissionCreateInput } from "./mission_lifecycle.ts";
 export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
@@ -74,7 +78,9 @@ async function searchPublicWeb(
   signal: AbortSignal,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
   if (!env.BROWSER) throw new Error("No web research provider is configured.");
-  const browser: any = await puppeteer.launch(env.BROWSER);
+  const browser: any = await puppeteer.launch(env.BROWSER, {
+    guardrails: { allowedDomains: ["google.com", "www.google.com"] },
+  });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
@@ -137,7 +143,9 @@ async function readPublicOfficialPage(
   if (!isSafePublicBrowserUrl(target.href)) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
-  const browser: any = await puppeteer.launch(env.BROWSER);
+  const browser: any = await puppeteer.launch(env.BROWSER, {
+    guardrails: browserGuardrailsForUrl(target.href),
+  });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
