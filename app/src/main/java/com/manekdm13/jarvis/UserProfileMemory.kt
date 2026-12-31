@@ -32,7 +32,7 @@ internal class UserProfileMemory(context: Context) {
             val iv = packed.copyOfRange(0, IV_LENGTH)
             val ciphertext = packed.copyOfRange(IV_LENGTH, packed.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, getExistingKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
             String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
         } catch (_: Exception) {
             // Keep the only stored copy. A missing Keystore key or damaged ciphertext
@@ -76,6 +76,14 @@ internal class UserProfileMemory(context: Context) {
             "Could not clear the saved profile from device storage."
         }
         loadError = null
+    }
+
+    private fun getExistingKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            ?: throw IllegalStateException(
+                "The saved-profile encryption key is missing. Existing ciphertext was preserved."
+            )
     }
 
     private fun getOrCreateKey(): SecretKey {
