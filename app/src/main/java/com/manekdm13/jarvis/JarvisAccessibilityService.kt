@@ -180,7 +180,11 @@ class JarvisAccessibilityService : AccessibilityService() {
      */
     fun clickText(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        return JarvisAccessibilityTapResolver.performTap(root, label, root.windowId)
+        return try {
+            JarvisAccessibilityTapResolver.performTap(root, label, root.windowId)
+        } finally {
+            root.recycle()
+        }
     }
 
     fun scroll(forward: Boolean): Boolean {
@@ -256,7 +260,6 @@ internal object JarvisAccessibilityTapResolver {
         val ownedNodes = java.util.Collections.newSetFromMap(
             java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>()
         )
-        ownedNodes.add(root)
         try {
             if (!JarvisScreenTapPolicy.mayTap(label) || activeWindowId != root.windowId) return false
             val queue = ArrayDeque<AccessibilityNodeInfo>()
