@@ -103,6 +103,29 @@ class JarvisEncryptedPreferencesTest {
     }
 
     @Test
+    fun malformedLegacyValueDoesNotBlockValidEncryptedFolderPermission() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val legacyName = "jarvis_library_legacy_valid_" + UUID.randomUUID()
+        val secureName = "jarvis_library_secure_valid_" + UUID.randomUUID()
+        val alias = "jarvis_library_valid_" + UUID.randomUUID().toString().replace("-", "")
+        val legacy = context.getSharedPreferences(legacyName, 0)
+        val secure = JarvisEncryptedPreferences(context, secureName, alias)
+        val expected = android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
+        try {
+            assertTrue(secure.putStrings(mapOf("library_tree_uri" to expected.toString())))
+            assertTrue(legacy.edit().putInt("library_tree_uri", 19).commit())
+            assertEquals(expected, JarvisPersonalLibrary.savedFolder(context, legacyName, secureName, alias))
+            assertTrue("The malformed legacy preference should be diagnosed",
+                !JarvisPersonalLibrary.folderStorageError.isNullOrBlank())
+            assertEquals(19, legacy.all["library_tree_uri"])
+        } finally {
+            legacy.edit().clear().commit()
+            context.getSharedPreferences(secureName, 0).edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        }
+    }
+
+    @Test
     fun legacyPlaintextValuesAreMigratedBeforeBeingReturned() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "jarvis_legacy_test_" + UUID.randomUUID()
