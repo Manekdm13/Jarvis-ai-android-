@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
             if (key == "ai_mode" &&
                 !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
             ) {
+                // Abort every registered HTTP request synchronously with the policy transition.
+                AiNetworkConnections.registry.abortAll()
                 // If cloud PCM is already playing, stop it and restart the same
                 // utterance through a verified local Android TTS voice.
                 mainHandler.post {
