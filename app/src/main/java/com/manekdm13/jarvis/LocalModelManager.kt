@@ -44,6 +44,7 @@ internal class LocalModelManager(context: Context) {
                     onProgress(MODEL_SIZE_BYTES, MODEL_SIZE_BYTES)
                     return@withLock
                 }
+                requireOnlineAiEnabled()
                 check(availableBytes() >= MODEL_SIZE_BYTES + MINIMUM_DOWNLOAD_HEADROOM_BYTES) {
                     "JARVIS needs at least 480 MB of free internal storage to download the offline model."
                 }
@@ -105,10 +106,16 @@ internal class LocalModelManager(context: Context) {
                     temporary.delete()
                     throw error
                 } finally {
-                    connection?.disconnect()
+                    connection?.let(AiNetworkConnections.registry::release)
                 }
             }
         }
+    }
+
+    private fun requireOnlineAiEnabled() {
+        val mode = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+            .getString("ai_mode", "AUTO")
+        AiNetworkPolicy.requireOnlineAiEnabled(mode)
     }
 
     private fun availableBytes(): Long =
@@ -121,7 +128,10 @@ internal class LocalModelManager(context: Context) {
             require(LocalModelSecurity.isAllowedRedirectUri(uri)) {
                 "The model server redirected to an untrusted HTTPS host."
             }
-            val connection = (current.openConnection() as HttpURLConnection).apply {
+            val connection = AiNetworkConnections.registry.open(
+                connectionFactory = { current.openConnection() as HttpURLConnection },
+                ensureAllowed = { requireOnlineAiEnabled() }
+            ).apply {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
@@ -133,12 +143,12 @@ internal class LocalModelManager(context: Context) {
             val status = try {
                 connection.responseCode
             } catch (error: Throwable) {
-                connection.disconnect()
+                AiNetworkConnections.registry.release(connection)
                 throw error
             }
             if (status in REDIRECT_CODES) {
                 val location = connection.getHeaderField("Location")
-                connection.disconnect()
+                AiNetworkConnections.registry.release(connection)
                 check(redirectCount < MAX_REDIRECTS && !location.isNullOrBlank()) {
                     "The model server returned too many or an invalid redirects."
                 }
