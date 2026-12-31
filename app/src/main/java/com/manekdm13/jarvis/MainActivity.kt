@@ -1225,6 +1225,7 @@ private fun JarvisApp(
                 } else {
                     isThinking = true
                     scope.launch {
+                        var answerCameFromCloud = false
                         val answer: Result<String> = try {
                             Result.success(withContext(Dispatchers.IO) {
                                 val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
@@ -1234,12 +1235,14 @@ private fun JarvisApp(
                                 AiNetworkPolicy.requireOnlineAiEnabled(settings.getString("ai_mode", "AUTO"))
                                 val assessment = response.capabilityAssessment
                                 val gaps = assessment?.optJSONArray("capabilityGaps")
-                                if (gaps != null && gaps.length() > 0) {
+                                val reply = if (gaps != null && gaps.length() > 0) {
                                     val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
                                     "I identified ${gaps.length()} missing JARVIS capabilities. No engineering mission was started. Ask explicitly to build and test missing internal capabilities; installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
                                 } else {
                                     response.reply
                                 }
+                                answerCameFromCloud = true
+                                reply
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -1266,9 +1269,17 @@ private fun JarvisApp(
                         } finally {
                             isThinking = false
                         }
-                        record(question, answer.getOrElse { error ->
-                            "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
-                        })
+                        val safeAnswer = if (
+                            answerCameFromCloud &&
+                            !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                        ) {
+                            "Offline-only mode was enabled before the cloud reply could be displayed. The cloud response was discarded."
+                        } else {
+                            answer.getOrElse { error ->
+                                "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
+                            }
+                        }
+                        record(question, safeAnswer)
                     }
                 }
             }
