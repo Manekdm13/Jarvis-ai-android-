@@ -19,9 +19,11 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer PR head supersedes stale validation; do not duplicate push and PR suites.
-  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  # Isolate each commit's acceptance run so a queued emulator from an older SHA
+  # cannot block validation of the current integration snapshot.
+  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.sha }}
+  # Never cancel active tests; commit-specific groups let independent SHAs progress.
+  cancel-in-progress: false
 
 jobs:
   worker-typecheck:
