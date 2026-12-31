@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -155,6 +156,7 @@ internal class LiteRtLocalAiProvider(
         val callbackFinished = CompletableDeferred<Unit>()
         val response = StringBuilder()
         val outputLimitExceeded = AtomicBoolean(false)
+        val finishReason = AtomicReference<String?>(null)
         var ownershipTransferred = false
 
         runtime.activeConversation = conversation
@@ -169,6 +171,7 @@ internal class LiteRtLocalAiProvider(
                     runtime.nativeStreamActive = true
                     conversation.sendMessageStream(prompt, object : MessageCallback {
                         override fun onMessage(message: Message) {
+                            message.finishReason?.let(finishReason::set)
                             if (!continuation.isActive) return
                             if (message.role != Role.MODEL) return
                             val channels = message.channels.keys
@@ -210,6 +213,12 @@ internal class LiteRtLocalAiProvider(
             }
             check(!outputLimitExceeded.get()) {
                 "The local model response exceeded JARVIS's output safety limit."
+            }
+            check(finishReason.get() != null) {
+                "LiteRT-LM ended the stream without a verifiable end-of-turn marker. JARVIS discarded the incomplete response."
+            }
+            check(finishReason.get() != "max_tokens") {
+                "The local model exhausted its context window and returned an incomplete answer. Please shorten the request and try again."
             }
             requireLocalAiEnabled()
             return response.toString().trim().also { answer ->
