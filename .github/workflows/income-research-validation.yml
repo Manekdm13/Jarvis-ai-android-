@@ -1,15 +1,9 @@
 name: Income research Worker validation
 
 on:
+  # PR events validate development branches; push validation is reserved for main.
   push:
-    branches:
-      - "main"
-      - "integration/**"
-      - "feat/**"
-      - "fix/**"
-      - "docs/**"
-      - "test/**"
-      - "ci/**"
+    branches: [ "main" ]
   pull_request:
     branches:
       - "main"
