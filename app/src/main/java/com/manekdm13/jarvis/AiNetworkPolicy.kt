@@ -9,8 +9,9 @@ internal object AiNetworkPolicy {
         }
     }
 
-    /** Local inference is unavailable only when the owner explicitly selects Online-only. */
-    fun isLocalAiAllowed(mode: String?): Boolean = mode != "ONLINE_ONLY"
+    /** Unknown policy values fail closed instead of silently enabling local inference. */
+    fun isLocalAiAllowed(mode: String?): Boolean =
+        mode == null || mode == "AUTO" || mode == "OFFLINE_ONLY"
 
     fun requireLocalAiEnabled(mode: String?) {
         check(isLocalAiAllowed(mode)) {
