@@ -28,17 +28,25 @@ class JarvisAccessibilityService : AccessibilityService() {
         val lines = ArrayList<String>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
-        while (queue.isNotEmpty() && lines.size < 160) {
-            val node = queue.removeFirst()
-            val text = node.text?.toString()?.trim().orEmpty()
-            val desc = node.contentDescription?.toString()?.trim().orEmpty()
-            val value = when {
-                text.isNotBlank() && desc.isNotBlank() && !text.equals(desc, true) -> "$text ($desc)"
-                text.isNotBlank() -> text
-                else -> desc
+        try {
+            while (queue.isNotEmpty() && lines.size < 160) {
+                val node = queue.removeFirst()
+                try {
+                    val text = node.text?.toString()?.trim().orEmpty()
+                    val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                    val value = when {
+                        text.isNotBlank() && desc.isNotBlank() && !text.equals(desc, true) -> "$text ($desc)"
+                        text.isNotBlank() -> text
+                        else -> desc
+                    }
+                    if (value.isNotBlank() && lines.lastOrNull() != value) lines.add(value)
+                    for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+                } finally {
+                    node.recycle()
+                }
             }
-            if (value.isNotBlank() && lines.lastOrNull() != value) lines.add(value)
-            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        } finally {
+            while (queue.isNotEmpty()) runCatching { queue.removeFirst().recycle() }
         }
         return lines.distinct().take(100).joinToString("\n").ifBlank { "No readable text is exposed on this screen." }
     }
@@ -50,17 +58,23 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun setFocusedText(text: String, expectedTarget: AccessibilityNodeInfo? = null): Boolean {
         if (text.length > MAX_TYPED_TEXT_CHARS) return false
         val root = rootInActiveWindow ?: return false
-        // Never type into JARVIS itself: approval is shown in a non-focusable accessibility overlay.
-        if (root.packageName?.toString() == packageName) return false
-        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        if (expectedTarget != null && target != expectedTarget) return false
-        if (target.packageName?.toString() == packageName) return false
-        if (!target.isEditable || !target.isEnabled || !target.isVisibleToUser) return false
-        if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = target.isPassword)) return false
-        val arguments = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        var target: AccessibilityNodeInfo? = null
+        try {
+            // Never type into JARVIS itself: approval is shown in a non-focusable accessibility overlay.
+            if (root.packageName?.toString() == packageName) return false
+            target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+            if (expectedTarget != null && target != expectedTarget) return false
+            if (target.packageName?.toString() == packageName) return false
+            if (!target.isEditable || !target.isEnabled || !target.isVisibleToUser) return false
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = target.isPassword)) return false
+            val arguments = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+        } finally {
+            target?.recycle()
+            root.recycle()
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
     }
 
     /** Shows a touchable but non-focusable approval surface over the target app. */
@@ -173,14 +187,22 @@ class JarvisAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
-        while (queue.isNotEmpty()) {
-            val node = queue.removeFirst()
-            if (node.isScrollable) return node.performAction(
-                if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-            )
-            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        try {
+            while (queue.isNotEmpty()) {
+                val node = queue.removeFirst()
+                try {
+                    if (node.isScrollable) return node.performAction(
+                        if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                    )
+                    for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+                } finally {
+                    node.recycle()
+                }
+            }
+            return false
+        } finally {
+            while (queue.isNotEmpty()) runCatching { queue.removeFirst().recycle() }
         }
-        return false
     }
 
 
