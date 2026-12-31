@@ -18,8 +18,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: jarvis-income-research-validation-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve the active acceptance run; only the newest pending run per PR is retained.
+  group: jarvis-income-research-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   income-research-validation:
