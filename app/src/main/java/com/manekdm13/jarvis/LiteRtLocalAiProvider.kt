@@ -74,6 +74,9 @@ internal class LiteRtLocalAiProvider(
                 )
                 turnConversation = conversation
                 activeConversation = conversation
+                // Close the race where Online-only is selected while the
+                // Conversation is being created.
+                requireLocalAiEnabled()
                 val answer = StringBuilder()
                 conversation.sendMessageStream(prompt).collect { message ->
                     if (isUserVisibleAnswer(message)) {
