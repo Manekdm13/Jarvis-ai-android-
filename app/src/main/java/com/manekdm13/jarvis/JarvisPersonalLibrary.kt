@@ -68,7 +68,7 @@ object JarvisPersonalLibrary {
     }
 
     private fun secureFolderPreferences(context: Context) = JarvisEncryptedPreferences(
-        context.applicationContext,
+        context,
         "jarvis_library_secure",
         "jarvis_library_tree_uri_v1",
     )
