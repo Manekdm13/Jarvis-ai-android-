@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.Engine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -103,6 +104,9 @@ internal object LiteRtLmProcessRuntime {
     @Volatile var engine: Engine? = null
     @Volatile var engineModelPath: String? = null
     @Volatile var activeConversation: Conversation? = null
+    @Volatile var pendingConversation: Conversation? = null
+    @Volatile var pendingConversationCompletion: CompletableDeferred<Unit>? = null
+    @Volatile var nativeStreamActive: Boolean = false
     @Volatile var nativeRuntimePoisoned: Boolean = false
     @Volatile var modelIntegrityVerified: Boolean = false
     @Volatile var currentStatus: LocalModelStatus = LocalModelStatus.NOT_DOWNLOADED
