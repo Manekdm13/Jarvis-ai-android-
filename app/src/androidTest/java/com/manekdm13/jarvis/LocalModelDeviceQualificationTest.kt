@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Debug
 import android.os.PowerManager
@@ -30,15 +31,21 @@ class LocalModelDeviceQualificationTest {
 
         assumeTrue(
             "Pinned local model is not installed in this test app; target-device inference qualification was skipped.",
+            modelManager.modelFile.isFile
+        )
+        assertTrue(
+            "An installed model must pass its pinned size and SHA-256 check.",
             modelManager.verifyInstalledModel()
         )
 
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memoryBefore = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
-        assumeTrue(
+        assertTrue(
             "Insufficient available RAM for the configured local model resource policy.",
             LocalModelResourcePolicy.canInitialize(memoryBefore.availMem, memoryBefore.lowMemory)
         )
+        val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val batteryBefore = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
 
         preferences.edit().putString("ai_mode", "OFFLINE_ONLY").commit()
         val provider = LiteRtLocalAiProvider(context, modelManager)
@@ -56,6 +63,7 @@ class LocalModelDeviceQualificationTest {
 
             val memoryAfter = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
             val pssAfterKb = Debug.getPss()
+            val batteryAfter = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             val thermalStatus = if (Build.VERSION.SDK_INT >= 29) {
                 (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
             } else {
@@ -69,6 +77,7 @@ class LocalModelDeviceQualificationTest {
                     "pss_before_kb=$pssBeforeKb pss_after_kb=$pssAfterKb " +
                     "english_ms=$englishElapsedMs english_chars=${english.length} " +
                     "urdu_ms=$urduElapsedMs urdu_chars=${urdu.length} " +
+                    "battery_before_pct=$batteryBefore battery_after_pct=$batteryAfter " +
                     "thermal_status=$thermalStatus mode=${preferences.getString("ai_mode", null)}"
             )
             assertFalse("Offline-only mode must remain active during local inference.",
