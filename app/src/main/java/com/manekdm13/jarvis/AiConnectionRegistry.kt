@@ -22,8 +22,10 @@ internal class AiConnectionRegistry {
             // Never allow HttpURLConnection to forward signed headers or request
             // bodies to an unvalidated redirect target. Callers that need redirects
             // must validate each hop explicitly before opening the next connection.
-            connection.instanceFollowRedirects = false
             configure(connection)
+            // Enforce the registry invariant after caller configuration; no
+            // authenticated caller may re-enable automatic redirect forwarding.
+            connection.instanceFollowRedirects = false
             // Recheck while holding the same lock used by abortAll(). If policy changes
             // after this point, abortAll() cannot miss the newly registered connection.
             ensureAllowed()
