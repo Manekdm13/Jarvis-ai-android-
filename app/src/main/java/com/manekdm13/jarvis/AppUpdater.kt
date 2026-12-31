@@ -312,9 +312,9 @@ object AppUpdater {
     }
 
     private fun requireOnlineAiEnabled(context: Context) {
-        val mode = context.applicationContext
-            .getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-            .getString("ai_mode", "AUTO")
+        val mode = AiNetworkPolicy.readMode(
+            context.applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        )
         AiNetworkPolicy.requireOnlineAiEnabled(mode)
     }
 
