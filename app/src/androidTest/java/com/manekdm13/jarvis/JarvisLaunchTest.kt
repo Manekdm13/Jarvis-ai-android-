@@ -123,7 +123,7 @@ class JarvisLaunchTest {
     fun personalProfileIsOptInEncryptedAndClearable() {
         // Use the instrumentation package's private preferences so this test never
         // reads, overwrites, or clears the owner's real JARVIS profile.
-        val testContext = InstrumentationRegistry.getInstrumentation().context
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         val profileMemory = UserProfileMemory(testContext)
         val preferences = testContext.getSharedPreferences(
             "jarvis_private_profile",
@@ -166,7 +166,7 @@ class JarvisLaunchTest {
 
     @Test
     fun legacyLibraryFolderUriMigratesToEncryptedPreferences() {
-        val testContext = InstrumentationRegistry.getInstrumentation().context
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
         val legacy = testContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
         val secure = testContext.getSharedPreferences("jarvis_library_secure", Context.MODE_PRIVATE)
         legacy.edit().clear().putString(
