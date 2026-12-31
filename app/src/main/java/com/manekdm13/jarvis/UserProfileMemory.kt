@@ -15,11 +15,15 @@ import javax.crypto.spec.GCMParameterSpec
  * Encrypted, editable user context stored only in app-private preferences.
  * Profiles are opt-in: no personal profile is bundled or prefilled. Only saved data is sent as context.
  */
-internal class UserProfileMemory(context: Context) {
+internal class UserProfileMemory(
+    context: Context,
+    preferencesName: String = PREFERENCES_NAME,
+    private val keyAlias: String = KEY_ALIAS,
+) {
     var loadError: String? = null
         private set
 
-    private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.applicationContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
     fun load(): String {
         loadError = null
@@ -80,7 +84,7 @@ internal class UserProfileMemory(context: Context) {
 
     private fun getExistingKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        return keyStore.getKey(keyAlias, null) as? SecretKey
             ?: throw IllegalStateException(
                 "The saved-profile encryption key is missing. Existing ciphertext was preserved."
             )
@@ -92,7 +96,7 @@ internal class UserProfileMemory(context: Context) {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
