@@ -278,15 +278,28 @@ class MainActivity : ComponentActivity() {
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
                 engine.language = Locale.US
-                // Prefer the best installed English voice; the online natural voice is used when available.
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                 val savedVoice = preferences.getString("device_tts_voice", null)
-                val englishVoices = engine.voices.orEmpty().filter { it.locale?.language == "en" }
-                val selected = englishVoices.firstOrNull { it.name == savedVoice }
-                    ?: englishVoices.maxByOrNull { voice ->
-                        voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
-                            (if (voice.isNetworkConnectionRequired) 100 else 0)
-                    }
+                val availableVoices = engine.voices.orEmpty()
+                val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
+                val selected = if (offlineOnly) {
+                    // Do not even select a network-backed voice while Offline-only
+                    // is active. If no local English/Urdu voice exists, speak()
+                    // will report that speech is unavailable instead of falling back.
+                    availableVoices.filter { voice ->
+                        OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language)
+                    }.firstOrNull { it.name == savedVoice }
+                        ?: availableVoices.filter { voice ->
+                            OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language)
+                        }.maxByOrNull { it.quality }
+                } else {
+                    val englishVoices = availableVoices.filter { it.locale?.language == "en" }
+                    englishVoices.firstOrNull { it.name == savedVoice }
+                        ?: englishVoices.maxByOrNull { voice ->
+                            voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
+                                (if (voice.isNetworkConnectionRequired) 100 else 0)
+                        }
+                }
                 if (selected != null) engine.voice = selected
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
