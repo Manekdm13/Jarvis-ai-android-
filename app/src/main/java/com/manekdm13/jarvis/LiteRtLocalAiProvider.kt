@@ -61,6 +61,8 @@ internal class LiteRtLocalAiProvider(
     override val status: LocalModelStatus
         get() = when {
             runtime.nativeRuntimePoisoned -> LocalModelStatus.FAILED
+            runtime.pendingConversation != null &&
+                runtime.pendingConversationCompletion?.isCompleted != true -> LocalModelStatus.BUSY
             runtime.currentStatus == LocalModelStatus.LOADING ||
                 runtime.currentStatus == LocalModelStatus.BUSY -> runtime.currentStatus
             runtime.currentStatus == LocalModelStatus.FAILED -> LocalModelStatus.FAILED
@@ -109,6 +111,10 @@ internal class LiteRtLocalAiProvider(
             } catch (error: Throwable) {
                 runtime.currentStatus = if (runtime.nativeRuntimePoisoned) {
                     LocalModelStatus.FAILED
+                } else if (runtime.pendingConversation != null &&
+                    runtime.pendingConversationCompletion?.isCompleted != true
+                ) {
+                    LocalModelStatus.BUSY
                 } else if (runtime.modelIntegrityVerified) {
                     LocalModelStatus.READY
                 } else {
