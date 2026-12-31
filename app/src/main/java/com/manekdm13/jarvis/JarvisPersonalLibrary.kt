@@ -93,7 +93,7 @@ object JarvisPersonalLibrary {
     fun saveFolder(context: Context, uri: Uri) {
         require(uri.scheme == "content") { "A Storage Access Framework content URI is required." }
         context.contentResolver.takePersistableUriPermission(
-            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
         )
         check(secureFolderPreferences(context).putStrings(mapOf(LIBRARY_TREE_URI_KEY to uri.toString()))) {
             "Could not securely save the library folder permission."
