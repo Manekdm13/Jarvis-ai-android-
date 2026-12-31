@@ -72,6 +72,8 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm --prefix worker install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Audit locked root JavaScript dependencies
+        run: npm audit --audit-level=high
       - name: Install Worker dependencies from the generated lockfile
         working-directory: worker
         run: npm ci --ignore-scripts --no-audit --no-fund
