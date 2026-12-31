@@ -96,8 +96,8 @@ class LocalModelDeviceQualificationTest {
             assertTrue(error?.message.orEmpty().contains("Online-only"))
         } finally {
             provider.shutdown()
-            if (previousMode == null) preferences.edit().remove("ai_mode").commit()
-            else preferences.edit().putString("ai_mode", previousMode).commit()
+            if (hadPreviousMode && previousMode != null) preferences.edit().putString("ai_mode", previousMode).commit()
+            else preferences.edit().remove("ai_mode").commit()
         }
     }
 }
