@@ -4,6 +4,7 @@ import {
   installBrowserRequestPolicy,
   isSafePublicBrowserUrl,
 } from "./browser_url_policy.ts";
+import { isOfficialPageReaderEnabled } from "./feature_policy.ts";
 import { createCanonicalMission, loadCanonicalMission, MissionContractError, type MissionCreateInput } from "./mission_lifecycle.ts";
 export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
@@ -46,6 +47,7 @@ export interface Env {
   JARVIS_OWNER_APPROVAL_OWNER_ID?: string;
   JARVIS_OWNER_APPROVAL_SIGNING_KEY_ID?: string;
   BROWSER?: any;
+  OFFICIAL_PAGE_READER_ENABLED?: string;
   JARVIS_AI_KEY?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
@@ -1236,7 +1238,9 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   };
   if (publicSearch) {
     registerIncomeOpportunityTools(registry, publicSearch, loadIncomeQualification);
-    registerIncomeSourceVerificationTool(registry, publicSearch, (target, signal) => readPublicOfficialPage(env, target, signal));
+    if (isOfficialPageReaderEnabled(env.OFFICIAL_PAGE_READER_ENABLED)) {
+      registerIncomeSourceVerificationTool(registry, publicSearch, (target, signal) => readPublicOfficialPage(env, target, signal));
+    }
   }
   registerIncomeOperatorReadinessTool(registry, loadIncomeQualification);
   registerIncomeDelegationPolicyTool(registry);
