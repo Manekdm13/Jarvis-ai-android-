@@ -1020,7 +1020,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand in setOf("read screen", "what is on my screen", "what's on my screen", "inspect screen") -> {
-                record(question, JarvisAccessibilityService.readScreen())
+                record(question, JarvisAccessibilityService.readScreen(JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT))
                 return
             }
             normalizedCommand in setOf("check notifications", "read notifications", "show notifications", "summarize notifications") -> {
@@ -1028,19 +1028,19 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand == "scroll down" -> {
-                record(question, if (JarvisAccessibilityService.scroll(true)) "Scrolled the current screen down." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
+                record(question, if (JarvisAccessibilityService.scroll(true, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Scrolled the current screen down." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
                 return
             }
             normalizedCommand == "scroll up" -> {
-                record(question, if (JarvisAccessibilityService.scroll(false)) "Scrolled the current screen up." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
+                record(question, if (JarvisAccessibilityService.scroll(false, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Scrolled the current screen up." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
                 return
             }
             normalizedCommand in setOf("go back", "press back") -> {
-                record(question, if (JarvisAccessibilityService.globalBack()) "Went back." else "Accessibility access is not enabled.")
+                record(question, if (JarvisAccessibilityService.globalBack(JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Went back." else "Accessibility access is not enabled.")
                 return
             }
             normalizedCommand in setOf("go home", "press home") -> {
-                record(question, if (JarvisAccessibilityService.globalHome()) "Returned to the home screen." else "Accessibility access is not enabled.")
+                record(question, if (JarvisAccessibilityService.globalHome(JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Returned to the home screen." else "Accessibility access is not enabled.")
                 return
             }
             normalizedCommand.startsWith("calculate ") || normalizedCommand.startsWith("calc ") -> {
@@ -1068,7 +1068,7 @@ private fun JarvisApp(
                 if (textToType.isBlank()) {
                     record(question, "Tell me the text to enter after 'type'.")
                 } else {
-                    val requested = JarvisAccessibilityService.requestTextEntryApproval(textToType) { result ->
+                    val requested = JarvisAccessibilityService.requestTextEntryApproval(textToType, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT) { result ->
                         val reply = when (result) {
                             true -> "Entered the text in the focused field. Nothing was submitted."
                             false -> "Text was not entered. The target field may have lost focus, may be a password field, or may not support text replacement."
@@ -2148,7 +2148,7 @@ private fun JarvisApp(
             confirmButton = {
                 Button(onClick = {
                     pendingTapTarget = null
-                    val success = JarvisAccessibilityService.tapText(target)
+                    val success = JarvisAccessibilityService.tapText(target, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT, userApproved = true)
                     record("tap $target", if (success) "Tapped the matching visible control." else "I couldn't find a matching clickable control. Check that Accessibility is enabled and the target is visible.")
                 }) { Text("Approve this tap") }
             },
