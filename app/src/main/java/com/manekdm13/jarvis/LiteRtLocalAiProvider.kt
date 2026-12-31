@@ -28,9 +28,24 @@ internal class LiteRtLocalAiProvider(
     private val modelManager: LocalModelManager
 ) : LocalAiProvider {
     private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
     private val inferenceMutex = Mutex()
     @Volatile private var currentStatus = LocalModelStatus.NOT_DOWNLOADED
+    @Volatile private var activeConversation: Conversation? = null
     private var engine: Engine? = null
+    private val modeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        if (key == "ai_mode" && !AiNetworkPolicy.isLocalAiAllowed(prefs.getString("ai_mode", "AUTO"))) {
+            // Online-only is an explicit owner choice. Stop an in-flight local turn
+            // as well as preventing the next turn from starting on the local engine.
+            activeConversation?.let { conversation ->
+                runCatching { conversation.cancelProcess() }
+            }
+        }
+    }
+
+    init {
+        preferences.registerOnSharedPreferenceChangeListener(modeListener)
+    }
 
     override val status: LocalModelStatus
         get() = when {
@@ -41,9 +56,11 @@ internal class LiteRtLocalAiProvider(
         }
 
     override suspend fun generate(prompt: String): String = withContext(Dispatchers.IO) {
+        requireLocalAiEnabled()
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(prompt.length <= MAX_PROMPT_CHARS) { "Offline prompt is too long for the local model." }
         inferenceMutex.withLock {
+            requireLocalAiEnabled()
             val activeEngine = ensureInitialized()
             currentStatus = LocalModelStatus.BUSY
             var turnConversation: Conversation? = null
@@ -56,6 +73,7 @@ internal class LiteRtLocalAiProvider(
                     )
                 )
                 turnConversation = conversation
+                activeConversation = conversation
                 val answer = StringBuilder()
                 conversation.sendMessageStream(prompt).collect { message ->
                     if (isUserVisibleAnswer(message)) {
@@ -72,13 +90,19 @@ internal class LiteRtLocalAiProvider(
                 turnConversation?.let { runCatching { it.cancelProcess() } }
                 throw cancelled
             } finally {
+                activeConversation = null
                 turnConversation?.let { runCatching { it.close() } }
                 currentStatus = if (modelManager.isDownloaded()) LocalModelStatus.READY else LocalModelStatus.FAILED
             }
         }
     }
 
+    private fun requireLocalAiEnabled() {
+        AiNetworkPolicy.requireLocalAiEnabled(preferences.getString("ai_mode", "AUTO"))
+    }
+
     private suspend fun ensureInitialized(): Engine {
+        requireLocalAiEnabled()
         engine?.let { return it }
         currentStatus = LocalModelStatus.LOADING
         check(modelManager.verifyInstalledModel()) {
@@ -124,6 +148,7 @@ internal class LiteRtLocalAiProvider(
     }
 
     suspend fun shutdown() = withContext(Dispatchers.IO) {
+        preferences.unregisterOnSharedPreferenceChangeListener(modeListener)
         inferenceMutex.withLock {
             runCatching { engine?.close() }
             engine = null
