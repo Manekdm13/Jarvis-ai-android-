@@ -23,6 +23,9 @@ test("browser URL policy accepts only public HTTPS DNS names", () => {
     "https://host.example/",
     "https://nas.lan/",
     "https://router.home.arpa/",
+    "https://printer.home/",
+    "https://intranet.corp/",
+    "https://service.private/",
     "https://service.onion/",
     "https://127.0.0.1/",
     "https://10.0.0.1/",
@@ -55,7 +58,9 @@ test("Browser Run guardrails allow only the target hostname and its www alias", 
 test("browser interception blocks unsafe redirect and subresource requests before navigation", async () => {
   let handler;
   let interceptionEnabled = false;
+  let serviceWorkersBypassed = false;
   const page = {
+    async setBypassServiceWorker(enabled) { serviceWorkersBypassed = enabled; },
     async setRequestInterception(enabled) { interceptionEnabled = enabled; },
     on(event, callback) {
       assert.equal(event, "request");
@@ -64,6 +69,7 @@ test("browser interception blocks unsafe redirect and subresource requests befor
   };
   await installBrowserRequestPolicy(page);
   assert.equal(interceptionEnabled, true);
+  assert.equal(serviceWorkersBypassed, true);
   assert.equal(typeof handler, "function");
 
   async function check(url) {
