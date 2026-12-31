@@ -19,10 +19,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Isolate each commit's acceptance run so a queued emulator from an older SHA
-  # cannot block validation of the current integration snapshot.
-  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.sha }}
-  # Never cancel active tests; commit-specific groups let independent SHAs progress.
+  # One active run per PR; GitHub replaces only the pending run with the newest head.
+  # This preserves in-progress tests while preventing stale queued emulator runs.
+  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
