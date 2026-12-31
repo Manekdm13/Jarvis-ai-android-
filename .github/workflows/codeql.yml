@@ -29,7 +29,7 @@ jobs:
           - language: actions
             build-mode: none
           - language: java-kotlin
-            build-mode: autobuild
+            build-mode: manual
           - language: javascript-typescript
             build-mode: none
           - language: python
@@ -37,11 +37,36 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Validate Gradle wrapper JAR
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/wrapper-validation@v6
+      - name: Set up Python 3.13 for Chaquopy
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Set up JDK 17
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle 8.13
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.13"
+      - name: Verify pinned Gradle wrapper distribution
+        if: matrix.language == 'java-kotlin'
+        run: ./gradlew --version --no-daemon
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+      - name: Build Java/Kotlin sources for CodeQL
+        if: matrix.language == 'java-kotlin'
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
       - name: Analyze
         uses: github/codeql-action/analyze@v4
         with:
