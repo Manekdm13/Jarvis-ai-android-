@@ -35,6 +35,8 @@ export function isSafePublicBrowserUrl(raw: string): boolean {
 export async function installBrowserRequestPolicy(page: any): Promise<void> {
   await page.setRequestInterception(true);
   page.on("request", (request: any) => {
+    if (typeof request.isInterceptResolutionHandled === "function" &&
+        request.isInterceptResolutionHandled()) return;
     const safe = isSafePublicBrowserUrl(request.url());
     const action = safe ? request.continue() : request.abort("blockedbyclient");
     void action.catch(() => {
