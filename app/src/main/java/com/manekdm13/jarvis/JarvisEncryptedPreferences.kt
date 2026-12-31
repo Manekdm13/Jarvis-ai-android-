@@ -29,7 +29,14 @@ internal class JarvisEncryptedPreferences(
     }
 
     fun getString(key: String, defaultValue: String?): String? {
-        val stored = preferences.getString(key, null) ?: return defaultValue
+        // Read from the typed snapshot instead of SharedPreferences.getString(), which
+        // throws an unhelpful ClassCastException when a damaged/migrated entry has a
+        // different primitive type. Preserve the original value and fail closed.
+        val raw = preferences.all[key] ?: return defaultValue
+        val stored = raw as? String
+            ?: throw IllegalStateException(
+                "Stored encrypted preference '$key' has an unexpected type. The original value was preserved."
+            )
         if (stored.startsWith(PREFIX)) return decrypt(key, stored.removePrefix(PREFIX))
         val encrypted = PREFIX + encrypt(key, stored)
         check(preferences.edit().putString(key, encrypted).commit()) {
