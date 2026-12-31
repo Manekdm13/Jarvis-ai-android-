@@ -29,17 +29,21 @@ run_connected_android_tests_with_repository_retry() {
   local status=0
   mkdir -p "$(dirname "$log")"
   for attempt in 1 2 3; do
+    local attempt_log="artifacts/emulator/connected-android-tests-attempt-${attempt}.log"
     echo "Connected Android instrumentation attempt $attempt/3" | tee -a "$log"
     set +e
-    gradle connectedDebugAndroidTest --no-daemon --stacktrace --info 2>&1 | tee -a "$log"
+    gradle connectedDebugAndroidTest --no-daemon --stacktrace --info 2>&1 | tee "$attempt_log"
     status=${PIPESTATUS[0]}
     set -e
+    cat "$attempt_log" >> "$log"
     if [ "$status" -eq 0 ]; then
       return 0
     fi
     # Retry only a confirmed upstream HTTP 429. Compilation, assertion,
     # instrumentation and emulator failures must remain visible immediately.
-    if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' "$log"; then
+    # Inspect this attempt only. A 429 from an earlier attempt must never
+    # cause a later, unrelated assertion or compilation failure to be retried.
+    if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' "$attempt_log"; then
       return "$status"
     fi
     if [ "$attempt" -eq 3 ]; then
