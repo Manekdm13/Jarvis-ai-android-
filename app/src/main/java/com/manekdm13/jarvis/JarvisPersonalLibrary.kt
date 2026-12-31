@@ -73,45 +73,65 @@ object JarvisPersonalLibrary {
         keyAlias: String = LIBRARY_KEY_ALIAS,
     ) = JarvisEncryptedPreferences(context, preferencesName, keyAlias)
 
+    @Volatile
+    var folderStorageError: String? = null
+        private set
+
     fun savedFolder(
         context: Context,
         legacyPreferencesName: String = SETTINGS_PREFERENCES_NAME,
         securePreferencesName: String = LIBRARY_PREFERENCES_NAME,
         keyAlias: String = LIBRARY_KEY_ALIAS,
     ): Uri? {
-        val secure = secureFolderPreferences(context, securePreferencesName, keyAlias)
-        val legacy = context.getSharedPreferences(legacyPreferencesName, Context.MODE_PRIVATE)
-        secure.getString(LIBRARY_TREE_URI_KEY, null)?.let { encryptedUri ->
-            // Retry cleanup if a previous migration committed the encrypted copy
-            // but failed while removing the legacy plaintext preference.
-            if (legacyPreferencesName != securePreferencesName &&
-                legacy.contains(LIBRARY_TREE_URI_KEY)
-            ) {
-                val legacyUri = legacy.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse)
-                check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
-                    "The encrypted folder permission is available, but legacy plaintext cleanup is still blocked."
-                }
-                if (legacyUri != null && legacyUri.toString() != encryptedUri) {
-                    runCatching {
-                        context.contentResolver.releasePersistableUriPermission(
-                            legacyUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+        folderStorageError = null
+        return try {
+            val secure = secureFolderPreferences(context, securePreferencesName, keyAlias)
+            val legacy = context.getSharedPreferences(legacyPreferencesName, Context.MODE_PRIVATE)
+            val encryptedUri = secure.getString(LIBRARY_TREE_URI_KEY, null)
+            if (encryptedUri != null) {
+                // Retry cleanup if a previous migration committed the encrypted copy
+                // but failed while removing the legacy plaintext preference.
+                if (legacyPreferencesName != securePreferencesName && legacy.contains(LIBRARY_TREE_URI_KEY)) {
+                    val legacyValue = legacy.all[LIBRARY_TREE_URI_KEY]
+                    val legacyUri = when (legacyValue) {
+                        null -> null
+                        is String -> Uri.parse(legacyValue)
+                        else -> throw IllegalStateException(
+                            "The legacy folder permission has an unexpected stored type. Original data was preserved."
                         )
                     }
+                    if (!legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
+                        folderStorageError = "The encrypted folder permission is available, but legacy plaintext cleanup is still blocked."
+                        return Uri.parse(encryptedUri)
+                    }
+                    if (legacyUri != null && legacyUri.toString() != encryptedUri) {
+                        runCatching {
+                            context.contentResolver.releasePersistableUriPermission(
+                                legacyUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                    }
                 }
+                Uri.parse(encryptedUri)
+            } else {
+                // One-time migration from the old plaintext setting. Do not remove
+                // the legacy value unless the encrypted replacement is durable.
+                val legacyValue = legacy.all[LIBRARY_TREE_URI_KEY] ?: return null
+                val legacyUri = legacyValue as? String ?: throw IllegalStateException(
+                    "The legacy folder permission has an unexpected stored type. Original data was preserved."
+                )
+                check(secure.putStrings(mapOf(LIBRARY_TREE_URI_KEY to legacyUri))) {
+                    "Could not encrypt the saved library folder permission."
+                }
+                if (!legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
+                    folderStorageError = "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
+                }
+                Uri.parse(legacyUri)
             }
-            return Uri.parse(encryptedUri)
+        } catch (error: Exception) {
+            folderStorageError = "The saved folder permission could not be read. Stored data was preserved. ${error.message ?: "Storage error."}"
+            null
         }
-
-        // One-time migration from the old plaintext setting. Do not remove the
-        // legacy value unless the encrypted replacement is durably committed.
-        val legacyUri = legacy.getString(LIBRARY_TREE_URI_KEY, null) ?: return null
-        check(secure.putStrings(mapOf(LIBRARY_TREE_URI_KEY to legacyUri))) {
-            "Could not encrypt the saved library folder permission."
-        }
-        check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
-            "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
-        }
-        return Uri.parse(legacyUri)
     }
 
     fun saveFolder(context: Context, uri: Uri) {
@@ -166,8 +186,8 @@ object JarvisPersonalLibrary {
 
     fun scanSavedFolder(context: Context, limit: Int = 250): String {
         if (limit !in 1..1000) return "Folder scan limit must be between 1 and 1,000 items."
-        val tree = savedFolder(context)
-            ?: return "No folder has been shared with JARVIS yet. In Connection Settings, choose a folder once."
+        val tree = savedFolder(context) ?: return folderStorageError
+            ?: "No folder has been shared with JARVIS yet. In Connection Settings, choose a folder once."
         return runCatching {
             val rootId = DocumentsContract.getTreeDocumentId(tree)
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
