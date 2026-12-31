@@ -409,6 +409,7 @@ class JarvisLaunchTest {
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://192.168.1.1/private"))
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://localhost/admin"))
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://router.internal/admin"))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://printer.home/admin"))
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://example.com./path"))
     }
 
