@@ -189,6 +189,9 @@ internal class JarvisTaskWorker(
                 response.reply
             }
 
+            check(AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                "Offline-only mode was enabled while the background task was running. The cloud result was discarded and was not saved."
+            }
             publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.PROGRESS,
                 "The response has arrived. I'm saving the findings and checking that the task can be marked complete.")
             setProgress(Data.Builder()
