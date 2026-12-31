@@ -1904,7 +1904,9 @@ export default {
       if (env.BROWSER) {
         let browser: any;
         try {
-          browser = await puppeteer.launch(env.BROWSER);
+          browser = await puppeteer.launch(env.BROWSER, {
+            guardrails: browserGuardrailsForUrl(parsedTarget.href),
+          });
           const page = await browser.newPage();
           await installBrowserRequestPolicy(page);
           page.setDefaultNavigationTimeout(20_000);
