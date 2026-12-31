@@ -160,7 +160,11 @@ export async function resolvesOnlyToPublicAddresses(hostname: string): Promise<b
 export async function installBrowserRequestPolicy(
   page: any,
   resolvePublicHost: (hostname: string) => Promise<boolean> = resolvesOnlyToPublicAddresses,
+  allowedDomains?: string[],
 ): Promise<void> {
+  const allowedHostnames = allowedDomains
+    ? new Set(allowedDomains.map(host => host.toLowerCase()))
+    : null;
   await page.setBypassServiceWorker(true);
   await page.setRequestInterception(true);
   const hostChecks = new Map<string, { expiresAt: number; result: Promise<boolean> }>();
@@ -181,17 +185,18 @@ export async function installBrowserRequestPolicy(
         await request.continue();
         return;
       }
-      if (!isSafePublicBrowserUrl(target.href)) {
+      if (!isSafePublicBrowserUrl(target.href) ||
+          (allowedHostnames !== null && !allowedHostnames.has(target.hostname.toLowerCase()))) {
         await request.abort("blockedbyclient");
         return;
       }
-      let cached = hostChecks.get(target.hostname);
+      let cached = hostChecks.get(target.hostname.toLowerCase());
       if (!cached || cached.expiresAt <= Date.now()) {
         cached = {
           expiresAt: Date.now() + 2_000,
           result: resolvePublicHost(target.hostname).catch(() => false),
         };
-        hostChecks.set(target.hostname, cached);
+        hostChecks.set(target.hostname.toLowerCase(), cached);
       }
       if (await cached.result) await request.continue();
       else await request.abort("blockedbyclient");
