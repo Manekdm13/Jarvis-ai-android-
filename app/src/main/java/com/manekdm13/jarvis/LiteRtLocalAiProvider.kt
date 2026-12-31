@@ -9,16 +9,21 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.Role
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Process-owned LiteRT engine with short-lived conversations per turn.
@@ -80,49 +85,11 @@ internal class LiteRtLocalAiProvider(
             try {
                 withContext(runtime.dispatcher) {
                     requireLocalAiEnabled()
+                    closeCompletedPendingConversation()
                     val activeEngine = ensureInitialized()
                     runtime.currentStatus = LocalModelStatus.BUSY
-                    val conversation = activeEngine.createConversation(
-                        ConversationConfig(
-                            systemInstruction = Contents.of(SYSTEM_INSTRUCTION),
-                            maxOutputToken = MAX_OUTPUT_TOKENS,
-                            samplerConfig = LocalModelSamplingPolicy.samplerConfig,
-                            thinkingConfig = ThinkingConfig(
-                                enableThinking = true,
-                                thinkingTokenBudget = MAX_THINKING_TOKENS
-                            )
-                        )
-                    )
-                    runtime.activeConversation = conversation
-                    try {
+                    runConversation(activeEngine, prompt).also {
                         requireLocalAiEnabled()
-                        val answer = StringBuilder()
-                        conversation.sendMessageAsync(prompt).collect { message ->
-                            if (isUserVisibleAnswer(message)) {
-                                answer.append(message.toString())
-                                check(answer.length <= MAX_OUTPUT_CHARS) {
-                                    "The local model response exceeded JARVIS's output safety limit."
-                                }
-                            }
-                        }
-                        requireLocalAiEnabled()
-                        answer.toString().trim().also {
-                            check(it.isNotEmpty()) { "The local model returned an empty answer." }
-                        }
-                    } catch (cancelled: CancellationException) {
-                        runCatching { conversation.cancelProcess() }
-                        throw cancelled
-                    } finally {
-                        if (runtime.activeConversation === conversation) {
-                            runtime.activeConversation = null
-                        }
-                        try {
-                            conversation.close()
-                        } catch (closeFailure: Throwable) {
-                            runtime.nativeRuntimePoisoned = true
-                            runtime.currentStatus = LocalModelStatus.FAILED
-                            throw closeFailure
-                        }
                     }
                 }.also {
                     runtime.currentStatus = LocalModelStatus.READY
@@ -147,6 +114,136 @@ internal class LiteRtLocalAiProvider(
                 }
                 throw error
             }
+        }
+    }
+
+    /**
+     * Uses LiteRT-LM's native callback API rather than cancelling a Flow collector.
+     * LiteRT-LM 0.21.0's Flow adapter does not itself guarantee native cancellation
+     * on collector cancellation; wait for the terminal callback before closing.
+     */
+    private suspend fun runConversation(activeEngine: Engine, prompt: String): String {
+        val conversation = activeEngine.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(SYSTEM_INSTRUCTION),
+                maxOutputToken = MAX_OUTPUT_TOKENS,
+                samplerConfig = LocalModelSamplingPolicy.samplerConfig,
+                thinkingConfig = ThinkingConfig(
+                    enableThinking = true,
+                    thinkingTokenBudget = MAX_THINKING_TOKENS
+                )
+            )
+        )
+        val callbackFinished = CompletableDeferred<Unit>()
+        val response = StringBuilder()
+        val outputLimitExceeded = AtomicBoolean(false)
+        var ownershipTransferred = false
+
+        runtime.activeConversation = conversation
+        try {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                if (!continuation.isActive) {
+                    callbackFinished.complete(Unit)
+                    return@suspendCancellableCoroutine
+                }
+                try {
+                    runtime.nativeStreamActive = true
+                    conversation.sendMessageStream(prompt, object : MessageCallback {
+                        override fun onMessage(message: Message) {
+                            if (!continuation.isActive) return
+                            if (message.role != Role.MODEL) return
+                            val channels = message.channels.keys
+                            if (channels.any { it.equals("thought", true) || it.equals("analysis", true) }) return
+                            if (channels.isNotEmpty() &&
+                                channels.none { it.equals("final", true) || it.equals("answer", true) }
+                            ) return
+                            val chunk = message.contents.toString()
+                            if (chunk.isEmpty()) return
+                            if (response.length + chunk.length > MAX_OUTPUT_CHARS) {
+                                outputLimitExceeded.set(true)
+                                return
+                            }
+                            response.append(chunk)
+                        }
+
+                        override fun onDone() {
+                            runtime.nativeStreamActive = false
+                            callbackFinished.complete(Unit)
+                            if (continuation.isActive) continuation.resume(Unit)
+                        }
+
+                        override fun onError(throwable: Throwable) {
+                            runtime.nativeStreamActive = false
+                            callbackFinished.complete(Unit)
+                            if (continuation.isActive) continuation.resumeWithException(throwable)
+                        }
+                    })
+                } catch (error: Throwable) {
+                    runtime.nativeStreamActive = false
+                    callbackFinished.complete(Unit)
+                    if (continuation.isActive) continuation.resumeWithException(error)
+                }
+            }
+
+            check(callbackFinished.isCompleted) {
+                "LiteRT-LM returned before its native completion callback."
+            }
+            check(!outputLimitExceeded.get()) {
+                "The local model response exceeded JARVIS's output safety limit."
+            }
+            requireLocalAiEnabled()
+            return response.toString().trim().also { answer ->
+                check(answer.isNotBlank()) { "The local model returned an empty answer." }
+            }
+        } catch (cancelled: CancellationException) {
+            // Do not close a native Conversation until LiteRT confirms that the
+            // callback has stopped. If the deadline expires, transfer ownership
+            // to the process runtime and block subsequent turns until it settles.
+            val completed = withContext(NonCancellable + runtime.dispatcher) {
+                runCatching { conversation.cancelProcess() }
+                withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
+                    callbackFinished.await()
+                    true
+                } ?: false
+            }
+            if (!completed) {
+                runtime.pendingConversation = conversation
+                runtime.pendingConversationCompletion = callbackFinished
+                ownershipTransferred = true
+            }
+            throw cancelled
+        } finally {
+            if (!ownershipTransferred) {
+                check(callbackFinished.isCompleted) {
+                    "Refusing to close a LiteRT-LM conversation before native inference has stopped."
+                }
+                if (runtime.activeConversation === conversation) {
+                    runtime.activeConversation = null
+                }
+                closeConversation(conversation)
+            }
+        }
+    }
+
+    private fun closeCompletedPendingConversation() {
+        val pending = runtime.pendingConversation ?: return
+        val completion = runtime.pendingConversationCompletion
+        check(completion?.isCompleted == true) {
+            "A previous offline inference is still stopping. JARVIS will not start another turn until native cancellation completes."
+        }
+        runtime.pendingConversation = null
+        runtime.pendingConversationCompletion = null
+        if (runtime.activeConversation === pending) runtime.activeConversation = null
+        closeConversation(pending)
+    }
+
+    private fun closeConversation(conversation: Conversation) {
+        try {
+            conversation.close()
+        } catch (closeFailure: Throwable) {
+            runtime.nativeRuntimePoisoned = true
+            runtime.currentStatus = LocalModelStatus.FAILED
+            throw closeFailure
         }
     }
 
@@ -201,13 +298,6 @@ internal class LiteRtLocalAiProvider(
         AiNetworkPolicy.requireLocalAiEnabled(preferences.getString("ai_mode", "AUTO"))
     }
 
-    private fun isUserVisibleAnswer(message: Message): Boolean {
-        if (message.role != Role.MODEL) return false
-        val channels = message.channels.keys
-        if (channels.any { it.equals("thought", true) || it.equals("analysis", true) }) return false
-        return channels.isEmpty() || channels.any { it.equals("final", true) || it.equals("answer", true) }
-    }
-
     /**
      * Release this Activity's lease. Only the final lease may close the process
      * engine; a replacement Activity acquired before shutdown commit keeps it alive.
@@ -216,8 +306,6 @@ internal class LiteRtLocalAiProvider(
         preferences.unregisterOnSharedPreferenceChangeListener(modeListener)
         val permit = providerLease.beginShutdown() ?: return
         try {
-            // The generation coroutine yields while collecting the asynchronous
-            // stream, allowing this same native-owner thread to request cancellation.
             runtime.cancellationScope.launch {
                 runtime.activeConversation?.let { conversation ->
                     runCatching { conversation.cancelProcess() }
@@ -228,6 +316,24 @@ internal class LiteRtLocalAiProvider(
                     try {
                         if (permit.commit()) {
                             withContext(runtime.dispatcher) {
+                                val pending = runtime.pendingConversation
+                                if (pending != null) {
+                                    val completion = checkNotNull(runtime.pendingConversationCompletion)
+                                    if (!completion.isCompleted) {
+                                        runCatching { pending.cancelProcess() }
+                                        val completed = withTimeoutOrNull(CANCEL_WAIT_TIMEOUT_MS) {
+                                            completion.await()
+                                            true
+                                        } ?: false
+                                        check(completed) {
+                                            "Native inference cancellation is not confirmed. The model engine remains open to avoid unsafe cleanup."
+                                        }
+                                    }
+                                    runtime.pendingConversation = null
+                                    runtime.pendingConversationCompletion = null
+                                    if (runtime.activeConversation === pending) runtime.activeConversation = null
+                                    closeConversation(pending)
+                                }
                                 check(runtime.activeConversation == null) {
                                     "Refusing to close LiteRT Engine while native inference is still active."
                                 }
@@ -263,6 +369,7 @@ internal class LiteRtLocalAiProvider(
         private const val MAX_OUTPUT_CHARS = 16_000
         private const val MAX_OUTPUT_TOKENS = 1_024
         private const val MAX_THINKING_TOKENS = 512
+        private const val CANCEL_WAIT_TIMEOUT_MS = 15_000L
         private const val SYSTEM_INSTRUCTION =
             "You are JARVIS, a private on-device assistant. Be accurate, concise, helpful, and honest about uncertainty. " +
                 "Do not claim to have used the internet or performed actions unless you actually did. " +
