@@ -132,6 +132,7 @@ object AppUpdater {
                             when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
                                 DownloadManager.STATUS_SUCCESSFUL ->
                                     completedUri = manager.getUriForDownloadedFile(downloadId)
+                                        ?: throw IllegalStateException("Android completed the update but returned no installer URI.")
                                 DownloadManager.STATUS_FAILED ->
                                     throw IllegalStateException(
                                         "Android failed to download the JARVIS update (reason " +
@@ -185,8 +186,8 @@ object AppUpdater {
         }
         val archiveSigners = signerDigests(archiveInfo)
         val installedSigners = signerDigests(installedInfo)
-        require(archiveSigners.isNotEmpty() && installedSigners.isNotEmpty()) {
-            "JARVIS could not verify the installed and downloaded APK signing certificates."
+        require(archiveSigners.size == 1 && installedSigners.size == 1) {
+            "JARVIS requires exactly one verified signing identity for both installed and downloaded APKs."
         }
 
         val signerContinuity = if (Build.VERSION.SDK_INT >= 28) {
