@@ -263,8 +263,16 @@ internal class JarvisTaskWorker(
                 ?: return null
             return runCatching { java.net.URI(candidate) }.getOrNull()
                 ?.takeIf {
+                    val host = it.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    val restrictedSuffix = listOf(
+                        ".localhost", ".local", ".internal", ".test", ".invalid",
+                        ".example", ".lan", ".home.arpa", ".onion"
+                    ).any(host::endsWith)
+                    val ipv4Literal = Regex("""\\d{1,3}(?:\\.\\d{1,3}){3}""").matches(host)
                     it.scheme.equals("https", true) &&
-                        !it.host.isNullOrBlank() && it.userInfo == null &&
+                        host.isNotBlank() && !host.endsWith(".") && host.contains(".") &&
+                        !host.contains(":") && host != "localhost" && !restrictedSuffix &&
+                        !ipv4Literal && it.userInfo == null &&
                         (it.port == -1 || it.port == 443)
                 }?.toASCIIString()
         }
