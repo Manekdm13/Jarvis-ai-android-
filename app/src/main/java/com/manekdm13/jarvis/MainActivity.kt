@@ -106,12 +106,17 @@ class MainActivity : ComponentActivity() {
                 AiNetworkConnections.registry.abortAll()
                 // If cloud PCM is already playing, stop it and restart the same
                 // utterance through a verified local Android TTS voice.
-                mainHandler.post {
+                val stopCloudPlayback = Runnable {
                     if (cloudPlaybackActive) {
                         val text = currentSpokenText.orEmpty()
                         stopCurrentSpeech()
                         if (text.isNotBlank()) speak(text)
                     }
+                }
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    stopCloudPlayback.run()
+                } else {
+                    mainHandler.post(stopCloudPlayback)
                 }
             }
         }
