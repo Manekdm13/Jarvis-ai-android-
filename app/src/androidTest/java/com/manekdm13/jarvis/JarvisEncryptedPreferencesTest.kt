@@ -43,8 +43,10 @@ class JarvisEncryptedPreferencesTest {
             JarvisEncryptedPreferences(context, name, alias).getString("mission_payload", null)
         }
         assertEquals(originalCiphertext, preferences.getString("mission_payload", null))
-        assertFalse(keyStore.containsAlias(alias))
+        val reloadedKeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertFalse(reloadedKeyStore.containsAlias(alias))
         preferences.edit().clear().commit()
+        reloadedKeyStore.deleteEntry(alias)
     }
 
     @Test
