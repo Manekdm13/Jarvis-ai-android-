@@ -130,22 +130,19 @@ internal class LocalModelManager(context: Context) {
             }
             val connection = AiNetworkConnections.registry.open(
                 connectionFactory = { current.openConnection() as HttpURLConnection },
-                ensureAllowed = { requireOnlineAiEnabled() }
-            )
-            try {
-                connection.apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = READ_TIMEOUT_MS
-                    requestMethod = "GET"
-                    setRequestProperty("Accept", "application/octet-stream")
-                    setRequestProperty("Accept-Encoding", "identity")
-                    setRequestProperty("User-Agent", "JARVIS-Android-Model-Installer")
+                ensureAllowed = { requireOnlineAiEnabled() },
+                configure = { raw ->
+                    raw.apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = CONNECT_TIMEOUT_MS
+                        readTimeout = READ_TIMEOUT_MS
+                        requestMethod = "GET"
+                        setRequestProperty("Accept", "application/octet-stream")
+                        setRequestProperty("Accept-Encoding", "identity")
+                        setRequestProperty("User-Agent", "JARVIS-Android-Model-Installer")
+                    }
                 }
-            } catch (error: Throwable) {
-                AiNetworkConnections.registry.release(connection)
-                throw error
-            }
+            )
             val status = try {
                 connection.responseCode
             } catch (error: Throwable) {
