@@ -24,7 +24,8 @@ class LocalModelDeviceQualificationTest {
     fun installedModelGeneratesEnglishAndUrduWithoutNetworkFallback() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-        val previousMode = preferences.getString("ai_mode", "AUTO")
+        val hadPreviousMode = preferences.contains("ai_mode")
+        val previousMode = preferences.getString("ai_mode", null)
         val modelManager = LocalModelManager(context)
 
         assumeTrue(
@@ -74,16 +75,19 @@ class LocalModelDeviceQualificationTest {
                 AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO")))
         } finally {
             provider.shutdown()
-            if (previousMode == null) preferences.edit().remove("ai_mode").commit()
-            else preferences.edit().putString("ai_mode", previousMode).commit()
+            if (hadPreviousMode && previousMode != null) preferences.edit().putString("ai_mode", previousMode).commit()
+            else preferences.edit().remove("ai_mode").commit()
         }
     }
 
     @Test
     fun onlineOnlyRejectsLocalInferenceBeforeModelInitialization() = runBlocking {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // Use the instrumentation package's isolated preferences: this policy
+        // test must not modify the installed app owner's settings.
+        val context = InstrumentationRegistry.getInstrumentation().context
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-        val previousMode = preferences.getString("ai_mode", "AUTO")
+        val hadPreviousMode = preferences.contains("ai_mode")
+        val previousMode = preferences.getString("ai_mode", null)
         preferences.edit().putString("ai_mode", "ONLINE_ONLY").commit()
         val provider = LiteRtLocalAiProvider(context, LocalModelManager(context))
         try {
