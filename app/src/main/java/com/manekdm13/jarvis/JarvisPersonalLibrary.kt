@@ -87,8 +87,16 @@ object JarvisPersonalLibrary {
             if (legacyPreferencesName != securePreferencesName &&
                 legacy.contains(LIBRARY_TREE_URI_KEY)
             ) {
+                val legacyUri = legacy.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse)
                 check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
                     "The encrypted folder permission is available, but legacy plaintext cleanup is still blocked."
+                }
+                if (legacyUri != null && legacyUri.toString() != encryptedUri) {
+                    runCatching {
+                        context.contentResolver.releasePersistableUriPermission(
+                            legacyUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
                 }
             }
             return Uri.parse(encryptedUri)
