@@ -20,7 +20,7 @@ internal class JarvisEncryptedPreferences(
     private val preferencesName: String,
     private val keyAlias: String,
 ) {
-    private val preferences = context.applicationContext.getSharedPreferences(
+    private val preferences = (context.applicationContext ?: context).getSharedPreferences(
         preferencesName, Context.MODE_PRIVATE
     )
 
