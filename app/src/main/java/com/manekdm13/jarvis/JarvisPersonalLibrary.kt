@@ -6,9 +6,30 @@ import android.provider.MediaStore
 import android.provider.DocumentsContract
 import android.content.Intent
 import android.os.Build
+import java.io.Reader
+import java.io.InputStreamReader
+
+internal fun readBoundedText(reader: Reader, maxChars: Int): String {
+    require(maxChars > 0) { "Text read limit must be positive." }
+    val output = StringBuilder(minOf(maxChars, 4096))
+    val buffer = CharArray(minOf(maxChars, 4096))
+    var remaining = maxChars
+    while (remaining > 0) {
+        val count = reader.read(buffer, 0, minOf(buffer.size, remaining))
+        if (count < 0) break
+        if (count == 0) continue
+        output.append(buffer, 0, count)
+        remaining -= count
+    }
+    if (remaining == 0 && reader.read() != -1) {
+        output.append("\n[Content truncated at $maxChars characters.]")
+    }
+    return output.toString()
+}
 
 object JarvisPersonalLibrary {
     fun scanGallery(context: Context, limit: Int = 250): String {
+        if (limit !in 1..1000) return "Gallery scan limit must be between 1 and 1,000 items."
         val resolver = context.contentResolver
         val rows = mutableListOf<String>()
         val collections = buildList {
@@ -84,8 +105,10 @@ object JarvisPersonalLibrary {
     }
 
     private const val LIBRARY_TREE_URI_KEY = "library_tree_uri"
+    private const val MAX_TEXT_FILE_CHARS = 24_000
 
     fun scanSavedFolder(context: Context, limit: Int = 250): String {
+        if (limit !in 1..1000) return "Folder scan limit must be between 1 and 1,000 items."
         val tree = savedFolder(context)
             ?: return "No folder has been shared with JARVIS yet. In Connection Settings, choose a folder once."
         return runCatching {
@@ -116,6 +139,9 @@ object JarvisPersonalLibrary {
     }
 
     fun openFile(context: Context, nameQuery: String): String {
+        val query = nameQuery.trim()
+        if (query.isEmpty()) return "Tell me the file name to open."
+        if (query.length > 256) return "File search text is too long."
         val tree = savedFolder(context) ?: return "Share a folder with JARVIS first."
         return runCatching {
             val rootId = DocumentsContract.getTreeDocumentId(tree)
@@ -134,7 +160,7 @@ object JarvisPersonalLibrary {
                 val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(nameCol).orEmpty()
-                    if (name.contains(nameQuery, true)) {
+                    if (name.contains(query, true)) {
                         matchId = cursor.getString(idCol)
                         mime = cursor.getString(mimeCol).orEmpty()
                         displayName = name
@@ -153,6 +179,9 @@ object JarvisPersonalLibrary {
     }
 
     fun readTextFile(context: Context, nameQuery: String): String {
+        val query = nameQuery.trim()
+        if (query.isEmpty()) return "Tell me the file name to read."
+        if (query.length > 256) return "File search text is too long."
         val tree = savedFolder(context)
             ?: return "Share a folder with JARVIS first."
         return runCatching {
@@ -171,7 +200,7 @@ object JarvisPersonalLibrary {
                 val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(nameCol).orEmpty()
-                    if (name.contains(nameQuery, true)) {
+                    if (name.contains(query, true)) {
                         matchId = cursor.getString(idCol)
                         mime = cursor.getString(mimeCol).orEmpty()
                         break
@@ -181,7 +210,9 @@ object JarvisPersonalLibrary {
             val id = matchId ?: return "I couldn't find a top-level file matching '$nameQuery' in the shared folder."
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
             if (mime.startsWith("text/") || mime == "application/json") {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText().take(24000) }
+                context.contentResolver.openInputStream(uri)?.let { stream ->
+                    InputStreamReader(stream, Charsets.UTF_8).use { reader -> readBoundedText(reader, MAX_TEXT_FILE_CHARS) }
+                }
                     ?: "I couldn't read that file."
             } else {
                 context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime.ifBlank { "*/*" })
