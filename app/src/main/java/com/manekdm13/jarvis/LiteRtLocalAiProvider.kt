@@ -54,8 +54,12 @@ internal class LiteRtLocalAiProvider(
         if (key == "ai_mode" && !AiNetworkPolicy.isLocalAiAllowed(prefs.getString("ai_mode", "AUTO"))) {
             // Online-only is an explicit owner choice. Stop an in-flight local turn
             // as well as preventing the next turn from starting on the local engine.
-            activeConversation?.let { conversation ->
-                runCatching { conversation.cancelProcess() }
+            if (!shutdownStarted.get()) {
+                nativeScope.launch {
+                    activeConversation?.let { conversation ->
+                        runCatching { conversation.cancelProcess() }
+                    }
+                }
             }
         }
     }
