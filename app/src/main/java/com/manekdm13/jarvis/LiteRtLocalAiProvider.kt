@@ -62,8 +62,12 @@ internal class LiteRtLocalAiProvider(
         get() = when {
             runtime.nativeRuntimePoisoned -> LocalModelStatus.FAILED
             runtime.providerLeases.isShutdownInProgress() -> LocalModelStatus.LOADING
-            runtime.pendingConversation != null &&
-                runtime.pendingConversationCompletion?.isCompleted != true -> LocalModelStatus.BUSY
+            runtime.pendingConversation != null ->
+                if (runtime.pendingConversationCompletion?.isCompleted == true) {
+                    LocalModelStatus.READY
+                } else {
+                    LocalModelStatus.BUSY
+                }
             runtime.currentStatus == LocalModelStatus.LOADING ||
                 runtime.currentStatus == LocalModelStatus.BUSY -> runtime.currentStatus
             runtime.currentStatus == LocalModelStatus.FAILED -> LocalModelStatus.FAILED
