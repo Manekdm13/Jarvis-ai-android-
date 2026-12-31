@@ -39,11 +39,11 @@ class JarvisAccessibilityService : AccessibilityService() {
             while (queue.isNotEmpty() && lines.size < 160) {
                 val node = queue.removeFirst()
                 try {
-                    // Never expose password/PIN fields to chat or voice context,
-                    // even when the user explicitly asks JARVIS to read the screen.
-                    val isPassword = node.isPassword
-                    val text = if (isPassword) "" else node.text?.toString()?.trim().orEmpty()
-                    val desc = if (isPassword) "" else node.contentDescription?.toString()?.trim().orEmpty()
+                    // Never expose password/PIN fields or their child nodes to
+                    // chat/voice context, even on an explicit screen-read request.
+                    if (node.isPassword) continue
+                    val text = node.text?.toString()?.trim().orEmpty()
+                    val desc = node.contentDescription?.toString()?.trim().orEmpty()
                     val value = when {
                         text.isNotBlank() && desc.isNotBlank() && !text.equals(desc, true) -> "$text ($desc)"
                         text.isNotBlank() -> text
