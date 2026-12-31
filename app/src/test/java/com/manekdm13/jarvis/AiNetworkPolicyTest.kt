@@ -16,6 +16,12 @@ class AiNetworkPolicyTest {
         assertTrue(AiNetworkPolicy.isLocalAiAllowed("AUTO"))
         assertTrue(AiNetworkPolicy.isLocalAiAllowed("OFFLINE_ONLY"))
         assertTrue(AiNetworkPolicy.isLocalAiAllowed(null))
+        assertFalse(AiNetworkPolicy.isLocalAiAllowed("UNKNOWN"))
+        assertFalse(AiNetworkPolicy.isLocalAiAllowed(""))
+        val invalidModeError = runCatching {
+            AiNetworkPolicy.requireLocalAiEnabled("UNKNOWN")
+        }.exceptionOrNull()
+        assertTrue(invalidModeError is IllegalStateException)
         val error = runCatching { AiNetworkPolicy.requireLocalAiEnabled("ONLINE_ONLY") }.exceptionOrNull()
         assertTrue(error is IllegalStateException)
     }
