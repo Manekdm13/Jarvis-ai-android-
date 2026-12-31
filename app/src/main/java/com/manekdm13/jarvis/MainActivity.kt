@@ -350,7 +350,11 @@ class MainActivity : ComponentActivity() {
             val gateway = settings.getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = if (offlineOnly) null else runCatching {
+            // Recheck immediately before opening a network request. The registry
+            // checks again at connection creation to close the remaining race.
+            val cloudAudio = if (
+                offlineOnly || !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+            ) null else runCatching {
                 AiGatewayClient.synthesizeSpeech(gateway, text, settings.getString("jarvis_voice", "Achird") ?: "Achird")
             }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
@@ -423,6 +427,16 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
+                val offlineNow = !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                if (offlineNow && !selectOfflineTtsVoice()) {
+                    localTtsPlaybackActive = false
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Offline-only mode is active, but no local English or Urdu speech voice is installed.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@post
+                }
                 localTtsPlaybackActive = true
                 val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
                 if (result == TextToSpeech.ERROR && playbackGenerationGate.isCurrent(playbackToken)) {
