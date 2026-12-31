@@ -2,7 +2,7 @@
 
 ## Encrypted local records
 
-JARVIS stores private conversation history, voice transcripts, task/event ledgers, action approvals, self-improvement mission/history records, and gateway credentials in app-private storage.
+JARVIS stores private conversation history, voice transcripts, task/event ledgers, action approvals, self-improvement mission/history records, and paired-device identifiers and dispatch records in app-private storage.
 
 Sensitive records use AES-GCM with non-exportable Android Keystore keys. Decryption is deliberately separate from key creation:
 
