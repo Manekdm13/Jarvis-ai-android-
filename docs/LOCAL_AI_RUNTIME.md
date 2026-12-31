@@ -1,0 +1,37 @@
+# JARVIS on-device language model
+
+## Current compact model
+
+- Runtime: Google LiteRT-LM Android Kotlin API, pinned to `0.21.0`.
+- Model: `litert-community/Qwen3-0.6B`, dynamic INT4 block-32 artifact.
+- Artifact: `Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm`.
+- Immutable Hugging Face revision: `e6bb3e4a1eb3f663153f0c1c12b735d64be657a7`.
+- Expected size: `344686592` bytes.
+- Expected SHA-256: `96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9`.
+- Model license: Apache-2.0 (see the [model card](https://huggingface.co/litert-community/Qwen3-0.6B)).
+- The model is downloaded only after an explicit user action and is stored in the app's private internal files directory. It is not bundled into the APK.
+
+## Runtime and safety decisions
+
+- Use the CPU backend as the compatibility baseline. GPU/NPU acceleration is not enabled until it is qualified on the target device.
+- Initialize the LiteRT engine on an IO dispatcher and reuse one engine. Before loading, require at least 2.75 GB of currently available memory and reject Android low-memory state; this conservative guard is informed by the model card's roughly 1.9 GiB Pixel 8a CPU peak, not a Redmi measurement. Create a fresh conversation for each turn so app-persisted history is supplied once, context does not grow without bound, and per-turn native resources are closed.
+- Serialize inference through a mutex. On coroutine cancellation, call LiteRT's `cancelProcess()` before closing the conversation.
+- Verify exact byte count and SHA-256 before atomically moving a completed download into place. Failed or cancelled downloads remove the partial file.
+- Restrict redirects to HTTPS Hugging Face/Xet delivery hosts. The pinned digest remains the integrity authority for the model bytes.
+- Offline-only mode is enforced at shared JARVIS-owned network boundaries. It blocks new gateway AI, browser research, cloud TTS, device pairing/dispatch/reconciliation, and model downloads; switching modes disconnects tracked in-flight gateway, device, and model-download requests. An already-installed local model remains usable without network access. Downloading the model is an explicit user action and requires leaving offline-only mode. Android on-device TTS is used only when a local English or Urdu voice is installed; otherwise speech output is unavailable. Voice recognition requires Android's on-device recognizer and fails closed if unavailable; it never falls back to network recognition. Switching to offline-only stops an active voice call so it can be restarted with the on-device recognizer.
+- Never execute model tool calls automatically. The local model is currently a text-response provider and has no direct Android action privileges.
+
+## Voice behavior in offline-only mode
+
+The existing user-started voice session now selects Android's on-device SpeechRecognizer on API 31+ and stops rather than falling back to a network recognizer when unavailable. If offline-only is enabled during a voice call, the active call is stopped and must be restarted. Speech output uses a local English or Urdu TTS voice only when one is installed. This does not yet implement an always-on wake word, a standalone offline ASR engine, or a full-duplex voice pipeline.
+
+## Qualification limits
+
+This is the compact local foundation, not a claim of parity with a large cloud model. The model card's device benchmarks were collected on other phones and are not evidence of performance on the Redmi Note 13 4G. Before enabling it by default for all users, qualify the target phone for:
+- cold/warm engine initialization and time-to-first-token;
+- peak native and total process memory, low-memory recovery, and thermal throttling;
+- sustained generation, cancellation, process death, and conversation recovery;
+- English and Urdu quality, instruction following, hallucination rate, and refusal behavior;
+- battery drain, storage pressure, and HyperOS background restrictions.
+
+A larger local model may improve answer quality but requires a separate memory/latency qualification. Do not silently replace this compact model with a larger artifact or claim target-device readiness without measurements.

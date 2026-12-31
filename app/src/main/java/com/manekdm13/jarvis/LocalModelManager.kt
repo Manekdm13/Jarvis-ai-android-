@@ -1,0 +1,207 @@
+package com.manekdm13.jarvis
+
+import android.content.Context
+import android.os.StatFs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+/**
+ * Downloads one immutable, license-declared LiteRT-LM model into private app storage.
+ * The model is deliberately not bundled in the APK.
+ */
+internal class LocalModelManager(context: Context) {
+    private val appContext = context.applicationContext
+    private val downloadMutex = Mutex()
+    private val modelDirectory = File(appContext.filesDir, "models")
+    val modelFile: File
+        get() = File(modelDirectory, MODEL_FILE_NAME)
+
+    fun isDownloaded(): Boolean =
+        modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES
+
+    suspend fun verifyInstalledModel(): Boolean = withContext(Dispatchers.IO) {
+        val file = modelFile
+        file.isFile &&
+            file.length() == MODEL_SIZE_BYTES &&
+            LocalModelSecurity.sha256(file) == MODEL_SHA256
+    }
+
+    suspend fun download(onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }) {
+        withContext(Dispatchers.IO) {
+            downloadMutex.withLock {
+                if (verifyInstalledModel()) {
+                    onProgress(MODEL_SIZE_BYTES, MODEL_SIZE_BYTES)
+                    return@withLock
+                }
+                requireOnlineAiEnabled()
+                check(availableBytes() >= MODEL_SIZE_BYTES + MINIMUM_DOWNLOAD_HEADROOM_BYTES) {
+                    "JARVIS needs at least 480 MB of free internal storage to download the offline model."
+                }
+                check(modelDirectory.exists() || modelDirectory.mkdirs()) {
+                    "JARVIS could not create its private model storage directory."
+                }
+
+                val temporary = File(modelDirectory, "$MODEL_FILE_NAME.part")
+                temporary.delete()
+                var connection: HttpURLConnection? = null
+                try {
+                    connection = openModelConnection(MODEL_URL)
+                    val status = connection.responseCode
+                    check(status == HttpURLConnection.HTTP_OK) {
+                        "Model download returned HTTP $status."
+                    }
+                    val declaredLength = connection.getHeaderFieldLong("Content-Length", -1L)
+                    check(declaredLength == -1L || declaredLength == MODEL_SIZE_BYTES) {
+                        "The model server reported an unexpected file size."
+                    }
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var total = 0L
+                    connection.inputStream.use { input ->
+                        temporary.outputStream().buffered(128 * 1024).use { output ->
+                            val buffer = ByteArray(128 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                check(total <= MODEL_SIZE_BYTES) {
+                                    "The downloaded model exceeded its pinned size limit."
+                                }
+                                digest.update(buffer, 0, count)
+                                output.write(buffer, 0, count)
+                                onProgress(total, MODEL_SIZE_BYTES)
+                            }
+                        }
+                    }
+                    check(total == MODEL_SIZE_BYTES) {
+                        "The downloaded model is incomplete ($total of $MODEL_SIZE_BYTES bytes)."
+                    }
+                    val actualDigest = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    check(actualDigest == MODEL_SHA256) {
+                        "The downloaded model failed its pinned SHA-256 integrity check."
+                    }
+                    try {
+                        Files.move(
+                            temporary.toPath(), modelFile.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+                        )
+                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                        Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
+                    check(modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES) {
+                        "The verified model could not be committed to private storage."
+                    }
+                } catch (error: Throwable) {
+                    temporary.delete()
+                    throw error
+                } finally {
+                    connection?.let(AiNetworkConnections.registry::release)
+                }
+            }
+        }
+    }
+
+    private fun requireOnlineAiEnabled() {
+        val mode = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+            .getString("ai_mode", "AUTO")
+        AiNetworkPolicy.requireOnlineAiEnabled(mode)
+    }
+
+    private fun availableBytes(): Long =
+        StatFs(appContext.filesDir.absolutePath).availableBytes
+
+    private fun openModelConnection(initialUrl: String): HttpURLConnection {
+        var current = URL(initialUrl)
+        repeat(MAX_REDIRECTS + 1) { redirectCount ->
+            val uri = current.toURI()
+            require(LocalModelSecurity.isAllowedRedirectUri(uri)) {
+                "The model server redirected to an untrusted HTTPS host."
+            }
+            val connection = AiNetworkConnections.registry.open(
+                connectionFactory = { current.openConnection() as HttpURLConnection },
+                ensureAllowed = { requireOnlineAiEnabled() },
+                configure = { raw ->
+                    raw.apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = CONNECT_TIMEOUT_MS
+                        readTimeout = READ_TIMEOUT_MS
+                        requestMethod = "GET"
+                        setRequestProperty("Accept", "application/octet-stream")
+                        setRequestProperty("Accept-Encoding", "identity")
+                        setRequestProperty("User-Agent", "JARVIS-Android-Model-Installer")
+                    }
+                }
+            )
+            val status = try {
+                connection.responseCode
+            } catch (error: Throwable) {
+                AiNetworkConnections.registry.release(connection)
+                throw error
+            }
+            if (status in REDIRECT_CODES) {
+                val location = connection.getHeaderField("Location")
+                AiNetworkConnections.registry.release(connection)
+                check(redirectCount < MAX_REDIRECTS && !location.isNullOrBlank()) {
+                    "The model server returned too many or an invalid redirects."
+                }
+                current = URL(current, location)
+            } else {
+                return connection
+            }
+        }
+        error("The model server returned too many redirects.")
+    }
+
+    companion object {
+        const val MODEL_FILE_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
+        const val MODEL_SIZE_BYTES = 344_686_592L
+        const val MODEL_SHA256 = "96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9"
+        const val MODEL_REVISION = "e6bb3e4a1eb3f663153f0c1c12b735d64be657a7"
+        const val MODEL_URL =
+            "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/$MODEL_REVISION/$MODEL_FILE_NAME?download=true"
+        private const val MINIMUM_DOWNLOAD_HEADROOM_BYTES = 128L * 1024 * 1024
+        private const val CONNECT_TIMEOUT_MS = 20_000
+        private const val READ_TIMEOUT_MS = 60_000
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+    }
+}
+
+internal object LocalModelSecurity {
+    fun isAllowedRedirectHost(host: String): Boolean {
+        val normalized = host.lowercase()
+        return normalized == "huggingface.co" ||
+            normalized.endsWith(".huggingface.co") ||
+            normalized.endsWith(".xethub.hf.co")
+    }
+
+    fun isAllowedRedirectUri(uri: URI): Boolean =
+        uri.scheme?.equals("https", ignoreCase = true) == true &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443) &&
+            isAllowedRedirectHost(uri.host.orEmpty())
+
+    fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+}

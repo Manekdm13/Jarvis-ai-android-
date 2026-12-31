@@ -70,6 +70,15 @@ internal class JarvisTaskWorker(
             return@withContext Result.retry()
         }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+            engine.finishIfInProgress(
+                taskId,
+                JarvisTaskStatus.FAILED,
+                "Offline-only mode blocks this cloud-backed background task. Switch to Automatic or Online-only mode before retrying.",
+                leaseToken
+            )
+            return@withContext Result.failure()
+        }
         val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
         if (gatewayUrl.isBlank()) {
             engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.", leaseToken)

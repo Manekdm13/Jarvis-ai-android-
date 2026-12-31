@@ -71,12 +71,50 @@ internal object AiGatewayClient {
     private const val MAX_TTS_RESPONSE_BYTES = 18 * 1024 * 1024
     private const val MAX_OWNER_ACTION_RESPONSE_BYTES = 64 * 1024
     @Volatile private var pairedDeviceSigner: JarvisDevicePairingClient? = null
-    fun configure(context: Context) { pairedDeviceSigner = JarvisDevicePairingClient(context.applicationContext) }
-    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> =
-        (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized.")).signGatewayRequest(method, path, body)
+    @Volatile private var networkPolicyPreferences: android.content.SharedPreferences? = null
+    private val connectionRegistry = AiNetworkConnections.registry
+    private val networkPolicyListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+            if (key == "ai_mode" &&
+                !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
+            ) {
+                connectionRegistry.abortAll()
+            }
+        }
+    fun configure(context: Context) {
+        val appContext = context.applicationContext
+        pairedDeviceSigner = JarvisDevicePairingClient(appContext)
+        val preferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        networkPolicyPreferences = preferences
+        preferences.registerOnSharedPreferenceChangeListener(networkPolicyListener)
+        if (!AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))) {
+            connectionRegistry.abortAll()
+        }
+    }
+    private fun requireOnlineAiEnabled() {
+        AiNetworkPolicy.requireOnlineAiEnabled(networkPolicyPreferences?.getString("ai_mode", "AUTO"))
+    }
+    private fun openTrackedConnection(url: URL, configure: HttpURLConnection.() -> Unit): HttpURLConnection {
+        return connectionRegistry.open(
+            connectionFactory = { url.openConnection() as HttpURLConnection },
+            ensureAllowed = { requireOnlineAiEnabled() },
+            configure = { it.configure() }
+        )
+    }
+
+    private fun releaseConnection(connection: HttpURLConnection) {
+        connectionRegistry.release(connection)
+    }
+
+    private fun signedHeaders(method: String, path: String, body: String): Map<String, String> {
+        requireOnlineAiEnabled()
+        return (pairedDeviceSigner ?: throw IllegalStateException("JARVIS paired-device authentication is not initialized."))
+            .signGatewayRequest(method, path, body)
+    }
 
     /** Checks the public, IP-rate-limited gateway without a user-managed secret. */
     fun checkHealth(baseUrl: String): String {
+        requireOnlineAiEnabled()
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val endpoint = when {
@@ -84,7 +122,7 @@ internal object AiGatewayClient {
             cleanBase.endsWith("/v1/chat") -> cleanBase.removeSuffix("/v1/chat") + "/v1/health"
             else -> "$cleanBase/v1/health"
         }
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 15_000
@@ -113,7 +151,7 @@ internal object AiGatewayClient {
             }
             return "Public gateway health is reachable and reports paired-device authentication is required. This check does not verify that this Android installation is paired or that a signed request succeeds. $providerStatus $browserStatus"
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -130,7 +168,7 @@ internal object AiGatewayClient {
             .put("history", history.takeLast(12_000))
             .put("specialistId", specialistId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
 
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 30_000
             readTimeout = 60_000
@@ -182,7 +220,7 @@ internal object AiGatewayClient {
                 capabilityGaps = capabilityGaps
             )
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -236,7 +274,7 @@ internal object AiGatewayClient {
                 .put("max_output_bytes", 5_000_000))
             .put("allowed_paths", JSONArray(mission.allowedPaths.sorted()))
             .put("retry_budget", 2)
-        val connection = (URL("$cleanBase/v1/missions/create").openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL("$cleanBase/v1/missions/create")) {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 30_000
@@ -263,7 +301,7 @@ internal object AiGatewayClient {
             }
             return confirmedResponse
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -273,7 +311,7 @@ internal object AiGatewayClient {
         val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val payload = JSONObject().put("mission_id", missionId)
-        val connection = (URL("$cleanBase/v1/missions/status").openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL("$cleanBase/v1/missions/status")) {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 20_000
@@ -296,7 +334,7 @@ internal object AiGatewayClient {
             require(confirmedResponse.optBoolean("ok", false)) { "Gateway returned an invalid mission status response." }
             return confirmedResponse
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -306,7 +344,7 @@ internal object AiGatewayClient {
         require(cleanBase.startsWith("https://")) { "Enter a valid HTTPS Worker URL in AI gateway URL." }
         val payload = JSONObject(signedApproval.toString())
         val endpoint = "$cleanBase/v1/owner/actions/execute"
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 30_000
@@ -338,7 +376,7 @@ internal object AiGatewayClient {
             }
             return confirmed
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -349,7 +387,7 @@ internal object AiGatewayClient {
         require(text.isNotBlank()) { "Speech text is empty." }
         val endpoint = if (cleanBase.endsWith("/v1/tts")) cleanBase else "$cleanBase/v1/tts"
         val payload = JSONObject().put("text", text.take(3200)).put("voice", voice)
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = 50_000
@@ -372,7 +410,7 @@ internal object AiGatewayClient {
             val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 24000
             return android.util.Base64.decode(encoded, android.util.Base64.DEFAULT) to rate
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
@@ -386,7 +424,7 @@ internal object AiGatewayClient {
         require(goal.isNotBlank()) { "Describe the browser task first." }
         val endpoint = if (cleanBase.endsWith("/v1/web-agent")) cleanBase else "$cleanBase/v1/web-agent"
         val payload = JSONObject().put("url", targetUrl.trim()).put("goal", goal.trim())
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(endpoint)) {
             requestMethod = "POST"
             connectTimeout = 30_000
             readTimeout = 180_000
@@ -442,7 +480,7 @@ internal object AiGatewayClient {
                 else -> result.toString()
             }
         } finally {
-            connection.disconnect()
+            releaseConnection(connection)
         }
     }
 
