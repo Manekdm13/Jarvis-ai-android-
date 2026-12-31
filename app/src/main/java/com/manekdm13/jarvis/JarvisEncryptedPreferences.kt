@@ -28,21 +28,28 @@ internal class JarvisEncryptedPreferences(
         migrateLegacyPlaintext()
     }
 
-    fun getString(key: String, defaultValue: String?): String? {
+    fun getString(key: String, defaultValue: String?): String? = synchronized(preferences) {
         // Read from the typed snapshot instead of SharedPreferences.getString(), which
         // throws an unhelpful ClassCastException when a damaged/migrated entry has a
         // different primitive type. Preserve the original value and fail closed.
-        val raw = preferences.all[key] ?: return defaultValue
+        val raw = preferences.all[key] ?: return@synchronized defaultValue
         val stored = raw as? String
             ?: throw IllegalStateException(
                 "Stored encrypted preference '$key' has an unexpected type. The original value was preserved."
             )
-        if (stored.startsWith(PREFIX)) return decrypt(key, stored.removePrefix(PREFIX))
+        if (stored.startsWith(PREFIX)) {
+            return@synchronized decrypt(key, stored.removePrefix(PREFIX))
+        }
+        // Never create a replacement key while any ciphertext is still protected by
+        // the missing key. That would permanently strand the older encrypted values.
+        if (preferences.all.values.any { it is String && it.startsWith(PREFIX) }) {
+            getExistingKey()
+        }
         val encrypted = PREFIX + encrypt(key, stored)
         check(preferences.edit().putString(key, encrypted).commit()) {
             "Could not migrate legacy preference into encrypted storage."
         }
-        return stored
+        stored
     }
 
     fun putStrings(values: Map<String, String>): Boolean {
