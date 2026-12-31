@@ -45,7 +45,7 @@ internal class LiteRtLocalAiProvider(
     private val providerLease = runtime.providerLeases.acquire()
     private val modeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == "ai_mode" &&
-            !AiNetworkPolicy.isLocalAiAllowed(prefs.getString("ai_mode", "AUTO"))
+            !AiNetworkPolicy.isLocalAiAllowed(AiNetworkPolicy.readMode(prefs))
         ) {
             // Native cancellation is serialized with Engine/Conversation access.
             runtime.cancellationScope.launch {
@@ -200,6 +200,7 @@ internal class LiteRtLocalAiProvider(
                         override fun onDone() {
                             runtime.nativeStreamActive = false
                             callbackFinished.complete(Unit)
+                            schedulePendingConversationCleanup()
                             if (continuation.isActive) {
                                 val failure = callbackFailure.get()
                                 if (failure == null) continuation.resume(Unit)
@@ -210,6 +211,7 @@ internal class LiteRtLocalAiProvider(
                         override fun onError(throwable: Throwable) {
                             runtime.nativeStreamActive = false
                             callbackFinished.complete(Unit)
+                            schedulePendingConversationCleanup()
                             if (continuation.isActive) {
                                 continuation.resumeWithException(callbackFailure.get() ?: throwable)
                             }
@@ -250,6 +252,10 @@ internal class LiteRtLocalAiProvider(
                 runtime.pendingConversation = conversation
                 runtime.pendingConversationCompletion = callbackFinished
                 ownershipTransferred = true
+                // If the native callback raced with the timeout and has already
+                // completed, the callback's earlier cleanup signal may have seen
+                // no pending owner. Recheck after ownership transfer.
+                schedulePendingConversationCleanup()
             }
             if (cancelled is TimeoutCancellationException) {
                 throw IllegalStateException(
@@ -276,6 +282,32 @@ internal class LiteRtLocalAiProvider(
                 }
                 runtime.activeConversation = null
                 closeConversation(conversation)
+            }
+        }
+    }
+
+    /**
+     * A cancellation timeout keeps native ownership until LiteRT emits its terminal
+     * callback. Once it does, close the retained Conversation automatically instead
+     * of leaving the runtime permanently BUSY until the next user turn.
+     */
+    private fun schedulePendingConversationCleanup() {
+        if (runtime.pendingConversation == null) return
+        runtime.cancellationScope.launch {
+            try {
+                runtime.operationLock.withLock {
+                    withContext(runtime.dispatcher) {
+                        if (runtime.pendingConversationCompletion?.isCompleted == true) {
+                            closeCompletedPendingConversation()
+                            if (!runtime.nativeRuntimePoisoned && runtime.modelIntegrityVerified) {
+                                runtime.currentStatus = LocalModelStatus.READY
+                            }
+                        }
+                    }
+                }
+            } catch (error: Throwable) {
+                runtime.nativeRuntimePoisoned = true
+                runtime.currentStatus = LocalModelStatus.FAILED
             }
         }
     }
@@ -357,7 +389,7 @@ internal class LiteRtLocalAiProvider(
 
     private fun requireLocalAiEnabled() {
         check(!providerLease.isReleased) { "This local AI provider lifecycle has been shut down." }
-        AiNetworkPolicy.requireLocalAiEnabled(preferences.getString("ai_mode", "AUTO"))
+        AiNetworkPolicy.requireLocalAiEnabled(AiNetworkPolicy.readMode(preferences))
     }
 
     /**
