@@ -27,7 +27,7 @@ concurrency:
 jobs:
   worker-typecheck:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
       actions: write
@@ -75,6 +75,8 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm --prefix worker install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Install root JavaScript dependencies from the generated lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit locked root JavaScript dependencies
         run: npm audit --audit-level=high
       - name: Install Worker dependencies from the generated lockfile
