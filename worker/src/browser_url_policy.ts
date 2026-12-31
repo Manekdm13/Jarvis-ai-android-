@@ -143,7 +143,18 @@ export async function resolvesOnlyToPublicAddresses(hostname: string): Promise<b
     for (const payload of payloads) {
       if (payload.Status !== 0) return false;
       for (const record of payload.Answer ?? []) {
-        if (record.type === 1 || record.type === 28) {
+        if (record.type === 65) {
+          if (!record.data) return false;
+          const hints = [
+            ...record.data.matchAll(/\bipv4hint=("[^"]+"|[^\s]+)/gi),
+            ...record.data.matchAll(/\bipv6hint=("[^"]+"|[^\s]+)/gi),
+          ];
+          for (const match of hints) {
+            const value = match[1].replace(/^"|"$/g, "");
+            const addresses = value.split(",").map(address => address.replace(/^\[|\]$/g, ""));
+            if (addresses.length === 0 || addresses.some(address => !isPublicIpAddress(address))) return false;
+          }
+        } else if (record.type === 1 || record.type === 28) {
           if (!record.data || !isPublicIpAddress(record.data)) return false;
           answers.push(record.data);
         }
