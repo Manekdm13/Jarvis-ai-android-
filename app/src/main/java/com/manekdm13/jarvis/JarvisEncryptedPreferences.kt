@@ -96,6 +96,14 @@ internal class JarvisEncryptedPreferences(
         )
     }
 
+    private fun getExistingKey(): SecretKey {
+        val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return store.getKey(keyAlias, null) as? SecretKey
+            ?: throw IllegalStateException(
+                "The encryption key for preference storage is missing. Existing ciphertext was preserved; do not overwrite it."
+            )
+    }
+
     private fun getOrCreateKey(): SecretKey {
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (store.getKey(keyAlias, null) as? SecretKey)?.let { return it }
