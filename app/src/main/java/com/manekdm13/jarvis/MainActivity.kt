@@ -1683,6 +1683,8 @@ private fun JarvisApp(
                                                     } else {
                                                         "No valid offline model is installed. Switch to Automatic or Online-only to download it."
                                                     }
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
                                                 } catch (error: Exception) {
                                                     localModelVerified = false
                                                     localModelDownloadStatus = "Local model verification failed: ${error.message ?: "unknown error"}."
