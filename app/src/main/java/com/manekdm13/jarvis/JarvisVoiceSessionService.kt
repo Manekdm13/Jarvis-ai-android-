@@ -112,6 +112,7 @@ class JarvisVoiceSessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
+                if (restartGate.isActive) return START_NOT_STICKY
                 languageTag = intent.getStringExtra(EXTRA_LANGUAGE_TAG)
                     ?.takeIf { it.isNotBlank() } ?: Locale.getDefault().toLanguageTag()
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -127,7 +128,7 @@ class JarvisVoiceSessionService : Service() {
                     } else {
                         startForeground(NOTIFICATION_ID, notification)
                     }
-                } catch (error: SecurityException) {
+                } catch (error: Exception) {
                     publishError("Android blocked microphone service startup. Start the call from JARVIS while it is visible.")
                     stopSelf()
                     return START_NOT_STICKY
@@ -211,6 +212,7 @@ class JarvisVoiceSessionService : Service() {
                     sendEvent(ACTION_STATE, "listening")
                 }
                 override fun onBeginningOfSpeech() {
+                    restartGate.markHealthy()
                     sendEvent(ACTION_STATE, "hearing")
                 }
                 override fun onRmsChanged(rmsdB: Float) = Unit
@@ -232,6 +234,7 @@ class JarvisVoiceSessionService : Service() {
 
                 override fun onResults(results: Bundle?) {
                     listening = false
+                    restartGate.markHealthy()
                     if (!restartGate.isActive || !audioFocusHeld) return
                     val transcript = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -261,7 +264,7 @@ class JarvisVoiceSessionService : Service() {
                         publishError("On-device speech recognition failed (code $error). Check that an offline language pack is installed. No network recognition fallback was used.")
                         stopSession()
                     } else if (audioFocusHeld) {
-                        scheduleRecognitionRestart(650)
+                        scheduleRecoveryAfterFailure(error)
                     }
                 }
             })
@@ -276,8 +279,22 @@ class JarvisVoiceSessionService : Service() {
         runCatching { recognizer?.startListening(request) }
             .onFailure {
                 listening = false
-                if (audioFocusHeld) scheduleRecognitionRestart(900)
+                if (audioFocusHeld) scheduleRecoveryAfterFailure(null)
             }
+    }
+
+    private fun scheduleRecoveryAfterFailure(errorCode: Int?) {
+        val retryDelay = restartGate.nextRetryDelayMs()
+        if (retryDelay == null) {
+            publishError(
+                "Speech recognition stopped after repeated failures" +
+                    (errorCode?.let { " (code $it)" } ?: "") +
+                    ". Restart the voice call when the recognizer or network is available."
+            )
+            stopSession()
+            return
+        }
+        scheduleRecognitionRestart(retryDelay)
     }
 
     private fun scheduleRecognitionRestart(delayMs: Long) {
