@@ -107,7 +107,10 @@ class MainActivity : ComponentActivity() {
                 // If cloud PCM is already playing, stop it and restart the same
                 // utterance through a verified local Android TTS voice.
                 val stopCloudPlayback = Runnable {
-                    if (cloudPlaybackActive) {
+                    if (cloudPlaybackActive || localTtsPlaybackActive) {
+                        // Android TTS voices can themselves require network access.
+                        // Restart every active utterance through speak(), which
+                        // reselects a verified on-device voice under Offline-only.
                         val text = currentSpokenText.orEmpty()
                         stopCurrentSpeech()
                         if (text.isNotBlank()) speak(text)
