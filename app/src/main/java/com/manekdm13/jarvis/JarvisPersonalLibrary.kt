@@ -110,17 +110,26 @@ object JarvisPersonalLibrary {
         require(uri.scheme == "content" && DocumentsContract.isTreeUri(uri)) {
             "A Storage Access Framework tree URI is required."
         }
+        val secure = secureFolderPreferences(context)
+        val legacy = context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val previousUri = secure.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse)
+            ?: legacy.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse)
         context.contentResolver.takePersistableUriPermission(
             uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
         )
-        val secure = secureFolderPreferences(context)
         try {
             check(secure.putStrings(mapOf(LIBRARY_TREE_URI_KEY to uri.toString()))) {
                 "Could not securely save the library folder permission."
             }
-            check(context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE)
-                .edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
+            check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
                 "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
+            }
+            if (previousUri != null && previousUri != uri) {
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(
+                        previousUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
             }
         } catch (error: Throwable) {
             val persisted = runCatching {
