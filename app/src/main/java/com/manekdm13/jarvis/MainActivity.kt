@@ -449,7 +449,7 @@ class MainActivity : ComponentActivity() {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
                 val offlineNow = !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
-                if (offlineNow && !selectOfflineTtsVoice()) {
+                if (offlineNow && !selectOfflineTtsVoice(text)) {
                     localTtsPlaybackActive = false
                     Toast.makeText(
                         this@MainActivity,
