@@ -382,17 +382,47 @@ jobs:
           printf '%s\n' "$BADGING" | grep -F "versionName='0.3.3'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$CODE" -ge 302
+          RELEASES_JSON="$(gh release list --limit 50 --json tagName,isDraft,isPrerelease,publishedAt)"
+          export RELEASES_JSON
+          PRIOR_TAG="$(node <<'NODE'
+          const releases = JSON.parse(process.env.RELEASES_JSON || "[]");
+          const candidates = releases
+            .filter((release) => release && typeof release.tagName === "string" &&
+              release.isDraft === false && release.isPrerelease === false &&
+              typeof release.publishedAt === "string" &&
+              Number.isFinite(Date.parse(release.publishedAt)))
+            .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
+          if (candidates.length === 0) {
+            throw new Error("No previously published stable JARVIS release is available for signer continuity verification.");
+          }
+          process.stdout.write(candidates[0].tagName);
+          NODE
+          )"
+          test -n "$PRIOR_TAG"
           mkdir -p prior-release
-          gh release download v0.2.0 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir prior-release
-          PRIOR_APK="$(find prior-release -type f -name '*.apk' | head -n 1)"
-          test -n "$PRIOR_APK"
+          gh release download "$PRIOR_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'app-release.apk' --dir prior-release
+          PRIOR_APK="$(find prior-release -type f -name 'app-release.apk' -print -quit)"
+          test -s "$PRIOR_APK" || {
+            echo "::error::The previous stable release has no app-release.apk asset."
+            exit 1
+          }
           "$APKSIGNER" verify --verbose "$PRIOR_APK"
-          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
-          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          PRIOR_BADGING="$("$BUILD_TOOLS_DIR/aapt" dump badging "$PRIOR_APK")"
+          PRIOR_CODE="$(printf '%s\\n' "$PRIOR_BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          test -n "$PRIOR_CODE" || {
+            echo "::error::The previous APK version code could not be read."
+            exit 1
+          }
+          test "$CODE" -gt "$PRIOR_CODE" || {
+            echo "::error::The new APK version code must exceed the previous published stable release."
+            exit 1
+          }
+          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
+          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
           test -n "$PRIOR_CERT"
           test -n "$NEW_CERT"
           test "$PRIOR_CERT" = "$NEW_CERT"
-          echo "Verified upgrade signer matches published v0.2.0; versionCode=$CODE."
+          echo "Verified upgrade signer matches published $PRIOR_TAG; versionCode=$CODE."
       - name: Upload signed installable APK
         uses: actions/upload-artifact@v4
         with:
