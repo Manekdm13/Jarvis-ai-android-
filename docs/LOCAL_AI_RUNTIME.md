@@ -5,9 +5,9 @@
 - Runtime: Google LiteRT-LM Android Kotlin API, pinned to `0.21.0`.
 - Model: `litert-community/Qwen3-0.6B`, dynamic INT4 block-32 artifact.
 - Artifact: `Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm`.
-- Immutable Hugging Face revision: `e6bb3e4a1eb3f663153f0c1c12b735d64be657a7`.
-- Expected size: `344686592` bytes.
-- Expected SHA-256: `96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9`.
+- Immutable Hugging Face revision: `8d42ab5f1db14cad987fac57aeb17d070f9e180d`.
+- Expected size: `343490560` bytes.
+- Expected SHA-256: `bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0`.
 - Model license: Apache-2.0 (see the [model card](https://huggingface.co/litert-community/Qwen3-0.6B)).
 - The model is downloaded only after an explicit user action and is stored in the app's private internal files directory. It is not bundled into the APK.
 
