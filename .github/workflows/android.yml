@@ -142,9 +142,11 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+      - name: Verify pinned Gradle wrapper distribution and checksum
+        run: ./gradlew --version --no-daemon
       - name: Build debug APK with actionable diagnostics
         shell: bash
         run: |
@@ -152,7 +154,7 @@ jobs:
           build_status=1
           for attempt in 1 2 3; do
             echo "Android build attempt $attempt/3"
-            gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+            ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace --info 2>&1 | tee app-build.log
             build_status=${PIPESTATUS[0]}
             if [ "$build_status" -eq 0 ]; then
               break
@@ -178,8 +180,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle :app:dependencyInsight --dependency litertlm-android --configuration debugRuntimeClasspath --no-daemon | tee litertlm-dependency.log
-          gradle :app:dependencyInsight --dependency com.google.guava:guava --configuration debugRuntimeClasspath --no-daemon | tee guava-dependency.log
+          ./gradlew :app:dependencyInsight --dependency litertlm-android --configuration debugRuntimeClasspath --no-daemon | tee litertlm-dependency.log
+          ./gradlew :app:dependencyInsight --dependency com.google.guava:guava --configuration debugRuntimeClasspath --no-daemon | tee guava-dependency.log
           grep -F 'litertlm-android:0.21.0' litertlm-dependency.log
           grep -F 'guava:33.7.2-android' guava-dependency.log
       - name: Upload Android build diagnostics
