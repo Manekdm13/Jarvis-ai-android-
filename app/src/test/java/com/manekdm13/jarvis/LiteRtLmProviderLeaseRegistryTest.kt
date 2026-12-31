@@ -6,6 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class LiteRtLmProviderLeaseRegistryTest {
     @Test
@@ -39,17 +42,33 @@ class LiteRtLmProviderLeaseRegistryTest {
     }
 
     @Test
-    fun shutdownCommitSerializesNewGenerationUntilOldCloseFinishes() {
+    fun shutdownCommitBlocksNewProviderUntilNativeEngineCloseFinishes() {
         val registry = LiteRtLmProviderLeaseRegistry()
         val oldActivity = registry.acquire()
         val permit = assertNotNullAndReturn(oldActivity.beginShutdown())
 
         assertTrue(permit.commit())
-        val replacement = registry.acquire()
-        assertFalse(permit.commit())
-        permit.finish()
+        val acquired = CountDownLatch(1)
+        val replacementRef = AtomicReference<LiteRtLmProviderLeaseRegistry.Lease?>()
+        val acquisitionThread = Thread {
+            replacementRef.set(registry.acquire())
+            acquired.countDown()
+        }
+        acquisitionThread.start()
 
-        val nextPermit = replacement.beginShutdown()
+        assertFalse(
+            "A new provider must not acquire the engine while shutdown is in progress.",
+            acquired.await(100, TimeUnit.MILLISECONDS)
+        )
+        permit.finish()
+        assertTrue(
+            "Provider acquisition should resume after native cleanup is complete.",
+            acquired.await(2, TimeUnit.SECONDS)
+        )
+        acquisitionThread.join(2_000)
+        val replacement = replacementRef.get()
+        assertNotNull(replacement)
+        val nextPermit = replacement!!.beginShutdown()
         assertNotNull(nextPermit)
         assertTrue(nextPermit!!.commit())
         nextPermit.finish()
