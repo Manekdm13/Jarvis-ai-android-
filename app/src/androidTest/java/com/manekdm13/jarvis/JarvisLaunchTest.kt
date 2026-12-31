@@ -168,28 +168,42 @@ class JarvisLaunchTest {
     @Test
     fun legacyLibraryFolderUriMigratesToEncryptedPreferences() {
         val testContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val legacy = testContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-        val secure = testContext.getSharedPreferences("jarvis_library_secure", Context.MODE_PRIVATE)
-        legacy.edit().clear().putString(
-            "library_tree_uri",
-            "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
-        ).commit()
-        secure.edit().clear().commit()
+        val legacyName = "jarvis_library_legacy_test_" + UUID.randomUUID()
+        val secureName = "jarvis_library_secure_test_" + UUID.randomUUID()
+        val keyAlias = "jarvis_library_test_" + UUID.randomUUID().toString().replace("-", "")
+        val legacy = testContext.getSharedPreferences(legacyName, Context.MODE_PRIVATE)
+        val secure = testContext.getSharedPreferences(secureName, Context.MODE_PRIVATE)
+        try {
+            legacy.edit().putString(
+                "library_tree_uri",
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+            ).commit()
 
-        val migrated = JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias)
-        assertEquals(
-            "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
-            migrated?.toString()
-        )
-        val encrypted = assertNotNullAndGet(secure.getString("library_tree_uri", null))
-        assertTrue("Folder URI must be stored using the encrypted preference envelope",
-            encrypted.startsWith("enc:v1:"))
-        assertFalse("Legacy plaintext folder URI must be removed",
-            legacy.contains("library_tree_uri"))
-        assertEquals(migrated, JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias))
-        legacy.edit().clear().commit()
-        secure.edit().clear().commit()
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+            val migrated = JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias)
+            assertEquals(
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
+                migrated?.toString()
+            )
+            val encrypted = assertNotNullAndGet(secure.getString("library_tree_uri", null))
+            assertTrue("Folder URI must be stored using the encrypted preference envelope",
+                encrypted.startsWith("enc:v1:"))
+            assertFalse("Legacy plaintext folder URI must be removed",
+                legacy.contains("library_tree_uri"))
+            assertEquals(migrated, JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias))
+
+            // Simulate a prior run that committed ciphertext but could not remove
+            // the legacy plaintext value; a later read must retry that cleanup.
+            legacy.edit().putString(
+                "library_tree_uri",
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+            ).commit()
+            assertEquals(migrated, JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias))
+            assertFalse("A retry must remove stale legacy plaintext", legacy.contains("library_tree_uri"))
+        } finally {
+            legacy.edit().clear().commit()
+            secure.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+        }
     }
 
     @Test
