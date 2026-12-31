@@ -150,11 +150,14 @@ jobs:
             fi
             # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
             sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
-            if ! grep -Eqi '429|Too Many Requests|Could not find|Could not resolve' app-build.log || [ "$attempt" -eq 3 ]; then
+            # Only retry a confirmed HTTP 429 from an upstream repository.
+            # Missing artifacts and generic dependency-resolution failures are
+            # deterministic until the repository or dependency declaration changes.
+            if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' app-build-clean.log || [ "$attempt" -eq 3 ]; then
               break
             fi
             wait_seconds=$((20 * attempt))
-            echo "Dependency repository rate-limited this attempt; retrying after ${wait_seconds} seconds."
+            echo "Dependency repository returned HTTP 429; retrying after ${wait_seconds} seconds."
             sleep "$wait_seconds"
           done
           if [ "$build_status" -ne 0 ]; then
