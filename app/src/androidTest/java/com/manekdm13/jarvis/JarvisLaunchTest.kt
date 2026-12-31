@@ -176,7 +176,7 @@ class JarvisLaunchTest {
         ).commit()
         secure.edit().clear().commit()
 
-        val migrated = JarvisPersonalLibrary.savedFolder(testContext)
+        val migrated = JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias)
         assertEquals(
             "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
             migrated?.toString()
@@ -186,7 +186,10 @@ class JarvisLaunchTest {
             encrypted.startsWith("enc:v1:"))
         assertFalse("Legacy plaintext folder URI must be removed",
             legacy.contains("library_tree_uri"))
-        assertEquals(migrated, JarvisPersonalLibrary.savedFolder(testContext))
+        assertEquals(migrated, JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias))
+        legacy.edit().clear().commit()
+        secure.edit().clear().commit()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
     }
 
     @Test
