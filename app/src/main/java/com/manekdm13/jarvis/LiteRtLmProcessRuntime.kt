@@ -20,6 +20,19 @@ internal class LiteRtLmProviderLeaseRegistry {
     private var shutdownInProgress = false
 
     fun acquire(): Lease = synchronized(lock) {
+        // Engine.close() runs outside this monitor. Do not hand a new Activity a
+        // provider while the final lease is actively disposing that same Engine.
+        while (shutdownInProgress) {
+            try {
+                (lock as java.lang.Object).wait()
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IllegalStateException(
+                    "JARVIS was interrupted while waiting for offline runtime cleanup.",
+                    interrupted
+                )
+            }
+        }
         activeProviders++
         Lease(this)
     }
@@ -59,6 +72,7 @@ internal class LiteRtLmProviderLeaseRegistry {
         } else {
             shutdownPending = false
         }
+        (lock as java.lang.Object).notifyAll()
     }
 
     class Lease internal constructor(private val registry: LiteRtLmProviderLeaseRegistry) {
