@@ -448,7 +448,10 @@ internal class JarvisDevicePairingClient(context: Context) {
         return AiNetworkConnections.registry.open(
             connectionFactory = { url.openConnection() as HttpURLConnection },
             ensureAllowed = { requireOnlineAiEnabled() },
-            configure = { it.configure() }
+            configure = {
+                it.instanceFollowRedirects = false
+                it.configure()
+            }
         )
     }
 
