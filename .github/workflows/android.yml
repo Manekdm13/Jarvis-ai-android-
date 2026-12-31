@@ -75,6 +75,9 @@ jobs:
       - name: Install Worker dependencies from the generated lockfile
         working-directory: worker
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit locked Worker dependencies
+        working-directory: worker
+        run: npm audit --audit-level=high
       - name: Publish generated npm lockfiles for review
         uses: actions/upload-artifact@v4
         with:
