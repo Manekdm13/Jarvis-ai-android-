@@ -154,6 +154,7 @@ internal class LiteRtLocalAiProvider(
         val response = StringBuilder()
         val outputLimitExceeded = AtomicBoolean(false)
         val finishReason = AtomicReference<String?>(null)
+        val callbackFailure = AtomicReference<Throwable?>(null)
         var ownershipTransferred = false
 
         runtime.activeConversation = conversation
@@ -168,33 +169,45 @@ internal class LiteRtLocalAiProvider(
                     runtime.nativeStreamActive = true
                     conversation.sendMessageStream(prompt, object : MessageCallback {
                         override fun onMessage(message: Message) {
-                            message.finishReason?.let(finishReason::set)
-                            if (!continuation.isActive) return
-                            if (message.role != Role.MODEL) return
-                            val channels = message.channels.keys
-                            if (channels.any { it.equals("thought", true) || it.equals("analysis", true) }) return
-                            if (channels.isNotEmpty() &&
-                                channels.none { it.equals("final", true) || it.equals("answer", true) }
-                            ) return
-                            val chunk = message.contents.toString()
-                            if (chunk.isEmpty()) return
-                            if (response.length + chunk.length > MAX_OUTPUT_CHARS) {
-                                outputLimitExceeded.set(true)
-                                return
+                            try {
+                                message.finishReason?.let(finishReason::set)
+                                if (!continuation.isActive || message.role != Role.MODEL) return
+                                val channels = message.channels.keys
+                                if (channels.any { it.equals("thought", true) || it.equals("analysis", true) }) return
+                                if (channels.isNotEmpty() &&
+                                    channels.none { it.equals("final", true) || it.equals("answer", true) }
+                                ) return
+                                val chunk = message.contents.toString()
+                                if (chunk.isEmpty()) return
+                                if (response.length + chunk.length > MAX_OUTPUT_CHARS) {
+                                    outputLimitExceeded.set(true)
+                                    return
+                                }
+                                response.append(chunk)
+                            } catch (error: Throwable) {
+                                // Never let an application-side callback exception escape
+                                // through LiteRT's JNI callback boundary.
+                                callbackFailure.compareAndSet(null, error)
+                                runCatching { conversation.cancelProcess() }
                             }
-                            response.append(chunk)
                         }
 
                         override fun onDone() {
                             runtime.nativeStreamActive = false
                             callbackFinished.complete(Unit)
-                            if (continuation.isActive) continuation.resume(Unit)
+                            if (continuation.isActive) {
+                                val failure = callbackFailure.get()
+                                if (failure == null) continuation.resume(Unit)
+                                else continuation.resumeWithException(failure)
+                            }
                         }
 
                         override fun onError(throwable: Throwable) {
                             runtime.nativeStreamActive = false
                             callbackFinished.complete(Unit)
-                            if (continuation.isActive) continuation.resumeWithException(throwable)
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(callbackFailure.get() ?: throwable)
+                            }
                         }
                     })
                 } catch (error: Throwable) {
@@ -208,6 +221,7 @@ internal class LiteRtLocalAiProvider(
             check(callbackFinished.isCompleted) {
                 "LiteRT-LM returned before its native completion callback."
             }
+            callbackFailure.get()?.let { throw it }
             check(!outputLimitExceeded.get()) {
                 "The local model response exceeded JARVIS's output safety limit."
             }
