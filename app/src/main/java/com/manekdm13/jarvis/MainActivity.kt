@@ -1215,6 +1215,10 @@ private fun JarvisApp(
                         val answer: Result<String> = try {
                             Result.success(withContext(Dispatchers.IO) {
                                 val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
+                                // A mode switch can race the final UI handoff after
+                                // the gateway has returned; discard cloud output if
+                                // Offline-only became active before the reply is used.
+                                AiNetworkPolicy.requireOnlineAiEnabled(settings.getString("ai_mode", "AUTO"))
                                 val assessment = response.capabilityAssessment
                                 val gaps = assessment?.optJSONArray("capabilityGaps")
                                 if (gaps != null && gaps.length() > 0) {
