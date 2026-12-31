@@ -243,9 +243,14 @@ internal class LiteRtLocalAiProvider(
                 check(callbackFinished.isCompleted) {
                     "Refusing to close a LiteRT-LM conversation before native inference has stopped."
                 }
-                if (runtime.activeConversation === conversation) {
-                    runtime.activeConversation = null
+                if (runtime.activeConversation !== conversation) {
+                    runtime.nativeRuntimePoisoned = true
+                    runtime.currentStatus = LocalModelStatus.FAILED
+                    throw IllegalStateException(
+                        "LiteRT Conversation ownership changed unexpectedly; native cleanup is disabled until process restart."
+                    )
                 }
+                runtime.activeConversation = null
                 closeConversation(conversation)
             }
         }
@@ -259,7 +264,14 @@ internal class LiteRtLocalAiProvider(
         }
         runtime.pendingConversation = null
         runtime.pendingConversationCompletion = null
-        if (runtime.activeConversation === pending) runtime.activeConversation = null
+        if (runtime.activeConversation !== pending) {
+            runtime.nativeRuntimePoisoned = true
+            runtime.currentStatus = LocalModelStatus.FAILED
+            throw IllegalStateException(
+                "Pending LiteRT Conversation ownership changed unexpectedly; native cleanup is disabled until process restart."
+            )
+        }
+        runtime.activeConversation = null
         closeConversation(pending)
     }
 
