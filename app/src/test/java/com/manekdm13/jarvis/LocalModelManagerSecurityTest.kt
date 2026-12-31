@@ -46,6 +46,10 @@ class LocalModelManagerSecurityTest {
             "96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9",
             LocalModelManager.MODEL_SHA256
         )
+        assertEquals(
+            "e6bb3e4a1eb3f663153f0c1c12b735d64be657a7",
+            LocalModelManager.MODEL_REVISION
+        )
         assertTrue(LocalModelManager.MODEL_URL.contains(LocalModelManager.MODEL_REVISION))
         assertTrue(LocalModelManager.MODEL_URL.startsWith("https://huggingface.co/"))
     }
