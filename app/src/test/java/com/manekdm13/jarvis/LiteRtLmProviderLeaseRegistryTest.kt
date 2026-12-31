@@ -6,9 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 
 class LiteRtLmProviderLeaseRegistryTest {
     @Test
@@ -42,33 +42,21 @@ class LiteRtLmProviderLeaseRegistryTest {
     }
 
     @Test
-    fun shutdownCommitBlocksNewProviderUntilNativeEngineCloseFinishes() {
+    fun newProviderAcquiresWithoutBlockingButWaitsForNativeEngineCleanup() = runBlocking {
         val registry = LiteRtLmProviderLeaseRegistry()
         val oldActivity = registry.acquire()
         val permit = assertNotNullAndReturn(oldActivity.beginShutdown())
 
         assertTrue(permit.commit())
-        val acquired = CountDownLatch(1)
-        val replacementRef = AtomicReference<LiteRtLmProviderLeaseRegistry.Lease?>()
-        val acquisitionThread = Thread {
-            replacementRef.set(registry.acquire())
-            acquired.countDown()
-        }
-        acquisitionThread.start()
+        // Activity construction must not block the UI thread during Engine.close().
+        val replacement = registry.acquire()
+        val ready = async { replacement.awaitReady(); true }
+        delay(50)
+        assertFalse("Replacement provider must wait for old native cleanup.", ready.isCompleted)
 
-        assertFalse(
-            "A new provider must not acquire the engine while shutdown is in progress.",
-            acquired.await(100, TimeUnit.MILLISECONDS)
-        )
         permit.finish()
-        assertTrue(
-            "Provider acquisition should resume after native cleanup is complete.",
-            acquired.await(2, TimeUnit.SECONDS)
-        )
-        acquisitionThread.join(2_000)
-        val replacement = replacementRef.get()
-        assertNotNull(replacement)
-        val nextPermit = replacement!!.beginShutdown()
+        assertTrue(ready.await())
+        val nextPermit = replacement.beginShutdown()
         assertNotNull(nextPermit)
         assertTrue(nextPermit!!.commit())
         nextPermit.finish()
