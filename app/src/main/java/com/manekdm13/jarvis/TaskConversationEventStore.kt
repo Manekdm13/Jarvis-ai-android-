@@ -36,7 +36,7 @@ internal class TaskConversationEventStore(context: Context) {
         val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
             .digest(stableId.toByteArray(StandardCharsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        val seen = preferences.getStringSet(KEY_SEEN_REMOTE_IDS, emptySet()).orEmpty()
+        val seen = preferences.readStringSetPreservingType(KEY_SEEN_REMOTE_IDS, emptySet())
         if (fingerprint in seen) return@synchronized null
         val current = read()
         check(current.size < MAX_EVENTS) { "Task conversation outbox is full; pending updates were preserved." }
@@ -65,8 +65,9 @@ internal class TaskConversationEventStore(context: Context) {
     }
 
     private fun read(): List<Event> {
-        val encoded = preferences.getString(KEY_CIPHERTEXT, null) ?: return emptyList()
         return try {
+            val encoded = preferences.readStringPreservingType(KEY_CIPHERTEXT, null)
+                ?: return emptyList()
             val array = JSONArray(decrypt(encoded))
             val events = (0 until array.length()).map { index ->
                 val item = requireNotNull(array.optJSONObject(index))
