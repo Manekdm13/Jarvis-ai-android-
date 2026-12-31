@@ -13,6 +13,7 @@ on:
       - "docs/**"
       - "test/**"
       - "ci/**"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,17 +37,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Generate a pinned npm lockfile for dependency reproducibility
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Upload generated lockfile for repository pinning
-        uses: actions/upload-artifact@v4
-        with:
-          name: worker-package-lock-bootstrap
-          path: worker/package-lock.json
-          if-no-files-found: error
-          retention-days: 1
-      - name: Install Worker dependencies from the generated lockfile
-        run: npm ci --no-audit --no-fund
+      - name: Install Worker dependencies from the committed lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit locked Worker dependencies
         run: npm audit --audit-level=high
       - name: Run all Worker tests
