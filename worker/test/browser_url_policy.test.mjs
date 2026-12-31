@@ -84,6 +84,18 @@ test("DNS policy fails closed on private or missing answers", async () => {
       const type = url.searchParams.get("type");
       const answer = type === "A"
         ? [{ type: 1, data: "93.184.216.34" }]
+        : [{ type: 28, data: "fe80::1" }];
+      return new Response(JSON.stringify({ Status: 0, Answer: answer }), {
+        status: 200,
+        headers: { "content-type": "application/dns-json" },
+      });
+    };
+    assert.equal(await resolvesOnlyToPublicAddresses("example.com"), false);
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      const type = url.searchParams.get("type");
+      const answer = type === "A"
+        ? [{ type: 1, data: "93.184.216.34" }]
         : [{ type: 28, data: "2606:2800:220:1:248:1893:25c8:1946" }];
       return new Response(JSON.stringify({ Status: 0, Answer: answer }), {
         status: 200,
@@ -91,6 +103,16 @@ test("DNS policy fails closed on private or missing answers", async () => {
       });
     };
     assert.equal(await resolvesOnlyToPublicAddresses("example.com"), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("DNS policy fails closed when the resolver is unavailable", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => { throw new Error("DNS resolver unavailable"); };
+    assert.equal(await resolvesOnlyToPublicAddresses("example.com"), false);
   } finally {
     globalThis.fetch = originalFetch;
   }
