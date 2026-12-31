@@ -61,6 +61,10 @@ internal class LiteRtLocalAiProvider(
     override val status: LocalModelStatus
         get() = when {
             runtime.nativeRuntimePoisoned -> LocalModelStatus.FAILED
+            // A timed-out native cancellation retains ownership of the Conversation.
+            // Do not report READY until the terminal callback has been observed and
+            // the pending native object can be safely closed.
+            runtime.pendingConversation != null -> LocalModelStatus.BUSY
             runtime.providerLeases.isShutdownInProgress() -> LocalModelStatus.LOADING
             runtime.pendingConversation != null ->
                 if (runtime.pendingConversationCompletion?.isCompleted == true) {
