@@ -153,6 +153,11 @@ async function readPublicOfficialPage(
     await installBrowserRequestPolicy(page);
     page.setDefaultNavigationTimeout(18_000);
     const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
+    const httpStatus = typeof response?.status === "function" ? response.status() : null;
+    if (httpStatus === null || httpStatus < 200 || httpStatus >= 300) {
+      throw new Error("Official source returned an unsuccessful HTTP status" +
+        (httpStatus === null ? "." : " " + httpStatus + "."));
+    }
     if (signal.aborted) throw new Error("Official source read was cancelled.");
     const extracted = await page.evaluate(() => {
       const doc = (globalThis as any).document;
@@ -169,7 +174,7 @@ async function readPublicOfficialPage(
     }
     return {
       finalUrl,
-      httpStatus: typeof response?.status === "function" ? response.status() : null,
+      httpStatus,
       title: String(extracted.title || "").slice(0, 240),
       text: String(extracted.text || "").slice(0, 1800),
     };
@@ -1910,7 +1915,14 @@ export default {
           const page = await browser.newPage();
           await installBrowserRequestPolicy(page);
           page.setDefaultNavigationTimeout(20_000);
-          await page.goto(target, { waitUntil: "domcontentloaded", timeout: 20_000 });
+          const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 20_000 });
+          const httpStatus = typeof response?.status === "function" ? response.status() : null;
+          if (httpStatus === null || httpStatus < 200 || httpStatus >= 300) {
+            return json({
+              error: "The requested website did not return a successful page response.",
+              httpStatus,
+            }, 502);
+          }
           const finalUrl = page.url();
           const finalParsed = new URL(finalUrl);
           if (!isSafePublicBrowserUrl(finalParsed.href)) {
@@ -1953,7 +1965,7 @@ export default {
             } catch { /* Keep extracted page text as a usable fallback. */ }
           }
           return json({
-            result: { url: finalUrl, title: pageData.title, answer, pageText: pageData.text, links: pageData.links },
+            result: { url: finalUrl, httpStatus, title: pageData.title, answer, pageText: pageData.text, links: pageData.links },
             provider: "cloudflare_browser",
             model,
             mode: "read_only",
