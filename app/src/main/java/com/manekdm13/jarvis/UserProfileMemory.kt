@@ -19,7 +19,7 @@ internal class UserProfileMemory(context: Context) {
     var loadError: String? = null
         private set
 
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     fun load(): String {
         loadError = null
@@ -50,6 +50,9 @@ internal class UserProfileMemory(context: Context) {
     }
 
     fun save(profile: String) {
+        // A caller must not be able to overwrite unreadable ciphertext merely by
+        // constructing a fresh instance and saving without first calling load().
+        if (preferences.contains(CIPHERTEXT_KEY) && loadError == null) load()
         check(loadError == null) {
             "The existing saved profile could not be decrypted. Clear it explicitly before saving a replacement."
         }
@@ -87,6 +90,7 @@ internal class UserProfileMemory(context: Context) {
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
                 .setRandomizedEncryptionRequired(true)
                 .build()
         )
