@@ -263,8 +263,9 @@ internal class JarvisTaskWorker(
                 ?: return null
             return runCatching { java.net.URI(candidate) }.getOrNull()
                 ?.takeIf {
-                    (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
-                        !it.host.isNullOrBlank() && it.userInfo == null
+                    it.scheme.equals("https", true) &&
+                        !it.host.isNullOrBlank() && it.userInfo == null &&
+                        it.port in -1..443
                 }?.toASCIIString()
         }
 
