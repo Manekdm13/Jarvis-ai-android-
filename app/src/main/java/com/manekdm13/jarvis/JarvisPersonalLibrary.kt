@@ -141,9 +141,14 @@ object JarvisPersonalLibrary {
         }
         val secure = secureFolderPreferences(context)
         val legacy = context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE)
+        // Read the legacy value from the typed snapshot: getString() throws
+        // ClassCastException if an older/corrupt install stored another primitive.
+        // Preserve that malformed value while allowing the owner's new folder choice.
+        val legacyRaw = legacy.all[LIBRARY_TREE_URI_KEY]
+        val malformedLegacyValue = legacyRaw != null && legacyRaw !is String
         val previousUris = listOfNotNull(
             secure.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse),
-            legacy.getString(LIBRARY_TREE_URI_KEY, null)?.let(Uri::parse),
+            (legacyRaw as? String)?.let(Uri::parse),
         ).distinct()
         context.contentResolver.takePersistableUriPermission(
             uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -161,8 +166,14 @@ object JarvisPersonalLibrary {
                     )
                 }
             }
-            check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
-                "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
+            if (malformedLegacyValue) {
+                // The encrypted new permission is durable. Do not erase an
+                // unexpected legacy value: retain it for recovery/diagnosis.
+                folderStorageError = "The new encrypted folder permission was saved. A malformed legacy preference was preserved."
+            } else {
+                check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
+                    "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
+                }
             }
         } catch (error: Throwable) {
             val persisted = runCatching {
