@@ -49,6 +49,42 @@ class AiConnectionRegistryTest {
         assertTrue(registry.activeCount() == 0)
     }
 
+    @Test fun connectionIsNotRegisteredWhenConfigurationFails() {
+        val registry = AiConnectionRegistry()
+        val connection = FakeConnection(URL("https://example.com"))
+        val error = runCatching {
+            registry.open(
+                connectionFactory = { connection },
+                ensureAllowed = {},
+                configure = { throw IllegalStateException("configuration failed") }
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+        assertTrue(connection.disconnected)
+        assertTrue(registry.activeCount() == 0)
+    }
+
+    @Test fun policyIsRecheckedAfterConfigurationBeforeRegistration() {
+        val registry = AiConnectionRegistry()
+        val connection = FakeConnection(URL("https://example.com"))
+        var checks = 0
+        val error = runCatching {
+            registry.open(
+                connectionFactory = { connection },
+                ensureAllowed = {
+                    checks += 1
+                    if (checks == 2) error("Offline-only mode activated.")
+                },
+                configure = { it.connectTimeout = 1_000 }
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+        assertTrue(connection.disconnected)
+        assertTrue(registry.activeCount() == 0)
+    }
+
     private class FakeConnection(url: URL) : HttpURLConnection(url) {
         var disconnected = false
         override fun connect() = Unit
