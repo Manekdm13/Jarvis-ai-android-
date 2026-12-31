@@ -18,9 +18,9 @@ class UserProfileMemoryTest {
         val keyAlias = "jarvis_profile_missing_key_" + UUID.randomUUID().toString().replace("-", "")
         val preferences = context.getSharedPreferences(preferencesName, 0)
         val originalProfile = "private owner context"
-        val initial = UserProfileMemory(context, preferencesName, keyAlias)
-
-        initial.save(originalProfile)
+        try {
+            val initial = UserProfileMemory(context, preferencesName, keyAlias)
+            initial.save(originalProfile)
         val originalCiphertext = preferences.getString("profile_ciphertext", null)
         assertNotNull(originalCiphertext)
         assertFalse(originalCiphertext!!.contains(originalProfile))
@@ -39,7 +39,9 @@ class UserProfileMemoryTest {
 
         val reloadedKeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         assertFalse(reloadedKeyStore.containsAlias(keyAlias))
-        preferences.edit().clear().commit()
-        reloadedKeyStore.deleteEntry(keyAlias)
+        } finally {
+            preferences.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+        }
     }
 }
