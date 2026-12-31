@@ -1654,7 +1654,7 @@ private fun JarvisApp(
                             }
                             Text(
                                 when (aiModeName) {
-                                    "OFFLINE_ONLY" -> "Offline-only blocks JARVIS gateway calls, browser research, cloud AI and cloud speech. Voice recognition uses Android's on-device recognizer only; if unavailable, the call stops. Android local text-to-speech is used only if an offline English or Urdu voice is installed."
+                                    "OFFLINE_ONLY" -> "Offline-only blocks JARVIS gateway calls, browser research, cloud AI and cloud speech. Voice recognition uses Android's on-device recognizer only; if unavailable, the call stops. Android local text-to-speech is used only if an offline English or Urdu voice is installed. Model downloads and updates are blocked; temporarily switch to Automatic or Online-only to download, then return to Offline-only."
                                     "ONLINE_ONLY" -> "Uses the connected JARVIS AI gateway. It does not fall back to local inference."
                                     else -> "Uses the connected AI gateway first and falls back to the verified local model when online AI fails."
                                 },
@@ -1671,35 +1671,64 @@ private fun JarvisApp(
                                 onClick = {
                                     if (!localModelDownloadActive) {
                                         localModelDownloadActive = true
-                                        localModelDownloadPercent = 0
-                                        localModelDownloadStatus = "Downloading the pinned 329 MiB model…"
-                                        scope.launch {
-                                            try {
-                                                localModelManager.download { downloaded, total ->
-                                                    withContext(Dispatchers.Main) {
-                                                        localModelDownloadPercent =
-                                                            ((downloaded * 100L) / total.coerceAtLeast(1L)).toInt()
+                                        if (aiModeName == "OFFLINE_ONLY") {
+                                            localModelDownloadStatus = "Verifying the installed model locally…"
+                                            scope.launch {
+                                                try {
+                                                    localModelVerified = withContext(Dispatchers.IO) {
+                                                        localModelManager.verifyInstalledModel()
                                                     }
+                                                    localModelDownloadStatus = if (localModelVerified) {
+                                                        "Installed model passed its local SHA-256 integrity check."
+                                                    } else {
+                                                        "No valid offline model is installed. Switch to Automatic or Online-only to download it."
+                                                    }
+                                                } catch (error: Exception) {
+                                                    localModelVerified = false
+                                                    localModelDownloadStatus = "Local model verification failed: ${error.message ?: "unknown error"}."
+                                                } finally {
+                                                    localModelDownloadActive = false
                                                 }
-                                                localModelVerified = true
-                                                localModelDownloadStatus = "Model downloaded and SHA-256 verified. Offline inference is ready."
-                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                                throw cancelled
-                                            } catch (error: Exception) {
-                                                localModelVerified = false
-                                                localModelDownloadStatus =
-                                                    "Model download failed safely: ${error.message ?: "unknown error"}. Retry from Settings."
-                                            } finally {
-                                                localModelDownloadActive = false
+                                            }
+                                        } else {
+                                            localModelDownloadPercent = 0
+                                            localModelDownloadStatus = "Downloading the pinned 328 MiB model…"
+                                            scope.launch {
+                                                try {
+                                                    localModelManager.download { downloaded, total ->
+                                                        withContext(Dispatchers.Main) {
+                                                            localModelDownloadPercent =
+                                                                ((downloaded * 100L) / total.coerceAtLeast(1L)).toInt()
+                                                        }
+                                                    }
+                                                    localModelVerified = true
+                                                    localModelDownloadStatus = "Model downloaded and SHA-256 verified. Offline inference is ready."
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
+                                                } catch (error: Exception) {
+                                                    localModelVerified = false
+                                                    localModelDownloadStatus =
+                                                        "Model download failed safely: ${error.message ?: "unknown error"}. Retry from Settings."
+                                                } finally {
+                                                    localModelDownloadActive = false
+                                                }
                                             }
                                         }
                                     }
                                 },
-                                enabled = !localModelDownloadActive,
+                                enabled = !localModelDownloadActive &&
+                                    (aiModeName != "OFFLINE_ONLY" || localModelVerified),
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text(if (localModelDownloadActive) "Downloading offline model… $localModelDownloadPercent%" else if (localModelVerified) "Verify / reinstall offline model" else "Download offline model (329 MiB)")
+                                Text(
+                                    when {
+                                        localModelDownloadActive -> "Working… $localModelDownloadPercent%"
+                                        aiModeName == "OFFLINE_ONLY" -> "Verify installed offline model"
+                                        localModelVerified -> "Verify / reinstall offline model"
+                                        else -> "Download offline model (328 MiB)"
+                                    }
+                                )
                             }
                             if (localModelDownloadStatus.isNotBlank()) {
                                 Text(localModelDownloadStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
