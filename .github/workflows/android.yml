@@ -190,8 +190,8 @@ jobs:
           test -s "$RELEASE_APK"
           test -n "$AAPT"
           RELEASE_BADGING="$("$AAPT" dump badging "$RELEASE_APK")"
-          printf '%s\\n' "$RELEASE_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
-          printf '%s\\n' "$RELEASE_BADGING" | grep -F "versionName='0.3.3'"
+          printf '%s\n' "$RELEASE_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          printf '%s\n' "$RELEASE_BADGING" | grep -F "versionName='0.3.3'"
           echo "Verified unsigned release variant package identity. This is not a signed or installable release."
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
