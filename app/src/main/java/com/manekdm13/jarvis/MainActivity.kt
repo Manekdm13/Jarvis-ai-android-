@@ -1739,7 +1739,7 @@ private fun JarvisApp(
                                 Text(
                                     when {
                                         localModelDownloadActive -> "Working… $localModelDownloadPercent%"
-                                        aiModeName == "OFFLINE_ONLY" && localModelVerified -> "Verify installed offline model"
+                                        aiModeName == "OFFLINE_ONLY" && localModelManager.isDownloaded() -> "Verify installed offline model"
                                         aiModeName == "OFFLINE_ONLY" -> "Switch to Automatic to download model"
                                         localModelVerified -> "Verify / reinstall offline model"
                                         else -> "Download offline model (328 MiB)"
