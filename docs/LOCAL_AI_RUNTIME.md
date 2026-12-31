@@ -35,3 +35,12 @@ This is the compact local foundation, not a claim of parity with a large cloud m
 - battery drain, storage pressure, and HyperOS background restrictions.
 
 A larger local model may improve answer quality but requires a separate memory/latency qualification. Do not silently replace this compact model with a larger artifact or claim target-device readiness without measurements.
+
+
+## Offline model quality and device qualification
+
+The pinned Qwen3-0.6B LiteRT artifact is a small, CPU-oriented compatibility baseline, not evidence of cloud-model parity or production-grade reasoning quality. Qwen's model card describes the 0.6B family as multilingual, but that does not establish reliable Urdu performance for JARVIS's prompts, tool routing, long-context recall, or safety-sensitive decisions. The app must describe local answers as local-model output and must not claim online-level capability.
+
+A larger LiteRT candidate exists: Qwen3-1.7B dynamic INT4 (Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm, approximately 932 MB). The upstream model card reports CPU peak resident memory in the approximate 2.8–3.1 GiB range for an earlier artifact on Pixel 8a, and 3.25–3.46 GiB for a newer artifact on Pixel 8a / Galaxy S26. These are not Redmi Note 13 4G measurements. Do not switch the production pin based on parameter count or file size alone; the larger candidate may exceed the device's available memory under HyperOS.
+
+Before choosing a production offline model, compare the pinned 0.6B and 1.7B candidates on the actual Redmi Note 13 4G with a fixed English/Urdu evaluation set. Record model revision and SHA-256, cold-start time, time-to-first-token, decode tokens/second, peak PSS/RSS, available RAM before/after, thermal state, battery drain, crash/recovery behavior, factual accuracy, instruction adherence, hallucination rate, and safe refusal behavior. Include multi-turn memory, dates/numbers, Urdu script and Roman Urdu, tool-selection requests, and adversarial prompts. Keep the 0.6B model as the current low-footprint candidate until that comparison is complete; do not market it as a high-quality offline replacement for the online models.
