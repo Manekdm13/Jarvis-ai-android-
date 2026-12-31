@@ -120,36 +120,41 @@ export function isPublicIpAddress(raw: string): boolean {
  * behind a public A record (or vice versa).
  */
 export async function resolvesOnlyToPublicAddresses(hostname: string): Promise<boolean> {
-  const answers: string[] = [];
-  for (const type of ["A", "AAAA"]) {
-    const endpoint = new URL("https://cloudflare-dns.com/dns-query");
-    endpoint.searchParams.set("name", hostname);
-    endpoint.searchParams.set("type", type);
-    let payload: { Status?: number; Answer?: Array<{ type?: number; data?: string }> };
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3_000);
-    try {
-      const response = await fetch(endpoint, {
+  const endpoint = new URL("https://cloudflare-dns.com/dns-query");
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3_000);
+  try {
+    const payloads = await Promise.all(["A", "AAAA"].map(async type => {
+      const query = new URL(endpoint);
+      query.searchParams.set("name", hostname);
+      query.searchParams.set("type", type);
+      const response = await fetch(query, {
         headers: { Accept: "application/dns-json" },
         redirect: "error",
         signal: controller.signal,
       });
-      if (!response.ok) return false;
-      payload = await response.json() as typeof payload;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timeoutId);
-    }
-    if (payload.Status !== 0) return false;
-    for (const record of payload.Answer ?? []) {
-      if (record.type === 1 || record.type === 28) {
-        if (!record.data || !isPublicIpAddress(record.data)) return false;
-        answers.push(record.data);
+      if (!response.ok) throw new Error("DNS lookup failed.");
+      return await response.json() as {
+        Status?: number;
+        Answer?: Array<{ type?: number; data?: string }>;
+      };
+    }));
+    const answers: string[] = [];
+    for (const payload of payloads) {
+      if (payload.Status !== 0) return false;
+      for (const record of payload.Answer ?? []) {
+        if (record.type === 1 || record.type === 28) {
+          if (!record.data || !isPublicIpAddress(record.data)) return false;
+          answers.push(record.data);
+        }
       }
     }
+    return answers.length > 0;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return answers.length > 0;
 }
 
 export async function installBrowserRequestPolicy(
