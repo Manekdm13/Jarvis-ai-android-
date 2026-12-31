@@ -5,7 +5,7 @@
 - Runtime: Google LiteRT-LM Android Kotlin API, pinned to `0.21.0`.
 - Model: `litert-community/Qwen3-0.6B`, dynamic INT4 block-32 artifact.
 - Artifact: `Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm`.
-- Immutable Hugging Face revision: `2c9a88113a6df8304211fd4c472e01f6d62f874b`.
+- Immutable Hugging Face revision: `e6bb3e4a1eb3f663153f0c1c12b735d64be657a7`.
 - Expected size: `344686592` bytes.
 - Expected SHA-256: `96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9`.
 - Model license: Apache-2.0 (see the [model card](https://huggingface.co/litert-community/Qwen3-0.6B)).
@@ -18,7 +18,7 @@
 - Serialize inference through a mutex. On coroutine cancellation, call LiteRT's `cancelProcess()` before closing the conversation.
 - Verify exact byte count and SHA-256 before atomically moving a completed download into place. Failed or cancelled downloads remove the partial file.
 - Restrict redirects to HTTPS Hugging Face/Xet delivery hosts. The pinned digest remains the integrity authority for the model bytes.
-- Offline-only mode is enforced at the shared AI gateway boundary. It blocks new gateway AI, browser research, and cloud TTS requests, and disconnects tracked in-flight gateway requests when the mode changes; Android on-device TTS is used only when a local English or Urdu voice is installed; otherwise speech output is unavailable. Voice recognition requires Android's on-device recognizer and fails closed if unavailable; it never falls back to network recognition. Switching to offline-only stops an active voice call so it can be restarted with the on-device recognizer. Model download is a separate, explicit user action.
+- Offline-only mode is enforced at shared JARVIS-owned network boundaries. It blocks new gateway AI, browser research, cloud TTS, device pairing/dispatch/reconciliation, and model downloads; switching modes disconnects tracked in-flight gateway, device, and model-download requests. An already-installed local model remains usable without network access. Downloading the model is an explicit user action and requires leaving offline-only mode. Android on-device TTS is used only when a local English or Urdu voice is installed; otherwise speech output is unavailable. Voice recognition requires Android's on-device recognizer and fails closed if unavailable; it never falls back to network recognition. Switching to offline-only stops an active voice call so it can be restarted with the on-device recognizer.
 - Never execute model tool calls automatically. The local model is currently a text-response provider and has no direct Android action privileges.
 
 ## Voice behavior in offline-only mode
