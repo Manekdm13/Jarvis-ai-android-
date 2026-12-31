@@ -118,7 +118,15 @@ test("browser interception blocks unsafe redirect and subresource requests befor
       handler = callback;
     },
   };
-  await installBrowserRequestPolicy(page, async hostname => hostname === "www.example.com");
+  const resolvedHosts = [];
+  await installBrowserRequestPolicy(
+    page,
+    async hostname => {
+      resolvedHosts.push(hostname);
+      return hostname === "www.example.com";
+    },
+    ["www.example.com", "rebind.example.com"],
+  );
   assert.equal(interceptionEnabled, true);
   assert.equal(serviceWorkersBypassed, true);
   assert.equal(typeof handler, "function");
@@ -154,4 +162,10 @@ test("browser interception blocks unsafe redirect and subresource requests befor
     continued: false,
     aborted: true,
   });
+  assert.deepEqual(await check("https://cdn.other.com/resource"), {
+    continued: false,
+    aborted: true,
+  });
+  assert.equal(resolvedHosts.includes("cdn.other.com"), false,
+    "Hosts outside Browser Run's allowlist must be blocked before DNS lookup.");
 });
