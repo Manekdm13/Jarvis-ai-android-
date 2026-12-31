@@ -31,8 +31,8 @@ class AiConnectionRegistryTest {
         val registry = AiConnectionRegistry()
         val first = FakeConnection(URL("https://example.com/one"))
         val second = FakeConnection(URL("https://example.com/two"))
-        registry.open({ first }) {}
-        registry.open({ second }) {}
+        registry.open(connectionFactory = { first }, ensureAllowed = {})
+        registry.open(connectionFactory = { second }, ensureAllowed = {})
 
         registry.abortAll()
 
@@ -44,7 +44,7 @@ class AiConnectionRegistryTest {
     @Test fun completedConnectionsAreRemovedAndDisconnected() {
         val registry = AiConnectionRegistry()
         val connection = FakeConnection(URL("https://example.com"))
-        registry.open({ connection }) {}
+        registry.open(connectionFactory = { connection }, ensureAllowed = {})
 
         registry.release(connection)
 
