@@ -92,7 +92,9 @@ internal object AiGatewayClient {
         }
     }
     private fun requireOnlineAiEnabled() {
-        AiNetworkPolicy.requireOnlineAiEnabled(networkPolicyPreferences?.getString("ai_mode", "AUTO"))
+        val preferences = networkPolicyPreferences
+            ?: throw IllegalStateException("JARVIS network policy is not initialized; refusing gateway traffic.")
+        AiNetworkPolicy.requireOnlineAiEnabled(preferences.getString("ai_mode", "AUTO"))
     }
     private fun openTrackedConnection(url: URL, configure: HttpURLConnection.() -> Unit): HttpURLConnection {
         return connectionRegistry.open(
