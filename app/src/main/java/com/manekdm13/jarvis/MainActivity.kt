@@ -1098,7 +1098,9 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             activeSectionId == "research" -> {
-                if (gatewayUrl.isBlank()) {
+                if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                    record(question, "Offline-only mode is active. Web research is disabled and no browser or cloud AI request was made.")
+                } else if (gatewayUrl.isBlank()) {
                     record(question, "Web research is unavailable until an HTTPS AI gateway is configured.")
                 } else {
                     isThinking = true
@@ -1122,7 +1124,9 @@ private fun JarvisApp(
                             } catch (error: Exception) {
                                 JarvisToolResult(ok = false, error = error.message ?: "Browser research failed.")
                             }
-                            val answer = if (!result.ok) {
+                            val answer = if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                                "Offline-only mode was enabled while research was running. Cloud research evidence was discarded and was not added to conversation memory."
+                            } else if (!result.ok) {
                                 "I couldn't complete live web research: ${result.error ?: "unknown browser error"}. I have not treated this as verified research."
                             } else {
                                 val evidence = result.output?.optString("research").orEmpty()
@@ -1138,10 +1142,19 @@ private fun JarvisApp(
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\n\nRaw browser evidence:\n$evidence"
+                                    if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                                        "Offline-only mode was enabled while research was running. Cloud research evidence was discarded."
+                                    } else {
+                                        "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\n\nRaw browser evidence:\n$evidence"
+                                    }
                                 }
                             }
-                            record(question, answer)
+                            val safeAnswer = if (AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+                                answer
+                            } else {
+                                "Offline-only mode was enabled while research was running. Cloud research output was discarded."
+                            }
+                            record(question, safeAnswer)
                         } finally {
                             isThinking = false
                         }
