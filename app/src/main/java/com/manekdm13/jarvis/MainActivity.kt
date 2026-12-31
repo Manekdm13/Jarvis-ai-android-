@@ -277,7 +277,6 @@ class MainActivity : ComponentActivity() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
-                engine.language = Locale.US
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                 val savedVoice = preferences.getString("device_tts_voice", null)
                 val availableVoices = engine.voices.orEmpty()
@@ -292,6 +291,7 @@ class MainActivity : ComponentActivity() {
                     localVoices.firstOrNull { it.name == savedVoice }
                         ?: localVoices.filter { it.locale?.language == "en" }.maxByOrNull { it.quality }
                 } else {
+                    engine.language = Locale.US
                     val englishVoices = availableVoices.filter { it.locale?.language == "en" }
                     englishVoices.firstOrNull { it.name == savedVoice }
                         ?: englishVoices.maxByOrNull { voice ->
