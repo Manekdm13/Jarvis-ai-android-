@@ -32,9 +32,11 @@ internal class ConversationMemory(
 
     fun load(): List<String> {
         loadError = null
-        val encoded = preferences.getString(CIPHERTEXT_KEY, null) ?: return emptyList()
-
         return try {
+            // Include the SharedPreferences read in the recovery boundary: getString()
+            // throws ClassCastException when a corrupted entry has a non-String type.
+            val encoded = preferences.readStringPreservingType(CIPHERTEXT_KEY, null)
+                ?: return emptyList()
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
             require(packed.size > IV_LENGTH) { "Stored conversation is incomplete" }
 
