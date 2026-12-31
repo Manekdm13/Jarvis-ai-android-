@@ -21,7 +21,7 @@ export function isSafePublicBrowserUrl(raw: string): boolean {
   if (!hostname || hostname.endsWith(".") || !hostname.includes(".") ||
       hostname.includes(":")) return false;
 
-  if (hostname === "localhost" || hostname.endsWith(".localhost") ||
+  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".localdomain") ||
       hostname.endsWith(".local") || hostname.endsWith(".internal") ||
       hostname.endsWith(".test") || hostname.endsWith(".invalid") ||
       hostname.endsWith(".example") || hostname.endsWith(".lan") ||
