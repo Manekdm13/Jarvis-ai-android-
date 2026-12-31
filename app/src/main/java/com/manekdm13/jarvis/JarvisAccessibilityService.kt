@@ -62,15 +62,16 @@ class JarvisAccessibilityService : AccessibilityService() {
         try {
             // Never type into JARVIS itself: approval is shown in a non-focusable accessibility overlay.
             if (root.packageName?.toString() == packageName) return false
-            target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-            if (expectedTarget != null && target != expectedTarget) return false
-            if (target.packageName?.toString() == packageName) return false
-            if (!target.isEditable || !target.isEnabled || !target.isVisibleToUser) return false
-            if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = target.isPassword)) return false
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+            target = focused
+            if (expectedTarget != null && focused != expectedTarget) return false
+            if (focused.packageName?.toString() == packageName) return false
+            if (!focused.isEditable || !focused.isEnabled || !focused.isVisibleToUser) return false
+            if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = focused.isPassword)) return false
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
-            return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+            return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
         } finally {
             target?.recycle()
             root.recycle()
