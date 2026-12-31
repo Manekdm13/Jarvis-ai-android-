@@ -67,12 +67,6 @@ internal class LiteRtLocalAiProvider(
             // the pending native object can be safely closed.
             runtime.pendingConversation != null -> LocalModelStatus.BUSY
             runtime.providerLeases.isShutdownInProgress() -> LocalModelStatus.LOADING
-            runtime.pendingConversation != null ->
-                if (runtime.pendingConversationCompletion?.isCompleted == true) {
-                    LocalModelStatus.READY
-                } else {
-                    LocalModelStatus.BUSY
-                }
             runtime.currentStatus == LocalModelStatus.LOADING ||
                 runtime.currentStatus == LocalModelStatus.BUSY -> runtime.currentStatus
             runtime.currentStatus == LocalModelStatus.FAILED -> LocalModelStatus.FAILED
