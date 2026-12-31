@@ -87,6 +87,9 @@ internal class LiteRtLocalAiProvider(
                     }
                 }
                 answer.toString().trim().also {
+                    // Do not return a partial local answer if Online-only was
+                    // selected while native generation was being cancelled.
+                    requireLocalAiEnabled()
                     check(it.isNotEmpty()) { "The local model returned an empty answer." }
                 }
             } catch (cancelled: CancellationException) {
