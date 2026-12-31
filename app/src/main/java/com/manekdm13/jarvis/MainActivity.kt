@@ -94,6 +94,25 @@ class MainActivity : ComponentActivity() {
     @Volatile private var currentSpokenText: String? = null
     private val voiceTurnGuard = VoiceTurnGuard()
     private val playbackGenerationGate = VoicePlaybackGenerationGate()
+    private val aiModePreferences by lazy {
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+    }
+    private val aiModeListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+            if (key == "ai_mode" &&
+                !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO"))
+            ) {
+                // If cloud PCM is already playing, stop it and restart the same
+                // utterance through a verified local Android TTS voice.
+                mainHandler.post {
+                    if (cloudPlaybackActive) {
+                        val text = currentSpokenText.orEmpty()
+                        stopCurrentSpeech()
+                        if (text.isNotBlank()) speak(text)
+                    }
+                }
+            }
+        }
     private var voiceTranscript: ((String) -> Unit)? = null
     private var voicePartialTranscript: ((String) -> Unit)? = null
     private var voiceStateConsumer: ((String) -> Unit)? = null
@@ -237,6 +256,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AiGatewayClient.configure(applicationContext)
+        aiModePreferences.registerOnSharedPreferenceChangeListener(aiModeListener)
         // Reconcile the encrypted task ledger with WorkManager after process restart.
         try {
             recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext))
@@ -355,12 +375,22 @@ class MainActivity : ComponentActivity() {
                         .build()
                 }.getOrNull()
                 if (track != null) {
+                    var modeAllowsCloudPlayback = false
                     val ownsPlayback = playbackGenerationGate.runIfCurrent(playbackToken) {
-                        cloudAudioTrack = track
-                        cloudPlaybackActive = true
+                        modeAllowsCloudPlayback =
+                            AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
+                        if (modeAllowsCloudPlayback) {
+                            cloudAudioTrack = track
+                            cloudPlaybackActive = true
+                        }
                     }
-                    if (!ownsPlayback) {
+                    if (!ownsPlayback || !modeAllowsCloudPlayback) {
                         runCatching { track.release() }
+                        if (playbackGenerationGate.isCurrent(playbackToken)) {
+                            mainHandler.post {
+                                if (playbackGenerationGate.isCurrent(playbackToken)) speak(text)
+                            }
+                        }
                         return@Thread
                     }
                     runCatching {
@@ -478,6 +508,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { if (voiceReceiverRegistered) { runCatching { unregisterReceiver(voiceEventReceiver) }; voiceReceiverRegistered = false }; super.onStop() }
 
     override fun onDestroy() {
+        aiModePreferences.unregisterOnSharedPreferenceChangeListener(aiModeListener)
         stopCurrentSpeech()
         tts?.shutdown()
         tts = null
