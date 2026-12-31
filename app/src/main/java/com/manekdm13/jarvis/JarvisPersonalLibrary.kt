@@ -67,19 +67,24 @@ object JarvisPersonalLibrary {
         }
     }
 
-    private fun secureFolderPreferences(context: Context) = JarvisEncryptedPreferences(
-        context,
-        "jarvis_library_secure",
-        "jarvis_library_tree_uri_v1",
-    )
+    private fun secureFolderPreferences(
+        context: Context,
+        preferencesName: String = LIBRARY_PREFERENCES_NAME,
+        keyAlias: String = LIBRARY_KEY_ALIAS,
+    ) = JarvisEncryptedPreferences(context, preferencesName, keyAlias)
 
-    fun savedFolder(context: Context): Uri? {
-        val secure = secureFolderPreferences(context)
+    fun savedFolder(
+        context: Context,
+        legacyPreferencesName: String = SETTINGS_PREFERENCES_NAME,
+        securePreferencesName: String = LIBRARY_PREFERENCES_NAME,
+        keyAlias: String = LIBRARY_KEY_ALIAS,
+    ): Uri? {
+        val secure = secureFolderPreferences(context, securePreferencesName, keyAlias)
         secure.getString(LIBRARY_TREE_URI_KEY, null)?.let { return Uri.parse(it) }
 
         // One-time migration from the old plaintext setting. Do not remove the
         // legacy value unless the encrypted replacement is durably committed.
-        val legacy = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val legacy = context.getSharedPreferences(legacyPreferencesName, Context.MODE_PRIVATE)
         val legacyUri = legacy.getString(LIBRARY_TREE_URI_KEY, null) ?: return null
         check(secure.putStrings(mapOf(LIBRARY_TREE_URI_KEY to legacyUri))) {
             "Could not encrypt the saved library folder permission."
@@ -98,13 +103,16 @@ object JarvisPersonalLibrary {
         check(secureFolderPreferences(context).putStrings(mapOf(LIBRARY_TREE_URI_KEY to uri.toString()))) {
             "Could not securely save the library folder permission."
         }
-        check(context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        check(context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE)
             .edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
             "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
         }
     }
 
     private const val LIBRARY_TREE_URI_KEY = "library_tree_uri"
+    private const val SETTINGS_PREFERENCES_NAME = "jarvis_settings"
+    private const val LIBRARY_PREFERENCES_NAME = "jarvis_library_secure"
+    private const val LIBRARY_KEY_ALIAS = "jarvis_library_tree_uri_v1"
     private const val MAX_TEXT_FILE_CHARS = 24_000
 
     fun scanSavedFolder(context: Context, limit: Int = 250): String {
