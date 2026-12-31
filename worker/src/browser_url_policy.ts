@@ -44,3 +44,19 @@ export async function installBrowserRequestPolicy(page: any): Promise<void> {
     });
   });
 }
+
+/** Exact per-session host allowlist for Cloudflare Browser Run guardrails. */
+export function browserGuardrailsForUrl(raw: string): { allowedDomains: string[] } {
+  const target = new URL(raw);
+  if (!isSafePublicBrowserUrl(target.href)) {
+    throw new Error("Browser guardrails require a public HTTPS target.");
+  }
+  const hostname = target.hostname.toLowerCase();
+  const allowedDomains = new Set([hostname]);
+  if (hostname.startsWith("www.")) {
+    allowedDomains.add(hostname.slice(4));
+  } else {
+    allowedDomains.add("www." + hostname);
+  }
+  return { allowedDomains: [...allowedDomains] };
+}
