@@ -1718,8 +1718,10 @@ private fun JarvisApp(
                                         }
                                     }
                                 },
-                                enabled = !localModelDownloadActive &&
-                                    (aiModeName != "OFFLINE_ONLY" || localModelVerified),
+                                // Verification is entirely local, so it must remain
+                                // available in Offline-only even when the model is not yet
+                                // verified (or startup verification previously failed).
+                                enabled = !localModelDownloadActive,
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
