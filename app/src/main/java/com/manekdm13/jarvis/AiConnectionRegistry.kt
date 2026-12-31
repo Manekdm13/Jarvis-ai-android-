@@ -19,6 +19,10 @@ internal class AiConnectionRegistry {
         ensureAllowed()
         val connection = connectionFactory()
         try {
+            // Never allow HttpURLConnection to forward signed headers or request
+            // bodies to an unvalidated redirect target. Callers that need redirects
+            // must validate each hop explicitly before opening the next connection.
+            connection.instanceFollowRedirects = false
             configure(connection)
             // Recheck while holding the same lock used by abortAll(). If policy changes
             // after this point, abortAll() cannot miss the newly registered connection.
