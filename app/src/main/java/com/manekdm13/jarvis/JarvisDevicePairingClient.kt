@@ -445,16 +445,11 @@ internal class JarvisDevicePairingClient(context: Context) {
         url: URL,
         configure: HttpURLConnection.() -> Unit
     ): HttpURLConnection {
-        val connection = AiNetworkConnections.registry.open(
+        return AiNetworkConnections.registry.open(
             connectionFactory = { url.openConnection() as HttpURLConnection },
-            ensureAllowed = { requireOnlineAiEnabled() }
+            ensureAllowed = { requireOnlineAiEnabled() },
+            configure = { it.configure() }
         )
-        return try {
-            connection.apply(configure)
-        } catch (error: Throwable) {
-            AiNetworkConnections.registry.release(connection)
-            throw error
-        }
     }
 
     private fun releaseTrackedConnection(connection: HttpURLConnection) {
