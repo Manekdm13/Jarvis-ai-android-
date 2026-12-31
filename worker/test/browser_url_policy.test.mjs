@@ -108,6 +108,41 @@ test("DNS policy fails closed on private or missing answers", async () => {
   }
 });
 
+test("DNS policy rejects private address hints in HTTPS records", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (input) => {
+      const type = new URL(String(input)).searchParams.get("type");
+      const answer = type === "A"
+        ? [{ type: 1, data: "93.184.216.34" }]
+        : type === "AAAA"
+          ? [{ type: 28, data: "2606:2800:220:1:248:1893:25c8:1946" }]
+          : [{ type: 65, data: '1 . alpn="h3" ipv4hint=127.0.0.1' }];
+      return new Response(JSON.stringify({ Status: 0, Answer: answer }), {
+        status: 200,
+        headers: { "content-type": "application/dns-json" },
+      });
+    };
+    assert.equal(await resolvesOnlyToPublicAddresses("example.com"), false);
+
+    globalThis.fetch = async (input) => {
+      const type = new URL(String(input)).searchParams.get("type");
+      const answer = type === "A"
+        ? [{ type: 1, data: "93.184.216.34" }]
+        : type === "AAAA"
+          ? [{ type: 28, data: "2606:2800:220:1:248:1893:25c8:1946" }]
+          : [{ type: 65, data: '1 . alpn="h3" ipv6hint=fe80::1' }];
+      return new Response(JSON.stringify({ Status: 0, Answer: answer }), {
+        status: 200,
+        headers: { "content-type": "application/dns-json" },
+      });
+    };
+    assert.equal(await resolvesOnlyToPublicAddresses("example.com"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("DNS policy fails closed when the resolver is unavailable", async () => {
   const originalFetch = globalThis.fetch;
   try {
