@@ -43,9 +43,12 @@ class JarvisVoiceSessionService : Service() {
     private var languageTag: String = Locale.getDefault().toLanguageTag()
     private val settings by lazy { getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE) }
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
-        if (key == "ai_mode" && preferences.getString("ai_mode", "AUTO") == "OFFLINE_ONLY" && restartGate.isActive) {
+        if (key == "ai_mode" &&
+            !AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO")) &&
+            restartGate.isActive
+        ) {
             handler.post {
-                publishError("Offline-only mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
+                publishError("A network-disabled AI mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
                 stopSession()
             }
         }
