@@ -67,6 +67,9 @@ object AppUpdater {
                 }
                 output.toByteArray()
             }
+            // Do not surface release metadata if Offline-only was selected while
+            // the bounded HTTP response was being read.
+            requireOnlineAiEnabled(context)
             val release = JSONObject(String(bytes, Charsets.UTF_8))
             val version = release.optString("tag_name").removePrefix("v")
             if (!AppUpdateSecurity.isValidVersion(version) ||
