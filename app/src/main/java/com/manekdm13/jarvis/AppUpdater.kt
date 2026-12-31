@@ -324,8 +324,15 @@ internal object AppUpdateSecurity {
     private const val RELEASE_PATH_PREFIX =
         "/Manekdm13/Jarvis-ai-android-/releases/download/"
 
-    fun isValidVersion(value: String): Boolean =
-        value.matches(Regex("[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}"))
+    fun isValidVersion(value: String): Boolean {
+        val parts = value.split(".")
+        if (parts.size != 3) return false
+        val major = parts[0].toIntOrNull() ?: return false
+        val minor = parts[1].toIntOrNull() ?: return false
+        val patch = parts[2].toIntOrNull() ?: return false
+        return parts.all { it.matches(Regex("0|[1-9][0-9]*")) } &&
+            major in 0..9_999 && minor in 0..99 && patch in 0..99
+    }
 
     fun isTrustedReleaseUrl(value: String, version: String): Boolean = runCatching {
         val uri = URI(value)
