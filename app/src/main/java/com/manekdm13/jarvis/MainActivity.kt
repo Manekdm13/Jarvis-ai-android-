@@ -155,6 +155,9 @@ class MainActivity : ComponentActivity() {
 
     /** Recover queued Termux missions whenever the app returns to the foreground. */
     private fun reconcileRemoteDispatches() {
+        if (!AiNetworkPolicy.isOnlineAiAllowed(
+                getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("ai_mode", "AUTO")
+            )) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         val gateway = settings.getString("ai_gateway_url", null)
             ?.takeIf { it.startsWith("https://") }
