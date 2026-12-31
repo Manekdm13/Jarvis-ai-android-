@@ -83,9 +83,14 @@ internal class JarvisEncryptedPreferences(
             if (value.startsWith(PREFIX)) null else entry.key to value
         }
         if (legacy.isEmpty()) return
-        val editor = preferences.edit()
-        legacy.forEach { (key, value) -> editor.putString(key, PREFIX + encrypt(key, value)) }
-        check(editor.commit()) { "Could not securely migrate existing device-dispatch preferences." }
+        try {
+            val editor = preferences.edit()
+            legacy.forEach { (key, value) -> editor.putString(key, PREFIX + encrypt(key, value)) }
+            check(editor.commit()) { "Could not securely migrate existing device-dispatch preferences." }
+        } catch (_: Exception) {
+            // Keep every original plaintext/ciphertext entry intact. A later read
+            // reports the error; construction must not crash the whole settings UI.
+        }
     }
 
     private fun encrypt(key: String, value: String): String {
