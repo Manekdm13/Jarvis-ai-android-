@@ -91,14 +91,10 @@ internal class LocalModelManager(context: Context) {
                     check(actualDigest == MODEL_SHA256) {
                         "The downloaded model failed its pinned SHA-256 integrity check."
                     }
-                    try {
-                        Files.move(
-                            temporary.toPath(), modelFile.toPath(),
-                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
-                        )
-                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                        Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                    }
+                    // Never silently downgrade to a non-atomic replacement. If the
+                    // filesystem cannot atomically promote the verified artifact, keep
+                    // the previous model intact and fail with the partial file cleaned up.
+                    LocalModelSecurity.promoteAtomically(temporary, modelFile)
                     check(modelFile.isFile && modelFile.length() == MODEL_SIZE_BYTES) {
                         "The verified model could not be committed to private storage."
                     }
@@ -179,12 +175,37 @@ internal class LocalModelManager(context: Context) {
 }
 
 internal object LocalModelSecurity {
-    fun isAllowedRedirectHost(host: String): Boolean {
-        val normalized = host.lowercase()
-        return normalized == "huggingface.co" ||
-            normalized.endsWith(".huggingface.co") ||
-            normalized.endsWith(".xethub.hf.co")
+    /**
+     * Exact delivery hosts only. A suffix check would trust arbitrary user-controlled
+     * Hugging Face subdomains, unnecessarily expanding the model-download trust boundary.
+     */
+    fun isAllowedRedirectHost(host: String): Boolean =
+        host.lowercase(java.util.Locale.ROOT) in ALLOWED_MODEL_DELIVERY_HOSTS
+
+    /**
+     * Promote a fully size- and digest-verified model using a same-filesystem atomic
+     * rename. Do not fall back to a copy/non-atomic replacement: a crash during that
+     * fallback could destroy a previously installed model.
+     */
+    fun promoteAtomically(temporary: File, destination: File) {
+        require(temporary.isFile) { "Verified model temporary file is missing." }
+        require(temporary.parentFile?.canonicalFile == destination.parentFile?.canonicalFile) {
+            "Model promotion must stay within the same private storage directory."
+        }
+        Files.move(
+            temporary.toPath(),
+            destination.toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING
+        )
     }
+
+    private val ALLOWED_MODEL_DELIVERY_HOSTS = setOf(
+        "huggingface.co",
+        "cdn-lfs.huggingface.co",
+        "cas-bridge.xethub.hf.co",
+        "cas-server.xethub.hf.co"
+    )
 
     fun isAllowedRedirectUri(uri: URI): Boolean =
         uri.scheme?.equals("https", ignoreCase = true) == true &&
