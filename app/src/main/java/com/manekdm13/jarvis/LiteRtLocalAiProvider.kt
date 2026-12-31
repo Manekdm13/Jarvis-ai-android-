@@ -188,7 +188,11 @@ internal class LiteRtLocalAiProvider(
                                 // Never let an application-side callback exception escape
                                 // through LiteRT's JNI callback boundary.
                                 callbackFailure.compareAndSet(null, error)
-                                runCatching { conversation.cancelProcess() }
+                                // Cancel from the serialized runtime dispatcher, not
+                                // from LiteRT's native callback thread.
+                                runtime.cancellationScope.launch {
+                                    runCatching { conversation.cancelProcess() }
+                                }
                             }
                         }
 
