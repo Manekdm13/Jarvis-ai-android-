@@ -23,6 +23,8 @@ export function isSafePublicBrowserUrl(raw: string): boolean {
       hostname.endsWith(".local") || hostname.endsWith(".internal") ||
       hostname.endsWith(".test") || hostname.endsWith(".invalid") ||
       hostname.endsWith(".example") || hostname.endsWith(".lan") ||
+      hostname.endsWith(".home") || hostname.endsWith(".corp") ||
+      hostname.endsWith(".private") || hostname.endsWith(".intranet") ||
       hostname.endsWith(".home.arpa") || hostname.endsWith(".onion")) return false;
 
   // Reject every IPv4 literal, including private, loopback, link-local, and
@@ -33,6 +35,7 @@ export function isSafePublicBrowserUrl(raw: string): boolean {
 }
 
 export async function installBrowserRequestPolicy(page: any): Promise<void> {
+  await page.setBypassServiceWorker(true);
   await page.setRequestInterception(true);
   page.on("request", (request: any) => {
     if (typeof request.isInterceptResolutionHandled === "function" &&
