@@ -23,12 +23,19 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 
 ## Proposed in draft PR #376 (not yet merged)
 
-- APK-bundled Python 3.13 runtime for bounded local tools (currently a safe arithmetic calculator), using ARM64 for the Redmi target and x86_64 for CI. No Termux or network connection is needed for these local Python operations. This does not provide offline conversational AI.
+- APK-bundled Python 3.13 runtime for bounded local tools (currently a safe arithmetic calculator), using ARM64 for the Redmi target and x86_64 for CI. No Termux or network connection is needed for these local Python operations. The Python runtime alone does not provide conversational AI; draft PR #385 adds a separate LiteRT-LM inference path.
+
+## Proposed in draft PR #385 (not merged)
+
+- **Offline on-device conversational AI:** adds Google LiteRT-LM 0.21.0 with the CPU backend and a user-initiated download of the pinned `litert-community/Qwen3-0.6B` dynamic INT4 model. The artifact is verified by exact byte count and SHA-256 before atomic installation in private app storage; it is not bundled into the APK.
+- Offline-only mode is intended to block JARVIS-owned gateway AI, browser research, cloud TTS, device pairing/dispatch/reconciliation, and model downloads, and to disconnect tracked in-flight requests. The installed local model remains available offline. This policy does not disable Android/OS networking for other apps.
+- Offline voice recognition requires Android 12/API 31+ and an available on-device recognizer. Offline speech output requires a locally installed English or Urdu TTS voice. This is not an always-on wake-word engine or a standalone ASR model.
+- The runtime uses a conservative 2.75 GB available-memory gate and serialized CPU inference. That threshold is a safety heuristic, not a Redmi Note 13 4G benchmark.
 
 ## Current limitations / not implemented on main
 
-- **Offline on-device conversational AI:** not implemented yet. The phone-local Python runtime foundation adds bounded local computation, not a language model. Cloudflare Workers AI is an online service and is not an offline fallback. A compatible on-device model and inference backend still need separate qualification for the Redmi Note 13 4G.
-- **Full phone control:** limited accessibility actions are implemented (screen text, scroll, Back/Home, approved text-matched taps). General autonomous multi-step app workflows, robust typing, gesture automation, and per-app integrations are not yet implemented.
+- **Offline AI is not yet on main:** the implementation is only in draft PR #385. Even if CI passes, the Qwen3-0.6B CPU runtime, memory pressure, thermal behavior, battery use, latency, sustained sessions, and English/Urdu answer quality remain unqualified on the Redmi Note 13 4G. Do not treat the compact model as cloud-model parity.
+- **Cross-app execution:** limited user-directed AccessibilityService actions exist (screen text, scroll, Back/Home, approved text-matched taps and approved focused-field typing). They are not a general autonomous app-control runtime. Google Play policy explicitly prohibits using Accessibility API for apps that autonomously initiate, plan, and execute actions; JARVIS must use documented app/provider APIs, explicit Android intents, and user-controlled handoffs instead. See [Google Play Accessibility API policy](https://support.google.com/googleplay/android-developer/answer/16558241) and [Android AppFunctions overview](https://developer.android.com/ai/appfunctions). AppFunctions is experimental and intended for trusted system-privileged agents; it is not a generic third-party API for controlling arbitrary apps.
 - Wake-word / always-listening service.
 - Notification summarisation is currently a local digest; AI-powered contextual notification reasoning and reply workflows are not yet implemented.
 - Complete local reminder/background task manager.
