@@ -6,6 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from sandbox.firecracker_host.approval import approval_scope_digest
+from sandbox.firecracker_host.protocol import workspace_manifest_digest
+
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_self_improvement_workspace.py"
 SPEC = importlib.util.spec_from_file_location("jarvis_firecracker_approval_gate", MODULE_PATH)
 workspace = importlib.util.module_from_spec(SPEC)
@@ -95,6 +98,21 @@ class FirecrackerApprovalGateTests(unittest.TestCase):
         self.assertEqual([], calls)
 
     def test_persisted_owner_approval_is_passed_only_to_secure_executor(self):
+        payload = b"verified mission workspace"
+        scope = approval_scope_digest(self.approval)
+        manifest = {
+            "schema_version": 1,
+            "attempt_id": self.approval["attempt_id"],
+            "task_id": self.approval["task_id"],
+            "approval_scope_digest": scope,
+            "fencing_token": self.approval["fencing_token"],
+            "files": [{
+                "path": "scripts/validated.py", "size": len(payload),
+                "sha256": __import__("hashlib").sha256(payload).hexdigest(), "mode": 0o644,
+            }],
+        }
+        manifest["workspace_digest"] = workspace_manifest_digest(manifest)
+        self.approval["workspace_digest"] = manifest["workspace_digest"]
         record = workspace._LEDGER.load_mission("mission-001", root=self.ledger_root)
         workspace.attach_execution_approval(
             "mission-001", self.approval, expected_revision=record["revision"]
@@ -103,7 +121,7 @@ class FirecrackerApprovalGateTests(unittest.TestCase):
 
         def fake_executor(**kwargs):
             captured.update(kwargs)
-            digest = self.approval["workspace_digest"]
+            digest = manifest["workspace_digest"]
             return {
                 "state": "verified",
                 "mission_id": "mission-001",
@@ -111,6 +129,7 @@ class FirecrackerApprovalGateTests(unittest.TestCase):
                 "base_revision": self.revision,
                 "revision": self.revision,
                 "workspace_digest": digest,
+                "workspace_manifest": manifest,
                 "checks": ["python_tests"],
                 "results": [{
                     "check": "python_tests", "profile": "python-tests",
@@ -125,6 +144,84 @@ class FirecrackerApprovalGateTests(unittest.TestCase):
         self.assertEqual(self.approval, captured["mission"]["execution_approval"])
         self.assertNotIn("execution_approval", self.mission)
         self.assertEqual("attempt-001", result["attempt_id"])
+        self.assertEqual(
+            {"scripts/validated.py": manifest["files"][0]["sha256"]},
+            result["workspace_file_sha256"],
+        )
+
+
+    def test_workspace_manifest_cannot_override_persisted_owner_approval_digest(self):
+        record = workspace._LEDGER.load_mission("mission-001", root=self.ledger_root)
+        approval = self.approval
+        approval["workspace_digest"] = "f" * 64
+        workspace.attach_execution_approval(
+            "mission-001", approval, expected_revision=record["revision"]
+        )
+        calls = []
+        def fake_executor(**_kwargs):
+            calls.append(True)
+            return {
+                "state": "verified", "mission_id": "mission-001",
+                "attempt_id": "attempt-001", "base_revision": self.revision,
+                "revision": self.revision, "workspace_digest": "a" * 64,
+                "workspace_manifest": {}, "checks": ["python_tests"],
+                "results": [{
+                    "check": "python_tests", "profile": "python-tests",
+                    "exit_code": 0, "output": "Ran tests",
+                }],
+                "receipt": {"workspace_digest": "a" * 64, "signature": "verified"},
+            }
+        with patch.object(workspace, "_SECURE_VALIDATION_EXECUTOR", fake_executor):
+            result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("not bound to the persisted owner execution approval", result["error"])
+        self.assertEqual([True], calls)
+
+    def test_tampered_receipt_bound_workspace_manifest_blocks_validation(self):
+        record = workspace._LEDGER.load_mission("mission-001", root=self.ledger_root)
+        approval = self.approval
+        scope = approval_scope_digest(approval)
+        payload = b"trusted bytes"
+        manifest = {
+            "schema_version": 1,
+            "attempt_id": approval["attempt_id"],
+            "task_id": approval["task_id"],
+            "approval_scope_digest": scope,
+            "fencing_token": approval["fencing_token"],
+            "files": [{
+                "path": "scripts/validated.py", "size": len(payload),
+                "sha256": __import__("hashlib").sha256(payload).hexdigest(), "mode": 0o644,
+            }],
+        }
+        manifest["workspace_digest"] = workspace_manifest_digest(manifest)
+        approval["workspace_digest"] = manifest["workspace_digest"]
+        workspace.attach_execution_approval(
+            "mission-001", approval, expected_revision=record["revision"]
+        )
+        tampered = dict(manifest)
+        tampered["files"] = [dict(manifest["files"][0], sha256="f" * 64)]
+        calls = []
+        def fake_executor(**_kwargs):
+            calls.append(True)
+            return {
+                "state": "verified", "mission_id": "mission-001",
+                "attempt_id": "attempt-001", "base_revision": self.revision,
+                "revision": self.revision, "workspace_digest": manifest["workspace_digest"],
+                "workspace_manifest": tampered, "checks": ["python_tests"],
+                "results": [{
+                    "check": "python_tests", "profile": "python-tests",
+                    "exit_code": 0, "output": "Ran tests",
+                }],
+                "receipt": {"workspace_digest": manifest["workspace_digest"], "signature": "verified"},
+            }
+        with patch.object(workspace, "_SECURE_VALIDATION_EXECUTOR", fake_executor):
+            result = workspace.validate({"checks": ["python_tests"]}, self.mission)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["blocked"])
+        self.assertIn("manifest failed owner-scope or canonical digest verification", result["error"])
+        self.assertEqual([True], calls)
+
 
 
 if __name__ == "__main__":

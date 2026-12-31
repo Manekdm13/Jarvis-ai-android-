@@ -15,7 +15,16 @@ workspace = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(workspace)
 
 
-def passing_validation():
+def passing_validation(mission):
+    target = workspace.workspace_for(mission)
+    changed = set(
+        workspace.git(target, "diff", "--name-only", "HEAD").splitlines()
+        + workspace.git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+    )
+    file_hashes = {
+        relative: __import__("hashlib").sha256((target / relative).read_bytes()).hexdigest()
+        for relative in sorted(changed)
+    }
     return {
         "ok": True,
         "results": [
@@ -25,6 +34,7 @@ def passing_validation():
         "attempt_id": "attempt-test-supervisor",
         "receipt_sha256": "a" * 64,
         "workspace_digest": "b" * 64,
+        "workspace_file_sha256": file_hashes,
     }
 
 
@@ -117,13 +127,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", side_effect=[
                 json.dumps({"summary": "First patch omits regression coverage", "patch": source_patch}),
                 json.dumps({"summary": "Add the missing specialist regression test", "patch": test_patch}),
             ]) as ask,
-            patch.object(workspace, "validate", return_value=validation) as validate,
+            patch.object(workspace, "validate", side_effect=lambda _request, active_mission: passing_validation(active_mission)) as validate,
         ):
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
@@ -213,10 +222,9 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
         model_reply = json.dumps({"summary": "Implement a verified tools specialist slice", "patch": patch_text})
-        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", return_value=model_reply),
-            patch.object(workspace, "validate", return_value=validation),
+            patch.object(workspace, "validate", side_effect=lambda _request, active_mission: passing_validation(active_mission)),
         ):
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
@@ -340,13 +348,12 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", side_effect=[
                 "not JSON",
                 json.dumps({"summary": "Retry with a valid specialist patch", "patch": valid_patch}),
             ]) as ask,
-            patch.object(workspace, "validate", return_value=validation),
+            patch.object(workspace, "validate", side_effect=lambda _request, active_mission: passing_validation(active_mission)),
         ):
             result = workspace.execute_next_task({"base_revision": self.base}, self.mission)
 
@@ -596,12 +603,11 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", side_effect=[
                 "not JSON", json.dumps({"summary": "Retry with a valid patch", "patch": valid_patch})
             ]) as ask,
-            patch.object(workspace, "validate", return_value=validation),
+            patch.object(workspace, "validate", side_effect=lambda _request, active_mission: passing_validation(active_mission)),
         ):
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
 
@@ -669,12 +675,11 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             "+def test_specialist_output_matches_implementation():\n"
             "+    assert \"answer = 42\" in open(\"worker/src/sample.ts\", encoding=\"utf-8\").read()\n"
         )
-        validation = passing_validation()
         with (
             patch.object(workspace, "ask_model", return_value=json.dumps({
                 "summary": "Complete the tools specialist fixture", "patch": first_patch,
             })),
-            patch.object(workspace, "validate", return_value=validation),
+            patch.object(workspace, "validate", side_effect=lambda _request, active_mission: passing_validation(active_mission)),
         ):
             first = workspace.run_mission(
                 {"base_revision": self.base, "max_tasks": 1}, self.mission
@@ -726,7 +731,7 @@ class SpecialistExecutorAcceptanceTests(unittest.TestCase):
             patch.object(restarted, "ask_model", return_value=json.dumps({
                 "summary": "Complete the brain specialist fixture", "patch": second_patch,
             })),
-            patch.object(restarted, "validate", return_value=validation),
+            patch.object(restarted, "validate", side_effect=lambda _request, active_mission: passing_validation(active_mission)),
         ):
             resumed_record = restarted._LEDGER.load_mission(
                 self.mission["id"], restarted.MISSION_LEDGER_ROOT

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from sandbox.firecracker_host.supervisor import AttemptRequest, AttemptSupervisor, SupervisorError
 from sandbox.firecracker_host.approval import approval_scope_digest
+from sandbox.firecracker_host.protocol import workspace_manifest_digest
 from sandbox.firecracker_host.workspace_adapter import (
     SupervisorWorkspaceAdapter,
     WorkspaceAdapterError,
@@ -65,30 +66,43 @@ def _approval():
     }
 
 
-def _mission():
-    return {"id": "mission-001", "execution_approval": _approval()}
-
-
-def _request():
+def _mission(profile="python-tests"):
     approval = _approval()
+    approval["command_profile"] = profile
+    approval["workspace_digest"] = _request(profile).workspace_digest
+    return {"id": "mission-001", "execution_approval": approval}
+
+
+def _request(profile="python-tests"):
+    approval = _approval()
+    approval["command_profile"] = profile
     scope = approval_scope_digest(approval)
+    payloads = {
+        "scripts/voice.py": b"def transcribe(x): return x",
+        "tests/test_voice.py": b"def test_transcribe(): assert True",
+    }
     manifest = {
         "schema_version": 1,
         "attempt_id": approval["attempt_id"],
         "task_id": approval["task_id"],
         "approval_scope_digest": scope,
         "fencing_token": approval["fencing_token"],
-        "workspace_digest": approval["workspace_digest"],
+        "files": [
+            {"path": path, "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest(), "mode": 0o644}
+            for path, payload in sorted(payloads.items())
+        ],
     }
+    manifest["workspace_digest"] = workspace_manifest_digest(manifest)
+    approval["workspace_digest"] = manifest["workspace_digest"]
     return AttemptRequest(
         attempt_id=approval["attempt_id"],
         task_id=approval["task_id"],
         approval_scope_digest=scope,
         fencing_token=approval["fencing_token"],
-        workspace_digest=approval["workspace_digest"],
+        workspace_digest=manifest["workspace_digest"],
         manifest=manifest,
         allowed_paths=list(approval["allowed_paths"]),
-        payloads={"scripts/voice.py": b"def transcribe(x): return x"},
+        payloads=payloads,
         command_profile=approval["command_profile"],
         limits={
             "cpu_millis": 1000,
@@ -131,12 +145,13 @@ def _verified_result():
 class SupervisorWorkspaceAdapterTests(unittest.TestCase):
     def setUp(self):
         self.mission = _mission()
+        self.request = _request()
         self.revision = "d" * 40
         self.decoded = {
             "mission_id": "mission-001",
             "base_revision": self.revision,
             "revision": self.revision,
-            "workspace_digest": "c" * 64,
+            "workspace_digest": self.request.workspace_digest,
             "checks": ["python_tests"],
             "results": [{"check": "python_tests", "profile": "python-tests", "exit_code": 0, "output": "Ran tests"}],
         }
@@ -163,7 +178,32 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
         self.assertEqual(1, len(supervisor.requests))
         self.assertTrue(decoded_inputs[0]["output"]["quarantined"])
         self.assertEqual("Ran tests", decoded_inputs[0]["output"]["output_text"])
-        self.assertEqual("c" * 64, decoded_inputs[0]["output"]["workspace_digest"])
+        self.assertEqual(self.request.workspace_digest, decoded_inputs[0]["output"]["workspace_digest"])
+        self.assertEqual(self.request.manifest, result["workspace_manifest"])
+
+    def test_noncanonical_request_manifest_is_rejected_before_supervisor_dispatch(self):
+        request = _request()
+        tampered_manifest = dict(request.manifest)
+        tampered_manifest["files"] = [
+            dict(request.manifest["files"][0], sha256="f" * 64),
+            request.manifest["files"][1],
+        ]
+        malformed_request = replace(request, manifest=tampered_manifest)
+        supervisor = _VerifiedSupervisor(_verified_result())
+        adapter = SupervisorWorkspaceAdapter(
+            supervisor=supervisor,
+            request_builder=lambda **kwargs: malformed_request,
+            output_decoder=lambda **kwargs: self.decoded,
+        )
+        with self.assertRaisesRegex(
+            WorkspaceAdapterError, "canonical owner-scope validation"
+        ):
+            adapter(
+                target="/workspace", mission=self.mission,
+                checks=["python_tests"], profiles=["python-tests"],
+                base_revision=self.revision,
+            )
+        self.assertEqual([], supervisor.requests)
 
     def test_receipt_for_a_different_workspace_snapshot_is_rejected(self):
         supervisor = _VerifiedSupervisor({
@@ -236,14 +276,8 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
             )
 
     def test_owner_approved_worker_specialist_profile_is_supported(self):
-        mission = _mission()
-        approval = mission["execution_approval"]
-        approval["command_profile"] = "worker-specialists"
-        scope = approval_scope_digest(approval)
-        base_request = _request()
-        manifest = dict(base_request.manifest, approval_scope_digest=scope)
-        request = replace(base_request, command_profile="worker-specialists",
-                          approval_scope_digest=scope, manifest=manifest)
+        mission = _mission("worker-specialists")
+        request = _request("worker-specialists")
         output_text = "Worker specialist mission: 3 steps passed"
         output = {
             "attempt_id": request.attempt_id, "task_id": request.task_id,
@@ -299,14 +333,8 @@ class SupervisorWorkspaceAdapterTests(unittest.TestCase):
             )
 
     def test_owner_approved_python_compile_profile_is_supported(self):
-        mission = _mission()
-        approval = mission["execution_approval"]
-        approval["command_profile"] = "python-compile"
-        scope = approval_scope_digest(approval)
-        base_request = _request()
-        manifest = dict(base_request.manifest, approval_scope_digest=scope)
-        request = replace(base_request, command_profile="python-compile",
-                          approval_scope_digest=scope, manifest=manifest)
+        mission = _mission("python-compile")
+        request = _request("python-compile")
         output_text = "Listing '/workspace'..."
         output = {
             "attempt_id": request.attempt_id, "task_id": request.task_id,

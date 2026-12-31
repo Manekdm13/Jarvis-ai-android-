@@ -475,11 +475,20 @@ function evaluateScholarships(input: ScholarshipEvaluationInput): ScholarshipEva
 }
 
 type CapabilityAssessmentInput = { goal: string };
+type CapabilityGapStatus = "not_implemented" | "partially_implemented" | "wired_unqualified";
+type CapabilityAssessmentGap = {
+  capability: string;
+  status: CapabilityGapStatus;
+  reason: string;
+  nextStep: string;
+  registeredTools: string[];
+  missingTools: string[];
+};
 type CapabilityAssessmentOutput = {
   goal: string;
   assessedAt: string;
   availableTools: Array<{ name: string; description: string; requiredScopes: string[] }>;
-  capabilityGaps: Array<{ capability: string; status: "not_implemented"; reason: string; nextStep: string }>;
+  capabilityGaps: CapabilityAssessmentGap[];
   boundary: string;
 };
 
@@ -492,16 +501,111 @@ function validateCapabilityAssessmentInput(value: unknown): value is CapabilityA
 
 function assessCapabilityGoal(goal: string, tools: ReturnType<ToolRegistry["list"]>): CapabilityAssessmentOutput {
   const normalized = goal.toLowerCase();
-  const gapDefinitions: Array<[RegExp, string, string, string]> = [
-    [/\b(?:install|download|play store|app store)\b/, "Android app acquisition", "No approved Play Store install or package-installer action is registered.", "Build package discovery and an owner-confirmed Android installer hand-off."],
-    [/\b(?:create|register|sign up|account|profile|login)\b/, "External account lifecycle", "No authenticated account-creation or management adapter is registered.", "Add official OAuth/API adapters; never collect passwords or bypass identity checks."],
-    [/\b(?:freelance|client|upwork|fiverr|proposal|contract)\b/, "Freelance marketplace workflow", "No marketplace adapter exists for compliant discovery, proposals, contracts or client messaging.", "Research official APIs and platform terms; add read-only discovery before approval-gated communication."],
-    [/\b(?:submit|deliver|upload|send work)\b/, "External deliverable submission", "No registered external submission action or verified delivery receipt exists.", "Add platform-specific submission with artifact review, explicit confirmation and receipt verification."],
-    [/\b(?:payment|payout|withdraw|bank|money|invoice)\b/, "Financial account and payout workflow", "No verified payout or financial transaction adapter is registered.", "Add provider-supported payout status and transaction confirmation; require approval for financial actions."],
+  const toolNames = tools.map((tool) => tool.name);
+  const related = (patterns: RegExp[]) => toolNames.filter((name) => patterns.some((pattern) => pattern.test(name)));
+  const definitions: Array<{
+    pattern: RegExp;
+    capability: string;
+    requiredTools: string[];
+    partialPatterns: RegExp[];
+    missingReason: string;
+    partialReason: string;
+    wiredReason: string;
+    nextStep: string;
+  }> = [
+    {
+      pattern: /\b(?:install|download|play store|app store)\b/,
+      capability: "Android app acquisition",
+      requiredTools: ["android.apps.install"],
+      partialPatterns: [/^android\.apps\./],
+      missingReason: "No approved Play Store discovery or Android package-installer hand-off is registered.",
+      partialReason: "Some Android app acquisition tools are registered, but the complete user-confirmed installer path is missing.",
+      wiredReason: "The Android installer tool is registered but still requires independent device qualification and OS-confirmed install testing.",
+      nextStep: "Implement package identity/signature checks and an owner-confirmed Android installer hand-off; preserve Android's per-source permission and system confirmation.",
+    },
+    {
+      pattern: /\b(?:create|register|sign up|account|profile|login)\b/,
+      capability: "External account lifecycle",
+      requiredTools: ["identity.account.create", "identity.account.verify", "identity.account.manage"],
+      partialPatterns: [/^marketplace\.[a-z0-9_-]+\.account\./, /^owner\.session\.verify$/],
+      missingReason: "No provider account onboarding, identity-verification and lifecycle integration is registered.",
+      partialReason: "Some provider account-status or owner-session tools are registered, but account onboarding and full identity lifecycle are not implemented.",
+      wiredReason: "Account lifecycle tools are registered but still require independent provider identity and authorization qualification.",
+      nextStep: "Add only official account/OAuth flows with owner-controlled consent and provider identity verification; never collect passwords or bypass checks.",
+    },
+    {
+      pattern: /\b(?:freelance|client|upwork|fiverr|proposal|contract)\b/,
+      capability: "Freelance marketplace workflow",
+      requiredTools: [
+        "marketplace.peopleperhour.account.status",
+        "marketplace.peopleperhour.projects.search",
+        "marketplace.peopleperhour.projects.read",
+        "marketplace.peopleperhour.proposals.prepare",
+        "marketplace.peopleperhour.proposals.submit",
+        "marketplace.peopleperhour.proposals.list",
+        "marketplace.peopleperhour.workstreams.list",
+        "marketplace.peopleperhour.workstreams.read",
+      ],
+      partialPatterns: [/^marketplace\.[a-z0-9_-]+\./],
+      missingReason: "No official marketplace discovery, proposal or contract tools are registered.",
+      partialReason: "Some official marketplace tools are registered, but the complete account, discovery, proposal and active-contract path is incomplete.",
+      wiredReason: "The current marketplace workflow is wired, but live credentials, owner identity, platform authorization and independent postcondition qualification are still required.",
+      nextStep: "Complete missing provider routes, then independently qualify the live account, proposal review, award, funded WorkStream and delivery postconditions before enabling external actions.",
+    },
+    {
+      pattern: /\b(?:submit|deliver|upload|send work)\b/,
+      capability: "External deliverable submission",
+      requiredTools: ["marketplace.peopleperhour.deliverables.prepare", "marketplace.peopleperhour.deliverables.submit"],
+      partialPatterns: [/\.deliverables\./, /^income\.writing\.artifact\.create$/, /^business\.research\.deliver$/],
+      missingReason: "No provider-backed deliverable submission and receipt-verification tools are registered.",
+      partialReason: "Deliverable creation or part of a provider delivery flow is registered, but complete submission and receipt verification are missing.",
+      wiredReason: "Deliverable creation and submission tools are registered but still require a qualified executor, live provider authorization and independent delivery-receipt tests.",
+      nextStep: "Complete provider-specific submission/read-back and quality checks; require the exact contract, active WorkStream and owner approval before delivery.",
+    },
+    {
+      pattern: /\b(?:payment|payout|withdraw|bank|money|invoice)\b/,
+      capability: "Financial account and payout workflow",
+      requiredTools: [
+        "payout.adapter.destination.read",
+        "payout.adapter.withdrawal.submit",
+        "payout.adapter.withdrawal.read",
+        "payout.destination.verify",
+      ],
+      partialPatterns: [/^marketplace\.[a-z0-9_-]+\.(?:earnings|invoices)\./, /^payout\./],
+      missingReason: "No provider-supported payout adapter or verified payout-destination flow is registered.",
+      partialReason: "Invoice and marketplace-balance reads may be available, but provider withdrawal, destination verification and settlement reconciliation are missing.",
+      wiredReason: "Payout adapter tools are registered but destination ownership and real provider settlement still require independent qualification.",
+      nextStep: "Add only provider-supported payout status and owner-approved withdrawal flows; verify the user-owned destination privately and reconcile provider settlement before reporting received money.",
+    },
   ];
-  const capabilityGaps = gapDefinitions.filter(([pattern]) => pattern.test(normalized)).map(([, capability, reason, nextStep]) => ({
-    capability, status: "not_implemented" as const, reason, nextStep,
-  }));
+  const capabilityGaps: CapabilityAssessmentGap[] = definitions
+    .filter((definition) => definition.pattern.test(normalized))
+    .map((definition) => {
+      const registeredRequired = definition.requiredTools.filter((name) => toolNames.includes(name));
+      const missingTools = definition.requiredTools.filter((name) => !toolNames.includes(name));
+      const relatedTools = related(definition.partialPatterns);
+      const status: CapabilityGapStatus = missingTools.length === 0
+        ? "wired_unqualified"
+        : relatedTools.length > 0
+          ? "partially_implemented"
+          : "not_implemented";
+      const reason = status === "wired_unqualified"
+        ? definition.wiredReason
+        : status === "partially_implemented"
+          ? definition.partialReason
+          : definition.missingReason;
+      const nextStep = status === "wired_unqualified"
+        ? "Run independent live qualification and exact postcondition tests; registration alone does not establish production readiness."
+        : definition.nextStep;
+      return {
+        capability: definition.capability,
+        status,
+        reason,
+        nextStep,
+        registeredTools: [...new Set([...registeredRequired, ...relatedTools])].sort().slice(0, 20),
+        missingTools: missingTools.slice(0, 20),
+      };
+    });
   const words = new Set(normalized.match(/[a-z0-9]{3,}/g) || []);
   const availableTools = tools.map((tool) => {
     const descriptionWords = new Set((tool.name + " " + tool.description).toLowerCase().match(/[a-z0-9]{3,}/g) || []);
@@ -514,7 +618,7 @@ function assessCapabilityGoal(goal: string, tools: ReturnType<ToolRegistry["list
     }));
   return {
     goal: goal.trim(), assessedAt: new Date().toISOString(), availableTools, capabilityGaps,
-    boundary: "This inventory is not execution or permission. Missing capabilities must be researched, implemented, tested and authorized before external side effects.",
+    boundary: "This inventory is not execution or permission; it distinguishes missing integrations from partially wired and wired-but-unqualified tools. Registration is not qualification, and missing capabilities must be researched, implemented, tested and authorized before external side effects.",
   };
 }
 

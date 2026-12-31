@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 import importlib.util
 import subprocess
@@ -12,6 +13,32 @@ MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "jarvis_self_imp
 SPEC = importlib.util.spec_from_file_location("jarvis_workspace", MODULE_PATH)
 workspace = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(workspace)
+
+
+def validated_file_hashes(mission):
+    target = workspace.workspace_for(mission)
+    changed = set(
+        workspace.git(target, "diff", "--name-only", "HEAD").splitlines()
+        + workspace.git(target, "ls-files", "--others", "--exclude-standard").splitlines()
+    )
+    result = {}
+    for relative in sorted(changed):
+        path = target / relative
+        if path.is_symlink() or not path.is_file():
+            raise AssertionError("Validation fixture contains a non-regular changed file.")
+        result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def successful_validation(mission, *, attempt_id, receipt_sha256, workspace_digest, results):
+    return {
+        "ok": True,
+        "results": results,
+        "attempt_id": attempt_id,
+        "receipt_sha256": receipt_sha256,
+        "workspace_digest": workspace_digest,
+        "workspace_file_sha256": validated_file_hashes(mission),
+    }
 
 
 class SelfImprovementWorkspaceTests(unittest.TestCase):
@@ -192,7 +219,8 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
              "changed_files": ["worker/src/verified_improvement.ts"],
              "validation_attempt_id": "attempt-test-cycle-002",
              "validation_receipt_sha256": "c" * 64,
-             "validation_workspace_digest": "d" * 64},
+             "validation_workspace_digest": "d" * 64,
+             "validation_file_sha256": {"worker/src/verified_improvement.ts": "1" * 64}},
         ]
         with patch.object(workspace, "autonomous_improve", side_effect=replies) as improve:
             first = workspace.start_or_resume_mission({"base_revision": self.base}, self.mission)
@@ -495,10 +523,66 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         target, _branch = workspace.ensure_worktree(self.mission, self.base)
         new_file = target / "worker" / "src" / "generated-improvement.ts"
         new_file.write_text("export const generated = true;\n")
-        changed, revision = workspace.commit_isolated_changes(target, self.mission, "Add generated improvement")
+        expected = {"worker/src/generated-improvement.ts": hashlib.sha256(new_file.read_bytes()).hexdigest()}
+        changed, revision = workspace.commit_isolated_changes(
+            target, self.mission, "Add generated improvement", expected
+        )
         self.assertEqual(["worker/src/generated-improvement.ts"], changed)
         self.assertNotEqual(self.base, revision)
         self.assertEqual("", subprocess.check_output(["git", "status", "--porcelain"], cwd=target, text=True))
+
+    def test_commit_rejects_workspace_bytes_changed_after_guest_validation(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        relative = "worker/src/validated-source.ts"
+        source = target / relative
+        source.write_text("export const approved = true;\\n", encoding="utf-8")
+        expected = {relative: hashlib.sha256(source.read_bytes()).hexdigest()}
+        source.write_text("export const approved = false;\\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(workspace.WorkspaceError, "differs from the guest-validated file hash"):
+            workspace.commit_isolated_changes(
+                target, self.mission, "Must not commit mutated validation output", expected
+            )
+
+        self.assertEqual(
+            self.base,
+            subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=target, text=True).strip(),
+        )
+        self.assertIn("approved = false", source.read_text(encoding="utf-8"))
+
+    def test_commit_uses_immutable_validated_tree_if_worktree_changes_after_snapshot(self):
+        target, _branch = workspace.ensure_worktree(self.mission, self.base)
+        relative = "worker/src/validated-source.ts"
+        source = target / relative
+        approved_content = "export const approved = true;\\n"
+        source.write_text(approved_content, encoding="utf-8")
+        expected = {relative: hashlib.sha256(source.read_bytes()).hexdigest()}
+
+        original_run = subprocess.run
+        mutated = {"value": False}
+
+        def mutate_after_tree(args, *positional, **kwargs):
+            result = original_run(args, *positional, **kwargs)
+            if (not mutated["value"] and isinstance(args, (list, tuple))
+                    and list(args)[:2] == ["git", "write-tree"] and result.returncode == 0):
+                source.write_text("export const approved = false;\\n", encoding="utf-8")
+                mutated["value"] = True
+            return result
+
+        with patch.object(workspace.subprocess, "run", side_effect=mutate_after_tree):
+            with self.assertRaisesRegex(workspace.WorkspaceError, "Workspace changed after the validated commit snapshot"):
+                workspace.commit_isolated_changes(
+                    target, self.mission, "Commit only the validated tree", expected
+                )
+
+        committed = subprocess.check_output(
+            ["git", "show", "HEAD:" + relative], cwd=target, text=True
+        )
+        self.assertEqual(approved_content, committed)
+        self.assertIn("approved = false", source.read_text(encoding="utf-8"))
+        self.assertTrue(subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=target, text=True
+        ))
 
     def test_local_commit_uses_restricted_environment_and_disables_git_hooks(self):
         target, _branch = workspace.ensure_worktree(self.mission, self.base)
@@ -523,7 +607,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         captured = {}
 
         def capture_commit(args, *positional, **kwargs):
-            if isinstance(args, (list, tuple)) and "commit" in args:
+            if isinstance(args, (list, tuple)) and "commit-tree" in args:
                 captured["args"] = list(args)
                 captured["env"] = dict(kwargs.get("env") or {})
             return original_run(args, *positional, **kwargs)
@@ -536,8 +620,9 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "AWS_SECRET_ACCESS_KEY": "must-not-leak",
         }, clear=True):
             with patch.object(workspace.subprocess, "run", side_effect=capture_commit):
+                expected = {"worker/src/generated-improvement.ts": hashlib.sha256(new_file.read_bytes()).hexdigest()}
                 changed, revision = workspace.commit_isolated_changes(
-                    target, self.mission, "Add generated improvement"
+                    target, self.mission, "Add generated improvement", expected
                 )
 
         self.assertEqual(["worker/src/generated-improvement.ts"], changed)
@@ -703,7 +788,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             "+        self.assertIn(\"answer = 99\", Path(\"worker/src/sample.ts\").read_text())\n"
         )
         with patch.object(workspace, "ask_model", return_value='{"summary":"Improve sample","patch":' + __import__("json").dumps(patch_text) + '}'), \
-             patch.object(workspace, "validate", return_value={"ok": True, "results": [{"check": "python_tests", "exit_code": 0}, {"check": "worker_tests", "exit_code": 0}], "attempt_id": "attempt-validation-002", "receipt_sha256": "c" * 64, "workspace_digest": "d" * 64}) as validate_mock:
+             patch.object(
+                 workspace, "validate",
+                 side_effect=lambda _request, active_mission: successful_validation(
+                     active_mission, attempt_id="attempt-validation-002",
+                     receipt_sha256="c" * 64, workspace_digest="d" * 64,
+                     results=[{"check": "python_tests", "exit_code": 0},
+                              {"check": "worker_tests", "exit_code": 0}],
+                 ),
+             ) as validate_mock:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertEqual(
             ["python_tests", "worker_tests"],
@@ -769,12 +862,15 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         )
         model_reply = '{"summary":"Evidence fixture","patch":' + __import__("json").dumps(patch_text) + '}'
         with patch.object(workspace, "ask_model", return_value=model_reply), \
-             patch.object(workspace, "validate",
-                          return_value={"ok": True, "results": [
-                              {"exit_code": 0, "check": "python_tests"},
-                              {"exit_code": 0, "check": "worker_tests"},
-                          ], "attempt_id": "attempt-validation-001",
-                          "receipt_sha256": "a" * 64, "workspace_digest": "b" * 64}):
+             patch.object(
+                 workspace, "validate",
+                 side_effect=lambda _request, active_mission: successful_validation(
+                     active_mission, attempt_id="attempt-validation-001",
+                     receipt_sha256="a" * 64, workspace_digest="b" * 64,
+                     results=[{"check": "python_tests", "exit_code": 0},
+                              {"check": "worker_tests", "exit_code": 0}],
+                 ),
+             ):
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertTrue(result["ok"], result)
         report = __import__("json").loads(workspace.validation_report_path(mission).read_text())
@@ -783,7 +879,33 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
         self.assertEqual(["python_tests", "worker_tests"], report["checks"])
         self.assertEqual(0o600, workspace.validation_report_path(mission).stat().st_mode & 0o777)
         self.assertEqual("attempt-validation-001", report["supervisor_evidence"]["attempt_id"])
+        self.assertTrue(report["validated_file_sha256"])
+        self.assertEqual(
+            result["validation_file_sha256"],
+            {path: report["validated_file_sha256"][path] for path in result["changed_files"]},
+        )
 
+
+    def test_validation_report_rejects_invalid_or_out_of_scope_file_hashes(self):
+        mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
+        supervisor = {
+            "attempt_id": "attempt-validation-unsafe-manifest",
+            "workspace_digest": "b" * 64,
+            "receipt_sha256": "a" * 64,
+        }
+        for manifest in (
+            {"../outside.py": "c" * 64},
+            {"worker/src/sample.ts": "not-a-sha256"},
+            {"worker/src/../outside.py": "c" * 64},
+        ):
+            with self.subTest(manifest=manifest):
+                with self.assertRaises(workspace.WorkspaceError):
+                    workspace.record_validation_evidence(
+                        self.root, mission, "Unsafe manifest",
+                        ["python_tests"], [{"check": "python_tests", "exit_code": 0}],
+                        self.base, self.base, supervisor_evidence=supervisor,
+                        workspace_file_sha256=manifest,
+                    )
 
     def test_validation_report_refuses_to_persist_without_supervisor_receipt(self):
         mission = dict(self.mission, allowed_paths=["worker/src", "tests"])
@@ -831,16 +953,21 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
             json.dumps({"summary": "First attempt", "patch": first_patch}),
             json.dumps({"summary": "Repair failed validation", "patch": repair_patch}),
         ]
-        validations = [
+        validation_sequence = [
             {"ok": False, "results": [{"check": "worker_tests", "exit_code": 1, "output": "assertion failed"}]},
-            {"ok": True, "results": [
-                {"check": "python_tests", "exit_code": 0},
-                {"check": "worker_tests", "exit_code": 0},
-            ], "attempt_id": "attempt-validation-003",
-             "receipt_sha256": "e" * 64, "workspace_digest": "f" * 64},
+            lambda _request, active_mission: successful_validation(
+                active_mission, attempt_id="attempt-validation-003",
+                receipt_sha256="e" * 64, workspace_digest="f" * 64,
+                results=[{"check": "python_tests", "exit_code": 0},
+                         {"check": "worker_tests", "exit_code": 0}],
+            ),
         ]
+
+        def validate_next(request, active_mission):
+            outcome = validation_sequence.pop(0)
+            return outcome(request, active_mission) if callable(outcome) else outcome
         with patch.object(workspace, "ask_model", side_effect=replies) as model, \
-             patch.object(workspace, "validate", side_effect=validations) as validator:
+             patch.object(workspace, "validate", side_effect=validate_next) as validator:
             result = workspace.autonomous_improve({"base_revision": self.base}, mission)
         self.assertTrue(result["ok"], result)
         self.assertEqual(2, model.call_count)
@@ -1111,6 +1238,7 @@ class SelfImprovementWorkspaceTests(unittest.TestCase):
                 "validation_attempt_id": "attempt-three-engine-001",
                 "validation_receipt_sha256": "f" * 64,
                 "validation_workspace_digest": "e" * 64,
+                "validation_file_sha256": {"worker/src/sample.ts": "1" * 64},
                 "evidence": "The bounded executor returned a receipt-bound validation result.",
             }
 

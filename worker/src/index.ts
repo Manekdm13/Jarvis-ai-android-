@@ -9,7 +9,7 @@ import { extractExplicitMathExpression, registerCoreTools } from "./core_tools.t
 import { registerFoodScienceTools } from "./food_science_tools.ts";
 import { registerServiceBusinessTools } from "./service_business_tools.ts";
 import { calculateFoodMetric } from "./food-science.ts";
-import { registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
+import { formatIncomeOpportunityLead, registerIncomeOpportunityTools } from "./income_opportunity_tools.ts";
 import { registerIncomeSourceVerificationTool } from "./income_source_verification_tool.ts";
 import { assessIncomeOperatorReadiness, registerIncomeOperatorReadinessTool } from "./income_operator_readiness.ts";
 import { verifyIncomeOperatorQualificationAttestation } from "./income_operator_qualification.ts";
@@ -17,6 +17,7 @@ import { registerIncomeDelegationPolicyTool } from "./income_delegation_policy.t
 import { registerPeoplePerHourTools } from "./peopleperhour_tools.ts";
 import { registerBusinessResearchDeliveryTool } from "./business_research_delivery_tool.ts";
 import { createD1TextArtifactCreator, registerIncomeWritingArtifactTool } from "./income_writing_artifact_tool.ts";
+import { registerIncomeImprovementMissionTools } from "./income_improvement_mission_tools.ts";
 import { createCsvArtifact, readIncomeArtifact, readIncomeArtifactForOwner } from "./income_artifact_store.ts";
 import {
   classifyProviderFailure,
@@ -1265,6 +1266,36 @@ function createBrainToolRouter(env: Env, deviceId: string, requestOrigin: string
   }
   registerFoodScienceTools(registry);
   registerServiceBusinessTools(registry);
+  if (env.DEVICE_DB && env.MISSION_WORKFLOW) {
+    registerIncomeImprovementMissionTools(
+      registry,
+      deviceId,
+      () => registry.list().map((tool) => tool.name),
+      loadIncomeQualification,
+      async (input, ownerDeviceId) => {
+        const mission = await createCanonicalMission(env.DEVICE_DB as any, input, ownerDeviceId);
+        try {
+          await env.MISSION_WORKFLOW!.create({
+            id: input.mission_id,
+            params: { missionId: input.mission_id, ownerDeviceId },
+          });
+        } catch {
+          try {
+            await env.MISSION_WORKFLOW!.get(input.mission_id);
+          } catch {
+            throw new Error("Canonical mission was persisted but its Workflow instance could not be confirmed. Reconcile mission " + input.mission_id + " before retrying.");
+          }
+        }
+        return {
+          missionId: input.mission_id,
+          state: String(mission.state),
+          contractSha256: String(mission.contract_sha256),
+          workflowId: input.mission_id,
+          createdAtMillis: Number(mission.created_at_ms),
+        };
+      },
+    );
+  }
   return { registry, router: new BrainToolRouter(registry, registry.list().map(tool => tool.name)) };
 }
 
@@ -2096,12 +2127,13 @@ export default {
         "For scholarship screening, use scholarships.evaluate only with structured opportunity facts supplied by the user or a prior trusted result; treat missing criteria as unknown and never invent eligibility or deadlines.",
         "For scholarship searches, use scholarships.discover first to find public candidate links; label them unverified and never infer official status, eligibility, funding coverage, or deadlines from snippets. Use scholarships.evaluate only when structured criteria are explicitly present in trusted source content or supplied facts.",
         "When the owner asks what JARVIS can sell as services, use business.services.discover with ownerName Faizan and the requested target market. Advertise only offers backed by registered specialist tools; distinguish a narrow implemented tool from proven end-to-end delivery. Keep every listing as a draft for owner review. Never publish, message clients, accept contracts or move money.",
-        "PeoplePerHour payout rules: its current terms require a bank account in the freelancer's registered name, or PayPal/Payoneer account matching the registered name and the stated email verification rule. Its support page lists PayPal, Payoneer and bank accounts (ACH is US-only). Pakistan appears on PPH's slow-to-pay list for international bank transfers, so explicitly disclose that settlement can take several days or weeks and that intermediary fees may apply. Do not assume Pakistan eligibility guarantees any particular bank or Payoneer account; the owner must confirm the exact available method in Settings > Payments and complete provider identity/security checks. The published PPH v3 API documents buyer checkout/payment and marketplace endpoints but no freelancer withdrawal or withdrawal-destination verification operation. Therefore do not claim JARVIS can verify or initiate withdrawals through this API. Keep setup and withdrawals in the owner-controlled provider interface until a separately supported, independently qualified route exists. Never collect bank credentials, card data, passwords or OTPs. For PeoplePerHour income discovery, first use marketplace.peopleperhour.projects.recommended to retrieve account-profile matched opportunities, then use marketplace.peopleperhour.projects.search for broader matching and marketplace.peopleperhour.projects.read for each shortlisted project. Evaluate the exact title and description with freelance.evaluate; this matches only registered JARVIS capabilities and remains screened_not_verified, never a promise of competence. Only offer a practical-test path for tasks matched to genuinely registered JARVIS tools, including business.research.deliver and income.writing.artifact.create. The writing tool supports JARVIS-authored plain-text essays, stories, articles, reports and research briefs with structural checks only; it does not prove factual accuracy, originality or client acceptance. Do not promise coding, design or consulting work without corresponding qualified tools. Treat listings as candidates, check country/remote eligibility, required skills, scope, budget, currency, prefunding and terms, and compare each requirement with capabilities JARVIS has actually demonstrated. Never invent owner experience, credentials, portfolio or availability. Before proposing, check marketplace.peopleperhour.account.status for account identity, API limits and proposal credits, and inspect existing submissions with marketplace.peopleperhour.proposals.list. For an application, call marketplace.peopleperhour.proposals.prepare with the exact reviewed project ID, proposal text, amount, deposit, currency, unit and fixed-price line items. Preparation checks the live project, account proposal credits and the provider commission estimate; display these before review. For completed work, use marketplace.peopleperhour.invoices.prepare or marketplace.peopleperhour.deliverables.prepare. These prepare tools do not perform external actions; they return the exact command for owner review. Never invoke owner-gated proposal, invoice or delivery tools inside Brain missions because the planner has no owner:approval scope. Present the complete approvalCommand for the owner to send back to Android; Android displays the full exact input and requires fresh biometrics. A proposal is not an award: do not begin work until the proposal is accepted, an active WorkStream exists and required prefunding/deposit is confirmed. Never ask for or expose the PeoplePerHour API key.",
+        "PeoplePerHour payout rules: its current terms require a bank account in the freelancer's registered name, or PayPal/Payoneer account matching the registered name and the stated email verification rule. Its support page lists PayPal, Payoneer and bank accounts (ACH is US-only). Pakistan appears on PPH's slow-to-pay list for international bank transfers, so explicitly disclose that settlement can take several days or weeks and that intermediary fees may apply. Do not assume Pakistan eligibility guarantees any particular bank or Payoneer account; the owner must confirm the exact available method in Settings > Payments and complete provider identity/security checks. The official PPH manual last updated 18 December 2026 documents the member-scoped v3 REST API, a local MCP server with 12 read-only tools, and a CLI. A live API key can act as the member, including making payments; keep it only in the Worker secret store. The current official v3 OpenAPI specification exposes marketplace, proposals, WorkStreams, invoices, balances and buyer-side checkout/payment operations but no freelancer withdrawal or payout-destination endpoint. Do not mistake /payments or /bank-transfers for freelancer withdrawals, and do not claim JARVIS can verify or initiate withdrawals through this API. The PPH MCP server is read-only and local stdio, not a hosted Worker action adapter. Keep setup and withdrawals in the owner-controlled provider interface until a separately supported, independently qualified route exists. Never collect bank credentials, card data, passwords or OTPs. For PeoplePerHour income discovery, first use marketplace.peopleperhour.projects.recommended to retrieve account-profile matched opportunities, then use marketplace.peopleperhour.projects.search for broader matching and marketplace.peopleperhour.projects.read for each shortlisted project. Evaluate the exact title and description with freelance.evaluate; this matches only registered JARVIS capabilities and remains screened_not_verified, never a promise of competence. Only offer a practical-test path for tasks matched to genuinely registered JARVIS tools, including business.research.deliver and income.writing.artifact.create. The writing tool supports JARVIS-authored plain-text essays, stories, articles, reports and research briefs with structural checks only; it does not prove factual accuracy, originality or client acceptance. Do not promise coding, design or consulting work without corresponding qualified tools. Treat listings as candidates, check country/remote eligibility, required skills, scope, budget, currency, prefunding and terms, and compare each requirement with capabilities JARVIS has actually demonstrated. Never invent owner experience, credentials, portfolio or availability. Before proposing, check marketplace.peopleperhour.account.status for account identity, API limits and proposal credits, and inspect existing submissions with marketplace.peopleperhour.proposals.list. For an application, call marketplace.peopleperhour.proposals.prepare with the exact reviewed project ID, proposal text, amount, deposit, currency, unit and fixed-price line items. Preparation checks the live project, account proposal credits and the provider commission estimate; display these before review. For completed work, use marketplace.peopleperhour.invoices.prepare or marketplace.peopleperhour.deliverables.prepare. These prepare tools do not perform external actions; they return the exact command for owner review. Never invoke owner-gated proposal, invoice or delivery tools inside Brain missions because the planner has no owner:approval scope. Present the complete approvalCommand for the owner to send back to Android; Android displays the full exact input and requires fresh biometrics. A proposal is not an award: do not begin work until the proposal is accepted, an active WorkStream exists and required prefunding/deposit is confirmed. Never ask for or expose the PeoplePerHour API key.",
         "For an awarded and funded writing assignment, JARVIS itself must author the requested essay, story, article, report or research brief from the exact accepted brief and its own verified research. Pass URLs supplied in the brief only as provided_reference_urls; the writing tool labels them as supplied and not independently consulted. Never claim a URL was consulted unless a separate research/read tool actually returned that source in this mission; never invent citations, credentials or human authorship. Use income.writing.artifact.create to package the completed content as a protected TXT deliverable. Its structural checks are not factual verification. Do not start before an accepted contract and required prefunding are confirmed; prepare WorkStream delivery for exact owner review and Android biometric approval. Never tell the owner to do the writing.",
         "For freelance job discovery, use freelance.discover with the user's supplied skills and concise experience summary. Treat results only as unverified public leads from Upwork or Freelancer; never claim a client is legitimate or a job is active from a search snippet. Do not sign in, contact clients, accept contracts, or submit proposals.",
                 "When evaluating a specific freelance listing, use freelance.evaluate with the exact supplied job title and description plus only the user-provided skills and experience. Explain its score as text overlap only, surface extracted requirements and warnings, and never treat it as proof of ability or client legitimacy.",
                 "When the owner asks whether JARVIS can complete paid work end-to-end, or asks it to do work autonomously, call income.operator.readiness first. Distinguish missing, wired-but-unqualified and independently qualified capabilities. Never infer a live marketplace, execution host, deliverable, payout or Android installer from tool names or CI tests. State blockers and do not claim end-to-end readiness unless the readiness tool reports every required capability qualified. ",
                 "For broad income research, online work, earning apps, microtasks, creator monetization or Google earning programs, use income.opportunities.discover with the user's country, supplied skills, concise experience summary and relevant channels. Include Google Opinion Rewards, AdSense and YouTube Partner Program only as candidate topics; verify official country eligibility, terms, fees and payout methods. Every result is candidate_unverified. After discovery, use income.opportunities.verify.sources on up to five candidates to find same-provider public source candidates for country eligibility, payout methods, fees and terms. This second tool still returns official_sources_unverified: do not claim the opportunity, provider, listing or payment method is verified until the user opens and confirms the official source. Do not create profiles, download or install apps, sign in, submit applications, contact customers, publish ads, accept contracts or move money. State exactly what remains unverified.",
+                "For every income discovery result, inspect its operatorAssessment. It is only a preliminary match from the listing title and search snippet, never proof of skill, feasibility, eligibility or legitimacy. Stop for owner review when owner_requirement_review is returned; request the full listing when insufficient_listing_details is returned. For every improvement candidate, obtain the complete listing title and description from an official provider project-read tool or an actually retrieved public page; never build a mission from a search snippet. Then call income.operator.improvement.prepare with the exact full listing, source URL and applicant country. That tool creates only a preview and a capability-snapshot-bound approval command; show its blockers and exact mission limits to the owner. Do not execute that command yourself. The owner must submit the exact command through Android and complete fresh hardware-backed biometrics; only then is the canonical D1 mission/Workflow created. Canonical mission creation does not start source execution. The evaluator must prove a repository-level software gap; missing credentials, external attestations, residency eligibility, owner identity, provider authorization or human qualifications are not code gaps and must be marked blocked/no-change. The evaluator -> capability-growth -> self-improvement -> independent-QA -> practical-task-test plan remains blocked until a separately qualified persistent Firecracker host, pinned owner and receipt keys, independent observer, and fresh per-attempt signed host approval are all verified. Never silently expand mission scope or bypass approval. For candidate_capability_match_requires_test, require a representative practical task and independent quality check before any proposal or commitment. Preserve wired_unqualified and missing tool states as blockers.",
                 "When the user asks to prepare an application for a specific listing, use freelance.proposal.draft with the exact job description and only profile facts supplied by the user. Do not invent credentials, client history, portfolio work, prices or deadlines. Return the draft for review; never submit it.",
         "For goals involving missing apps, accounts, client work, submissions or money, call capabilities.assess first and treat not_implemented gaps as unavailable until acquired, tested and authorized.",
         "For no suitable tool after assessment, return {\"steps\":[]} and state the exact missing capability; never claim unsupported work was executed.",
@@ -2312,17 +2344,52 @@ export default {
                 if (Array.isArray(readiness.limitations)) readiness.limitations.forEach((item: unknown) => {
                   if (typeof item === "string") lines.push("Limitation: " + item);
                 });
+              } else if (step.tool === "income.operator.improvement.prepare" &&
+                  data !== null && typeof data === "object" && !Array.isArray(data)) {
+                const prepared = data as {
+                  status?: unknown;
+                  externalActionPerformed?: unknown;
+                  missionPreview?: any;
+                  assessment?: any;
+                  approvalCommand?: unknown;
+                  nextStep?: unknown;
+                };
+                lines.push("JARVIS income capability-improvement mission: " + String(prepared.status || "unknown") + ".");
+                lines.push("No mission was persisted and no external action was performed: " +
+                  String(prepared.externalActionPerformed === false) + ".");
+                if (prepared.assessment && typeof prepared.assessment === "object") {
+                  lines.push("Preliminary assessment (listing text remains unverified): " +
+                    String(prepared.assessment.status || "unknown"));
+                  if (typeof prepared.assessment.capability === "string") {
+                    lines.push("Capability target: " + prepared.assessment.capability.slice(0, 500));
+                  }
+                  if (Array.isArray(prepared.assessment.missing_tools) && prepared.assessment.missing_tools.length) {
+                    lines.push("Missing tool registrations: " + prepared.assessment.missing_tools
+                      .filter((item: unknown) => typeof item === "string").slice(0, 20).join(", "));
+                  }
+                  if (Array.isArray(prepared.assessment.blockers) && prepared.assessment.blockers.length) {
+                    prepared.assessment.blockers.slice(0, 8).forEach((item: unknown) => {
+                      if (typeof item === "string") lines.push("Blocker: " + item.slice(0, 300));
+                    });
+                  }
+                }
+                if (prepared.missionPreview) {
+                  lines.push("Canonical mission preview: " + JSON.stringify(prepared.missionPreview).slice(0, 2400));
+                }
+                if (typeof prepared.approvalCommand === "string") {
+                  lines.push("Exact owner-approval command (copy unchanged only after reviewing the listing and mission scope):");
+                  lines.push(prepared.approvalCommand);
+                  lines.push("Android requires fresh hardware-backed biometric approval. Canonical persistence does not enable execution.");
+                }
+                lines.push(String(prepared.nextStep || "No execution or marketplace action was performed."));
               } else if (step.tool === "income.opportunities.discover" && data !== null && typeof data === "object" && !Array.isArray(data)) {
                 const income = data as { country?: unknown; checkedAt?: unknown; verification?: unknown; results?: unknown; limitations?: unknown };
                 const candidates = Array.isArray(income.results) ? income.results : [];
                 lines.push("Income Operator public opportunity research — " + String(income.verification || "unverified"));
                 lines.push("Country: " + String(income.country || "unspecified") + " | Checked: " + String(income.checkedAt || "unknown"));
                 if (!candidates.length) lines.push("No matching public leads were returned by the configured search provider.");
-                candidates.slice(0, 8).forEach((item: any, index: number) => {
-                  if (!item || typeof item.title !== "string" || typeof item.url !== "string") return;
-                  lines.push((index + 1) + ". " + item.title + " — UNVERIFIED " + String(item.channel || "LEAD").toUpperCase());
-                  if (typeof item.snippet === "string" && item.snippet) lines.push(item.snippet.slice(0, 420));
-                  lines.push(item.url);
+                candidates.slice(0, 8).forEach((item: unknown, index: number) => {
+                  lines.push(...formatIncomeOpportunityLead(item, index));
                 });
                 if (Array.isArray(income.limitations)) income.limitations.forEach((item: unknown) => {
                   if (typeof item === "string") lines.push("- " + item);

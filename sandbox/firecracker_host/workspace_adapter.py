@@ -12,6 +12,7 @@ import re
 from typing import Any, Callable
 
 from .approval import approval_scope_digest
+from .protocol import validate_workspace_manifest
 from .supervisor import AttemptRequest, AttemptSupervisor
 
 
@@ -103,6 +104,22 @@ class SupervisorWorkspaceAdapter:
             expected_scope = approval_scope_digest(approval)
         except Exception as exc:
             raise WorkspaceAdapterError("Owner approval scope digest is invalid.") from exc
+        try:
+            validated_manifest = validate_workspace_manifest(
+                request.manifest,
+                expected_attempt_id=request.attempt_id,
+                expected_task_id=request.task_id,
+                expected_approval_scope_digest=expected_scope,
+                expected_fencing_token=request.fencing_token,
+                allowed_paths=approval["allowed_paths"],
+                max_total_bytes=request.limits["disk_bytes"],
+            )
+        except Exception as exc:
+            raise WorkspaceAdapterError(
+                "Supervisor request workspace manifest failed canonical owner-scope validation."
+            ) from exc
+        if validated_manifest["workspace_digest"] != request.workspace_digest:
+            raise WorkspaceAdapterError("Validated workspace manifest digest differs from the supervisor request.")
         if (
             approval["attempt_id"] != request.attempt_id
             or approval["task_id"] != request.task_id
@@ -218,6 +235,10 @@ class SupervisorWorkspaceAdapter:
             "base_revision": decoded["base_revision"],
             "revision": decoded["revision"],
             "workspace_digest": request.workspace_digest,
+            # Carry the exact file hashes from the manifest covered by the signed
+            # receipt. Downstream capability packaging must consume these hashes,
+            # never trust a second, post-validation workspace read by filename alone.
+            "workspace_manifest": request.manifest,
             "checks": decoded["checks"],
             "results": decoded["results"],
             "receipt": receipt,
