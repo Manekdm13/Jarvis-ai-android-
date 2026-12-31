@@ -1154,7 +1154,12 @@ private fun JarvisApp(
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            if (aiModeName == "AUTO" && localModelVerified) {
+                            // Re-read the persisted choice here: the user may have
+                            // switched to Online-only while the gateway request was in flight.
+                            val currentAiMode = runCatching {
+                                settings.getString("ai_mode", "AUTO")
+                            }.getOrNull()
+                            if (AiNetworkPolicy.isLocalAiAllowed(currentAiMode) && localModelVerified) {
                                 try {
                                     Result.success(localAiProvider.generate(localPrompt))
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {

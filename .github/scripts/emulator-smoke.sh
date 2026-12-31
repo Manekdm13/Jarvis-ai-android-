@@ -24,9 +24,38 @@ wait_for_android_boot() {
   return 1
 }
 
+run_connected_android_tests_with_repository_retry() {
+  local log="artifacts/emulator/connected-android-tests.log"
+  local status=0
+  mkdir -p "$(dirname "$log")"
+  for attempt in 1 2 3; do
+    echo "Connected Android instrumentation attempt $attempt/3" | tee -a "$log"
+    set +e
+    gradle connectedDebugAndroidTest --no-daemon --stacktrace --info 2>&1 | tee -a "$log"
+    status=${PIPESTATUS[0]}
+    set -e
+    if [ "$status" -eq 0 ]; then
+      return 0
+    fi
+    # Retry only a confirmed upstream HTTP 429. Compilation, assertion,
+    # instrumentation and emulator failures must remain visible immediately.
+    if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' "$log"; then
+      return "$status"
+    fi
+    if [ "$attempt" -eq 3 ]; then
+      echo "Dependency repository remained rate-limited after three attempts." >&2
+      return "$status"
+    fi
+    local wait_seconds=$((20 * attempt))
+    echo "Dependency repository returned HTTP 429; retrying after ${wait_seconds}s." | tee -a "$log"
+    sleep "$wait_seconds"
+  done
+  return "$status"
+}
+
 wait_for_android_boot
 adb devices -l
-gradle connectedDebugAndroidTest --no-daemon --stacktrace --info
+run_connected_android_tests_with_repository_retry
 # Instrumentation can briefly reset the ADB transport; wait for online state
 # before starting the separate host-orchestrated recovery harness.
 wait_for_android_boot
