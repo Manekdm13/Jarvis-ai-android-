@@ -171,9 +171,9 @@ internal class LocalModelManager(context: Context) {
 
     companion object {
         const val MODEL_FILE_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
-        const val MODEL_SIZE_BYTES = 344_686_592L
-        const val MODEL_SHA256 = "96491bb0f78fa68098bf8f1d3628194c97041aff7894f8cc29303b3acdb877a9"
-        const val MODEL_REVISION = "e6bb3e4a1eb3f663153f0c1c12b735d64be657a7"
+        const val MODEL_SIZE_BYTES = 343_490_560L
+        const val MODEL_SHA256 = "bf1aba9ce8d963124407353c6aa4cbf72eba78db21ae133de983eac672ce83e0"
+        const val MODEL_REVISION = "8d42ab5f1db14cad987fac57aeb17d070f9e180d"
         const val MODEL_URL =
             "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/$MODEL_REVISION/$MODEL_FILE_NAME?download=true"
         private const val MINIMUM_DOWNLOAD_HEADROOM_BYTES = 128L * 1024 * 1024
