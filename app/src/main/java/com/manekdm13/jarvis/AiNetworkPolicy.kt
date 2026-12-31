@@ -9,8 +9,7 @@ internal object AiNetworkPolicy {
      */
     fun readMode(preferences: SharedPreferences): String? {
         if (!preferences.contains("ai_mode")) return null
-        return runCatching { preferences.readStringOrThrow("ai_mode") ?: "INVALID" }
-            .getOrElse { "INVALID" }
+        return preferences.all["ai_mode"] as? String ?: "INVALID"
     }
     fun isOnlineAiAllowed(mode: String?): Boolean = mode == null || mode == "AUTO" || mode == "ONLINE_ONLY"
 
