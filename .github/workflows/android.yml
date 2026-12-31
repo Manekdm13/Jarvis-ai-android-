@@ -143,7 +143,7 @@ jobs:
           build_status=1
           for attempt in 1 2 3; do
             echo "Android build attempt $attempt/3"
-            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+            gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace --info 2>&1 | tee app-build.log
             build_status=${PIPESTATUS[0]}
             if [ "$build_status" -eq 0 ]; then
               break
@@ -181,6 +181,18 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
+      - name: Verify unsigned release variant package identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_APK="$(find app/build/outputs/apk/release -type f -name '*.apk' | head -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -s "$RELEASE_APK"
+          test -n "$AAPT"
+          RELEASE_BADGING="$("$AAPT" dump badging "$RELEASE_APK")"
+          printf '%s\\n' "$RELEASE_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          printf '%s\\n' "$RELEASE_BADGING" | grep -F "versionName='0.3.3'"
+          echo "Verified unsigned release variant package identity. This is not a signed or installable release."
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
