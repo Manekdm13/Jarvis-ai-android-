@@ -210,6 +210,21 @@ object AppUpdater {
         require(archiveInfo.versionName == expectedVersion) {
             "Downloaded APK version does not match GitHub release metadata."
         }
+        val archiveVersionCode = if (Build.VERSION.SDK_INT >= 28) {
+            archiveInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            archiveInfo.versionCode.toLong()
+        }
+        val installedVersionCode = if (Build.VERSION.SDK_INT >= 28) {
+            installedInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            installedInfo.versionCode.toLong()
+        }
+        require(archiveVersionCode > installedVersionCode) {
+            "Downloaded APK version code is not newer than the installed JARVIS version."
+        }
         val archiveSigners = signerDigests(archiveInfo)
         val installedSigners = signerDigests(installedInfo)
         require(archiveSigners.size == 1 && installedSigners.size == 1) {
