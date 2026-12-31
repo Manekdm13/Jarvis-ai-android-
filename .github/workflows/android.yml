@@ -76,10 +76,12 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm --prefix worker install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install root JavaScript dependencies from the generated lockfile
+        id: install-root-deps
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit locked root JavaScript dependencies
         run: npm audit --audit-level=high
       - name: Install Worker dependencies from the generated lockfile
+        id: install-worker-deps
         working-directory: worker
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit locked Worker dependencies
@@ -116,7 +118,7 @@ jobs:
           path: worker/dist/**
           if-no-files-found: error
       - name: Persist generated lockfiles to the owner-controlled PR branch
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Manekdm13'
+        if: always() && steps.install-root-deps.outcome == 'success' && steps.install-worker-deps.outcome == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Manekdm13'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
