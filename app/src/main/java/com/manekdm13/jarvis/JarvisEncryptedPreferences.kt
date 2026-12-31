@@ -77,7 +77,7 @@ internal class JarvisEncryptedPreferences(
     private fun migrateLegacyPlaintext() {
         val entries = preferences.all
         val hasEncryptedValues = entries.values.any { it is String && it.startsWith(PREFIX) }
-        if (hasEncryptedValues) getExistingKey()
+        if (hasEncryptedValues && runCatching { getExistingKey() }.isFailure) return
         val legacy = entries.entries.mapNotNull { entry ->
             val value = entry.value as? String ?: return@mapNotNull null
             if (value.startsWith(PREFIX)) null else entry.key to value
@@ -90,7 +90,9 @@ internal class JarvisEncryptedPreferences(
 
     private fun encrypt(key: String, value: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val hasExistingEncryptedValues = preferences.all.values.any { it is String && it.startsWith(PREFIX) }
+        val encryptionKey = if (hasExistingEncryptedValues) getExistingKey() else getOrCreateKey()
+        cipher.init(Cipher.ENCRYPT_MODE, encryptionKey)
         cipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
         val encrypted = cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
         return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
