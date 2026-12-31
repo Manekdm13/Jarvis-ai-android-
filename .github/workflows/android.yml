@@ -166,8 +166,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle dependencyInsight --dependency litertlm-android --configuration debugRuntimeClasspath --no-daemon | tee litertlm-dependency.log
-          gradle dependencyInsight --dependency com.google.guava:guava --configuration debugRuntimeClasspath --no-daemon | tee guava-dependency.log
+          gradle :app:dependencyInsight --dependency litertlm-android --configuration debugRuntimeClasspath --no-daemon | tee litertlm-dependency.log
+          gradle :app:dependencyInsight --dependency com.google.guava:guava --configuration debugRuntimeClasspath --no-daemon | tee guava-dependency.log
           grep -F 'litertlm-android:0.21.0' litertlm-dependency.log
           grep -F 'guava:33.7.2-android' guava-dependency.log
       - name: Upload Android build diagnostics
