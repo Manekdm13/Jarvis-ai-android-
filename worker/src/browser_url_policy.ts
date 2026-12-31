@@ -126,13 +126,18 @@ export async function resolvesOnlyToPublicAddresses(hostname: string): Promise<b
     endpoint.searchParams.set("name", hostname);
     endpoint.searchParams.set("type", type);
     let response: Response;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3_000);
     try {
       response = await fetch(endpoint, {
         headers: { Accept: "application/dns-json" },
         redirect: "error",
+        signal: controller.signal,
       });
     } catch {
       return false;
+    } finally {
+      clearTimeout(timeoutId);
     }
     if (!response.ok) return false;
     let payload: { Status?: number; Answer?: Array<{ type?: number; data?: string }> };
@@ -158,7 +163,7 @@ export async function installBrowserRequestPolicy(
 ): Promise<void> {
   await page.setBypassServiceWorker(true);
   await page.setRequestInterception(true);
-  const hostChecks = new Map<string, Promise<boolean>>();
+  const hostChecks = new Map<string, { expiresAt: number; result: Promise<boolean> }>();
   page.on("request", (request: any) => {
     if (typeof request.isInterceptResolutionHandled === "function" &&
         request.isInterceptResolutionHandled()) return;
@@ -180,12 +185,15 @@ export async function installBrowserRequestPolicy(
         await request.abort("blockedbyclient");
         return;
       }
-      let check = hostChecks.get(target.hostname);
-      if (!check) {
-        check = resolvePublicHost(target.hostname).catch(() => false);
-        hostChecks.set(target.hostname, check);
+      let cached = hostChecks.get(target.hostname);
+      if (!cached || cached.expiresAt <= Date.now()) {
+        cached = {
+          expiresAt: Date.now() + 2_000,
+          result: resolvePublicHost(target.hostname).catch(() => false),
+        };
+        hostChecks.set(target.hostname, cached);
       }
-      if (await check) await request.continue();
+      if (await cached.result) await request.continue();
       else await request.abort("blockedbyclient");
     })();
     void action.catch(() => {
