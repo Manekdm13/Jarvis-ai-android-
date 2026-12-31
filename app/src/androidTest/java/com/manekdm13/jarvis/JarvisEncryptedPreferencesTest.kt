@@ -43,6 +43,11 @@ class JarvisEncryptedPreferencesTest {
             JarvisEncryptedPreferences(context, name, alias).getString("mission_payload", null)
         }
         assertEquals(originalCiphertext, preferences.getString("mission_payload", null))
+        assertFalse(
+            "A direct replacement must not create a new key and overwrite unreadable ciphertext.",
+            JarvisEncryptedPreferences(context, name, alias).putStrings(mapOf("mission_payload" to "replacement"))
+        )
+        assertEquals(originalCiphertext, preferences.getString("mission_payload", null))
         val reloadedKeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         assertFalse(reloadedKeyStore.containsAlias(alias))
         preferences.edit().clear().commit()
