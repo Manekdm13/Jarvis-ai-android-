@@ -137,6 +137,7 @@ jobs:
           git commit -m "chore(deps): pin root and Worker npm dependency graphs"
           git push origin "HEAD:$PR_HEAD_REF"
           gh workflow run android.yml --ref "$PR_HEAD_REF" --repo "$GITHUB_REPOSITORY"
+          gh workflow run income-research-validation.yml --ref "$PR_HEAD_REF" --repo "$GITHUB_REPOSITORY"
 
   live-self-improvement-integration:
     # Always qualify deterministic patch planning and the fail-closed execution
