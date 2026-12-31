@@ -214,12 +214,7 @@ internal class LiteRtLocalAiProvider(
             check(!outputLimitExceeded.get()) {
                 "The local model response exceeded JARVIS's output safety limit."
             }
-            check(finishReason.get() != null) {
-                "LiteRT-LM ended the stream without a verifiable end-of-turn marker. JARVIS discarded the incomplete response."
-            }
-            check(finishReason.get() != "max_tokens") {
-                "The local model exhausted its context window and returned an incomplete answer. Please shorten the request and try again."
-            }
+            LocalModelTurnPolicy.requireComplete(finishReason.get())
             requireLocalAiEnabled()
             return response.toString().trim().also { answer ->
                 check(answer.isNotBlank()) { "The local model returned an empty answer." }
@@ -447,4 +442,17 @@ internal class LiteRtLocalAiProvider(
  */
 internal object LocalModelSamplingPolicy {
     val samplerConfig = SamplerConfig(topK = 20, topP = 0.95, temperature = 0.6)
+}
+
+
+/** Rejects streams that did not reach a valid model end-of-turn state. */
+internal object LocalModelTurnPolicy {
+    fun requireComplete(finishReason: String?) {
+        check(finishReason != null) {
+            "LiteRT-LM ended the stream without a verifiable end-of-turn marker. JARVIS discarded the incomplete response."
+        }
+        check(finishReason != "max_tokens") {
+            "The local model exhausted its context window and returned an incomplete answer. Please shorten the request and try again."
+        }
+    }
 }
