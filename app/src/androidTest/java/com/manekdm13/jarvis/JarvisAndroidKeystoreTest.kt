@@ -1,6 +1,5 @@
 package com.manekdm13.jarvis
 
-import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
