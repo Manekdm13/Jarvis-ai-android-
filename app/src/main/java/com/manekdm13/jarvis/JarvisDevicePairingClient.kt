@@ -493,7 +493,7 @@ internal class JarvisDevicePairingClient(context: Context) {
         requireOnlineAiEnabled()
         val base = baseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "JARVIS pairing requires an HTTPS gateway URL." }
-        val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
+        val connection = openTrackedConnection(URL(base + path)) {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 20_000
