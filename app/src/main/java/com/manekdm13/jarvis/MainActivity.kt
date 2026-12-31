@@ -286,12 +286,11 @@ class MainActivity : ComponentActivity() {
                     // Do not even select a network-backed voice while Offline-only
                     // is active. If no local English/Urdu voice exists, speak()
                     // will report that speech is unavailable instead of falling back.
-                    availableVoices.filter { voice ->
+                    val localVoices = availableVoices.filter { voice ->
                         OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language)
-                    }.firstOrNull { it.name == savedVoice }
-                        ?: availableVoices.filter { voice ->
-                            OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language)
-                        }.maxByOrNull { it.quality }
+                    }
+                    localVoices.firstOrNull { it.name == savedVoice }
+                        ?: localVoices.filter { it.locale?.language == "en" }.maxByOrNull { it.quality }
                 } else {
                     val englishVoices = availableVoices.filter { it.locale?.language == "en" }
                     englishVoices.firstOrNull { it.name == savedVoice }
@@ -334,16 +333,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun selectOfflineTtsVoice(): Boolean {
+    private fun selectOfflineTtsVoice(text: String): Boolean {
         val engine = tts ?: return false
+        val preferredLanguage = OfflineTtsVoicePolicy.preferredLanguage(text)
         val localVoices = engine.voices.orEmpty().filter { voice ->
-            OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language)
+            OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language) &&
+                voice.locale?.language == preferredLanguage
         }
-        val selected = localVoices.firstOrNull { it.name == engine.voice?.name }
+        val savedVoice = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getString("device_tts_voice", null)
+        val selected = localVoices.firstOrNull { it.name == savedVoice }
+            ?: localVoices.firstOrNull { it.name == engine.voice?.name }
             ?: localVoices.maxByOrNull { it.quality }
             ?: return false
         engine.voice = selected
-        return engine.voice?.isNetworkConnectionRequired == false
+        return engine.voice?.isNetworkConnectionRequired == false &&
+            engine.voice?.locale?.language == preferredLanguage
     }
 
     private fun speak(message: String) {
@@ -351,7 +356,7 @@ class MainActivity : ComponentActivity() {
         if (text.isBlank()) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
-        if (offlineOnly && !selectOfflineTtsVoice()) {
+        if (offlineOnly && !selectOfflineTtsVoice(text)) {
             Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
         }
