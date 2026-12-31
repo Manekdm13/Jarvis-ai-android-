@@ -47,3 +47,5 @@ Before choosing a production offline model, compare the pinned 0.6B and 1.7B can
 
 
 Model/API references: [Qwen3-0.6B model card](https://huggingface.co/Qwen/Qwen3-0.6B), [LiteRT Community Qwen3-1.7B model card and measured memory table](https://huggingface.co/litert-community/Qwen3-1.7B), and [LiteRT-LM Kotlin Android API](https://developers.google.com/edge/litert-lm/android).
+
+The Android instrumentation suite includes `LocalModelDeviceQualificationTest`. It never downloads a model: it skips only when the pinned model file is absent, fails if an installed model is corrupt or the device is below the RAM policy, and logs English/Urdu inference latency, available RAM, PSS, battery percentage, and thermal status. Run it on the target phone only after the owner explicitly authorizes installation and the model has been downloaded through the app.
