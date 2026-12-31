@@ -78,14 +78,15 @@ async function searchPublicWeb(
   signal: AbortSignal,
 ): Promise<{ query: string; results: Array<{ title: string; url: string; snippet: string }> }> {
   if (!env.BROWSER) throw new Error("No web research provider is configured.");
+  const searchAllowedDomains = ["google.com", "www.google.com"];
   const browser: any = await puppeteer.launch(env.BROWSER, {
-    guardrails: { allowedDomains: ["google.com", "www.google.com"] },
+    guardrails: { allowedDomains: searchAllowedDomains },
   });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
     const page = await browser.newPage();
-    await installBrowserRequestPolicy(page);
+    await installBrowserRequestPolicy(page, undefined, searchAllowedDomains);
     page.setDefaultNavigationTimeout(18_000);
     const searchUrl = "https://www.google.com/search?q=" + encodeURIComponent(query);
     await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 18_000 });
@@ -144,14 +145,15 @@ async function readPublicOfficialPage(
   if (!isSafePublicBrowserUrl(target.href)) {
     throw new Error("Only public HTTPS source pages can be read.");
   }
+  const browserGuardrails = browserGuardrailsForUrl(target.href);
   const browser: any = await puppeteer.launch(env.BROWSER, {
-    guardrails: browserGuardrailsForUrl(target.href),
+    guardrails: browserGuardrails,
   });
   const closeOnAbort = () => { void browser.close(); };
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
     const page = await browser.newPage();
-    await installBrowserRequestPolicy(page);
+    await installBrowserRequestPolicy(page, undefined, browserGuardrails.allowedDomains);
     page.setDefaultNavigationTimeout(18_000);
     const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
     const httpStatus = typeof response?.status === "function" ? response.status() : null;
@@ -1910,11 +1912,12 @@ export default {
       if (env.BROWSER) {
         let browser: any;
         try {
+          const browserGuardrails = browserGuardrailsForUrl(parsedTarget.href);
           browser = await puppeteer.launch(env.BROWSER, {
-            guardrails: browserGuardrailsForUrl(parsedTarget.href),
+            guardrails: browserGuardrails,
           });
           const page = await browser.newPage();
-          await installBrowserRequestPolicy(page);
+          await installBrowserRequestPolicy(page, undefined, browserGuardrails.allowedDomains);
           page.setDefaultNavigationTimeout(20_000);
           const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 20_000 });
           const httpStatus = typeof response?.status === "function" ? response.status() : null;
