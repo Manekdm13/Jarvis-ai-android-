@@ -35,15 +35,20 @@ object AppUpdater {
     private const val MAX_APK_BYTES = 250L * 1024 * 1024
     private const val MAX_DOWNLOAD_POLLS = 600
 
-    suspend fun check(): JarvisUpdate? = withContext(Dispatchers.IO) {
-        val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = false
-            connectTimeout = 12_000
-            readTimeout = 12_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-        }
+    suspend fun check(context: Context): JarvisUpdate? = withContext(Dispatchers.IO) {
+        requireOnlineAiEnabled(context)
+        val connection = AiNetworkConnections.registry.open(
+            connectionFactory = { URL(RELEASE_API).openConnection() as HttpURLConnection },
+            ensureAllowed = { requireOnlineAiEnabled(context) },
+            configure = {
+                it.requestMethod = "GET"
+                it.instanceFollowRedirects = false
+                it.connectTimeout = 12_000
+                it.readTimeout = 12_000
+                it.setRequestProperty("Accept", "application/vnd.github+json")
+                it.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            }
+        )
         try {
             if (connection.responseCode !in 200..299) return@withContext null
             val bytes = connection.inputStream.use { input ->
@@ -83,12 +88,13 @@ object AppUpdater {
             }
             null
         } finally {
-            connection.disconnect()
+            AiNetworkConnections.registry.release(connection)
         }
     }
 
     suspend fun downloadAndInstall(context: Context, update: JarvisUpdate) =
         withContext(Dispatchers.IO) {
+            requireOnlineAiEnabled(context)
             require(AppUpdateSecurity.isValidVersion(update.versionName)) {
                 "Update version is invalid."
             }
@@ -123,10 +129,24 @@ object AppUpdater {
                     destination.name
                 )
             val downloadId = manager.enqueue(request)
+            val modePreferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+            val offlineModeCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val modeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+                if (key == "ai_mode" && !AiNetworkPolicy.isOnlineAiAllowed(prefs.getString("ai_mode", "AUTO"))) {
+                    offlineModeCancelled.set(true)
+                    runCatching { manager.remove(downloadId) }
+                }
+            }
+            modePreferences.registerOnSharedPreferenceChangeListener(modeListener)
             try {
+                requireOnlineAiEnabled(context)
                 var completedUri: Uri? = null
                 for (attempt in 0 until MAX_DOWNLOAD_POLLS) {
                     currentCoroutineContext().ensureActive()
+                    check(!offlineModeCancelled.get()) {
+                        "Offline-only mode was enabled. The JARVIS update download was cancelled."
+                    }
+                    requireOnlineAiEnabled(context)
                     manager.query(DownloadManager.Query().setFilterById(downloadId))?.use { cursor ->
                         if (cursor.moveToFirst()) {
                             when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
@@ -149,6 +169,10 @@ object AppUpdater {
 
                 val apkUri = completedUri
                     ?: throw IllegalStateException("The JARVIS update download timed out.")
+                check(!offlineModeCancelled.get()) {
+                    "Offline-only mode was enabled. The JARVIS update was cancelled before installation."
+                }
+                requireOnlineAiEnabled(context)
                 check(destination.isFile && destination.length() == update.sizeBytes) {
                     "Downloaded update APK size does not match GitHub release metadata."
                 }
@@ -168,6 +192,8 @@ object AppUpdater {
                 manager.remove(downloadId)
                 destination.delete()
                 throw error
+            } finally {
+                modePreferences.unregisterOnSharedPreferenceChangeListener(modeListener)
             }
         }
 
@@ -259,6 +285,13 @@ object AppUpdater {
             MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }.toSet()
+    }
+
+    private fun requireOnlineAiEnabled(context: Context) {
+        val mode = context.applicationContext
+            .getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+            .getString("ai_mode", "AUTO")
+        AiNetworkPolicy.requireOnlineAiEnabled(mode)
     }
 
     private fun compareVersions(first: String, second: String): Int {
