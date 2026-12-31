@@ -23,7 +23,7 @@ internal class UserProfileMemory(
     var loadError: String? = null
         private set
 
-    private val preferences = context.applicationContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+    private val preferences = (context.applicationContext ?: context).getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
     fun load(): String {
         loadError = null
