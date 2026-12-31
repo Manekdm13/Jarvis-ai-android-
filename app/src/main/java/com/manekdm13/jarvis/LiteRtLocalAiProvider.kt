@@ -360,8 +360,13 @@ internal class LiteRtLocalAiProvider(
                                     if (runtime.activeConversation === pending) runtime.activeConversation = null
                                     closeConversation(pending)
                                 }
-                                check(runtime.activeConversation == null) {
-                                    "Refusing to close LiteRT Engine while native inference is still active."
+                                if (runtime.activeConversation != null) {
+                                    runtime.nativeRuntimePoisoned = true
+                                    runtime.currentStatus = LocalModelStatus.FAILED
+                                    throw IllegalStateException(
+                                        "Native inference ownership could not be reconciled during shutdown. " +
+                                            "The engine is retained and offline AI is disabled until process restart."
+                                    )
                                 }
                                 val currentEngine = runtime.engine
                                 runtime.engine = null
