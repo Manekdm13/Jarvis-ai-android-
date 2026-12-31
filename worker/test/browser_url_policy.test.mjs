@@ -18,6 +18,7 @@ test("browser URL policy accepts only public HTTPS DNS names", () => {
     "javascript:alert(1)",
     "https://localhost/",
     "https://service.localhost/",
+    "https://localhost.localdomain/",
     "https://router.local/",
     "https://metadata.internal/",
     "https://host.test/",
