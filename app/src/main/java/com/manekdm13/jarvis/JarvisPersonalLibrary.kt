@@ -272,7 +272,8 @@ object JarvisPersonalLibrary {
         if (query.isEmpty()) return "Tell me the file name to read."
         if (query.length > 256) return "File search text is too long."
         val tree = savedFolder(context)
-            ?: return "Share a folder with JARVIS first."
+            ?: return folderStorageError
+                ?: "Share a folder with JARVIS first."
         return runCatching {
             val rootId = DocumentsContract.getTreeDocumentId(tree)
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
