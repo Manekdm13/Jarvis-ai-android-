@@ -80,11 +80,22 @@ object JarvisPersonalLibrary {
         keyAlias: String = LIBRARY_KEY_ALIAS,
     ): Uri? {
         val secure = secureFolderPreferences(context, securePreferencesName, keyAlias)
-        secure.getString(LIBRARY_TREE_URI_KEY, null)?.let { return Uri.parse(it) }
+        val legacy = context.getSharedPreferences(legacyPreferencesName, Context.MODE_PRIVATE)
+        secure.getString(LIBRARY_TREE_URI_KEY, null)?.let { encryptedUri ->
+            // Retry cleanup if a previous migration committed the encrypted copy
+            // but failed while removing the legacy plaintext preference.
+            if (legacyPreferencesName != securePreferencesName &&
+                legacy.contains(LIBRARY_TREE_URI_KEY)
+            ) {
+                check(legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
+                    "The encrypted folder permission is available, but legacy plaintext cleanup is still blocked."
+                }
+            }
+            return Uri.parse(encryptedUri)
+        }
 
         // One-time migration from the old plaintext setting. Do not remove the
         // legacy value unless the encrypted replacement is durably committed.
-        val legacy = context.getSharedPreferences(legacyPreferencesName, Context.MODE_PRIVATE)
         val legacyUri = legacy.getString(LIBRARY_TREE_URI_KEY, null) ?: return null
         check(secure.putStrings(mapOf(LIBRARY_TREE_URI_KEY to legacyUri))) {
             "Could not encrypt the saved library folder permission."
@@ -96,16 +107,33 @@ object JarvisPersonalLibrary {
     }
 
     fun saveFolder(context: Context, uri: Uri) {
-        require(uri.scheme == "content") { "A Storage Access Framework content URI is required." }
+        require(uri.scheme == "content" && DocumentsContract.isTreeUri(uri)) {
+            "A Storage Access Framework tree URI is required."
+        }
         context.contentResolver.takePersistableUriPermission(
             uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
         )
-        check(secureFolderPreferences(context).putStrings(mapOf(LIBRARY_TREE_URI_KEY to uri.toString()))) {
-            "Could not securely save the library folder permission."
-        }
-        check(context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE)
-            .edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
-            "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
+        val secure = secureFolderPreferences(context)
+        try {
+            check(secure.putStrings(mapOf(LIBRARY_TREE_URI_KEY to uri.toString()))) {
+                "Could not securely save the library folder permission."
+            }
+            check(context.getSharedPreferences(SETTINGS_PREFERENCES_NAME, Context.MODE_PRIVATE)
+                .edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
+                "The encrypted folder permission was saved, but the legacy plaintext value could not be removed."
+            }
+        } catch (error: Throwable) {
+            val persisted = runCatching {
+                secure.getString(LIBRARY_TREE_URI_KEY, null) == uri.toString()
+            }.getOrDefault(false)
+            if (!persisted) {
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            throw error
         }
     }
 
