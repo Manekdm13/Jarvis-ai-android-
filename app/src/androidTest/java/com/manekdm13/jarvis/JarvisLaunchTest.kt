@@ -157,6 +157,10 @@ class JarvisLaunchTest {
         assertNotNull("Unreadable profile must expose a recovery diagnostic", damagedMemory.loadError)
         assertEquals("Damaged ciphertext must remain available for recovery",
             "AQID", preferences.getString("profile_ciphertext", null))
+        val freshInstanceSaveFailure = runCatching {
+            UserProfileMemory(testContext).save("replacement profile")
+        }.exceptionOrNull()
+        assertNotNull("A fresh instance must detect unreadable ciphertext before saving", freshInstanceSaveFailure)
         val saveFailure = runCatching { damagedMemory.save("replacement profile") }.exceptionOrNull()
         assertNotNull("A replacement must not overwrite unreadable profile data", saveFailure)
         assertEquals("AQID", preferences.getString("profile_ciphertext", null))
