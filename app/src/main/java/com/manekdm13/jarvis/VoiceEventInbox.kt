@@ -19,14 +19,18 @@ import javax.crypto.spec.GCMParameterSpec
  * is detached. The foreground service persists before broadcasting; the Activity
  * acknowledges only after handing an item to its conversation handler.
  */
-internal class VoiceEventInbox(context: Context) {
+internal class VoiceEventInbox(
+    context: Context,
+    preferencesName: String = PREFERENCES_NAME,
+    private val keyAlias: String = KEY_ALIAS,
+) {
     data class TranscriptEvent(val id: String, val transcript: String, val createdAtMillis: Long)
 
     var loadError: String? = null
         private set
 
-    private val preferences = context.applicationContext
-        .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = (context.applicationContext ?: context)
+        .getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
     fun enqueueTranscript(transcript: String): TranscriptEvent? = synchronized(LOCK) {
         val clean = transcript.trim()
@@ -106,17 +110,25 @@ internal class VoiceEventInbox(context: Context) {
         val iv = packed.copyOfRange(0, IV_LENGTH)
         val ciphertext = packed.copyOfRange(IV_LENGTH, packed.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        cipher.init(Cipher.DECRYPT_MODE, getExistingKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
         return String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
+    }
+
+    private fun getExistingKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(keyAlias, null) as? SecretKey
+            ?: throw IllegalStateException(
+                "The encrypted voice inbox key is missing. Pending transcript ciphertext was preserved."
+            )
     }
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(keyAlias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
