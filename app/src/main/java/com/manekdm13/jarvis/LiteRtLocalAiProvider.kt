@@ -369,7 +369,14 @@ internal class LiteRtLocalAiProvider(
                                     }
                                     runtime.pendingConversation = null
                                     runtime.pendingConversationCompletion = null
-                                    if (runtime.activeConversation === pending) runtime.activeConversation = null
+                                    if (runtime.activeConversation !== pending) {
+                                        runtime.nativeRuntimePoisoned = true
+                                        runtime.currentStatus = LocalModelStatus.FAILED
+                                        throw IllegalStateException(
+                                            "Pending LiteRT Conversation ownership changed during shutdown; native cleanup is disabled until process restart."
+                                        )
+                                    }
+                                    runtime.activeConversation = null
                                     closeConversation(pending)
                                 }
                                 if (runtime.activeConversation != null) {
