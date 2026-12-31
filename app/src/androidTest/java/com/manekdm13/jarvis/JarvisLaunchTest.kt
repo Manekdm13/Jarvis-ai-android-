@@ -401,13 +401,12 @@ class JarvisLaunchTest {
                 "Research this source: https://example.com/reports/food-safety?q=2026, then summarize it."
             )
         )
-        assertEquals(
-            "http://example.org/page",
-            JarvisTaskWorker.extractResearchUrl("Open http://example.org/page.")
-        )
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open http://example.org/page."))
         assertNull(JarvisTaskWorker.extractResearchUrl("Research food safety regulations without a link."))
         assertNull(JarvisTaskWorker.extractResearchUrl("Read ftp://example.com/private.txt"))
         assertNull(JarvisTaskWorker.extractResearchUrl("Open https://user:password@example.com/private"))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://example.com:8443/private"))
+        assertNull(JarvisTaskWorker.extractResearchUrl("Open https://192.168.1.1/private"))
     }
 
     private fun assertNotNullAndGet(value: String?): String {
