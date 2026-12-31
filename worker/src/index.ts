@@ -85,6 +85,7 @@ async function searchPublicWeb(
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
     const page = await browser.newPage();
+    await installBrowserRequestPolicy(page);
     page.setDefaultNavigationTimeout(18_000);
     const searchUrl = "https://www.google.com/search?q=" + encodeURIComponent(query);
     await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 18_000 });
