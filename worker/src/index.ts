@@ -1,4 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { installBrowserRequestPolicy, isSafePublicBrowserUrl } from "./browser_url_policy.ts";
 import { createCanonicalMission, loadCanonicalMission, MissionContractError, type MissionCreateInput } from "./mission_lifecycle.ts";
 export { MissionWorkflow } from "./mission_workflow.ts";
 import { ToolRegistry } from "./tool_registry.ts";
@@ -146,6 +147,7 @@ async function readPublicOfficialPage(
   signal.addEventListener("abort", closeOnAbort, { once: true });
   try {
     const page = await browser.newPage();
+    await installBrowserRequestPolicy(page);
     page.setDefaultNavigationTimeout(18_000);
     const response = await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 18_000 });
     if (signal.aborted) throw new Error("Official source read was cancelled.");
@@ -159,7 +161,7 @@ async function readPublicOfficialPage(
     });
     const finalUrl = page.url();
     const final = new URL(finalUrl);
-    if (final.protocol !== "https:" || final.username || final.password) {
+    if (!isSafePublicBrowserUrl(final.href)) {
       throw new Error("Official source redirected to an unsafe URL.");
     }
     return {
@@ -1910,6 +1912,7 @@ export default {
         try {
           browser = await puppeteer.launch(env.BROWSER);
           const page = await browser.newPage();
+          await installBrowserRequestPolicy(page);
           page.setDefaultNavigationTimeout(20_000);
           await page.goto(target, { waitUntil: "domcontentloaded", timeout: 20_000 });
           const finalUrl = page.url();
