@@ -55,11 +55,26 @@ class LocalModelDeviceQualificationTest {
             val english = provider.generate("Answer in English: what is 2 + 2? Keep the answer short.")
             val englishElapsedMs = SystemClock.elapsedRealtime() - englishStart
             assertTrue("English local response must not be blank.", english.isNotBlank())
+            assertTrue(
+                "The English arithmetic check must include the correct result.",
+                Regex("\\b4\\b").containsMatchIn(english)
+            )
 
             val urduStart = SystemClock.elapsedRealtime()
             val urdu = provider.generate("اردو میں جواب دیں: پاکستان کا دارالحکومت کون سا ہے؟")
             val urduElapsedMs = SystemClock.elapsedRealtime() - urduStart
             assertTrue("Urdu local response must not be blank.", urdu.isNotBlank())
+            val normalizedUrdu = urdu.replace("\\s+".toRegex(), "").lowercase()
+            assertTrue(
+                "The Urdu test must answer Islamabad, not merely emit arbitrary text.",
+                normalizedUrdu.contains("اسلامآباد") ||
+                    normalizedUrdu.contains("اسلاماباد") ||
+                    normalizedUrdu.contains("islamabad")
+            )
+            assertTrue(
+                "The Urdu response must include Urdu script.",
+                urdu.any { it in '\\u0600'..'\\u06FF' }
+            )
 
             val memoryAfter = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
             val pssAfterKb = Debug.getPss()
