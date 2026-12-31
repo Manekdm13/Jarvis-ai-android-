@@ -101,6 +101,9 @@ internal class LocalModelManager(context: Context) {
                     check(actualDigest == MODEL_SHA256) {
                         "The downloaded model failed its pinned SHA-256 integrity check."
                     }
+                    // Recheck after transfer and digest verification: the owner may
+                    // have switched to Offline-only while the bytes were being read.
+                    requireOnlineAiEnabled()
                     // Never silently downgrade to a non-atomic replacement. If the
                     // filesystem cannot atomically promote the verified artifact, keep
                     // the previous model intact and fail with the partial file cleaned up.
