@@ -324,7 +324,7 @@ class MainActivity : ComponentActivity() {
     private fun selectOfflineTtsVoice(): Boolean {
         val engine = tts ?: return false
         val localVoices = engine.voices.orEmpty().filter { voice ->
-            !voice.isNetworkConnectionRequired && (voice.locale?.language == "en" || voice.locale?.language == "ur")
+            OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language)
         }
         val selected = localVoices.firstOrNull { it.name == engine.voice?.name }
             ?: localVoices.maxByOrNull { it.quality }
