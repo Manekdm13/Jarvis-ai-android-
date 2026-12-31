@@ -166,6 +166,22 @@ class JarvisLaunchTest {
         assertEquals("AQID", preferences.getString("profile_ciphertext", null))
         damagedMemory.clear()
         assertNull(damagedMemory.loadError)
+
+        // A preference with the wrong stored type makes getString() throw
+        // ClassCastException. Recovery must preserve it and block replacement writes.
+        preferences.edit().putInt("profile_ciphertext", 42).commit()
+        val wrongTypeMemory = UserProfileMemory(testContext)
+        assertEquals("", wrongTypeMemory.load())
+        assertNotNull("Wrong-type profile data must expose a recovery diagnostic", wrongTypeMemory.loadError)
+        assertEquals("Wrong-type data must remain available for recovery", 42,
+            preferences.getInt("profile_ciphertext", -1))
+        val wrongTypeSaveFailure = runCatching {
+            UserProfileMemory(testContext).save("replacement after wrong-type corruption")
+        }.exceptionOrNull()
+        assertNotNull("Saving must not overwrite a wrong-type profile entry", wrongTypeSaveFailure)
+        assertEquals(42, preferences.getInt("profile_ciphertext", -1))
+        wrongTypeMemory.clear()
+        assertNull(wrongTypeMemory.loadError)
     }
 
     @Test
