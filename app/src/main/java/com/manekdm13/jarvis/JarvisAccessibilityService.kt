@@ -30,7 +30,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun readVisibleScreen(): String {
+    private fun readVisibleScreen(): String {
         val root = rootInActiveWindow ?: return "No accessible screen is currently available."
         val lines = ArrayList<String>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -62,7 +62,13 @@ class JarvisAccessibilityService : AccessibilityService() {
      * Replaces text only in the currently focused editable field.
      * This primitive never presses Send, Submit, Enter, or any other action button.
      */
-    private fun setFocusedText(text: String, expectedTarget: AccessibilityNodeInfo? = null): Boolean {
+    private fun setFocusedText(
+        text: String,
+        expectedTarget: AccessibilityNodeInfo? = null,
+        origin: JarvisAccessibilityExecutionOrigin,
+        userApproved: Boolean,
+    ): Boolean {
+        if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.TYPE_TEXT, userApproved)) return false
         if (text.length > MAX_TYPED_TEXT_CHARS) return false
         val root = rootInActiveWindow ?: return false
         var target: AccessibilityNodeInfo? = null
@@ -86,7 +92,12 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     /** Shows a touchable but non-focusable approval surface over the target app. */
-    private fun showTextEntryApproval(text: String, expectedTarget: AccessibilityNodeInfo, onResult: (Boolean?) -> Unit): Boolean {
+    private fun showTextEntryApproval(
+        text: String,
+        expectedTarget: AccessibilityNodeInfo,
+        origin: JarvisAccessibilityExecutionOrigin,
+        onResult: (Boolean?) -> Unit,
+    ): Boolean {
         if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
         dismissPendingApproval?.invoke()
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -142,7 +153,7 @@ class JarvisAccessibilityService : AccessibilityService() {
             runCatching { manager.removeView(overlay) }
             // Removing the non-focusable overlay leaves the underlying app's input focus intact.
             try {
-                onResult(if (approved) setFocusedText(text, expectedTarget) else null)
+                onResult(if (approved) setFocusedText(text, expectedTarget, origin, userApproved = true) else null)
             } finally {
                 expectedTarget.recycle()
             }
@@ -191,7 +202,7 @@ class JarvisAccessibilityService : AccessibilityService() {
      * Generic taps are navigation-only. Resolve one exact target to one visible,
      * enabled clickable ancestor, and verify the active window has not changed.
      */
-    fun clickText(label: String): Boolean {
+    private fun clickText(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
             JarvisAccessibilityTapResolver.performTap(root, label, root.windowId)
@@ -200,7 +211,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun scroll(forward: Boolean): Boolean {
+    private fun scroll(forward: Boolean): Boolean {
         val root = rootInActiveWindow ?: return false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -227,11 +238,33 @@ class JarvisAccessibilityService : AccessibilityService() {
         private const val MAX_TYPED_TEXT_CHARS = 10_000
         @Volatile private var instance: JarvisAccessibilityService? = null
         fun isRunning(): Boolean = instance != null
-        fun readScreen(): String = instance?.readVisibleScreen()
-            ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
-        fun tapText(label: String): Boolean = instance?.clickText(label) ?: false
+
+        fun readScreen(
+            origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
+        ): String {
+            if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.READ_SCREEN)) {
+                return "Screen reading through Accessibility is restricted to direct user requests."
+            }
+            return instance?.readVisibleScreen()
+                ?: "Accessibility access is not enabled. Enable JARVIS in Android Settings → Accessibility."
+        }
+
+        fun tapText(
+            label: String,
+            origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
+            userApproved: Boolean = false,
+        ): Boolean {
+            if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.TAP, userApproved)) return false
+            return instance?.clickText(label) ?: false
+        }
+
         /** The approval surface does not take input focus away from the target app. */
-        fun requestTextEntryApproval(text: String, onResult: (Boolean?) -> Unit): Boolean {
+        fun requestTextEntryApproval(
+            text: String,
+            origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
+            onResult: (Boolean?) -> Unit,
+        ): Boolean {
+            if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.REQUEST_TEXT_ENTRY_APPROVAL)) return false
             if (text.isBlank() || text.length > MAX_TYPED_TEXT_CHARS) return false
             if (!JarvisTextEntryPolicy.mayType(text, userApproved = true, isPasswordField = false)) return false
             val service = instance ?: return false
@@ -243,19 +276,34 @@ class JarvisAccessibilityService : AccessibilityService() {
                 focused = input
                 if (!input.isEditable || !input.isEnabled || !input.isVisibleToUser || input.isPassword) return false
                 val snapshot = AccessibilityNodeInfo.obtain(input)
-                return service.showTextEntryApproval(text, snapshot, onResult)
+                return service.showTextEntryApproval(text, snapshot, origin, onResult)
             } finally {
                 focused?.recycle()
                 root.recycle()
             }
         }
-        fun typeIntoFocusedField(text: String, userApproved: Boolean): Boolean {
-            if (!JarvisTextEntryPolicy.mayType(text, userApproved, isPasswordField = false)) return false
-            return instance?.setFocusedText(text) ?: false
+
+        fun scroll(
+            forward: Boolean,
+            origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
+        ): Boolean {
+            if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.SCROLL)) return false
+            return instance?.scroll(forward) ?: false
         }
-        fun scroll(forward: Boolean): Boolean = instance?.scroll(forward) ?: false
-        fun globalBack(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
-        fun globalHome(): Boolean = instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
+
+        fun globalBack(
+            origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
+        ): Boolean {
+            if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.GLOBAL_NAVIGATION)) return false
+            return instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
+        }
+
+        fun globalHome(
+            origin: JarvisAccessibilityExecutionOrigin = JarvisAccessibilityExecutionOrigin.AUTONOMOUS_MISSION,
+        ): Boolean {
+            if (!JarvisAccessibilityExecutionPolicy.allows(origin, JarvisAccessibilityAction.GLOBAL_NAVIGATION)) return false
+            return instance?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
+        }
     }
 }
 
