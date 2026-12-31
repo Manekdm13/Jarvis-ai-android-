@@ -1,0 +1,99 @@
+package com.manekdm13.jarvis
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import android.os.Debug
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/**
+ * Target-device qualification harness. CI emulators skip the real-model case
+ * unless the pinned model has been explicitly installed in the test app's
+ * private files directory. This never downloads a model or contacts a gateway.
+ */
+class LocalModelDeviceQualificationTest {
+    @Test(timeout = 180_000)
+    fun installedModelGeneratesEnglishAndUrduWithoutNetworkFallback() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val previousMode = preferences.getString("ai_mode", "AUTO")
+        val modelManager = LocalModelManager(context)
+
+        assumeTrue(
+            "Pinned local model is not installed in this test app; target-device inference qualification was skipped.",
+            modelManager.verifyInstalledModel()
+        )
+
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memoryBefore = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
+        assumeTrue(
+            "Insufficient available RAM for the configured local model resource policy.",
+            LocalModelResourcePolicy.canInitialize(memoryBefore.availMem, memoryBefore.lowMemory)
+        )
+
+        preferences.edit().putString("ai_mode", "OFFLINE_ONLY").commit()
+        val provider = LiteRtLocalAiProvider(context, modelManager)
+        try {
+            val pssBeforeKb = Debug.getPss()
+            val englishStart = SystemClock.elapsedRealtime()
+            val english = provider.generate("Answer in English: what is 2 + 2? Keep the answer short.")
+            val englishElapsedMs = SystemClock.elapsedRealtime() - englishStart
+            assertTrue("English local response must not be blank.", english.isNotBlank())
+
+            val urduStart = SystemClock.elapsedRealtime()
+            val urdu = provider.generate("اردو میں جواب دیں: پاکستان کا دارالحکومت کون سا ہے؟")
+            val urduElapsedMs = SystemClock.elapsedRealtime() - urduStart
+            assertTrue("Urdu local response must not be blank.", urdu.isNotBlank())
+
+            val memoryAfter = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
+            val pssAfterKb = Debug.getPss()
+            val thermalStatus = if (Build.VERSION.SDK_INT >= 29) {
+                (context.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
+            } else {
+                -1
+            }
+            Log.i(
+                "JARVIS_MODEL_QUAL",
+                "model_bytes=${modelManager.modelFile.length()} " +
+                    "available_ram_before_bytes=${memoryBefore.availMem} " +
+                    "available_ram_after_bytes=${memoryAfter.availMem} " +
+                    "pss_before_kb=$pssBeforeKb pss_after_kb=$pssAfterKb " +
+                    "english_ms=$englishElapsedMs english_chars=${english.length} " +
+                    "urdu_ms=$urduElapsedMs urdu_chars=${urdu.length} " +
+                    "thermal_status=$thermalStatus mode=${preferences.getString("ai_mode", null)}"
+            )
+            assertFalse("Offline-only mode must remain active during local inference.",
+                AiNetworkPolicy.isOnlineAiAllowed(preferences.getString("ai_mode", "AUTO")))
+        } finally {
+            provider.shutdown()
+            if (previousMode == null) preferences.edit().remove("ai_mode").commit()
+            else preferences.edit().putString("ai_mode", previousMode).commit()
+        }
+    }
+
+    @Test
+    fun onlineOnlyRejectsLocalInferenceBeforeModelInitialization() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val previousMode = preferences.getString("ai_mode", "AUTO")
+        preferences.edit().putString("ai_mode", "ONLINE_ONLY").commit()
+        val provider = LiteRtLocalAiProvider(context, LocalModelManager(context))
+        try {
+            val error = runCatching { provider.generate("This must never use local inference.") }.exceptionOrNull()
+            assertTrue(error is IllegalStateException)
+            assertTrue(error?.message.orEmpty().contains("Online-only"))
+        } finally {
+            provider.shutdown()
+            if (previousMode == null) preferences.edit().remove("ai_mode").commit()
+            else preferences.edit().putString("ai_mode", previousMode).commit()
+        }
+    }
+}
