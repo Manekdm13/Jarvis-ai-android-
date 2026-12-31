@@ -3,7 +3,6 @@ package com.manekdm13.jarvis
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -47,7 +46,10 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("⚙ Settings").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
-        composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
+        assertTrue(
+            "A private gateway token must never be rendered in the settings UI",
+            composeRule.onAllNodesWithText("Private gateway token").fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
     }
 
