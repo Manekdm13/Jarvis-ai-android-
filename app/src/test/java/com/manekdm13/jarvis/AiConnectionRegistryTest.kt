@@ -30,7 +30,11 @@ class AiConnectionRegistryTest {
     @Test fun everyTrackedConnectionRejectsAutomaticRedirectsBeforeConfiguration() {
         val registry = AiConnectionRegistry()
         val connection = FakeConnection(URL("https://example.com"))
-        registry.open(connectionFactory = { connection }, ensureAllowed = {})
+        registry.open(
+            connectionFactory = { connection },
+            ensureAllowed = {},
+            configure = { it.instanceFollowRedirects = true }
+        )
         assertFalse("Tracked requests must never follow redirects automatically.", connection.instanceFollowRedirects)
         registry.release(connection)
     }
