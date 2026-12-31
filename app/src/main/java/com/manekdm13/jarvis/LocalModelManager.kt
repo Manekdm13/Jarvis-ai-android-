@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import android.content.Context
 import android.os.StatFs
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -46,6 +47,7 @@ internal class LocalModelManager(context: Context) {
                     return@withLock
                 }
                 requireOnlineAiEnabled()
+                val downloadDeadline = SystemClock.elapsedRealtime() + MAX_DOWNLOAD_DURATION_MS
                 check(availableBytes() >= MODEL_SIZE_BYTES + MINIMUM_DOWNLOAD_HEADROOM_BYTES) {
                     "JARVIS needs at least 480 MB of free internal storage to download the offline model."
                 }
@@ -58,6 +60,9 @@ internal class LocalModelManager(context: Context) {
                 var connection: HttpURLConnection? = null
                 try {
                     connection = openModelConnection(MODEL_URL)
+                    check(SystemClock.elapsedRealtime() < downloadDeadline) {
+                        "The offline model download exceeded its 15-minute safety deadline."
+                    }
                     val status = connection.responseCode
                     check(status == HttpURLConnection.HTTP_OK) {
                         "Model download returned HTTP $status."
@@ -75,8 +80,14 @@ internal class LocalModelManager(context: Context) {
                                 val buffer = ByteArray(128 * 1024)
                                 while (true) {
                                     currentCoroutineContext().ensureActive()
+                                    check(SystemClock.elapsedRealtime() < downloadDeadline) {
+                                        "The offline model download exceeded its 15-minute safety deadline."
+                                    }
                                     val count = input.read(buffer)
                                     if (count < 0) break
+                                    check(SystemClock.elapsedRealtime() < downloadDeadline) {
+                                        "The offline model download exceeded its 15-minute safety deadline."
+                                    }
                                     total += count
                                     check(total <= MODEL_SIZE_BYTES) {
                                         "The downloaded model exceeded its pinned size limit."
@@ -182,6 +193,7 @@ internal class LocalModelManager(context: Context) {
         private const val MINIMUM_DOWNLOAD_HEADROOM_BYTES = 128L * 1024 * 1024
         private const val CONNECT_TIMEOUT_MS = 20_000
         private const val READ_TIMEOUT_MS = 60_000
+        private const val MAX_DOWNLOAD_DURATION_MS = 15 * 60 * 1_000L
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
