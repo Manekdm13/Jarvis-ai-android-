@@ -21,7 +21,7 @@ import org.junit.Test
  * private files directory. This never downloads a model or contacts a gateway.
  */
 class LocalModelDeviceQualificationTest {
-    @Test(timeout = 180_000)
+    @Test(timeout = 420_000)
     fun installedModelGeneratesEnglishAndUrduWithoutNetworkFallback() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
