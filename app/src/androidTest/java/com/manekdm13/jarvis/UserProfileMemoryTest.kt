@@ -21,24 +21,24 @@ class UserProfileMemoryTest {
         try {
             val initial = UserProfileMemory(context, preferencesName, keyAlias)
             initial.save(originalProfile)
-        val originalCiphertext = preferences.getString("profile_ciphertext", null)
-        assertNotNull(originalCiphertext)
-        assertFalse(originalCiphertext!!.contains(originalProfile))
-
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        keyStore.deleteEntry(keyAlias)
-
-        val restored = UserProfileMemory(context, preferencesName, keyAlias)
-        assertEquals("", restored.load())
-        assertNotNull(restored.loadError)
-        assertEquals(originalCiphertext, preferences.getString("profile_ciphertext", null))
-        assertThrows(IllegalStateException::class.java) {
-            restored.save("replacement must not overwrite unreadable data")
-        }
-        assertEquals(originalCiphertext, preferences.getString("profile_ciphertext", null))
-
-        val reloadedKeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        assertFalse(reloadedKeyStore.containsAlias(keyAlias))
+            val originalCiphertext = preferences.getString("profile_ciphertext", null)
+            assertNotNull(originalCiphertext)
+            assertFalse(originalCiphertext!!.contains(originalProfile))
+    
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            keyStore.deleteEntry(keyAlias)
+    
+            val restored = UserProfileMemory(context, preferencesName, keyAlias)
+            assertEquals("", restored.load())
+            assertNotNull(restored.loadError)
+            assertEquals(originalCiphertext, preferences.getString("profile_ciphertext", null))
+            assertThrows(IllegalStateException::class.java) {
+                restored.save("replacement must not overwrite unreadable data")
+            }
+            assertEquals(originalCiphertext, preferences.getString("profile_ciphertext", null))
+    
+            val reloadedKeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            assertFalse(reloadedKeyStore.containsAlias(keyAlias))
         } finally {
             preferences.edit().clear().commit()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
