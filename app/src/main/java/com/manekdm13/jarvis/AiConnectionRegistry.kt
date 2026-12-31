@@ -33,3 +33,8 @@ internal class AiConnectionRegistry {
 
     fun activeCount(): Int = synchronized(lock) { activeConnections.size }
 }
+
+/** Shared registry so every JARVIS-owned gateway client is aborted on an offline-only transition. */
+internal object AiNetworkConnections {
+    val registry = AiConnectionRegistry()
+}
