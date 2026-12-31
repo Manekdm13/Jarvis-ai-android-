@@ -29,8 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write
-      actions: write
+      contents: read
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -71,31 +70,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Generate reproducible npm lockfiles
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm --prefix worker install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Install root JavaScript dependencies from the generated lockfile
-        id: install-root-deps
+      - name: Install root JavaScript dependencies from the committed lockfile
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit locked root JavaScript dependencies
         run: npm audit --audit-level=high
-      - name: Install Worker dependencies from the generated lockfile
-        id: install-worker-deps
+      - name: Install Worker dependencies from the committed lockfile
         working-directory: worker
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit locked Worker dependencies
         working-directory: worker
         run: npm audit --audit-level=high
-      - name: Publish generated npm lockfiles for review
-        uses: actions/upload-artifact@v4
-        with:
-          name: jarvis-npm-lockfiles
-          path: |
-            package-lock.json
-            worker/package-lock.json
-          if-no-files-found: error
-          retention-days: 7
       - name: Test Cloudflare Worker authentication, provider fallback, and canonical missions
         working-directory: worker
         run: npm test
@@ -117,31 +101,7 @@ jobs:
           name: jarvis-worker-bundle
           path: worker/dist/**
           if-no-files-found: error
-      - name: Persist generated lockfiles to the owner-controlled PR branch
-        if: always() && steps.install-root-deps.outcome == 'success' && steps.install-worker-deps.outcome == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Manekdm13'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cp package-lock.json "$RUNNER_TEMP/jarvis-root-package-lock.json"
-          cp worker/package-lock.json "$RUNNER_TEMP/jarvis-worker-package-lock.json"
-          git fetch origin "$PR_HEAD_REF"
-          git checkout --detach FETCH_HEAD
-          cp "$RUNNER_TEMP/jarvis-root-package-lock.json" package-lock.json
-          cp "$RUNNER_TEMP/jarvis-worker-package-lock.json" worker/package-lock.json
-          git add package-lock.json worker/package-lock.json
-          if git diff --cached --quiet; then
-            echo "Dependency lockfiles are already committed."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore(deps): pin root and Worker npm dependency graphs"
-          git push origin "HEAD:$PR_HEAD_REF"
-          gh workflow run android.yml --ref "$PR_HEAD_REF" --repo "$GITHUB_REPOSITORY"
-          gh workflow run income-research-validation.yml --ref "$PR_HEAD_REF" --repo "$GITHUB_REPOSITORY"
+
 
   live-self-improvement-integration:
     # Always qualify deterministic patch planning and the fail-closed execution
