@@ -47,6 +47,12 @@ internal class JarvisEncryptedPreferences(
 
     fun putStrings(values: Map<String, String>): Boolean {
         if (values.isEmpty()) return true
+        try {
+            if (preferences.all.values.any { it is String && it.startsWith(PREFIX) }) getExistingKey()
+            values.keys.filter(preferences::contains).forEach { key -> getString(key, null) }
+        } catch (_: Exception) {
+            return false
+        }
         val editor = preferences.edit()
         values.forEach { (key, value) ->
             require(key.isNotBlank())
@@ -62,7 +68,10 @@ internal class JarvisEncryptedPreferences(
     }
 
     private fun migrateLegacyPlaintext() {
-        val legacy = preferences.all.entries.mapNotNull { entry ->
+        val entries = preferences.all
+        val hasEncryptedValues = entries.values.any { it is String && it.startsWith(PREFIX) }
+        if (hasEncryptedValues) getExistingKey()
+        val legacy = entries.entries.mapNotNull { entry ->
             val value = entry.value as? String ?: return@mapNotNull null
             if (value.startsWith(PREFIX)) null else entry.key to value
         }
@@ -86,7 +95,7 @@ internal class JarvisEncryptedPreferences(
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
-            getOrCreateKey(),
+            getExistingKey(),
             GCMParameterSpec(TAG_LENGTH_BITS, packed.copyOfRange(0, IV_LENGTH)),
         )
         cipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
