@@ -188,7 +188,13 @@ class MainActivity : ComponentActivity() {
                 AiNetworkPolicy.readMode(getSharedPreferences("jarvis_settings", MODE_PRIVATE))
             )) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val gateway = runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull()
+        val configuredGateway = try {
+            settings.readStringOrThrow("ai_gateway_url")
+        } catch (error: Exception) {
+            android.util.Log.e("JARVIS", "Remote dispatch reconciliation blocked by a malformed gateway preference.", error)
+            return
+        }
+        val gateway = configuredGateway
             ?.takeIf { it.startsWith("https://") }
             ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
         synchronized(this) {
@@ -369,13 +375,19 @@ class MainActivity : ComponentActivity() {
         cloudAudioTrack = null
         cloudPlaybackActive = false
         Thread {
-            val gateway = runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull()
-                ?.takeIf { it.startsWith("https://") }
-                ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+            val gateway = try {
+                settings.readStringOrThrow("ai_gateway_url")
+                    ?.takeIf { it.startsWith("https://") }
+                    ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
+            } catch (error: Exception) {
+                android.util.Log.e("JARVIS", "Cloud speech blocked by a malformed gateway preference.", error)
+                null
+            }
             // Recheck immediately before opening a network request. The registry
             // checks again at connection creation to close the remaining race.
             val cloudAudio = if (
-                offlineOnly || !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+                gateway == null || offlineOnly ||
+                !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
             ) null else runCatching {
                 AiGatewayClient.synthesizeSpeech(
                     gateway,
@@ -623,10 +635,15 @@ private fun JarvisApp(
         }
     }
     var voiceChoice by remember {
-        val savedVoice = runCatching { settings.readStringOrThrow("jarvis_voice") }.getOrNull()
+        val savedVoiceResult = runCatching { settings.readStringOrThrow("jarvis_voice") }
+        val savedVoice = savedVoiceResult.getOrNull()
         // Achird is the friendly natural default; preserve any other explicit user choice.
+        // A malformed stored value is displayed with a safe in-memory fallback but is
+        // never overwritten automatically, so recovery remains possible.
         val initialVoice = if (savedVoice == null || savedVoice == "Aoede") "Achird" else savedVoice
-        if (initialVoice != savedVoice) settings.edit().putString("jarvis_voice", initialVoice).apply()
+        if (savedVoiceResult.isSuccess && initialVoice != savedVoice) {
+            settings.edit().putString("jarvis_voice", initialVoice).apply()
+        }
         mutableStateOf(initialVoice)
     }
     var voiceMenuExpanded by remember { mutableStateOf(false) }
