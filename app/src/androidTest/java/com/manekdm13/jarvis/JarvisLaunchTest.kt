@@ -507,4 +507,18 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("Cancel").performClick()
     }
 
+
+    @Test
+    fun appDoesNotRequestPackageInstallationPermissionForSelfUpdates() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS
+        )
+        assertFalse(
+            "JARVIS must use the platform app-store update mechanism, not request APK installation permission",
+            packageInfo.requestedPermissions.orEmpty().contains("android.permission.REQUEST_INSTALL_PACKAGES")
+        )
+    }
+
 }
