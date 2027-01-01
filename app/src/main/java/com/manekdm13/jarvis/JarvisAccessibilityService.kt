@@ -208,14 +208,18 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun clickText(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            JarvisAccessibilityTapResolver.performTap(root, label) {
-                val activeRoot = rootInActiveWindow ?: return@performTap -1
-                try {
-                    activeRoot.windowId
-                } finally {
-                    activeRoot.recycle()
+            JarvisAccessibilityTapResolver.performTap(
+                root,
+                label,
+                activeWindowId = {
+                    val activeRoot = rootInActiveWindow ?: return@performTap -1
+                    try {
+                        activeRoot.windowId
+                    } finally {
+                        activeRoot.recycle()
+                    }
                 }
-            }
+            )
         } finally {
             root.recycle()
         }
