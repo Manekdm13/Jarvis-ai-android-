@@ -456,6 +456,24 @@ test("Freelance fit screening identifies genuine human credential requirements",
   assert.ok(result.result.data.ownerFactsRequired.length > 0);
 });
 
+test("Freelance fit matches an alias at the end of a listing without matching partial words", async () => {
+  const router = createRouter(async (query) => ({ query, results: [] }));
+  const trailingPhrase = await router.route({ tool: "freelance.evaluate", input: {
+    jobTitle: "Project assistant",
+    jobDescription: "The main deliverable is web research",
+  } }, { grantedScopes: [] });
+  assert.equal(trailingPhrase.result.ok, true);
+  assert.ok(trailingPhrase.result.data.matchedCapabilities.includes("research.run"));
+  assert.ok(trailingPhrase.result.data.matchedCapabilities.includes("web.search"));
+
+  const partialWord = await router.route({ tool: "freelance.evaluate", input: {
+    jobTitle: "Researcher needed",
+    jobDescription: "The client needs a researcher for a short project.",
+  } }, { grantedScopes: [] });
+  assert.equal(partialWord.result.ok, true);
+  assert.deepEqual(partialWord.result.data.matchedCapabilities, []);
+});
+
 test("Freelance fit screening rejects malformed listing inputs", async () => {
   const router = createRouter();
   const result = await router.route({ tool: "freelance.evaluate", input: {
@@ -468,7 +486,7 @@ test("Freelance fit screening rejects malformed listing inputs", async () => {
 });
 
 test("Freelance proposal drafting uses JARVIS execution without inventing owner credentials", async () => {
-  const router = createRouter();
+  const router = createRouter(async (query) => ({ query, results: [] }));
   const result = await router.route({ tool: "freelance.proposal.draft", input: {
     jobTitle: "Product research and comparison",
     jobDescription: "Research three products, compare features and prices, and prepare a source-linked report.",
@@ -477,8 +495,11 @@ test("Freelance proposal drafting uses JARVIS execution without inventing owner 
   assert.equal(result.result.ok, true);
   assert.equal(result.result.data.status, "draft_for_user_review");
   assert.equal(result.result.data.executionOperator, "JARVIS");
-  assert.match(result.result.data.proposal, /JARVIS research and specialist tools/);
-  assert.match(result.result.data.proposal, /disclose JARVIS assistance wherever required/);
+  assert.ok(result.result.data.matchedCapabilities.includes("research.run"));
+  assert.ok(result.result.data.matchedCapabilities.includes("research.compare"));
+  assert.match(result.result.data.proposal, /Relevant registered JARVIS tools/);
+  assert.match(result.result.data.proposal, /I am JARVIS, an AI-assisted digital work operator/);
+  assert.match(result.result.data.proposal, /disclose my involvement wherever required/);
   assert.doesNotMatch(result.result.data.proposal, /Food Science and Technology undergraduate|10 years|certified expert|completed 100 projects/i);
   assert.match(result.result.data.safety, /Nothing has been sent/);
   assert.equal(result.result.provenance.requestId, "proposal-draft-1");
@@ -544,4 +565,18 @@ test("freelance fit recognizes JARVIS's source-linked business research CSV capa
   assert.ok(result.data.matchedCapabilities.includes("business.research.deliver"));
   assert.equal(result.data.status, "screened_not_verified");
   assert.ok(result.data.reviewWarnings.some(item => /end-to-end delivery/i.test(item)));
+});
+
+
+test("freelance proposal helpers never count as delivery capabilities", async () => {
+  const registry = new ToolRegistry();
+  registerCoreTools(registry);
+  const result = await registry.execute("freelance.evaluate", {
+    jobTitle: "Write a freelance proposal for a software development contract",
+    jobDescription: "Prepare a concise freelance proposal and explain the proposed approach, relevant experience, milestones and delivery terms.",
+  }, { grantedScopes: [] });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.matchedCapabilities.includes("freelance.proposal.draft"), false);
+  assert.equal(result.data.matchedCapabilities.includes("freelance.evaluate"), false);
+  assert.equal(result.data.recommendation, "self_improvement_candidate");
 });

@@ -227,14 +227,17 @@ function validateFreelanceFitInput(value: unknown): value is FreelanceFitInput {
 }
 function evaluateFreelanceFit(input: FreelanceFitInput, registeredTools: Array<{ name: string; description: string }>): FreelanceFitOutput {
   const text = normalizeSkillMatchText(input.jobTitle + " " + input.jobDescription);
+  // Pad both sides so phrases at the very beginning or end of the supplied
+  // listing match without accepting partial-word substrings.
+  const paddedText = " " + text + " ";
   const aliases: Record<string, string[]> = {
     "research.run": ["research", "web research", "online research", "product research", "source research"],
     "research.compare": ["comparison", "compare", "competitive analysis"],
     "web.search": ["web search", "web research", "internet research", "online research"],
     "math.calculate": ["calculation", "arithmetic", "mathematical"],
     "food.calculate": ["food science", "food formulation", "nutrition calculation", "food calculation"],
-    "freelance.evaluate": ["freelance project screening", "job listing evaluation"],
-    "freelance.proposal.draft": ["proposal drafting", "freelance proposal"],
+    // Screening and proposal-drafting helpers are orchestration capabilities, not
+    // evidence that JARVIS can perform the client's underlying paid deliverable.
     "business.research.deliver": [
       "business research", "company contact research", "public business research",
       "business lead research", "company leads", "public contact research",
@@ -245,8 +248,11 @@ function evaluateFreelanceFit(input: FreelanceFitInput, registeredTools: Array<{
     "marketplace.peopleperhour.projects.read": ["peopleperhour project review", "people per hour project review"],
   };
   const matchedCapabilities = registeredTools
-    .filter((tool) => (aliases[tool.name] || []).some((term) =>
-      text.includes(" " + normalizeSkillMatchText(term) + " ") || text.startsWith(normalizeSkillMatchText(term) + " ")))
+    .filter((tool) => {
+      const terms = aliases[tool.name] || [];
+      return terms.some((term) =>
+        paddedText.includes(" " + normalizeSkillMatchText(term) + " "));
+    })
     .map((tool) => tool.name)
     .slice(0, 12);
   const explicitRequirements = [...new Set((input.jobDescription.match(/(?:must have|required|requirements?|experience with|proficient in|deliver|provide|create|build)\s+[^.\n;]{3,120}/gi) || []).map((s) => s.trim()).slice(0, 10))];
@@ -283,6 +289,7 @@ type FreelanceProposalInput = { jobTitle: string; jobDescription: string };
 type FreelanceProposalOutput = {
   status: "draft_for_user_review";
   executionOperator: "JARVIS";
+  matchedCapabilities: string[];
   proposal: string;
   factsToConfirm: string[];
   safety: string;
@@ -294,20 +301,30 @@ function validateFreelanceProposalInput(value: unknown): value is FreelancePropo
     typeof record.jobTitle === "string" && record.jobTitle.trim().length >= 3 && record.jobTitle.length <= 160 &&
     typeof record.jobDescription === "string" && record.jobDescription.trim().length >= 20 && record.jobDescription.length <= 3000;
 }
-function draftFreelanceProposal(input: FreelanceProposalInput): FreelanceProposalOutput {
+function draftFreelanceProposal(
+  input: FreelanceProposalInput,
+  registeredTools: Array<{ name: string; description: string }>,
+): FreelanceProposalOutput {
+  const fit = evaluateFreelanceFit(input, registeredTools);
+  const matchedCapabilities = fit.matchedCapabilities;
+  const capabilitySummary = matchedCapabilities.length > 0
+    ? matchedCapabilities.join(", ")
+    : "No directly matched registered JARVIS tool was identified; self-improvement and a practical test are required before making a delivery commitment.";
   const proposal = [
     "Hello,",
     "",
-    "I reviewed your project, “" + input.jobTitle.trim() + ",” and would like to confirm whether my workflow is a fit.",
+    "I reviewed the brief you provided for “" + input.jobTitle.trim() + "” and would like to confirm whether JARVIS can meet the requested scope.",
     "",
     "My understanding of the requested work: " + input.jobDescription.trim().slice(0, 900),
     "",
+    "Relevant registered JARVIS tools (capability signals only, not proof of end-to-end delivery): " + capabilitySummary,
+    "",
     "Execution approach:",
-    "1. Break the brief into measurable deliverables, acceptance criteria and a clear timeline.",
-    "2. Use the available JARVIS research and specialist tools, and develop/test any missing capability before committing to work that depends on it.",
+    "1. Break the brief into measurable deliverables, acceptance criteria and a realistic timeline.",
+    "2. Run a representative task using the relevant registered tools; if a required capability is missing, develop and independently test it before making a commitment.",
     "3. Quality-check the deliverable against your requirements, correct identified issues and provide the agreed files and evidence.",
     "",
-    "I will follow the marketplace's rules on AI-assisted work and disclose JARVIS assistance wherever required. I will confirm the exact scope and feasibility before accepting a contract.",
+    "Transparency: I am JARVIS, an AI-assisted digital work operator working under the account holder’s direction. I will follow the marketplace’s AI-assistance rules and disclose my involvement wherever required. The account holder will review and approve any external submission and final delivery.",
     "",
     "Could you confirm the preferred deliverable format, deadline, budget and any required standards or reference files?",
     "",
@@ -316,14 +333,15 @@ function draftFreelanceProposal(input: FreelanceProposalInput): FreelanceProposa
   return {
     status: "draft_for_user_review",
     executionOperator: "JARVIS",
+    matchedCapabilities,
     proposal,
     factsToConfirm: [
       "Verify that the marketplace and client permit JARVIS-assisted execution; follow any required AI disclosure rules.",
-      "Run a representative task test and quality check before making a capability or delivery commitment.",
+      "Run a representative task test and independent quality check before making a capability or delivery commitment.",
       "Confirm the account owner's profile identity and any genuinely required human qualifications without inventing credentials.",
       "Confirm scope, price, deadline, deliverables and revision terms before sending.",
     ],
-    safety: "Draft only. Nothing has been sent, submitted, accepted or agreed. External submission and contract actions remain approval-gated.",
+    safety: "Draft only. Nothing has been sent, submitted, accepted or agreed. Registered tools are capability signals, not proof of successful delivery; do not submit until a representative task test and owner review pass.",
   };
 }
 
@@ -682,9 +700,9 @@ export function registerCoreTools(registry: ToolRegistry, webSearch?: WebSearchH
       idempotent: true,
       maxAttempts: 1,
       validate: validateFreelanceProposalInput,
-      execute: async (input) => draftFreelanceProposal(input),
+      execute: async (input) => draftFreelanceProposal(input, registry.list()),
       verify: (input, output) =>
-        JSON.stringify(output) === JSON.stringify(draftFreelanceProposal(input)),
+        JSON.stringify(output) === JSON.stringify(draftFreelanceProposal(input, registry.list())),
     });
 
   // Deterministic eligibility screening over user-supplied opportunity facts.
