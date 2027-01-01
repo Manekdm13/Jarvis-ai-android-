@@ -107,7 +107,7 @@ object JarvisPersonalLibrary {
                     }
                     if (!legacy.edit().remove(LIBRARY_TREE_URI_KEY).commit()) {
                         folderStorageError = "The encrypted folder permission is available, but legacy plaintext cleanup is still blocked."
-                        return Uri.parse(encryptedUri)
+                        return storedUri
                     }
                     if (legacyUri != null && legacyUri.toString() != encryptedUri) {
                         runCatching {
