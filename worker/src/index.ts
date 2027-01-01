@@ -1543,7 +1543,7 @@ async function askOpenAI(env: Env, system: string, prompt: string, jsonPatchMode
         },
       } : {}),
     }),
-  });
+  }, 60_000);
   const raw = await readBoundedResponseText(response, 1_048_576, "OpenAI");
   let data: any = {};
   try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
