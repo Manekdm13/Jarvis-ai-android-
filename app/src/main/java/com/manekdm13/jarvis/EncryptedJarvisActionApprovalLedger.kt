@@ -68,7 +68,7 @@ internal class EncryptedJarvisActionApprovalLedger(context: Context) : JarvisAct
     }
 
     private fun readApprovals(): List<JarvisActionApproval> {
-        val encrypted = preferences.getString(KEY_CIPHERTEXT, null) ?: return emptyList()
+        val encrypted = preferences.readStringOrThrow(KEY_CIPHERTEXT) ?: return emptyList()
         val array = JSONArray(decrypt(encrypted))
         return (0 until array.length()).map { index ->
             val item = requireNotNull(array.optJSONObject(index))
