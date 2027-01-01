@@ -476,4 +476,26 @@ class JarvisLaunchTest {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
         }
     }
+    @Test
+    fun accessibilitySettingsRequireReviewOfProminentDisclosure() {
+        composeRule.onNodeWithText("⚙ Settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Review & enable screen access").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Before enabling JARVIS screen access").assertIsDisplayed()
+        composeRule.onNodeWithText("Visible screen text can contain sensitive information", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Continue to Android settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("Before enabling JARVIS screen access").assertDoesNotExist()
+    }
+
+    @Test
+    fun accessibilityDisclosureIsVisibleOnNormalChatUsageWithoutSettingsNavigation() {
+        composeRule.onNodeWithText("SCREEN ACCESS & PRIVACY").assertIsDisplayed()
+        composeRule.onNodeWithText("Review & consent to optional screen access").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Before enabling JARVIS screen access").assertIsDisplayed()
+        composeRule.onNodeWithText("Screen text may be included in this conversation", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+    }
+
 }
