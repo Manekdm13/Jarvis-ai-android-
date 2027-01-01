@@ -707,7 +707,6 @@ private fun JarvisApp(
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
     var voicePartialText by remember { mutableStateOf("") }
     var voiceSessionStatus by remember { mutableStateOf("Starting voice call…") }
-    var galleryAccessGranted by remember { mutableStateOf(false) }
     var libraryStatus by remember { mutableStateOf("") }
     var messages by remember(memory) {
         val restored = memory.load()
@@ -787,11 +786,20 @@ private fun JarvisApp(
         }
     }
 
-    val galleryPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        galleryAccessGranted = grants.values.any { it }
-        libraryStatus = if (galleryAccessGranted) "Gallery permission granted. Ask JARVIS to scan gallery." else "Gallery permission was not granted."
+    var pendingGalleryCommand by remember { mutableStateOf("scan gallery") }
+    val mediaPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val command = pendingGalleryCommand.ifBlank { "select media" }
+        pendingGalleryCommand = ""
+        if (uris.isEmpty()) {
+            libraryStatus = "No photos or videos were selected."
+            record(command, "No photos or videos were selected. Nothing was read.")
+        } else {
+            val report = JarvisPersonalLibrary.describeSelectedMedia(context, uris)
+            libraryStatus = "Indexed metadata for ${uris.size} selected items only."
+            record(command, report)
+        }
     }
 
     val folderPicker = rememberLauncherForActivityResult(
@@ -804,20 +812,9 @@ private fun JarvisApp(
         }
     }
 
-    fun requestGalleryAccess() {
-        val permissions = when {
-            Build.VERSION.SDK_INT >= 34 -> arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-            )
-            Build.VERSION.SDK_INT >= 33 -> arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO
-            )
-            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-        galleryPermissionLauncher.launch(permissions)
+    fun requestGalleryAccess(command: String = "scan gallery") {
+        pendingGalleryCommand = command
+        mediaPicker.launch(arrayOf("image/*", "video/*"))
     }
 
     fun sendMessage() {
@@ -1018,21 +1015,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand in setOf("scan gallery", "search gallery", "index gallery") -> {
-                val granted = if (Build.VERSION.SDK_INT >= 34) {
-                    context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-                } else if (Build.VERSION.SDK_INT >= 33) {
-                    context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-                } else {
-                    context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-                }
-                if (granted) record(question, JarvisPersonalLibrary.scanGallery(context))
-                else {
-                    requestGalleryAccess()
-                    record(question, "Android needs your permission to index gallery images and videos. Review the permission prompt; you can grant selected media only.")
-                }
+                requestGalleryAccess(question)
                 return
             }
             normalizedCommand in setOf("scan files", "index files", "search files") -> {
@@ -1513,7 +1496,7 @@ private fun JarvisApp(
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("QUICK ACTIONS", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelMedium)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { selectedTab = "chat"; input = "Scan gallery" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Scan gallery") }
+                                OutlinedButton(onClick = { requestGalleryAccess("select gallery media") }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Select media") }
                                 OutlinedButton(onClick = { selectedTab = "chat"; input = "Check notifications" }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp)) { Text("Notifications") }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1990,7 +1973,7 @@ private fun JarvisApp(
                             androidx.compose.material3.HorizontalDivider(color = Color(0xFF3F3F3F))
                             Text("PERSONAL FILES & GALLERY", color = Color(0xFFC6C6C6), style = MaterialTheme.typography.labelMedium)
                             Text(
-                                "Gallery indexing reads file names, sizes and dates only. Shared-folder access lets JARVIS list files and read supported plain-text documents. You choose the folder once; Android still protects private app data.",
+                                "JARVIS indexes metadata only for photos and videos you explicitly select in the Android system picker. It does not scan the entire gallery. Shared-folder access uses the Storage Access Framework.",
                                 color = Color(0xFFB2B2B2),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -1998,7 +1981,7 @@ private fun JarvisApp(
                                 onClick = { requestGalleryAccess() },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
-                            ) { Text("Grant gallery access") }
+                            ) { Text("Select photos/videos") }
                             OutlinedButton(
                                 onClick = { folderPicker.launch(null) },
                                 modifier = Modifier.fillMaxWidth(),
@@ -2099,10 +2082,11 @@ private fun JarvisApp(
                         Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text("PERSONAL LIBRARY", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.labelMedium)
                             Text("Your files, within your control.", color = Color(0xFFF4F4F4), style = MaterialTheme.typography.headlineSmall)
-                            Text("Connect your gallery or share a folder once. JARVIS can index available gallery metadata, list shared files, read supported text files, and open matching files.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodyMedium)
-                            Button(onClick = { requestGalleryAccess(); libraryStatus = "Review Android's media permission prompt." }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Connect gallery") }
+                            Text("Select specific photos/videos for metadata-only indexing, or share a folder through the Storage Access Framework. JARVIS does not need broad access to your entire media library.", color = Color(0xFFAEAEAE), style = MaterialTheme.typography.bodyMedium)
+                            Text("Selected filenames and metadata appear in this conversation and may be sent to your configured AI provider in Online mode. Offline-only mode blocks JARVIS-owned network AI.", color = Color(0xFFA6A6A6), style = MaterialTheme.typography.bodySmall)
+                            Button(onClick = { requestGalleryAccess("select gallery media") }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Select photos/videos") }
                             OutlinedButton(onClick = { folderPicker.launch(null) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (JarvisPersonalLibrary.savedFolder(context) != null) "Change shared folder" else "Choose folder") }
-                            OutlinedButton(onClick = { input = "Scan gallery"; selectedTab = "chat" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Index gallery") }
+                            OutlinedButton(onClick = { requestGalleryAccess("index selected media") }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Index selected media") }
                             OutlinedButton(onClick = { input = "Scan files"; selectedTab = "chat" }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Index shared files") }
                             if (libraryStatus.isNotBlank()) Text(libraryStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
                             Text("Private app data remains protected by Android. JARVIS only reads media and folders you authorize.", color = Color(0xFFA6A6A6), style = MaterialTheme.typography.bodySmall)
@@ -2748,6 +2732,9 @@ internal fun resolvePhoneAction(
         }
         val appIntent = knownIntent ?: context.packageManager.getLaunchIntentForPackage(packageName)
             ?: return null to "Android could not launch '$requested' on this device."
+        // Keep even an implicit launcher intent scoped to the exact package we resolved.
+        // This prevents a resolver/default-handler choice from opening a different app.
+        appIntent.setPackage(packageName)
         val appLabel = launchableApps.firstOrNull { it.packageName == packageName }?.label ?: requested
         return approval(
             "Open $appLabel",
