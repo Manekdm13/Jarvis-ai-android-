@@ -365,8 +365,10 @@ jobs:
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$CODE" -ge 302
           KEY_INFO="$(keytool -list -v -keystore "$JARVIS_STORE_FILE" -storetype JKS -storepass "$JARVIS_STORE_PASSWORD" -alias "$JARVIS_KEY_ALIAS")"
-          printf '%s\\n' "$KEY_INFO" | grep -F 'Entry type: PrivateKeyEntry'
+          printf '%s\n' "$KEY_INFO" | grep -F 'Entry type: PrivateKeyEntry'
           KEY_CERT="$(keytool -exportcert -keystore "$JARVIS_STORE_FILE" -storetype JKS -storepass "$JARVIS_STORE_PASSWORD" -alias "$JARVIS_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)"
+          CERT_COUNT="$("$APKSIGNER" verify --print-certs "$APK" | grep -c "certificate SHA-256 digest:" || true)"
+          test "$CERT_COUNT" -eq 1 || { echo "::error::JARVIS release APK must have exactly one signing certificate."; exit 1; }
           APK_CERT="$("$APKSIGNER" verify --print-certs "$APK" | grep 'certificate SHA-256 digest:' | tail -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')"
           test "$KEY_CERT" = "$EXPECTED_CERT" || { echo "::error::Configured JKS certificate does not match JARVIS_EXPECTED_CERT_SHA256."; exit 1; }
           test "$APK_CERT" = "$EXPECTED_CERT" || { echo "::error::Built APK certificate does not match the pinned release identity."; exit 1; }
