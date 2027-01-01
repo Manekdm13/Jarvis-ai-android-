@@ -342,3 +342,4 @@ object JarvisPersonalLibrary {
             }
         }.getOrElse { "File access failed: ${it.message ?: "unknown error"}" }
     }
+}
