@@ -525,4 +525,16 @@ class JarvisLaunchTest {
         }
     }
 
+    @Test
+    fun appDoesNotRequestBroadMediaLibraryPermissions() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        @Suppress("DEPRECATION")
+        val requested = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
+            .requestedPermissions?.toSet().orEmpty()
+        assertFalse(android.Manifest.permission.READ_EXTERNAL_STORAGE in requested)
+        assertFalse(android.Manifest.permission.READ_MEDIA_IMAGES in requested)
+        assertFalse(android.Manifest.permission.READ_MEDIA_VIDEO in requested)
+        assertFalse("READ_MEDIA_VISUAL_USER_SELECTED" in requested)
+    }
+
 }
