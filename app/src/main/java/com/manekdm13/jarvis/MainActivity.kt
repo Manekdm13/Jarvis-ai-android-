@@ -1448,7 +1448,7 @@ private fun JarvisApp(
                             }
                             if (notificationConsentAccepted) {
                                 TextButton(onClick = {
-                                    val saved = runCatching { settings.edit().putBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, false).commit() }.getOrDefault(false)
+                                    val saved = JarvisNotificationListener.setDisclosureConsent(context, false)
                                     if (saved) {
                                         notificationConsentAccepted = false
                                         JarvisNotificationListener.digest(context)
@@ -2245,7 +2245,7 @@ private fun JarvisApp(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val saved = runCatching { settings.edit().putBoolean(JarvisNotificationListener.CONSENT_PREFERENCE_KEY, true).commit() }.getOrDefault(false)
+                    val saved = JarvisNotificationListener.setDisclosureConsent(context, true)
                     if (saved) {
                         notificationConsentAccepted = true
                         showNotificationDisclosure = false
