@@ -498,4 +498,13 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("Cancel").performClick()
     }
 
+    @Test
+    fun notificationDisclosureIsVisibleOnNormalChatUsageAndRequiresConsent() {
+        composeRule.onNodeWithText("NOTIFICATION ACCESS & PRIVACY").assertIsDisplayed()
+        composeRule.onNodeWithText("Review & consent to optional notification access").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Before enabling JARVIS notification access").assertIsDisplayed()
+        composeRule.onNodeWithText("up to 30 recent notifications in process memory only", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+    }
+
 }
