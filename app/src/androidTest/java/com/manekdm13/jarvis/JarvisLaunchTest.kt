@@ -419,4 +419,18 @@ class JarvisLaunchTest {
         assertNotNull("Encrypted ciphertext should exist after save", value)
         return requireNotNull(value)
     }
+
+    @Test
+    fun accessibilitySettingsRequireReviewOfProminentDisclosure() {
+        composeRule.onNodeWithText("⚙ Settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Review & enable screen access").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Before enabling JARVIS screen access").assertIsDisplayed()
+        composeRule.onNodeWithText("Visible screen text can contain sensitive information", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Continue to Android settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("Before enabling JARVIS screen access").assertDoesNotExist()
+    }
+
 }
