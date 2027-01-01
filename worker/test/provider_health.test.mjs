@@ -86,6 +86,22 @@ test("429 cooldown expires and successful inference resets health", async () => 
   assert.equal(summary.lastLatencyMs, 123);
 });
 
+test("OpenAI provider health is tracked by a credential fingerprint without exposing the key", async () => {
+  const db = memoryDb();
+  const secret = "private-openai-api-key";
+  const fingerprint = await providerConfigFingerprint("openai", "gpt-6.2-sol", secret);
+  await recordProviderFailure(db, "openai", fingerprint, new Error("OpenAI HTTP 401: invalid API key"), 1000);
+  assert.deepEqual(await providerCanAttempt(db, "openai", fingerprint, 1001), {
+    allowed: false,
+    reason: "provider credentials or configuration need attention",
+  });
+  const [summary] = await providerHealthSummary(db, ["openai"], { openai: fingerprint }, 1002);
+  assert.equal(summary.provider, "openai");
+  assert.equal(summary.status, "disabled");
+  assert.equal(JSON.stringify(summary).includes(secret), false);
+  assert.equal(JSON.stringify(summary).includes(fingerprint), false);
+});
+
 test("provider diagnostics never expose config fingerprints or credentials", async () => {
   const db = memoryDb();
   const secret = "do-not-expose-this-key";

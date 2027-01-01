@@ -54,6 +54,9 @@ export interface Env {
   GROK_API_KEY?: string;
   GROK_ENABLED?: string;
   GROK_MODEL?: string;
+  OPENAI_API_KEY?: string;
+  OPENAI_ENABLED?: string;
+  OPENAI_MODEL?: string;
   JARVIS_PUBLIC_ORIGIN?: string;
   INCOME_OPERATOR_QUALIFICATION_ATTESTATION?: string;
   INCOME_OPERATOR_QUALIFICATION_PUBLIC_KEY_JWK?: string;
@@ -69,7 +72,7 @@ export interface Env {
 }
 
 type ChatRequest = { message?: unknown; history?: unknown; specialistId?: unknown; outputFormat?: unknown };
-type Provider = "gemini" | "groq" | "workers_ai" | "grok";
+type Provider = "gemini" | "groq" | "openai" | "workers_ai" | "grok";
 
 // Keep task claiming, renewal, and result acceptance on the same 10-minute lease.
 const DEVICE_TASK_CLAIM_LEASE_MS = 10 * 60 * 1000;
@@ -1197,16 +1200,25 @@ function workersAiEnabled(env: Env): boolean {
   return cleanSecret(env.WORKERS_AI_ENABLED).toLowerCase() === "true";
 }
 
+function openaiEnabled(env: Env): boolean {
+  return cleanSecret(env.OPENAI_ENABLED).toLowerCase() === "true" &&
+    Boolean(cleanSecret(env.OPENAI_API_KEY));
+}
+
 function providerOrder(message: string, env: Env): Provider[] {
   const enabled = new Set<Provider>();
   if (geminiApiKey(env)) enabled.add("gemini");
   if (cleanSecret(env.GROQ_API_KEY)) enabled.add("groq");
+  if (openaiEnabled(env)) enabled.add("openai");
   if (grokEnabled(env) && cleanSecret(env.GROK_API_KEY)) enabled.add("grok");
   if (workersAiEnabled(env) && env.AI) enabled.add("workers_ai");
   const technical = /\b(code|coding|program|debug|compile|typescript|kotlin|java|python|sql|api|algorithm|github|script|error|stack trace|architecture)\b/i.test(message);
+  // OpenAI is deliberately later in the ordinary fallback chain so existing
+  // free-first behavior is preserved. On complex tasks it becomes the council
+  // chair after two independent drafts, when explicitly enabled.
   const preferred: Provider[] = technical
-    ? ["groq", "gemini", "workers_ai", "grok"]
-    : ["gemini", "groq", "workers_ai", "grok"];
+    ? ["groq", "gemini", "openai", "workers_ai", "grok"]
+    : ["gemini", "groq", "openai", "workers_ai", "grok"];
   return preferred.filter((provider) => enabled.has(provider));
 }
 
@@ -1502,6 +1514,58 @@ async function askGrok(env: Env, system: string, prompt: string, jsonPatchMode =
   return { reply, model: data?.model || model };
 }
 
+async function askOpenAI(env: Env, system: string, prompt: string, jsonPatchMode = false): Promise<{ reply: string; model: string }> {
+  const apiKey = cleanSecret(env.OPENAI_API_KEY);
+  if (!openaiEnabled(env) || !apiKey) throw new Error("OpenAI provider is disabled or its API key is not configured.");
+  const model = cleanSecret(env.OPENAI_MODEL) || "gpt-6.2-sol";
+  const response = await fetchWithTimeout("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      store: false,
+      input: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
+      max_output_tokens: 3200,
+      ...(jsonPatchMode ? {
+        text: {
+          format: {
+            type: "json_schema",
+            name: "jarvis_patch_v1",
+            strict: true,
+            schema: JARVIS_PATCH_RESPONSE_SCHEMA,
+          },
+        },
+      } : {}),
+    }),
+  }, 60_000);
+  const raw = await readBoundedResponseText(response, 1_048_576, "OpenAI");
+  let data: any = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { /* handled below */ }
+  if (!response.ok) {
+    const detail = data?.error?.message || raw.slice(0, 300);
+    throw new Error(`OpenAI HTTP ${response.status}${detail ? `: ${String(detail).slice(0, 400)}` : ""}`);
+  }
+  if (data?.status === "failed" || data?.status === "incomplete") {
+    const detail = data?.error?.message || data?.incomplete_details?.reason || data?.status;
+    throw new Error(`OpenAI response ${data.status}: ${String(detail).slice(0, 300)}`);
+  }
+  const output = Array.isArray(data?.output) ? data.output : [];
+  const reply = (typeof data?.output_text === "string" ? data.output_text : output
+    .filter((item: any) => item?.type === "message")
+    .flatMap((item: any) => Array.isArray(item.content) ? item.content : [])
+    .filter((part: any) => part?.type === "output_text")
+    .map((part: any) => typeof part.text === "string" ? part.text : "")
+    .join("")).trim();
+  if (!reply) throw new Error("OpenAI returned no text output.");
+  return { reply, model: data?.model || model };
+}
+
 async function askWorkersAI(env: Env, system: string, prompt: string, _jsonPatchMode = false): Promise<{ reply: string; model: string }> {
   if (!workersAiEnabled(env) || !env.AI) throw new Error("Cloudflare Workers AI fallback is disabled or unavailable");
   const model = env.WORKERS_AI_MODEL || "@cf/zai-org/glm-4.7-flash";
@@ -1527,6 +1591,9 @@ function providerHealthConfig(env: Env, provider: Provider): { model: string; cr
   if (provider === "groq") {
     return { model: env.GROQ_MODEL || "openai/gpt-oss-20b", credential: cleanSecret(env.GROQ_API_KEY) };
   }
+  if (provider === "openai") {
+    return { model: cleanSecret(env.OPENAI_MODEL) || "gpt-6.2-sol", credential: cleanSecret(env.OPENAI_API_KEY) };
+  }
   if (provider === "grok") {
     return { model: env.GROK_MODEL || "grok-4.7", credential: cleanSecret(env.GROK_API_KEY) };
   }
@@ -1538,6 +1605,7 @@ async function providerHealthSnapshot(env: Env) {
   if (geminiApiKey(env)) configured.push("gemini");
   if (cleanSecret(env.GROQ_API_KEY)) configured.push("groq");
   if (grokEnabled(env) && cleanSecret(env.GROK_API_KEY)) configured.push("grok");
+  if (openaiEnabled(env)) configured.push("openai");
   if (workersAiEnabled(env) && env.AI) configured.push("workers_ai");
   const fingerprints: Partial<Record<ProviderHealthName, string>> = {};
   for (const provider of configured) {
@@ -1567,6 +1635,7 @@ async function askProvider(
   try {
     const result = provider === "gemini" ? await askGemini(env, system, prompt, jsonPatchMode)
       : provider === "groq" ? await askGroq(env, system, prompt, jsonPatchMode)
+      : provider === "openai" ? await askOpenAI(env, system, prompt, jsonPatchMode)
       : provider === "grok" ? await askGrok(env, system, prompt, jsonPatchMode)
       : await askWorkersAI(env, system, prompt, jsonPatchMode);
     await recordProviderSuccess(env.DEVICE_DB, provider, fingerprint, Date.now() - startedAt);
@@ -1850,7 +1919,7 @@ export default {
         ok: true,
         service: "JARVIS AI Gateway",
         strategy: "task-aware free-first fallback",
-        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: workersAiEnabled(env) && Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER),  }, 
+        providers: { gemini: Boolean(geminiApiKey(env)), groq: Boolean(env.GROQ_API_KEY), openai: openaiEnabled(env), grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)), workers_ai: workersAiEnabled(env) && Boolean(env.AI), cloudflare_browser: Boolean(env.BROWSER),  }, 
       });
     }
     const isGatewayHealth = request.method === "GET" && url.pathname === "/v1/health";
@@ -1865,6 +1934,7 @@ export default {
         providers: {
           gemini: Boolean(geminiApiKey(env)),
           groq: Boolean(cleanSecret(env.GROQ_API_KEY)),
+          openai: openaiEnabled(env),
           grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)),
           workers_ai: workersAiEnabled(env) && Boolean(env.AI),
           cloudflare_browser: Boolean(env.BROWSER),
@@ -1959,6 +2029,7 @@ export default {
           const available: Record<Provider, boolean> = {
             gemini: Boolean(geminiApiKey(env)),
             groq: Boolean(env.GROQ_API_KEY),
+            openai: openaiEnabled(env),
             grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)),
             workers_ai: workersAiEnabled(env) && Boolean(env.AI),
           };
@@ -2083,12 +2154,13 @@ export default {
     const available: Record<Provider, boolean> = {
       gemini: Boolean(geminiApiKey(env)),
       groq: Boolean(env.GROQ_API_KEY),
+      openai: openaiEnabled(env),
       workers_ai: workersAiEnabled(env) && Boolean(env.AI),
       grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)),
     };
     const order = providerOrder(message, env).filter((provider) => available[provider]);
     if (order.length === 0) {
-      return json({ error: "No AI provider is configured. Configure a direct Gemini or Groq API, or explicitly enable an optional fallback provider." }, 503);
+      return json({ error: "No AI provider is configured. Configure Gemini or Groq, or explicitly enable OpenAI, Workers AI, or Grok." }, 503);
     }
 
     // Brain plans at most four sequential registered-tool steps. The router
@@ -2483,6 +2555,6 @@ export default {
       }
     }
 
-    return json({ error: "All configured free AI providers are temporarily unavailable.", details: failures }, 502);
+    return json({ error: "All configured AI providers are temporarily unavailable.", details: failures }, 502);
   },
 };

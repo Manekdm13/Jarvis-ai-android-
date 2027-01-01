@@ -440,6 +440,217 @@ test("Groq provider is called through its OpenAI-compatible chat endpoint", asyn
   } finally { globalThis.fetch = original; }
 });
 
+test("OpenAI Responses API is an explicit opt-in provider and keeps its key server-side", async () => {
+  const original = globalThis.fetch;
+  let call;
+  globalThis.fetch = async (url, init) => {
+    call = {
+      url: String(url),
+      headers: new Headers(init?.headers),
+      body: JSON.parse(String(init?.body || "{}")),
+    };
+    return response({
+      id: "resp_openai_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output: [{
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "OpenAI direct reply" }],
+      }],
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({ message: "hello" }), env({
+      JARVIS_AI_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(data.reply, "OpenAI direct reply");
+    assert.equal(call.url, "https://api.openai.com/v1/responses");
+    assert.equal(call.headers.get("Authorization"), "Bearer test-openai-secret");
+    assert.equal(call.body.model, "gpt-6.2-sol");
+    assert.equal(call.body.store, false);
+    assert.equal(call.body.input[0].role, "system");
+    assert.equal(call.body.input[1].role, "user");
+    assert.equal(JSON.stringify(data).includes("test-openai-secret"), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("routine chat tries free-first providers before optional OpenAI", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async url => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("generativelanguage.googleapis.com")) return response({ error: { message: "Gemini unavailable" } }, 503);
+    if (target.includes("api.groq.com")) return response({ error: { message: "Groq unavailable" } }, 503);
+    return response({
+      id: "resp_openai_fallback_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output_text: "OpenAI fallback reply",
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({ message: "hello" }), env({
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(data.reply, "OpenAI fallback reply");
+    assert.deepEqual(calls, [
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      "https://api.groq.com/openai/v1/chat/completions",
+      "https://api.openai.com/v1/responses",
+    ]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("OpenAI is the independent council chair for complex tasks when explicitly enabled", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    const body = JSON.parse(String(init?.body || "{}"));
+    calls.push({ target, body });
+    if (target.includes("generativelanguage.googleapis.com")) {
+      return response({
+        model: "gemini-test",
+        status: "completed",
+        steps: [{ type: "model_output", content: [{ text: "Gemini independent assessment." }] }],
+      });
+    }
+    if (target.includes("api.groq.com")) {
+      return response({
+        model: "groq-test",
+        choices: [{ message: { content: "Groq independent assessment." } }],
+      });
+    }
+    return response({
+      id: "resp_openai_council_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output_text: "OpenAI council synthesis with disagreements and risks.",
+    });
+  };
+  try {
+    const message = "Please compare these three architectural approaches, identify trade-offs, risks, and recommend a robust implementation plan for JARVIS across the Android application and cloud gateway.";
+    const res = await gatewayFetch(request({ message }), env({
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.strategy, "llm-council");
+    assert.equal(data.provider, "openai");
+    assert.match(data.reply, /OpenAI council synthesis/);
+    assert.equal(calls.length, 3);
+    const openaiCall = calls.find(call => call.target === "https://api.openai.com/v1/responses");
+    assert.ok(openaiCall);
+    assert.equal(openaiCall.body.store, false);
+    assert.equal(JSON.stringify(data).includes("test-openai-secret"), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("OpenAI patch mode requests strict structured output", async () => {
+  const original = globalThis.fetch;
+  let capturedBody;
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body || "{}"));
+    return response({
+      id: "resp_openai_patch_test",
+      model: "gpt-6.2-sol",
+      status: "completed",
+      output_text: JSON.stringify({ summary: "Safe patch", patch: "diff --git a/example b/example" }),
+    });
+  };
+  try {
+    const res = await gatewayFetch(request({
+      message: "Prepare a small verified patch",
+      outputFormat: "jarvis_patch_v1",
+    }), env({
+      JARVIS_AI_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      OPENAI_API_KEY: "test-openai-secret",
+      OPENAI_ENABLED: "true",
+      WORKERS_AI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      AI: undefined,
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.provider, "openai");
+    assert.equal(JSON.parse(data.reply).summary, "Safe patch");
+    assert.equal(capturedBody.text.format.type, "json_schema");
+    assert.equal(capturedBody.text.format.name, "jarvis_patch_v1");
+    assert.equal(capturedBody.text.format.strict, true);
+    assert.equal(capturedBody.store, false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("OpenAI remains disabled when its API key exists but explicit opt-in is false", async () => {
+  const original = globalThis.fetch;
+  let providerCalls = 0;
+  let aiCalls = 0;
+  globalThis.fetch = async () => {
+    providerCalls++;
+    throw new Error("No paid provider should be called");
+  };
+  try {
+    const res = await gatewayFetch(request({ message: "hello" }), env({
+      JARVIS_AI_KEY: undefined,
+      GROQ_API_KEY: undefined,
+      OPENAI_API_KEY: "configured-but-disabled",
+      OPENAI_ENABLED: "false",
+      GROK_ENABLED: "false",
+      WORKERS_AI_ENABLED: "false",
+      AI: { run: async () => { aiCalls++; return { response: "must not run" }; } },
+    }));
+    const data = await res.json();
+    assert.equal(res.status, 503);
+    assert.match(data.error, /No AI provider is configured/);
+    assert.equal(providerCalls, 0);
+    assert.equal(aiCalls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("health reports OpenAI configuration without exposing its key", async () => {
+  const secret = "private-openai-secret";
+  const res = await gatewayFetch(new Request("https://jarvis.example/health"), env({
+    OPENAI_API_KEY: secret,
+    OPENAI_ENABLED: "true",
+  }));
+  const data = await res.json();
+  assert.equal(data.providers.openai, true);
+  assert.equal(JSON.stringify(data).includes(secret), false);
+});
+
 test("Grok Responses API is used as a final provider fallback when configured", async () => {
   const original = globalThis.fetch;
   const calls = [];
