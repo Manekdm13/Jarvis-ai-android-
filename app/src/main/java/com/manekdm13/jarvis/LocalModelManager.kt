@@ -76,9 +76,11 @@ internal class LocalModelManager(context: Context) {
                         MODEL_SIZE_BYTES
                     )
                     val requiredBytes = MODEL_SIZE_BYTES - requestedOffset + MINIMUM_DOWNLOAD_HEADROOM_BYTES
-                    check(availableBytes() >= requiredBytes) {
+                    if (availableBytes() < requiredBytes) {
                         val requiredMiB = (requiredBytes + 1024 * 1024 - 1) / (1024 * 1024)
-                        "JARVIS needs at least $requiredMiB MiB of free internal storage to continue the offline model download."
+                        throw java.io.IOException(
+                            "JARVIS needs at least $requiredMiB MiB of free internal storage to continue the offline model download."
+                        )
                     }
                     connection = openModelConnection(MODEL_URL, requestedOffset)
                     if (SystemClock.elapsedRealtime() >= downloadDeadline) {
@@ -215,7 +217,13 @@ internal class LocalModelManager(context: Context) {
             }
             val connection = AiNetworkConnections.registry.open(
                 connectionFactory = { current.openConnection() as HttpURLConnection },
-                ensureAllowed = { requireOnlineAiEnabled() },
+                ensureAllowed = {
+                    try {
+                        requireOnlineAiEnabled()
+                    } catch (error: IllegalStateException) {
+                        throw java.io.IOException("Model download paused because online AI is disabled.", error)
+                    }
+                },
                 configure = { raw ->
                     raw.apply {
                         instanceFollowRedirects = false
