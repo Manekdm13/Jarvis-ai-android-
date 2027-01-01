@@ -632,6 +632,7 @@ private fun JarvisApp(
     var webAgentStatus by remember { mutableStateOf("") }
     var isRunningWebAgent by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf("chat") }
     val sectionHubScrollState = rememberScrollState()
     LaunchedEffect(selectedTab) {
@@ -1855,10 +1856,37 @@ private fun JarvisApp(
                                 style = MaterialTheme.typography.bodySmall
                             )
                             OutlinedButton(
-                                onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } },
+                                onClick = { showAccessibilityDisclosure = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
-                            ) { Text(if (JarvisAccessibilityService.isRunning()) "Accessibility service connected ✓" else "Enable screen control & reading") }
+                            ) { Text(if (JarvisAccessibilityService.isRunning()) "Review screen-access disclosure" else "Review & enable screen access") }
+                            if (showAccessibilityDisclosure) {
+                                AlertDialog(
+                                    onDismissRequest = { showAccessibilityDisclosure = false },
+                                    title = { Text("Before enabling JARVIS screen access") },
+                                    text = {
+                                        Text(
+                                            "JARVIS uses Android Accessibility only for actions you directly request, such as reading visible screen text, scrolling, going back, or entering exact text after a separate approval. It does not use this service to autonomously plan or execute screen actions. " +
+                                                "Visible screen text can contain sensitive information and may be included in the current conversation. If Online AI mode is enabled, conversation content may be sent to your configured AI provider; Offline-only mode blocks JARVIS-owned network AI. " +
+                                                "Password fields are excluded from screen reading and text entry. You can disable this service at any time in Android Settings. " +
+                                                "JARVIS is a general-purpose assistant, not an accessibility tool whose primary purpose is disability support."
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            showAccessibilityDisclosure = false
+                                            runCatching {
+                                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                            }.onFailure { error ->
+                                                gatewayTestStatus = "Could not open Android Accessibility settings: " + (error.message ?: "unknown error")
+                                            }
+                                        }) { Text("Continue to Android settings") }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showAccessibilityDisclosure = false }) { Text("Cancel") }
+                                    }
+                                )
+                            }
                             OutlinedButton(
                                 onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } },
                                 modifier = Modifier.fillMaxWidth(),
