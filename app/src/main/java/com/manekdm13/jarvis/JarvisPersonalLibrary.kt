@@ -255,12 +255,9 @@ object JarvisPersonalLibrary {
                 val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
                 while (cursor.moveToNext() && matches.size < 50) {
                     val name = cursor.getString(nameCol).orEmpty()
-                    if (name.contains(query, true)) {
-                        matches += Triple(
-                            cursor.getString(idCol),
-                            cursor.getString(mimeCol).orEmpty(),
-                            name
-                        )
+                    val mime = cursor.getString(mimeCol).orEmpty()
+                    if (mime != DocumentsContract.Document.MIME_TYPE_DIR && name.contains(query, true)) {
+                        matches += Triple(cursor.getString(idCol), mime, name)
                     }
                 }
             }
@@ -305,12 +302,9 @@ object JarvisPersonalLibrary {
                 val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
                 while (cursor.moveToNext() && matches.size < 50) {
                     val name = cursor.getString(nameCol).orEmpty()
-                    if (name.contains(query, true)) {
-                        matches += Triple(
-                            cursor.getString(idCol),
-                            cursor.getString(mimeCol).orEmpty(),
-                            name
-                        )
+                    val mime = cursor.getString(mimeCol).orEmpty()
+                    if (mime != DocumentsContract.Document.MIME_TYPE_DIR && name.contains(query, true)) {
+                        matches += Triple(cursor.getString(idCol), mime, name)
                     }
                 }
             }
