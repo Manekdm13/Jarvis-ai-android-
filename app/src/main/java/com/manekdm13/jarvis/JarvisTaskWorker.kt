@@ -79,7 +79,7 @@ internal class JarvisTaskWorker(
             )
             return@withContext Result.failure()
         }
-        val gatewayUrl = settings.getString("ai_gateway_url", null).orEmpty()
+        val gatewayUrl = runCatching { settings.readStringOrThrow("ai_gateway_url") }.getOrNull().orEmpty()
         if (gatewayUrl.isBlank()) {
             engine.finishIfInProgress(taskId, JarvisTaskStatus.FAILED, "Configure the AI gateway URL.", leaseToken)
             return@withContext Result.failure()

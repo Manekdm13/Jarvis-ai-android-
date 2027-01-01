@@ -11,6 +11,28 @@ import java.util.UUID
 
 class SecureTokenStoreTest {
     @Test
+    fun malformedTokenPreferenceTypeIsPreservedAndCannotBeOverwritten() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferencesName = "jarvis_secure_token_type_test_" + UUID.randomUUID()
+        val keyAlias = "jarvis_secure_token_type_test_" + UUID.randomUUID().toString().replace("-", "")
+        val preferences = context.getSharedPreferences(preferencesName, 0)
+        try {
+            assertTrue(preferences.edit().putInt("gateway_token", 42).commit())
+            assertThrows(IllegalStateException::class.java) {
+                SecureTokenStore.load(context, preferencesName, keyAlias)
+            }
+            assertThrows(IllegalStateException::class.java) {
+                SecureTokenStore.save(context, "replacement-token", preferencesName, keyAlias)
+            }
+            assertEquals(42, preferences.all["gateway_token"])
+            assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(keyAlias))
+        } finally {
+            preferences.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+        }
+    }
+
+    @Test
     fun missingKeystoreKeyNeverSilentlyReplacesSavedGatewayToken() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferencesName = "jarvis_secure_token_test_" + UUID.randomUUID()

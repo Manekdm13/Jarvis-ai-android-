@@ -32,9 +32,8 @@ internal class ConversationMemory(
 
     fun load(): List<String> {
         loadError = null
-        val encoded = preferences.getString(CIPHERTEXT_KEY, null) ?: return emptyList()
-
         return try {
+            val encoded = preferences.readStringOrThrow(CIPHERTEXT_KEY) ?: return emptyList()
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
             require(packed.size > IV_LENGTH) { "Stored conversation is incomplete" }
 
@@ -51,7 +50,7 @@ internal class ConversationMemory(
         } catch (error: Exception) {
             // Preserve ciphertext: a missing Keystore key or damaged record must never
             // silently erase the only stored copy of the user's conversation history.
-            loadError = "Conversation history could not be decrypted. Stored data was preserved."
+            loadError = "Conversation history could not be read or decrypted. Stored data was preserved."
             emptyList()
         }
     }

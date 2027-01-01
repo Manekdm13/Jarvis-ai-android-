@@ -34,16 +34,30 @@ data class JarvisTask(
  * Keystore-encrypted durable task ledger.
  * WorkManager stores only an opaque task ID; goals and results remain encrypted here.
  */
-class JarvisTaskEngine(context: Context) {
+class JarvisTaskEngine(
+    context: Context,
+    preferencesName: String = PREFERENCES_NAME,
+    private val keyAlias: String = KEY_ALIAS,
+) {
     var loadError: String? = null
         private set
 
-    private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = (context.applicationContext ?: context)
+        .getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
     fun load(): List<JarvisTask> = synchronized(CLAIM_LOCK) {
-        val encrypted = preferences.getString(KEY_CIPHERTEXT, null)
         loadError = null
-        if (!encrypted.isNullOrBlank()) {
+        val encrypted = try {
+            preferences.readStringOrThrow(KEY_CIPHERTEXT)
+        } catch (_: Exception) {
+            loadError = "The encrypted task ledger preference has an invalid type. Stored data was preserved."
+            return@synchronized emptyList()
+        }
+        if (encrypted != null) {
+            if (encrypted.isBlank()) {
+                loadError = "The encrypted task ledger is empty or malformed. Stored data was preserved."
+                return@synchronized emptyList()
+            }
             return@synchronized try {
                 decode(decrypt(encrypted))
             } catch (_: Exception) {
@@ -53,7 +67,12 @@ class JarvisTaskEngine(context: Context) {
         }
 
         // Migrate legacy data only after successful decode and encrypted persistence.
-        val legacy = preferences.getString(KEY_LEGACY_TASKS, null) ?: return@synchronized emptyList()
+        val legacy = try {
+            preferences.readStringOrThrow(KEY_LEGACY_TASKS)
+        } catch (_: Exception) {
+            loadError = "The legacy task ledger preference has an invalid type. Original data was preserved."
+            return@synchronized emptyList()
+        } ?: return@synchronized emptyList()
         val migrated = try {
             decode(legacy)
         } catch (_: Exception) {
@@ -352,18 +371,18 @@ class JarvisTaskEngine(context: Context) {
         val iv = packed.copyOfRange(0, IV_LENGTH)
         val ciphertext = packed.copyOfRange(IV_LENGTH, packed.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, JarvisAndroidKeystore.requireExistingAesKey(KEY_ALIAS), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        cipher.init(Cipher.DECRYPT_MODE, JarvisAndroidKeystore.requireExistingAesKey(keyAlias), GCMParameterSpec(TAG_LENGTH_BITS, iv))
         return String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
     }
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        val existing = keyStore.getKey(keyAlias, null) as? SecretKey
         if (existing != null) return existing
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

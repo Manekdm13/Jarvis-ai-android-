@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertNull
+import org.junit.After
 import org.junit.Test
 import java.security.KeyStore
 import java.util.UUID
@@ -14,26 +16,53 @@ import java.util.UUID
 class VoiceEventInboxTest {
     private val context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val preferencesName = "jarvis_voice_inbox_test_" + UUID.randomUUID()
+    private val keyAlias = "jarvis_voice_inbox_test_" + UUID.randomUUID().toString().replace("-", "")
+
+    private fun inbox() = VoiceEventInbox(context, preferencesName, keyAlias)
+
+    @After
+    fun cleanIsolatedInbox() {
+        context.getSharedPreferences(preferencesName, 0).edit().clear().commit()
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+    }
 
     @Test
     fun transcriptSurvivesFreshInstanceUntilAcknowledged() {
-        val inbox = VoiceEventInbox(context)
+        val inbox = inbox()
         val transcript = "durable voice inbox test ${System.currentTimeMillis()}"
         val queued = inbox.enqueueTranscript(transcript)
         assertNotNull("Transcript should be persisted", queued)
         val event = requireNotNull(queued)
 
-        val recovered = VoiceEventInbox(context).pending().firstOrNull { it.id == event.id }
+        val recovered = inbox().pending().firstOrNull { it.id == event.id }
         assertNotNull("Fresh inbox instance must recover the pending transcript", recovered)
         assertEquals(transcript, recovered?.transcript)
-        assertTrue("Acknowledgement should remove the delivered event", VoiceEventInbox(context).acknowledge(event.id))
+        assertTrue("Acknowledgement should remove the delivered event", inbox().acknowledge(event.id))
         assertFalse("Acknowledged event must not be delivered again",
-            VoiceEventInbox(context).pending().any { it.id == event.id })
+            inbox().pending().any { it.id == event.id })
+    }
+
+    @Test
+    fun fullInboxCanBeDrainedAndAcceptsNewTranscriptsAfterReload() {
+        val store = inbox()
+        val events = (1..100).map { index ->
+            requireNotNull(store.enqueueTranscript("capacity test transcript $index"))
+        }
+        assertNull("The bounded inbox must reject the 101st pending transcript",
+            store.enqueueTranscript("overflow transcript"))
+        assertNotNull(store.loadError)
+
+        assertTrue("Acknowledgement must work after a capacity warning",
+            store.acknowledge(events.first().id))
+        assertNull("A successful reload should clear the transient full status", store.loadError)
+        assertNotNull("A newly available slot should accept a transcript",
+            store.enqueueTranscript("transcript after draining"))
     }
 
     @Test
     fun blankTranscriptIsNotQueued() {
-        assertEquals(null, VoiceEventInbox(context).enqueueTranscript("   "))
+        assertEquals(null, inbox().enqueueTranscript("   "))
     }
     @Test
     fun missingKeystoreKeyPreservesPendingTranscriptCiphertext() {
