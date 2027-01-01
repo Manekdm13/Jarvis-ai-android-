@@ -55,6 +55,28 @@ class JarvisEncryptedPreferencesTest {
     }
 
     @Test
+    fun wrongTypedPreferenceIsPreservedAndCannotBeReplaced() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "jarvis_wrong_type_test_" + UUID.randomUUID()
+        val alias = "jarvis_wrong_type_test_" + UUID.randomUUID().toString().replace("-", "")
+        val preferences = context.getSharedPreferences(name, 0)
+        try {
+            assertTrue(preferences.edit().putInt("mission_payload", 23).commit())
+            val store = JarvisEncryptedPreferences(context, name, alias)
+            assertThrows(IllegalStateException::class.java) {
+                store.getString("mission_payload", null)
+            }
+            assertFalse("A malformed value must not be replaced by an encrypted string",
+                store.putStrings(mapOf("mission_payload" to "replacement")))
+            assertEquals(23, preferences.all["mission_payload"])
+            assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
+        } finally {
+            preferences.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+        }
+    }
+
+    @Test
     fun legacyMigrationCannotCreateReplacementKeyBesideExistingCiphertext() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "jarvis_mixed_legacy_test_" + UUID.randomUUID()
