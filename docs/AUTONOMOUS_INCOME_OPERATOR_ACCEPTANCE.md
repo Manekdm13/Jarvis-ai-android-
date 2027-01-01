@@ -10,7 +10,7 @@ This is an acceptance target, not a claim that the current build can do it.
 
 The income branch has public multi-channel discovery and same-provider official-source reading. The Worker also contains a limited PeoplePerHour v3 adapter for project search/detail reads, proposal preparation/submission, WorkStream reads, CSV attachment delivery, invoice creation/read-back and platform balance/earnings reads. These tools remain unqualified until live credentials, allowed scopes, owner identity and real postconditions are independently attested. The app does not currently have a provider-supported payout/withdrawal adapter, verified payout-destination flow, Fiverr official API adapter, or Android app-install action. Invoice totals and platform balances are not evidence of cleared or received funds.
 
-The Android manifest declares `REQUEST_INSTALL_PACKAGES`, but a permission declaration is not an installer implementation. Android still requires the user to allow installs from the particular source and the system package-installer confirmation.
+JARVIS must not request `REQUEST_INSTALL_PACKAGES` for its own updates or general assistant functionality. Google Play prohibits self-updating outside the Play Store update mechanism; owner-managed test APKs must be downloaded manually and installed through Android's system UI.
 
 ## Required capabilities
 
