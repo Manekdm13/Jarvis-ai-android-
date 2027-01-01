@@ -2,6 +2,7 @@ package com.manekdm13.jarvis
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,6 +15,37 @@ class LocalModelDownloadResumePolicyTest {
         assertEquals(128L, LocalModelDownloadResumePolicy.resumeOffset(128L, total))
         assertEquals(0L, LocalModelDownloadResumePolicy.resumeOffset(total, total))
         assertEquals(0L, LocalModelDownloadResumePolicy.resumeOffset(total + 1L, total))
+    }
+
+    @Test fun fullResponseRestartsAndPartialResponseResumesAtRequestedOffset() {
+        assertEquals(
+            0L,
+            LocalModelDownloadResumePolicy.writeOffset(
+                java.net.HttpURLConnection.HTTP_OK, 0L, total
+            )
+        )
+        assertEquals(
+            128L,
+            LocalModelDownloadResumePolicy.writeOffset(
+                java.net.HttpURLConnection.HTTP_PARTIAL, 128L, total
+            )
+        )
+        // A server that ignores Range returns the full artifact; the caller truncates
+        // the old prefix and writes this response from byte zero.
+        assertEquals(
+            0L,
+            LocalModelDownloadResumePolicy.writeOffset(
+                java.net.HttpURLConnection.HTTP_OK, 128L, total
+            )
+        )
+        assertNull(
+            LocalModelDownloadResumePolicy.writeOffset(
+                java.net.HttpURLConnection.HTTP_PARTIAL, 0L, total
+            )
+        )
+        assertNull(
+            LocalModelDownloadResumePolicy.writeOffset(404, 128L, total)
+        )
     }
 
     @Test fun acceptsOnlyExactRangeFromPartialOffsetThroughPinnedEnd() {
