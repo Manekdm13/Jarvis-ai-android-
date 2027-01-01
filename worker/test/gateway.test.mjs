@@ -514,7 +514,7 @@ test("routine chat tries free-first providers before optional OpenAI", async () 
     assert.equal(data.provider, "openai");
     assert.equal(data.reply, "OpenAI fallback reply");
     assert.deepEqual(calls, [
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
       "https://api.groq.com/openai/v1/chat/completions",
       "https://api.openai.com/v1/responses",
     ]);
