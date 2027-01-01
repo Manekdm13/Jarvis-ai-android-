@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import java.net.URI
 
 class LocalModelManagerSecurityTest {
@@ -60,7 +61,7 @@ class LocalModelManagerSecurityTest {
     }
 
     @Test fun atomicPromotionReplacesOnlyAfterACompleteTemporaryArtifactExists() {
-        val directory = createTempDir(prefix = "jarvis-model-promotion-")
+        val directory = Files.createTempDirectory("jarvis-model-promotion-").toFile()
         val temporary = File(directory, "model.part")
         val destination = File(directory, "model.litertlm")
         try {
@@ -77,8 +78,8 @@ class LocalModelManagerSecurityTest {
     }
 
     @Test fun atomicPromotionRejectsFilesOutsideThePrivateModelDirectory() {
-        val sourceDirectory = createTempDir(prefix = "jarvis-model-source-")
-        val destinationDirectory = createTempDir(prefix = "jarvis-model-destination-")
+        val sourceDirectory = Files.createTempDirectory("jarvis-model-source-").toFile()
+        val destinationDirectory = Files.createTempDirectory("jarvis-model-destination-").toFile()
         val temporary = File(sourceDirectory, "model.part")
         val destination = File(destinationDirectory, "model.litertlm")
         try {
