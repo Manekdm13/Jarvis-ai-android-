@@ -10,26 +10,22 @@ import java.util.Locale
 /** Short in-memory notification digest. Notification text is not persisted by this service. */
 class JarvisNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (!hasDisclosureConsent()) {
-            synchronized(lock) { recent.clear() }
-            return
-        }
         val item = sbn ?: return
-        val extras = item.notification.extras
-        val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty().take(256)
-        val text = (
-            extras.getCharSequence("android.bigText")?.toString()?.trim()
-                ?.takeIf { it.isNotBlank() }
-                ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
-            ).take(2_000)
-        if (title.isBlank() && text.isBlank()) return
         synchronized(lock) {
-            // Recheck under the same lock used by digest/withdrawal so a notification
-            // racing with consent withdrawal cannot repopulate the in-memory buffer.
-            if (!hasDisclosureConsent()) {
+            // Check consent before reading notification text, and keep extraction +
+            // insertion serialized with withdrawal so no content crosses the gate.
+            if (!hasDisclosureConsentLocked(this)) {
                 recent.clear()
                 return@synchronized
             }
+            val extras = item.notification.extras
+            val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty().take(256)
+            val text = (
+                extras.getCharSequence("android.bigText")?.toString()?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
+                ).take(2_000)
+            if (title.isBlank() && text.isBlank()) return@synchronized
             recent.removeAll { it.key == item.key }
             recent.add(0, Notice(item.key, item.packageName, title, text, item.postTime))
             while (recent.size > 30) recent.removeAt(recent.lastIndex)
@@ -45,11 +41,6 @@ class JarvisNotificationListener : NotificationListenerService() {
         super.onDestroy()
     }
 
-    private fun hasDisclosureConsent(): Boolean = runCatching {
-        getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-            .getBoolean(CONSENT_PREFERENCE_KEY, false)
-    }.getOrDefault(false)
-
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn ?: return
         synchronized(lock) { recent.removeAll { it.key == sbn.key } }
@@ -60,23 +51,35 @@ class JarvisNotificationListener : NotificationListenerService() {
         private val recent = mutableListOf<Notice>()
         internal const val CONSENT_PREFERENCE_KEY = "notification_access_disclosure_v1_accepted"
 
-        fun digest(context: Context): String {
-            val accepted = runCatching {
+        fun setDisclosureConsent(context: Context, accepted: Boolean): Boolean = synchronized(lock) {
+            val saved = runCatching {
                 context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-                    .getBoolean(CONSENT_PREFERENCE_KEY, false)
+                    .edit()
+                    .putBoolean(CONSENT_PREFERENCE_KEY, accepted)
+                    .commit()
             }.getOrDefault(false)
-            if (!accepted) {
-                synchronized(lock) { recent.clear() }
-                return "Review and accept the notification-access disclosure before reading notifications."
+            // Consent changes invalidate every notification collected under the previous state.
+            // Clear even when persistence fails so this process fails closed.
+            recent.clear()
+            saved
+        }
+
+        private fun hasDisclosureConsentLocked(context: Context): Boolean = runCatching {
+            context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+                .getBoolean(CONSENT_PREFERENCE_KEY, false)
+        }.getOrDefault(false)
+
+        fun digest(context: Context): String = synchronized(lock) {
+            if (!hasDisclosureConsentLocked(context)) {
+                recent.clear()
+                return@synchronized "Review and accept the notification-access disclosure before reading notifications."
             }
-            return synchronized(lock) {
             if (recent.isEmpty()) return@synchronized "No notifications observed since notification access was enabled."
             val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
             recent.take(20).joinToString("\n\n") {
                 val app = it.packageName.substringAfterLast('.')
                 val heading = it.title.ifBlank { app }
                 "[$app • ${clock.format(Date(it.time))}] $heading\n${it.text}".take(900)
-            }
             }
         }
     }

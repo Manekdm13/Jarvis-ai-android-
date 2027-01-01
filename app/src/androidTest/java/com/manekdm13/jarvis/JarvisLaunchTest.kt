@@ -514,6 +514,26 @@ class JarvisLaunchTest {
 
 
     @Test
+    fun withdrawingNotificationConsentAtomicallyClearsAndBlocksDigest() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        val key = JarvisNotificationListener.CONSENT_PREFERENCE_KEY
+        try {
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, true))
+            assertTrue(preferences.getBoolean(key, false))
+            assertTrue(JarvisNotificationListener.setDisclosureConsent(context, false))
+            assertFalse(preferences.getBoolean(key, true))
+            assertTrue(
+                JarvisNotificationListener.digest(context).startsWith(
+                    "Review and accept the notification-access disclosure"
+                )
+            )
+        } finally {
+            JarvisNotificationListener.setDisclosureConsent(context, false)
+        }
+    }
+
+    @Test
     fun notificationReadingFailsClosedWhenConsentPreferenceIsCorrupted() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
