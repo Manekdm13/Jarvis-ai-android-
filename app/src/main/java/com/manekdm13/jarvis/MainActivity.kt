@@ -2748,6 +2748,8 @@ internal fun resolvePhoneAction(
         }
         val appIntent = knownIntent ?: context.packageManager.getLaunchIntentForPackage(packageName)
             ?: return null to "Android could not launch '$requested' on this device."
+        // Restrict implicit launcher intents to the package resolved from the owner's request.
+        appIntent.setPackage(packageName)
         val appLabel = launchableApps.firstOrNull { it.packageName == packageName }?.label ?: requested
         return approval(
             "Open $appLabel",
