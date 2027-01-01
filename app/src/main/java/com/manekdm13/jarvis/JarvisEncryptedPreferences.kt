@@ -20,7 +20,7 @@ internal class JarvisEncryptedPreferences(
     private val preferencesName: String,
     private val keyAlias: String,
 ) {
-    private val preferences = context.applicationContext.getSharedPreferences(
+    private val preferences = (context.applicationContext ?: context).getSharedPreferences(
         preferencesName, Context.MODE_PRIVATE
     )
 
@@ -29,6 +29,9 @@ internal class JarvisEncryptedPreferences(
     }
 
     fun getString(key: String, defaultValue: String?): String? = synchronized(preferences) {
+        // Read from the typed snapshot instead of SharedPreferences.getString(), which
+        // throws an unhelpful ClassCastException when a damaged/migrated entry has a
+        // different primitive type. Preserve the original value and fail closed.
         val raw = preferences.all[key] ?: return@synchronized defaultValue
         val stored = raw as? String
             ?: throw IllegalStateException(
@@ -37,6 +40,8 @@ internal class JarvisEncryptedPreferences(
         if (stored.startsWith(PREFIX)) {
             return@synchronized decrypt(key, stored.removePrefix(PREFIX))
         }
+        // Never create a replacement key while any ciphertext is still protected by
+        // the missing key. That would permanently strand the older encrypted values.
         if (preferences.all.values.any { it is String && it.startsWith(PREFIX) }) {
             getExistingKey()
         }
@@ -49,13 +54,12 @@ internal class JarvisEncryptedPreferences(
 
     fun putStrings(values: Map<String, String>): Boolean = synchronized(preferences) {
         if (values.isEmpty()) return@synchronized true
-        values.keys.forEach { key -> require(key.isNotBlank()) }
-        val hasEncryptedValues = preferences.all.values.any {
-            it is String && it.startsWith(PREFIX)
-        }
-        if (hasEncryptedValues) getExistingKey()
-        values.keys.forEach { key ->
-            if (preferences.contains(key)) getString(key, null)
+        try {
+            values.keys.forEach { require(it.isNotBlank()) }
+            if (preferences.all.values.any { it is String && it.startsWith(PREFIX) }) getExistingKey()
+            values.keys.filter(preferences::contains).forEach { key -> getString(key, null) }
+        } catch (_: Exception) {
+            return@synchronized false
         }
         val editor = preferences.edit()
         values.forEach { (key, value) ->
@@ -64,28 +68,36 @@ internal class JarvisEncryptedPreferences(
         editor.commit()
     }
 
-    fun allStringEntries(): Map<String, String> {
-        return preferences.all.keys.mapNotNull { key ->
+    fun allStringEntries(): Map<String, String> = synchronized(preferences) {
+        preferences.all.keys.mapNotNull { key ->
             getString(key, null)?.let { key to it }
         }.toMap()
     }
 
     private fun migrateLegacyPlaintext() = synchronized(preferences) {
-        val snapshot = preferences.all
-        val legacy = snapshot.entries.mapNotNull { entry ->
+        val entries = preferences.all
+        val hasEncryptedValues = entries.values.any { it is String && it.startsWith(PREFIX) }
+        if (hasEncryptedValues && runCatching { getExistingKey() }.isFailure) return@synchronized
+        val legacy = entries.entries.mapNotNull { entry ->
             val value = entry.value as? String ?: return@mapNotNull null
             if (value.startsWith(PREFIX)) null else entry.key to value
         }
         if (legacy.isEmpty()) return@synchronized
-        if (snapshot.values.any { it is String && it.startsWith(PREFIX) }) getExistingKey()
-        val editor = preferences.edit()
-        legacy.forEach { (key, value) -> editor.putString(key, PREFIX + encrypt(key, value)) }
-        check(editor.commit()) { "Could not securely migrate existing device-dispatch preferences." }
+        try {
+            val editor = preferences.edit()
+            legacy.forEach { (key, value) -> editor.putString(key, PREFIX + encrypt(key, value)) }
+            check(editor.commit()) { "Could not securely migrate existing device-dispatch preferences." }
+        } catch (_: Exception) {
+            // Keep every original plaintext/ciphertext entry intact. A later read
+            // reports the error; construction must not crash the whole settings UI.
+        }
     }
 
     private fun encrypt(key: String, value: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val hasExistingEncryptedValues = preferences.all.values.any { it is String && it.startsWith(PREFIX) }
+        val encryptionKey = if (hasExistingEncryptedValues) getExistingKey() else getOrCreateKey()
+        cipher.init(Cipher.ENCRYPT_MODE, encryptionKey)
         cipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
         val encrypted = cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
         return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)

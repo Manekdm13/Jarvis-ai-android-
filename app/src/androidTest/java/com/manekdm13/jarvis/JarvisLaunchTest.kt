@@ -16,6 +16,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.security.KeyStore
+import java.util.UUID
 
 class JarvisLaunchTest {
     @get:Rule
@@ -44,7 +46,10 @@ class JarvisLaunchTest {
         composeRule.onNodeWithText("⚙ Settings").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("AI gateway URL").assertIsDisplayed()
-        composeRule.onNodeWithText("Private gateway token").assertDoesNotExist()
+        assertTrue(
+            "A private gateway token must never be rendered in the settings UI",
+            composeRule.onAllNodesWithText("Private gateway token").fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNodeWithText("Test gateway connection").assertIsDisplayed()
     }
 
@@ -121,34 +126,46 @@ class JarvisLaunchTest {
 
     @Test
     fun personalProfileIsOptInEncryptedAndClearable() {
-        // Use the instrumentation package's private preferences so this test never
-        // reads, overwrites, or clears the owner's real JARVIS profile.
-        val testContext = InstrumentationRegistry.getInstrumentation().context
-        val profileMemory = UserProfileMemory(testContext)
-        val preferences = testContext.getSharedPreferences(
-            "jarvis_private_profile",
-            Context.MODE_PRIVATE
-        )
+        // Use unique target-app storage rather than Instrumentation's context:
+        // some emulator contexts have no applicationContext and report failed commits.
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferencesName = "jarvis_private_profile_test_" + UUID.randomUUID()
+        val keyAlias = "jarvis_profile_test_" + UUID.randomUUID().toString().replace("-", "")
+        val profileMemory = UserProfileMemory(testContext, preferencesName, keyAlias)
+        val preferences = testContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
+        try {
+            assertEquals("No personal profile is bundled or prefilled", "", profileMemory.load())
+            assertEquals("An unsaved profile must not be sent to online AI", "", profileMemory.loadSaved())
 
-        // apply() updates the in-memory preferences synchronously. Do not assert
-        // the asynchronous disk-write result: some emulator images report false
-        // here even though the isolated preferences are correctly cleared.
-        preferences.edit().clear().apply()
-        val suggestedProfile = profileMemory.load()
-        assertTrue("The editable suggestion should be available", suggestedProfile.isNotBlank())
-        assertEquals("An unsaved suggestion must not be sent to online AI", "", profileMemory.loadSaved())
+            val privateText = "JARVIS profile encryption test"
+            profileMemory.save(privateText)
+            assertEquals(privateText, profileMemory.loadSaved())
 
-        val privateText = "JARVIS profile encryption test"
-        profileMemory.save(privateText)
-        assertEquals(privateText, profileMemory.loadSaved())
+            val storedCiphertext = assertNotNullAndGet(
+                preferences.getString("profile_ciphertext", null)
+            )
+            assertFalse("Profile plaintext must not be stored in preferences", storedCiphertext.contains(privateText))
 
-        val storedCiphertext = assertNotNullAndGet(
-            preferences.getString("profile_ciphertext", null)
-        )
-        assertFalse("Profile plaintext must not be stored in preferences", storedCiphertext.contains(privateText))
+            profileMemory.clear()
+            assertEquals("Clearing must disable profile context", "", profileMemory.loadSaved())
 
-        profileMemory.clear()
-        assertEquals("Clearing must disable profile context", "", profileMemory.loadSaved())
+            // A corrupt profile or unavailable Keystore key must never cause silent deletion
+            // or permit a subsequent save to overwrite the only remaining ciphertext.
+            preferences.edit().putString("profile_ciphertext", "AQID").commit()
+            val damagedMemory = UserProfileMemory(testContext, preferencesName, keyAlias)
+            assertEquals("", damagedMemory.load())
+            assertNotNull("Unreadable profile must expose a recovery diagnostic", damagedMemory.loadError)
+            assertEquals("Damaged ciphertext must remain available for recovery",
+                "AQID", preferences.getString("profile_ciphertext", null))
+            val saveFailure = runCatching { damagedMemory.save("replacement profile") }.exceptionOrNull()
+            assertNotNull("A replacement must not overwrite unreadable profile data", saveFailure)
+            assertEquals("AQID", preferences.getString("profile_ciphertext", null))
+            damagedMemory.clear()
+            assertNull(damagedMemory.loadError)
+        } finally {
+            preferences.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+        }
     }
 
     @Test
@@ -418,5 +435,45 @@ class JarvisLaunchTest {
     private fun assertNotNullAndGet(value: String?): String {
         assertNotNull("Encrypted ciphertext should exist after save", value)
         return requireNotNull(value)
+    }
+
+    fun legacyLibraryFolderUriMigratesToEncryptedPreferences() {
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val legacyName = "jarvis_library_legacy_test_" + UUID.randomUUID()
+        val secureName = "jarvis_library_secure_test_" + UUID.randomUUID()
+        val keyAlias = "jarvis_library_test_" + UUID.randomUUID().toString().replace("-", "")
+        val legacy = testContext.getSharedPreferences(legacyName, Context.MODE_PRIVATE)
+        val secure = testContext.getSharedPreferences(secureName, Context.MODE_PRIVATE)
+        try {
+            legacy.edit().putString(
+                "library_tree_uri",
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+            ).commit()
+
+            val migrated = JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias)
+            assertEquals(
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
+                migrated?.toString()
+            )
+            val encrypted = assertNotNullAndGet(secure.getString("library_tree_uri", null))
+            assertTrue("Folder URI must be stored using the encrypted preference envelope",
+                encrypted.startsWith("enc:v1:"))
+            assertFalse("Legacy plaintext folder URI must be removed",
+                legacy.contains("library_tree_uri"))
+            assertEquals(migrated, JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias))
+
+            // Simulate a prior run that committed ciphertext but could not remove
+            // the legacy plaintext value; a later read must retry that cleanup.
+            legacy.edit().putString(
+                "library_tree_uri",
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+            ).commit()
+            assertEquals(migrated, JarvisPersonalLibrary.savedFolder(testContext, legacyName, secureName, keyAlias))
+            assertFalse("A retry must remove stale legacy plaintext", legacy.contains("library_tree_uri"))
+        } finally {
+            legacy.edit().clear().commit()
+            secure.edit().clear().commit()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(keyAlias)
+        }
     }
 }

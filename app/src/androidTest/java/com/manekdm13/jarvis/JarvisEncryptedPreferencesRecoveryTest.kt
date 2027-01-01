@@ -27,9 +27,10 @@ class JarvisEncryptedPreferencesRecoveryTest {
             assertThrows(IllegalStateException::class.java) {
                 restored.getString("paired_device_id", null)
             }
-            assertThrows(IllegalStateException::class.java) {
+            assertFalse(
+                "A replacement write must fail closed when existing ciphertext cannot be decrypted.",
                 restored.putStrings(mapOf("paired_device_id" to "replacement-device"))
-            }
+            )
             assertEquals(ciphertext, preferences.getString("paired_device_id", null))
             assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
         } finally {
@@ -51,8 +52,11 @@ class JarvisEncryptedPreferencesRecoveryTest {
             preferences.edit().putString("legacy", "plaintext survives").commit()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
 
+            // Construction intentionally remains non-fatal so settings can open;
+            // the first read of encrypted data must surface the missing-key error.
+            val restored = JarvisEncryptedPreferences(context, name, alias)
             assertThrows(IllegalStateException::class.java) {
-                JarvisEncryptedPreferences(context, name, alias)
+                restored.getString("current", null)
             }
             assertEquals(ciphertext, preferences.getString("current", null))
             assertEquals("plaintext survives", preferences.getString("legacy", null))

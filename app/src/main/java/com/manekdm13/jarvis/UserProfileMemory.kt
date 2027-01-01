@@ -13,26 +13,35 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Encrypted, editable user context stored only in app-private preferences.
- * The suggested profile is display-only until explicitly saved. Only saved data is sent as context.
+ * Profiles are opt-in: no personal profile is bundled or prefilled. Only saved data is sent as context.
  */
-internal class UserProfileMemory(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+internal class UserProfileMemory(
+    context: Context,
+    preferencesName: String = PREFERENCES_NAME,
+    private val keyAlias: String = KEY_ALIAS,
+) {
+    var loadError: String? = null
+        private set
+
+    private val preferences = (context.applicationContext ?: context).getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
     fun load(): String {
-        val encoded = preferences.getString(CIPHERTEXT_KEY, null)
-        if (encoded == null) {
-            return if (preferences.getBoolean(INITIALIZED_KEY, false)) "" else DEFAULT_PROFILE
-        }
-        return runCatching {
+        loadError = null
+        return try {
+            // Include the preference read in the recovery boundary: SharedPreferences
+            // throws ClassCastException if a damaged or migrated entry has the wrong type.
+            val encoded = preferences.readStringOrThrow(CIPHERTEXT_KEY) ?: return ""
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
             require(packed.size > IV_LENGTH) { "Stored profile is incomplete" }
             val iv = packed.copyOfRange(0, IV_LENGTH)
             val ciphertext = packed.copyOfRange(IV_LENGTH, packed.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, getExistingKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
             String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
-        }.getOrElse {
-            preferences.edit().remove(CIPHERTEXT_KEY).putBoolean(INITIALIZED_KEY, true).apply()
+        } catch (_: Exception) {
+            // Keep the only stored copy. A missing Keystore key or damaged ciphertext
+            // requires explicit recovery; silently deleting it would be irreversible.
+            loadError = "Saved profile could not be decrypted. Stored data was preserved."
             ""
         }
     }
@@ -44,6 +53,12 @@ internal class UserProfileMemory(context: Context) {
     }
 
     fun save(profile: String) {
+        // A caller must not be able to overwrite unreadable ciphertext merely by
+        // constructing a fresh instance and saving without first calling load().
+        if (preferences.contains(CIPHERTEXT_KEY) && loadError == null) load()
+        check(loadError == null) {
+            "The existing saved profile could not be decrypted. Clear it explicitly before saving a replacement."
+        }
         require(profile.length <= MAX_PROFILE_CHARS) { "Profile is too long (maximum $MAX_PROFILE_CHARS characters)." }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -52,27 +67,41 @@ internal class UserProfileMemory(context: Context) {
         val packed = ByteArray(iv.size + ciphertext.size)
         System.arraycopy(iv, 0, packed, 0, iv.size)
         System.arraycopy(ciphertext, 0, packed, iv.size, ciphertext.size)
-        preferences.edit()
+        check(preferences.edit()
             .putString(CIPHERTEXT_KEY, Base64.encodeToString(packed, Base64.NO_WRAP))
-            .putBoolean(INITIALIZED_KEY, true)
-            .apply()
+            .remove(INITIALIZED_KEY)
+            .commit()) {
+            "Could not save the encrypted profile to device storage."
+        }
     }
 
     fun clear() {
-        preferences.edit().remove(CIPHERTEXT_KEY).putBoolean(INITIALIZED_KEY, true).apply()
+        check(preferences.edit().remove(CIPHERTEXT_KEY).remove(INITIALIZED_KEY).commit()) {
+            "Could not clear the saved profile from device storage."
+        }
+        loadError = null
+    }
+
+    private fun getExistingKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(keyAlias, null) as? SecretKey
+            ?: throw IllegalStateException(
+                "The saved-profile encryption key is missing. Existing ciphertext was preserved."
+            )
     }
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(keyAlias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
                 .setRandomizedEncryptionRequired(true)
                 .build()
         )
@@ -90,13 +119,5 @@ internal class UserProfileMemory(context: Context) {
         const val TAG_LENGTH_BITS = 128
         const val MAX_PROFILE_CHARS = 4000
 
-        const val DEFAULT_PROFILE = """Country: Pakistan
-Education: BS (Hons) Food Science and Technology, University of Agriculture Faisalabad (UAF); started 2023; expected graduation 2027; CGPA 3.11/4.00.
-Academic interests: food science and technology, food safety and quality, biotechnology, microbiology, nutrition, agricultural sciences, sustainable food systems, and scientific research.
-Practical experience: HACCP, CCP, food analysis, dairy, spectroscopy, food quality and acceptability, and food safety.
-Skills: MS Word, Excel, PowerPoint, and food laboratory skills. Languages: Urdu and English.
-Activities: Food Fest 2025 and Entrepreneur Competition 2025 at UAF; HP LIFE Project Manager and Business Email certificates; athletics, cricket, and football tournament awards.
-Goals: fully funded international Master's opportunities for the 2027 cycle, scientific research, and building JARVIS AI.
-Other interests: AI engineering, programming, global stock markets, financial literacy, entrepreneurship, online income opportunities, and food product research and development."""
     }
 }
