@@ -34,7 +34,8 @@ class JarvisInstalledAppLauncherTest {
         assertNotNull("Launching must be gated by the existing owner confirmation UI", pending)
         assertEquals("Open $label".lowercase(), pending?.title?.lowercase())
         assertNotNull("The pending action must carry the Android launcher intent", pending?.intent)
-        assertEquals(packageName, pending?.intent?.component?.packageName ?: pending?.intent?.getPackage())
+        assertNotNull("The launcher component must be explicit", pending?.intent?.component)
+        assertEquals(packageName, pending?.intent?.component?.packageName)
     }
 
     @Test
