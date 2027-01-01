@@ -2154,6 +2154,7 @@ export default {
     const available: Record<Provider, boolean> = {
       gemini: Boolean(geminiApiKey(env)),
       groq: Boolean(env.GROQ_API_KEY),
+      openai: openaiEnabled(env),
       workers_ai: workersAiEnabled(env) && Boolean(env.AI),
       grok: grokEnabled(env) && Boolean(cleanSecret(env.GROK_API_KEY)),
     };
