@@ -9,6 +9,16 @@ internal object LocalModelDownloadResumePolicy {
     fun resumeOffset(partialBytes: Long, expectedBytes: Long): Long =
         if (partialBytes in 1 until expectedBytes) partialBytes else 0L
 
+    fun writeOffset(statusCode: Int, requestedOffset: Long, expectedBytes: Long): Long? {
+        if (requestedOffset !in 0 until expectedBytes) return null
+        return when {
+            requestedOffset == 0L && statusCode == java.net.HttpURLConnection.HTTP_OK -> 0L
+            requestedOffset > 0L && statusCode == java.net.HttpURLConnection.HTTP_PARTIAL -> requestedOffset
+            requestedOffset > 0L && statusCode == java.net.HttpURLConnection.HTTP_OK -> 0L
+            else -> null
+        }
+    }
+
     fun isExpectedContentRange(header: String?, offset: Long, expectedBytes: Long): Boolean {
         if (offset !in 1 until expectedBytes) return false
         val match = CONTENT_RANGE.matchEntire(header?.trim().orEmpty()) ?: return false
