@@ -39,7 +39,7 @@ internal class LiteRtLocalAiProvider(
     context: Context,
     private val modelManager: LocalModelManager
 ) : LocalAiProvider {
-    private val appContext = context.applicationContext
+    private val appContext = context.applicationContext ?: context
     private val preferences = appContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
     private val runtime = LiteRtLmProcessRuntime
     private val providerLease = runtime.providerLeases.acquire()
