@@ -20,7 +20,7 @@ Current default model identifiers are configured in `wrangler.toml`:
 
 Provider availability, rate limits, quotas, and pricing depend on the provider account and can change. Check each provider's current dashboard before relying on a free quota or enabling a provider that may incur charges.
 
-**Important:** Cloudflare Workers AI is still an online service. It is not an offline/on-device fallback. JARVIS does not yet include a local language model.
+**Important:** Cloudflare Workers AI is an online service, not an offline/on-device fallback. The Android app has a separate LiteRT-LM local-model path; the Cloudflare Worker remains network-dependent and cannot provide offline inference. The Android app's offline-only mode must never call this Worker or any cloud provider.
 
 
 ## Gemini provider setup
