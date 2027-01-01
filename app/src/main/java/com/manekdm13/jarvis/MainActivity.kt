@@ -633,6 +633,7 @@ private fun JarvisApp(
     var isRunningWebAgent by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+    var accessibilityConsentAccepted by remember(settings) { mutableStateOf(runCatching { settings.getBoolean(JarvisAccessibilityService.CONSENT_PREFERENCE_KEY, false) }.getOrDefault(false)) }
     var selectedTab by remember { mutableStateOf("chat") }
     val sectionHubScrollState = rememberScrollState()
     LaunchedEffect(selectedTab) {
@@ -1391,6 +1392,26 @@ private fun JarvisApp(
                     }
                 }
 
+                if (selectedTab == "chat" || selectedTab == "home") {
+                    Card(
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF202020)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("SCREEN ACCESS & PRIVACY", color = Color(0xFFE2E2E2), style = MaterialTheme.typography.labelMedium)
+                            Text("Optional Android screen access can read visible screen text only when you ask, scroll or navigate on request, and enter exact text only after a separate approval. Password fields are excluded. It does not autonomously plan or execute screen actions.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            Text("Screen text may be included in this conversation and sent to your configured AI provider when Online AI mode is enabled. Offline-only mode blocks JARVIS-owned network AI. You can disable screen access at any time in Android Settings.", color = Color(0xFFC8C8C8), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { showAccessibilityDisclosure = true }) {
+                                Text(if (accessibilityConsentAccepted) "Review screen-access consent" else "Review & consent to optional screen access")
+                            }
+                        }
+                    }
+                }
+
                 if (selectedTab == "home") {
                     Card(
                         shape = RoundedCornerShape(30.dp),
@@ -1874,11 +1895,22 @@ private fun JarvisApp(
                                     },
                                     confirmButton = {
                                         TextButton(onClick = {
-                                            showAccessibilityDisclosure = false
-                                            runCatching {
-                                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                            }.onFailure { error ->
-                                                gatewayTestStatus = "Could not open Android Accessibility settings: " + (error.message ?: "unknown error")
+                                            val saved = runCatching {
+                                                settings.edit().putBoolean(
+                                                    JarvisAccessibilityService.CONSENT_PREFERENCE_KEY,
+                                                    true
+                                                ).commit()
+                                            }.getOrDefault(false)
+                                            if (saved) {
+                                                accessibilityConsentAccepted = true
+                                                showAccessibilityDisclosure = false
+                                                runCatching {
+                                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                                }.onFailure { error ->
+                                                    gatewayTestStatus = "Could not open Android Accessibility settings: " + (error.message ?: "unknown error")
+                                                }
+                                            } else {
+                                                gatewayTestStatus = "Screen-access consent could not be saved. Accessibility remains blocked."
                                             }
                                         }) { Text("Continue to Android settings") }
                                     },
