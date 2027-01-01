@@ -208,7 +208,14 @@ class JarvisAccessibilityService : AccessibilityService() {
     private fun clickText(label: String): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
-            JarvisAccessibilityTapResolver.performTap(root, label, root.windowId)
+            JarvisAccessibilityTapResolver.performTap(root, label) {
+                val activeRoot = rootInActiveWindow ?: return@performTap -1
+                try {
+                    activeRoot.windowId
+                } finally {
+                    activeRoot.recycle()
+                }
+            }
         } finally {
             root.recycle()
         }
@@ -316,7 +323,7 @@ internal object JarvisAccessibilityTapResolver {
     fun performTap(
         root: AccessibilityNodeInfo,
         label: String,
-        activeWindowId: Int,
+        activeWindowId: () -> Int,
         performAction: (AccessibilityNodeInfo) -> Boolean = { node ->
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
@@ -325,7 +332,9 @@ internal object JarvisAccessibilityTapResolver {
             java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>()
         )
         try {
-            if (!JarvisScreenTapPolicy.mayTap(label) || activeWindowId != root.windowId) return false
+            fun activeWindowMatches(): Boolean =
+                runCatching { activeWindowId() == root.windowId }.getOrDefault(false)
+            if (!JarvisScreenTapPolicy.mayTap(label) || !activeWindowMatches()) return false
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             val targets = ArrayList<Pair<AccessibilityNodeInfo, JarvisTapCandidate>>()
             queue.add(root)
@@ -374,7 +383,7 @@ internal object JarvisAccessibilityTapResolver {
             val selectedIndex = JarvisScreenTapPolicy.selectUniqueTarget(label, targets.map { it.second })
                 ?: return false
             val actionTarget = targets[selectedIndex].first
-            if (activeWindowId != root.windowId ||
+            if (!activeWindowMatches() ||
                 !actionTarget.isVisibleToUser ||
                 !actionTarget.isEnabled ||
                 !actionTarget.isClickable
