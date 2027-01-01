@@ -17,7 +17,7 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - User-enabled Android Accessibility Service for explicit screen-text inspection, scrolling, Back/Home navigation, and text-matched taps gated by a one-time in-app approval. This is a limited UI-control bridge, not unrestricted device administration.
 - User-enabled Notification Listener Service that keeps up to 30 recent notification summaries in process memory only; notification contents are surfaced only when the user asks JARVIS to check notifications.
 - Scoped gallery index for images/videos (names, sizes and dates only), plus user-selected folder access through Android's Storage Access Framework. JARVIS can list top-level shared-folder files and read plain-text/JSON files; other document types are opened with their associated Android app.
-- In-app **Check for updates** control. It checks the latest GitHub release, downloads the APK, and opens Android's package installer. Android still requires the owner to approve installation; JARVIS does not silently install updates.
+- **Updates:** JARVIS does not download or install its own APK. Use Google Play's update mechanism when the app is published there; for owner-managed test builds, open the official [GitHub Releases page](https://github.com/Manekdm13/Jarvis-ai-android-/releases/latest) in a browser and let Android's system installer handle a manually downloaded package.
 - Signed release workflow and published [JARVIS v0.2.0 APK](https://github.com/Manekdm13/Jarvis-ai-android-/releases/tag/v0.2.0).
 - The latest recorded **v0.3.3 signed installable APK** passed package/version/signature and prior-release signer checks in [GitHub Actions run #438](https://github.com/Manekdm13/Jarvis-ai-android-/actions/runs/46247005417). Its downloadable artifact expired on 2026-12-29; a fresh signed artifact must be built through the main-branch release workflow before installation. Physical qualification on the Redmi Note 13 4G is still pending.
 
@@ -53,7 +53,7 @@ See [worker/README.md](worker/README.md) for Cloudflare deployment, provider sec
 ## Permission and approval policy
 
 - JARVIS does not grant Android permissions to itself.
-- Accessibility and notification access must be explicitly enabled by the owner from JARVIS Connection settings → Device Access. Android owns these special-access grants.
+- Accessibility and notification access require separate, prominent in-app disclosures and affirmative consent before the owner opens Android's special-access settings. The owner can withdraw consent in JARVIS; Android owns the actual system grants.
 - Every supported consequential phone action requires a separate **Approve once** tap; **Deny** cancels it.
 - Sensitive actions such as sending, posting, deleting, purchases, changing security settings, or transmitting personal data must receive a fresh confirmation immediately before execution.
 - No permission bypass, silent privilege escalation, hidden recording, or covert background control.
