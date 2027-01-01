@@ -707,7 +707,6 @@ private fun JarvisApp(
     var voiceTranscriptHandler by remember { mutableStateOf<(String) -> Unit>({}) }
     var voicePartialText by remember { mutableStateOf("") }
     var voiceSessionStatus by remember { mutableStateOf("Starting voice call…") }
-    var galleryAccessGranted by remember { mutableStateOf(false) }
     var libraryStatus by remember { mutableStateOf("") }
     var messages by remember(memory) {
         val restored = memory.load()
@@ -787,11 +786,20 @@ private fun JarvisApp(
         }
     }
 
-    val galleryPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        galleryAccessGranted = grants.values.any { it }
-        libraryStatus = if (galleryAccessGranted) "Gallery permission granted. Ask JARVIS to scan gallery." else "Gallery permission was not granted."
+    var pendingGalleryCommand by remember { mutableStateOf("scan gallery") }
+    val mediaPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val command = pendingGalleryCommand.ifBlank { "select media" }
+        pendingGalleryCommand = ""
+        if (uris.isEmpty()) {
+            libraryStatus = "No photos or videos were selected."
+            record(command, "No photos or videos were selected. Nothing was read.")
+        } else {
+            val report = JarvisPersonalLibrary.describeSelectedMedia(context, uris)
+            libraryStatus = "Indexed metadata for ${uris.size} selected items only."
+            record(command, report)
+        }
     }
 
     val folderPicker = rememberLauncherForActivityResult(
@@ -804,20 +812,9 @@ private fun JarvisApp(
         }
     }
 
-    fun requestGalleryAccess() {
-        val permissions = when {
-            Build.VERSION.SDK_INT >= 34 -> arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-            )
-            Build.VERSION.SDK_INT >= 33 -> arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO
-            )
-            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-        galleryPermissionLauncher.launch(permissions)
+    fun requestGalleryAccess(command: String = "scan gallery") {
+        pendingGalleryCommand = command
+        mediaPicker.launch(arrayOf("image/*", "video/*"))
     }
 
     fun sendMessage() {
@@ -1018,21 +1015,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand in setOf("scan gallery", "search gallery", "index gallery") -> {
-                val granted = if (Build.VERSION.SDK_INT >= 34) {
-                    context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-                } else if (Build.VERSION.SDK_INT >= 33) {
-                    context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        context.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-                } else {
-                    context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-                }
-                if (granted) record(question, JarvisPersonalLibrary.scanGallery(context))
-                else {
-                    requestGalleryAccess()
-                    record(question, "Android needs your permission to index gallery images and videos. Review the permission prompt; you can grant selected media only.")
-                }
+                requestGalleryAccess(question)
                 return
             }
             normalizedCommand in setOf("scan files", "index files", "search files") -> {
