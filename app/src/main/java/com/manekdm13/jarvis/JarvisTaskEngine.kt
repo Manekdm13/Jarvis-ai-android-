@@ -53,7 +53,11 @@ class JarvisTaskEngine(
             loadError = "The encrypted task ledger preference has an invalid type. Stored data was preserved."
             return@synchronized emptyList()
         }
-        if (!encrypted.isNullOrBlank()) {
+        if (encrypted != null) {
+            if (encrypted.isBlank()) {
+                loadError = "The encrypted task ledger is empty or malformed. Stored data was preserved."
+                return@synchronized emptyList()
+            }
             return@synchronized try {
                 decode(decrypt(encrypted))
             } catch (_: Exception) {
