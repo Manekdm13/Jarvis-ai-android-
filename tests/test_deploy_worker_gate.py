@@ -136,9 +136,15 @@ class ProductionWorkerDeployGateTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn("'" + table + "'", self.source)
 
-    def test_active_acceptance_workflows_are_not_cancelled_by_followup_commits(self):
+    def test_acceptance_workflows_use_intentional_supersession_policy(self):
         root = WORKFLOW.parents[2]
-        for name in ("android.yml", "direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
+        android = (root / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        # Emulator runs can hang after a failed test. A newer source tree must
+        # supersede that stale run so the current commit can receive CI feedback.
+        self.assertIn("Cancel superseded PR runs", android)
+        self.assertIn("cancel-in-progress: true", android)
+
+        for name in ("direct-provider-routing.yml", "firecracker-kvm-qualification.yml"):
             workflow = (root / ".github" / "workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn("cancel-in-progress: false", workflow)

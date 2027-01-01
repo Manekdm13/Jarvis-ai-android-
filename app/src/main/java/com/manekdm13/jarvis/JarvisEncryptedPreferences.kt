@@ -28,24 +28,40 @@ internal class JarvisEncryptedPreferences(
         migrateLegacyPlaintext()
     }
 
-    fun getString(key: String, defaultValue: String?): String? {
-        val stored = preferences.getString(key, null) ?: return defaultValue
-        if (stored.startsWith(PREFIX)) return decrypt(key, stored.removePrefix(PREFIX))
+    fun getString(key: String, defaultValue: String?): String? = synchronized(preferences) {
+        val raw = preferences.all[key] ?: return@synchronized defaultValue
+        val stored = raw as? String
+            ?: throw IllegalStateException(
+                "Stored encrypted preference '$key' has an unexpected type. The original value was preserved."
+            )
+        if (stored.startsWith(PREFIX)) {
+            return@synchronized decrypt(key, stored.removePrefix(PREFIX))
+        }
+        if (preferences.all.values.any { it is String && it.startsWith(PREFIX) }) {
+            getExistingKey()
+        }
         val encrypted = PREFIX + encrypt(key, stored)
         check(preferences.edit().putString(key, encrypted).commit()) {
             "Could not migrate legacy preference into encrypted storage."
         }
-        return stored
+        stored
     }
 
-    fun putStrings(values: Map<String, String>): Boolean {
-        if (values.isEmpty()) return true
+    fun putStrings(values: Map<String, String>): Boolean = synchronized(preferences) {
+        if (values.isEmpty()) return@synchronized true
+        values.keys.forEach { key -> require(key.isNotBlank()) }
+        val hasEncryptedValues = preferences.all.values.any {
+            it is String && it.startsWith(PREFIX)
+        }
+        if (hasEncryptedValues) getExistingKey()
+        values.keys.forEach { key ->
+            if (preferences.contains(key)) getString(key, null)
+        }
         val editor = preferences.edit()
         values.forEach { (key, value) ->
-            require(key.isNotBlank())
             editor.putString(key, PREFIX + encrypt(key, value))
         }
-        return editor.commit()
+        editor.commit()
     }
 
     fun allStringEntries(): Map<String, String> {
@@ -54,12 +70,14 @@ internal class JarvisEncryptedPreferences(
         }.toMap()
     }
 
-    private fun migrateLegacyPlaintext() {
-        val legacy = preferences.all.entries.mapNotNull { entry ->
+    private fun migrateLegacyPlaintext() = synchronized(preferences) {
+        val snapshot = preferences.all
+        val legacy = snapshot.entries.mapNotNull { entry ->
             val value = entry.value as? String ?: return@mapNotNull null
             if (value.startsWith(PREFIX)) null else entry.key to value
         }
-        if (legacy.isEmpty()) return
+        if (legacy.isEmpty()) return@synchronized
+        if (snapshot.values.any { it is String && it.startsWith(PREFIX) }) getExistingKey()
         val editor = preferences.edit()
         legacy.forEach { (key, value) -> editor.putString(key, PREFIX + encrypt(key, value)) }
         check(editor.commit()) { "Could not securely migrate existing device-dispatch preferences." }
@@ -79,7 +97,7 @@ internal class JarvisEncryptedPreferences(
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
-            getOrCreateKey(),
+            getExistingKey(),
             GCMParameterSpec(TAG_LENGTH_BITS, packed.copyOfRange(0, IV_LENGTH)),
         )
         cipher.updateAAD(key.toByteArray(StandardCharsets.UTF_8))
@@ -87,6 +105,14 @@ internal class JarvisEncryptedPreferences(
             cipher.doFinal(packed.copyOfRange(IV_LENGTH, packed.size)),
             StandardCharsets.UTF_8,
         )
+    }
+
+    private fun getExistingKey(): SecretKey {
+        val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return store.getKey(keyAlias, null) as? SecretKey
+            ?: throw IllegalStateException(
+                "The encryption key for preference storage is missing. Existing ciphertext was preserved; do not overwrite it."
+            )
     }
 
     private fun getOrCreateKey(): SecretKey {

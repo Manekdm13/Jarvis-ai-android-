@@ -2,8 +2,8 @@ name: Android debug APK, signed installable APK, and emulator tests
 
 on:
   push:
-    # Run the full acceptance suite on active development branches, not only main.
-    branches: [ "main", "feat/**", "fix/**", "docs/**", "test/**", "ci/**" ]
+    # Pull requests validate development branches; direct push validation is reserved for main.
+    branches: [ "main" ]
   pull_request:
     # Run acceptance on every PR target branch. Stacked PRs may target docs, fix,
     # feature, or integration branches, so a narrow base-branch allowlist is unsafe.
@@ -19,19 +19,20 @@ permissions:
   contents: read
 
 concurrency:
-  # Isolate each commit's acceptance run so a queued emulator from an older SHA
-  # cannot block validation of the current integration snapshot.
-  group: jarvis-android-ci-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ github.sha }}
-  # Never cancel active tests; commit-specific groups let independent SHAs progress.
-  cancel-in-progress: false
+  # Cancel superseded PR runs so a hung emulator from an old commit cannot block
+  # validation of the newest source tree. The latest commit always gets the slot.
+  group: jarvis-android-ci-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   worker-typecheck:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install pinned P-256 signing dependency for signed gateway tests
         run: python3 -m pip install --user cryptography==45.0.7
       - name: Test Termux agent retry policy
@@ -66,12 +67,19 @@ jobs:
       - name: Test Android release source and signing gates
         run: python3 -m unittest discover -s tests -p 'test_android_release_gate.py' -v
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Install Worker dependencies
+      - name: Install root JavaScript dependencies from the committed lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit locked root JavaScript dependencies
+        run: npm audit --audit-level=high
+      - name: Install Worker dependencies from the committed lockfile
         working-directory: worker
-        run: npm install --no-package-lock
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit locked Worker dependencies
+        working-directory: worker
+        run: npm audit --audit-level=high
       - name: Test Cloudflare Worker authentication, provider fallback, and canonical missions
         working-directory: worker
         run: npm test
@@ -88,11 +96,12 @@ jobs:
         working-directory: worker
         run: npx wrangler deploy --dry-run --outdir dist
       - name: Upload compiled Worker bundle for release deployment
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-worker-bundle
           path: worker/dist/**
           if-no-files-found: error
+
 
   live-self-improvement-integration:
     # Always qualify deterministic patch planning and the fail-closed execution
@@ -102,7 +111,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Exercise deterministic patch planning and fail-closed execution gate
         run: python3 scripts/test_live_self_improvement_gateway.py
       - name: Install pinned signing dependency for optional live smoke
@@ -119,23 +128,27 @@ jobs:
 
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+      - name: Validate Gradle wrapper JAR
+        uses: gradle/actions/wrapper-validation@v6
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
+      - name: Verify pinned Gradle wrapper distribution and checksum
+        run: ./gradlew --version --no-daemon
       - name: Build debug APK with actionable diagnostics
         shell: bash
         run: |
@@ -143,18 +156,21 @@ jobs:
           build_status=1
           for attempt in 1 2 3; do
             echo "Android build attempt $attempt/3"
-            gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee app-build.log
+            ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon --stacktrace --info 2>&1 | tee app-build.log
             build_status=${PIPESTATUS[0]}
             if [ "$build_status" -eq 0 ]; then
               break
             fi
             # Strip terminal color codes before matching Gradle's rate-limit diagnostics.
             sed -E 's/\x1B\[[0-9;]*[[:alpha:]]//g' app-build.log > app-build-clean.log
-            if ! grep -Eqi '429|Too Many Requests|Could not find|Could not resolve' app-build.log || [ "$attempt" -eq 3 ]; then
+            # Only retry a confirmed HTTP 429 from an upstream repository.
+            # Missing artifacts and generic dependency-resolution failures are
+            # deterministic until the repository or dependency declaration changes.
+            if ! grep -Eqi 'HTTP[^[:cntrl:]]*429|429 Too Many Requests|status code 429|Received status code 429' app-build-clean.log || [ "$attempt" -eq 3 ]; then
               break
             fi
             wait_seconds=$((20 * attempt))
-            echo "Dependency repository rate-limited this attempt; retrying after ${wait_seconds} seconds."
+            echo "Dependency repository returned HTTP 429; retrying after ${wait_seconds} seconds."
             sleep "$wait_seconds"
           done
           if [ "$build_status" -ne 0 ]; then
@@ -166,13 +182,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle :app:dependencyInsight --dependency litertlm-android --configuration debugRuntimeClasspath --no-daemon | tee litertlm-dependency.log
-          gradle :app:dependencyInsight --dependency com.google.guava:guava --configuration debugRuntimeClasspath --no-daemon | tee guava-dependency.log
+          ./gradlew :app:dependencyInsight --dependency litertlm-android --configuration debugRuntimeClasspath --no-daemon | tee litertlm-dependency.log
+          ./gradlew :app:dependencyInsight --dependency com.google.guava:guava --configuration debugRuntimeClasspath --no-daemon | tee guava-dependency.log
           grep -F 'litertlm-android:0.21.0' litertlm-dependency.log
           grep -F 'guava:33.7.2-android' guava-dependency.log
       - name: Upload Android build diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-android-build-diagnostics
           path: |
@@ -181,8 +197,20 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/**
             app/build/test-results/testDebugUnitTest/**
           if-no-files-found: warn
+      - name: Verify unsigned release variant package identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_APK="$(find app/build/outputs/apk/release -type f -name '*.apk' | head -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -s "$RELEASE_APK"
+          test -n "$AAPT"
+          RELEASE_BADGING="$("$AAPT" dump badging "$RELEASE_APK")"
+          printf '%s\n' "$RELEASE_BADGING" | grep -F "package: name='com.manekdm13.jarvis'"
+          printf '%s\n' "$RELEASE_BADGING" | grep -F "versionName='0.3.3'"
+          echo "Verified unsigned release variant package identity. This is not a signed or installable release."
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -211,22 +239,22 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Diagnose runner disk space
         run: |
           df -h
           df -i
       - name: Set up Python 3.13 for Chaquopy bytecode compilation
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
       - name: Enable and verify KVM
@@ -268,7 +296,7 @@ jobs:
 
       - name: Upload emulator logs and test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-emulator-diagnostics
           path: |
@@ -324,16 +352,16 @@ jobs:
       JARVIS_STORE_FILE: ${{ github.workspace }}/app/jarvis-release-signing.jks
     steps:
       - name: Check out main
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
       - name: Validate release signing secrets and materialize keystore
@@ -369,19 +397,49 @@ jobs:
           printf '%s\n' "$BADGING" | grep -F "versionName='0.3.3'"
           CODE="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)"
           test "$CODE" -ge 302
+          RELEASES_JSON="$(gh release list --limit 50 --json tagName,isDraft,isPrerelease,publishedAt)"
+          export RELEASES_JSON
+          PRIOR_TAG="$(node <<'NODE'
+          const releases = JSON.parse(process.env.RELEASES_JSON || "[]");
+          const candidates = releases
+            .filter((release) => release && typeof release.tagName === "string" &&
+              release.isDraft === false && release.isPrerelease === false &&
+              typeof release.publishedAt === "string" &&
+              Number.isFinite(Date.parse(release.publishedAt)))
+            .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt));
+          if (candidates.length === 0) {
+            throw new Error("No previously published stable JARVIS release is available for signer continuity verification.");
+          }
+          process.stdout.write(candidates[0].tagName);
+          NODE
+          )"
+          test -n "$PRIOR_TAG"
           mkdir -p prior-release
-          gh release download v0.2.0 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir prior-release
-          PRIOR_APK="$(find prior-release -type f -name '*.apk' | head -n 1)"
-          test -n "$PRIOR_APK"
+          gh release download "$PRIOR_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'app-release.apk' --dir prior-release
+          PRIOR_APK="$(find prior-release -type f -name 'app-release.apk' -print -quit)"
+          test -s "$PRIOR_APK" || {
+            echo "::error::The previous stable release has no app-release.apk asset."
+            exit 1
+          }
           "$APKSIGNER" verify --verbose "$PRIOR_APK"
-          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
-          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          PRIOR_BADGING="$("$BUILD_TOOLS_DIR/aapt" dump badging "$PRIOR_APK")"
+          PRIOR_CODE="$(printf '%s\\n' "$PRIOR_BADGING" | sed -n "s/.*versionCode='\\([0-9][0-9]*\\)'.*/\\1/p" | head -n 1)"
+          test -n "$PRIOR_CODE" || {
+            echo "::error::The previous APK version code could not be read."
+            exit 1
+          }
+          test "$CODE" -gt "$PRIOR_CODE" || {
+            echo "::error::The new APK version code must exceed the previous published stable release."
+            exit 1
+          }
+          PRIOR_CERT="$("$APKSIGNER" verify --print-certs "$PRIOR_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
+          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | paste -sd ',' -)"
           test -n "$PRIOR_CERT"
           test -n "$NEW_CERT"
           test "$PRIOR_CERT" = "$NEW_CERT"
-          echo "Verified upgrade signer matches published v0.2.0; versionCode=$CODE."
+          echo "Verified upgrade signer matches published $PRIOR_TAG; versionCode=$CODE."
       - name: Upload signed installable APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jarvis-signed-installable-apk
           path: app/build/outputs/apk/release/app-release.apk

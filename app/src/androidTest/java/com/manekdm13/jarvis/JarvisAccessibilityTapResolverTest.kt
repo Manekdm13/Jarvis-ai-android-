@@ -43,7 +43,7 @@ class JarvisAccessibilityTapResolverTest {
                     assertEquals("SEARCH", root.text?.toString())
                     assertTrue("accessibility snapshot must be visible and clickable", root.isVisibleToUser && root.isClickable)
                     assertTrue(
-                        JarvisAccessibilityTapResolver.performTap(root, "Search", root.windowId) {
+                        JarvisAccessibilityTapResolver.performTap(root, "Search", { root.windowId }) {
                             button.performClick()
                         }
                     )
@@ -80,8 +80,53 @@ class JarvisAccessibilityTapResolverTest {
                 ))
                 val root = AccessibilityNodeInfo.obtain(host)
                 try {
-                    assertFalse(JarvisAccessibilityTapResolver.performTap(root, "Search", root.windowId))
+                    assertFalse(JarvisAccessibilityTapResolver.performTap(root, "Search", { root.windowId }))
                     assertEquals(0, clickCount)
+                } finally {
+                    root.recycle()
+                    content.removeView(host)
+                }
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
+    fun rejectsWindowChangeBetweenResolutionAndAction() {
+        var clickCount = 0
+        val scenario = androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { hostActivity ->
+                val content = hostActivity.findViewById<ViewGroup>(android.R.id.content)
+                val host = FrameLayout(hostActivity).apply {
+                    setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES)
+                }
+                val button = Button(hostActivity).apply {
+                    text = "Search"
+                    setOnClickListener { clickCount += 1 }
+                }
+                host.addView(button)
+                content.addView(host)
+                host.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(320, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(160, android.view.View.MeasureSpec.EXACTLY)
+                )
+                host.layout(0, 0, 320, 160)
+                val root = button.createAccessibilityNodeInfo()
+                try {
+                    var observations = 0
+                    val activeWindow = {
+                        observations += 1
+                        if (observations == 1) root.windowId else root.windowId + 1
+                    }
+                    assertFalse(
+                        JarvisAccessibilityTapResolver.performTap(root, "Search", activeWindow) {
+                            button.performClick()
+                        }
+                    )
+                    assertEquals("Active window must be checked before and after target resolution", 2, observations)
+                    assertEquals("A stale window must never receive the tap", 0, clickCount)
                 } finally {
                     root.recycle()
                     content.removeView(host)
@@ -103,7 +148,7 @@ class JarvisAccessibilityTapResolverTest {
                 content.addView(host)
                 val root = AccessibilityNodeInfo.obtain(host)
                 try {
-                    assertFalse(JarvisAccessibilityTapResolver.performTap(root, "Search", root.windowId + 1))
+                    assertFalse(JarvisAccessibilityTapResolver.performTap(root, "Search", { root.windowId + 1 }))
                 } finally {
                     root.recycle()
                     content.removeView(host)

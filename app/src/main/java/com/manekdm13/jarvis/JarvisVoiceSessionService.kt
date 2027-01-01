@@ -43,11 +43,23 @@ class JarvisVoiceSessionService : Service() {
     private var languageTag: String = Locale.getDefault().toLanguageTag()
     private val settings by lazy { getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE) }
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
-        if (key == "ai_mode" && preferences.getString("ai_mode", "AUTO") == "OFFLINE_ONLY" && restartGate.isActive) {
-            handler.post {
-                publishError("Offline-only mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
-                stopSession()
+        if (key == "ai_mode" &&
+            !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences)) &&
+            restartGate.isActive
+        ) {
+            val stopForOfflinePolicy = Runnable {
+                // Re-read the persisted value to avoid stopping a session after a
+                // rapid mode change back to AUTO/ONLINE_ONLY. If Offline-only
+                // remains selected, stop on the main thread immediately.
+                if (restartGate.isActive &&
+                    !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+                ) {
+                    publishError("A network-disabled AI mode was enabled. The current voice call was stopped to prevent further network speech recognition. Restart the call to use on-device recognition only.")
+                    stopSession()
+                }
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) stopForOfflinePolicy.run()
+            else handler.post(stopForOfflinePolicy)
         }
     }
 
@@ -112,6 +124,7 @@ class JarvisVoiceSessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
+                if (restartGate.isActive) return START_NOT_STICKY
                 languageTag = intent.getStringExtra(EXTRA_LANGUAGE_TAG)
                     ?.takeIf { it.isNotBlank() } ?: Locale.getDefault().toLanguageTag()
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -127,7 +140,7 @@ class JarvisVoiceSessionService : Service() {
                     } else {
                         startForeground(NOTIFICATION_ID, notification)
                     }
-                } catch (error: SecurityException) {
+                } catch (error: Exception) {
                     publishError("Android blocked microphone service startup. Start the call from JARVIS while it is visible.")
                     stopSelf()
                     return START_NOT_STICKY
@@ -173,12 +186,12 @@ class JarvisVoiceSessionService : Service() {
 
     private fun startRecognition() {
         if (!restartGate.isActive || !audioFocusHeld || listening) return
-        val offlineOnly = VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(settings.getString("ai_mode", "AUTO"))
+        val offlineOnly = VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(AiNetworkPolicy.readMode(settings))
         val onDeviceAvailable = Build.VERSION.SDK_INT >= 31 &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
         val useOnDevice = runCatching {
             VoiceRecognitionPolicy.shouldUseOnDeviceRecognizer(
-                settings.getString("ai_mode", "AUTO"),
+                AiNetworkPolicy.readMode(settings),
                 Build.VERSION.SDK_INT,
                 onDeviceAvailable
             )
@@ -211,6 +224,7 @@ class JarvisVoiceSessionService : Service() {
                     sendEvent(ACTION_STATE, "listening")
                 }
                 override fun onBeginningOfSpeech() {
+                    restartGate.markHealthy()
                     sendEvent(ACTION_STATE, "hearing")
                 }
                 override fun onRmsChanged(rmsdB: Float) = Unit
@@ -232,6 +246,7 @@ class JarvisVoiceSessionService : Service() {
 
                 override fun onResults(results: Bundle?) {
                     listening = false
+                    restartGate.markHealthy()
                     if (!restartGate.isActive || !audioFocusHeld) return
                     val transcript = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -257,11 +272,11 @@ class JarvisVoiceSessionService : Service() {
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         publishError("Microphone permission was revoked.")
                         stopSession()
-                    } else if (VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(settings.getString("ai_mode", "AUTO"))) {
+                    } else if (VoiceRecognitionPolicy.mustUseOnDeviceRecognizer(AiNetworkPolicy.readMode(settings))) {
                         publishError("On-device speech recognition failed (code $error). Check that an offline language pack is installed. No network recognition fallback was used.")
                         stopSession()
                     } else if (audioFocusHeld) {
-                        scheduleRecognitionRestart(650)
+                        scheduleRecoveryAfterFailure(error)
                     }
                 }
             })
@@ -276,8 +291,22 @@ class JarvisVoiceSessionService : Service() {
         runCatching { recognizer?.startListening(request) }
             .onFailure {
                 listening = false
-                if (audioFocusHeld) scheduleRecognitionRestart(900)
+                if (audioFocusHeld) scheduleRecoveryAfterFailure(null)
             }
+    }
+
+    private fun scheduleRecoveryAfterFailure(errorCode: Int?) {
+        val retryDelay = restartGate.nextRetryDelayMs()
+        if (retryDelay == null) {
+            publishError(
+                "Speech recognition stopped after repeated failures" +
+                    (errorCode?.let { " (code $it)" } ?: "") +
+                    ". Restart the voice call when the recognizer or network is available."
+            )
+            stopSession()
+            return
+        }
+        scheduleRecognitionRestart(retryDelay)
     }
 
     private fun scheduleRecognitionRestart(delayMs: Long) {

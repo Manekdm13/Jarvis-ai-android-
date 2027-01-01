@@ -37,6 +37,29 @@ class VoiceRecognitionRestartGateTest {
     }
 
     @Test
+    fun repeatedRecognitionFailuresUseBoundedExponentialBackoff() {
+        val gate = VoiceRecognitionRestartGate()
+        gate.activate()
+
+        assertTrue(gate.nextRetryDelayMs() == 650L)
+        assertTrue(gate.nextRetryDelayMs() == 1_300L)
+        assertTrue(gate.nextRetryDelayMs() == 2_600L)
+        assertTrue(gate.nextRetryDelayMs() == 5_200L)
+        assertTrue(gate.nextRetryDelayMs() == 8_000L)
+        assertTrue(gate.nextRetryDelayMs() == null)
+    }
+
+    @Test
+    fun successfulSpeechResetsFailureBudget() {
+        val gate = VoiceRecognitionRestartGate()
+        gate.activate()
+        repeat(4) { gate.nextRetryDelayMs() }
+        gate.markHealthy()
+
+        assertTrue(gate.nextRetryDelayMs() == 650L)
+    }
+
+    @Test
     fun aNewSessionCanScheduleAfterPreviousSessionStops() {
         val gate = VoiceRecognitionRestartGate()
         gate.activate()

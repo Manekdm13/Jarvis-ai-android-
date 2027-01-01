@@ -44,7 +44,8 @@ There are **7 foundation sections and 14 AI specialist workspaces**. The 14 work
 - The Worker source supports Cloudflare Browser Run as the preferred read-only browser route when the `BROWSER` binding is deployed.
 - TinyFish integration has been removed from the active Worker route. Browser research uses Cloudflare Browser Run only.
 - The Worker health endpoint reports whether each browser route is configured without exposing secret values.
-- Browser tasks are read-only. Sending, submitting, publishing, purchasing, deleting, signing in, or modifying website data remains blocked until an action-specific approval broker exists.
+- Browser tasks are read-only and HTTPS-only. Each Browser Run session uses exact target-host guardrails; request interception validates every navigation, redirect, and subresource and rejects private/reserved hosts. Redirects to unapproved domains fail closed, even when that means a page requiring third-party hosts cannot be read.
+- Sending, submitting, publishing, purchasing, deleting, signing in, or modifying website data remains blocked until an action-specific approval broker exists.
 - Finance, health, fitness, food science, education and scholarship workspaces use specialist AI instructions; they do not claim a live domain-specific database or professional service integration unless one is explicitly configured.
 
 ## Acceptance criteria

@@ -27,6 +27,18 @@ class AiConnectionRegistryTest {
         assertFalse(opened)
     }
 
+    @Test fun everyTrackedConnectionRejectsAutomaticRedirectsBeforeConfiguration() {
+        val registry = AiConnectionRegistry()
+        val connection = FakeConnection(URL("https://example.com"))
+        registry.open(
+            connectionFactory = { connection },
+            ensureAllowed = {},
+            configure = { it.instanceFollowRedirects = true }
+        )
+        assertFalse("Tracked requests must never follow redirects automatically.", connection.instanceFollowRedirects)
+        registry.release(connection)
+    }
+
     @Test fun switchingOfflineDisconnectsEveryInFlightGatewayConnection() {
         val registry = AiConnectionRegistry()
         val first = FakeConnection(URL("https://example.com/one"))

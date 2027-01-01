@@ -14,12 +14,22 @@ android {
         applicationId = "com.manekdm13.jarvis"
         minSdk = 26
         targetSdk = 36
-        val versionParts = providers.gradleProperty("jarvisVersionName")
-            .orElse("0.3.3").get().split(".")
-        versionCode = (versionParts.getOrElse(0) { "0" }.toIntOrNull() ?: 0) * 10000 +
-            (versionParts.getOrElse(1) { "0" }.toIntOrNull() ?: 0) * 100 +
-            (versionParts.getOrElse(2) { "0" }.toIntOrNull() ?: 0)
-        versionName = versionParts.joinToString(".")
+        val versionNameValue = providers.gradleProperty("jarvisVersionName")
+            .orElse("0.3.3").get()
+        val versionParts = versionNameValue.split(".")
+        require(
+            versionParts.size == 3 &&
+                versionParts.all { it.matches(Regex("0|[1-9][0-9]*")) } &&
+                (versionParts[0].toIntOrNull() ?: Int.MAX_VALUE) in 0..9_999 &&
+                (versionParts[1].toIntOrNull() ?: Int.MAX_VALUE) in 0..99 &&
+                (versionParts[2].toIntOrNull() ?: Int.MAX_VALUE) in 0..99
+        ) {
+            "jarvisVersionName must be MAJOR.MINOR.PATCH with major 0..9999 and minor/patch 0..99."
+        }
+        versionCode = versionParts[0].toInt() * 10_000 +
+            versionParts[1].toInt() * 100 +
+            versionParts[2].toInt()
+        versionName = versionNameValue
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // The owner target is ARM64; x86_64 keeps the CI emulator supported.

@@ -1,15 +1,9 @@
 name: Income research Worker validation
 
 on:
+  # PR events validate development branches; push validation is reserved for main.
   push:
-    branches:
-      - "main"
-      - "integration/**"
-      - "feat/**"
-      - "fix/**"
-      - "docs/**"
-      - "test/**"
-      - "ci/**"
+    branches: [ "main" ]
   pull_request:
     branches:
       - "main"
@@ -19,13 +13,15 @@ on:
       - "docs/**"
       - "test/**"
       - "ci/**"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: jarvis-income-research-validation-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve the active acceptance run; only the newest pending run per PR is retained.
+  group: jarvis-income-research-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   income-research-validation:
@@ -36,13 +32,21 @@ jobs:
         working-directory: worker
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Install Worker dependencies
-        run: npm install --no-package-lock
+      - name: Install root dependencies from the committed lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .
+      - name: Audit root dependency graph
+        run: npm audit --audit-level=high
+        working-directory: .
+      - name: Install Worker dependencies from the committed lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit locked Worker dependencies
+        run: npm audit --audit-level=high
       - name: Run all Worker tests
         run: npm test
       - name: Type-check Worker

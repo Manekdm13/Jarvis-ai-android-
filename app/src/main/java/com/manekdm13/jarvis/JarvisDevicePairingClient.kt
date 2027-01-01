@@ -168,6 +168,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
+            requireOnlineAiEnabled()
             val result = runCatching { JSONObject(text) }.getOrElse {
                 throw IllegalStateException("Dedicated-host readiness returned HTTP $status without valid JSON.")
             }
@@ -269,6 +270,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_TASK_STATUS_RESPONSE_BYTES)
+            requireOnlineAiEnabled()
             val result = runCatching { JSONObject(text) }.getOrElse {
                 throw IllegalStateException("Task status returned HTTP $status without valid JSON.")
             }
@@ -448,7 +450,10 @@ internal class JarvisDevicePairingClient(context: Context) {
         return AiNetworkConnections.registry.open(
             connectionFactory = { url.openConnection() as HttpURLConnection },
             ensureAllowed = { requireOnlineAiEnabled() },
-            configure = { it.configure() }
+            configure = {
+                it.instanceFollowRedirects = false
+                it.configure()
+            }
         )
     }
 
@@ -457,8 +462,9 @@ internal class JarvisDevicePairingClient(context: Context) {
     }
 
     private fun requireOnlineAiEnabled() {
-        val mode = app.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-            .getString("ai_mode", "AUTO")
+        val mode = AiNetworkPolicy.readMode(
+            app.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
+        )
         AiNetworkPolicy.requireOnlineAiEnabled(mode)
     }
 
@@ -501,6 +507,7 @@ internal class JarvisDevicePairingClient(context: Context) {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = readBoundedGatewayResponse(stream, MAX_PAIRING_RESPONSE_BYTES)
+            requireOnlineAiEnabled()
             val result = runCatching { JSONObject(text) }.getOrElse {
                 throw IllegalStateException("Pairing gateway returned HTTP $status without valid JSON.")
             }

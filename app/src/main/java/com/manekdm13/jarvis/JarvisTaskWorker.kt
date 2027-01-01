@@ -70,7 +70,7 @@ internal class JarvisTaskWorker(
             return@withContext Result.retry()
         }
         val settings = applicationContext.getSharedPreferences("jarvis_settings", Context.MODE_PRIVATE)
-        if (!AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))) {
+        if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
             engine.finishIfInProgress(
                 taskId,
                 JarvisTaskStatus.FAILED,
@@ -196,6 +196,12 @@ internal class JarvisTaskWorker(
                 .putString(KEY_STATUS, "Saving task results")
                 .build())
 
+            // Keep the policy check adjacent to the only durable result write.
+            // If Offline-only is selected while the cloud result is being prepared,
+            // discard it before the task can be marked complete.
+            check(AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
+                "Offline-only mode was enabled while the background task was running. The cloud result was discarded and was not saved."
+            }
             val completed = engine.finishIfInProgress(taskId, JarvisTaskStatus.COMPLETED, result.take(MAX_STORED_RESULT_CHARS), leaseToken)
             if (completed) publishConversationEvent(taskId, task.title, TaskConversationEventStore.Kind.COMPLETED,
                 "The background task is complete. Here are the findings:\n\n" + result.take(MAX_STORED_RESULT_CHARS))
@@ -263,8 +269,18 @@ internal class JarvisTaskWorker(
                 ?: return null
             return runCatching { java.net.URI(candidate) }.getOrNull()
                 ?.takeIf {
-                    (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
-                        !it.host.isNullOrBlank() && it.userInfo == null
+                    val host = it.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    val restrictedSuffix = listOf(
+                        ".localhost", ".local", ".internal", ".test", ".invalid",
+                        ".example", ".lan", ".home", ".corp", ".private",
+                        ".intranet", ".home.arpa", ".onion"
+                    ).any(host::endsWith)
+                    val numericHost = Regex("""[0-9.]+""").matches(host)
+                    it.scheme.equals("https", true) &&
+                        host.isNotBlank() && !host.endsWith(".") && host.contains(".") &&
+                        !host.contains(":") && host != "localhost" && !restrictedSuffix &&
+                        !numericHost && it.userInfo == null &&
+                        (it.port == -1 || it.port == 443)
                 }?.toASCIIString()
         }
 

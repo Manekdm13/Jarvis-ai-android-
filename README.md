@@ -19,9 +19,9 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - Scoped gallery index for images/videos (names, sizes and dates only), plus user-selected folder access through Android's Storage Access Framework. JARVIS can list top-level shared-folder files and read plain-text/JSON files; other document types are opened with their associated Android app.
 - In-app **Check for updates** control. It checks the latest GitHub release, downloads the APK, and opens Android's package installer. Android still requires the owner to approve installation; JARVIS does not silently install updates.
 - Signed release workflow and published [JARVIS v0.2.0 APK](https://github.com/Manekdm13/Jarvis-ai-android-/releases/tag/v0.2.0).
-- Latest main-branch **v0.3.3 signed installable APK** was built and passed package/version/signature plus prior-release signer checks in [GitHub Actions run #438](https://github.com/Manekdm13/Jarvis-ai-android-/actions/runs/46247005417). Download its `jarvis-signed-installable-apk` artifact from the run page; the artifact expires on 2026-12-29. Physical Redmi 13 validation is still pending.
+- The latest recorded **v0.3.3 signed installable APK** passed package/version/signature and prior-release signer checks in [GitHub Actions run #438](https://github.com/Manekdm13/Jarvis-ai-android-/actions/runs/46247005417). Its downloadable artifact expired on 2026-12-29; a fresh signed artifact must be built through the main-branch release workflow before installation. Physical qualification on the Redmi Note 13 4G is still pending.
 
-## Proposed in draft PR #376 (not yet merged)
+## Merged in PR #376 (on main)
 
 - APK-bundled Python 3.13 runtime for bounded local tools (currently a safe arithmetic calculator), using ARM64 for the Redmi target and x86_64 for CI. No Termux or network connection is needed for these local Python operations. The Python runtime alone does not provide conversational AI; draft PR #385 adds a separate LiteRT-LM inference path.
 
@@ -30,6 +30,8 @@ Native Kotlin + Jetpack Compose Android application. The current main-branch app
 - **Offline on-device conversational AI:** adds Google LiteRT-LM 0.21.0 with the CPU backend and a user-initiated download of the pinned `litert-community/Qwen3-0.6B` dynamic INT4 model. The artifact is verified by exact byte count and SHA-256 before atomic installation in private app storage; it is not bundled into the APK.
 - Offline-only mode is intended to block JARVIS-owned gateway AI, browser research, cloud TTS, device pairing/dispatch/reconciliation, and model downloads, and to disconnect tracked in-flight requests. The installed local model remains available offline. This policy does not disable Android/OS networking for other apps.
 - Offline voice recognition requires Android 12/API 31+ and an available on-device recognizer. Offline speech output requires a locally installed English or Urdu TTS voice. This is not an always-on wake-word engine or a standalone ASR model.
+- Draft PR #387 (stacked on #385) hardens the offline runtime, model redirect allowlist, SHA-256 verification, atomic promotion, native cancellation ownership, and resumable model downloads. Partial downloads are never loaded as models; every resume rehashes the prefix and verifies the complete pinned artifact before promotion.
+- Draft PR #391 (stacked on #387) adds typed preference reads and recovery protections for encrypted conversation, task, approval, token, and voice-inbox data.
 - The runtime uses a conservative 2.75 GB available-memory gate and serialized CPU inference. That threshold is a safety heuristic, not a Redmi Note 13 4G benchmark.
 
 ## Current limitations / not implemented on main

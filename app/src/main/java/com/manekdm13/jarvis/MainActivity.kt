@@ -94,6 +94,35 @@ class MainActivity : ComponentActivity() {
     @Volatile private var currentSpokenText: String? = null
     private val voiceTurnGuard = VoiceTurnGuard()
     private val playbackGenerationGate = VoicePlaybackGenerationGate()
+    private val aiModePreferences by lazy {
+        getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+    }
+    private val aiModeListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+            if (key == "ai_mode" &&
+                !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences))
+            ) {
+                // Abort every registered HTTP request synchronously with the policy transition.
+                AiNetworkConnections.registry.abortAll()
+                // If cloud PCM is already playing, stop it and restart the same
+                // utterance through a verified local Android TTS voice.
+                val stopCloudPlayback = Runnable {
+                    if (cloudPlaybackActive || localTtsPlaybackActive) {
+                        // Android TTS voices can themselves require network access.
+                        // Restart every active utterance through speak(), which
+                        // reselects a verified on-device voice under Offline-only.
+                        val text = currentSpokenText.orEmpty()
+                        stopCurrentSpeech()
+                        if (text.isNotBlank()) speak(text)
+                    }
+                }
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    stopCloudPlayback.run()
+                } else {
+                    mainHandler.post(stopCloudPlayback)
+                }
+            }
+        }
     private var voiceTranscript: ((String) -> Unit)? = null
     private var voicePartialTranscript: ((String) -> Unit)? = null
     private var voiceStateConsumer: ((String) -> Unit)? = null
@@ -156,7 +185,7 @@ class MainActivity : ComponentActivity() {
     /** Recover queued Termux missions whenever the app returns to the foreground. */
     private fun reconcileRemoteDispatches() {
         if (!AiNetworkPolicy.isOnlineAiAllowed(
-                getSharedPreferences("jarvis_settings", MODE_PRIVATE).getString("ai_mode", "AUTO")
+                AiNetworkPolicy.readMode(getSharedPreferences("jarvis_settings", MODE_PRIVATE))
             )) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
         val gateway = settings.getString("ai_gateway_url", null)
@@ -237,6 +266,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AiGatewayClient.configure(applicationContext)
+        aiModePreferences.registerOnSharedPreferenceChangeListener(aiModeListener)
         // Reconcile the encrypted task ledger with WorkManager after process restart.
         try {
             recoverInterruptedTasks(applicationContext, JarvisTaskEngine(applicationContext))
@@ -247,16 +277,28 @@ class MainActivity : ComponentActivity() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val engine = tts ?: return@TextToSpeech
-                engine.language = Locale.US
-                // Prefer the best installed English voice; the online natural voice is used when available.
                 val preferences = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
                 val savedVoice = preferences.getString("device_tts_voice", null)
-                val englishVoices = engine.voices.orEmpty().filter { it.locale?.language == "en" }
-                val selected = englishVoices.firstOrNull { it.name == savedVoice }
-                    ?: englishVoices.maxByOrNull { voice ->
-                        voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
-                            (if (voice.isNetworkConnectionRequired) 100 else 0)
+                val availableVoices = engine.voices.orEmpty()
+                val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(preferences))
+                val selected = if (offlineOnly) {
+                    // Do not even select a network-backed voice while Offline-only
+                    // is active. If no local English/Urdu voice exists, speak()
+                    // will report that speech is unavailable instead of falling back.
+                    val localVoices = availableVoices.filter { voice ->
+                        OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language)
                     }
+                    localVoices.firstOrNull { it.name == savedVoice }
+                        ?: localVoices.filter { it.locale?.language == "en" }.maxByOrNull { it.quality }
+                } else {
+                    engine.language = Locale.US
+                    val englishVoices = availableVoices.filter { it.locale?.language == "en" }
+                    englishVoices.firstOrNull { it.name == savedVoice }
+                        ?: englishVoices.maxByOrNull { voice ->
+                            voice.quality * 100 + (if (voice.name.contains("neural", true) || voice.name.contains("enhanced", true)) 1000 else 0) -
+                                (if (voice.isNetworkConnectionRequired) 100 else 0)
+                        }
+                }
                 if (selected != null) engine.voice = selected
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
@@ -291,24 +333,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun selectOfflineTtsVoice(): Boolean {
+    private fun selectOfflineTtsVoice(text: String): Boolean {
         val engine = tts ?: return false
+        val preferredLanguage = OfflineTtsVoicePolicy.preferredLanguage(text)
         val localVoices = engine.voices.orEmpty().filter { voice ->
-            !voice.isNetworkConnectionRequired && (voice.locale?.language == "en" || voice.locale?.language == "ur")
+            OfflineTtsVoicePolicy.isAllowed(voice.isNetworkConnectionRequired, voice.locale?.language) &&
+                voice.locale?.language == preferredLanguage
         }
-        val selected = localVoices.firstOrNull { it.name == engine.voice?.name }
+        val savedVoice = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+            .getString("device_tts_voice", null)
+        val selected = localVoices.firstOrNull { it.name == savedVoice }
+            ?: localVoices.firstOrNull { it.name == engine.voice?.name }
             ?: localVoices.maxByOrNull { it.quality }
             ?: return false
         engine.voice = selected
-        return engine.voice?.isNetworkConnectionRequired == false
+        return engine.voice?.isNetworkConnectionRequired == false &&
+            engine.voice?.locale?.language == preferredLanguage
     }
 
     private fun speak(message: String) {
         val text = message.trim().take(3200)
         if (text.isBlank()) return
         val settings = getSharedPreferences("jarvis_settings", MODE_PRIVATE)
-        val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(settings.getString("ai_mode", "AUTO"))
-        if (offlineOnly && !selectOfflineTtsVoice()) {
+        val offlineOnly = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+        if (offlineOnly && !selectOfflineTtsVoice(text)) {
             Toast.makeText(this, "Offline-only mode is active, but no local English or Urdu speech voice is installed.", Toast.LENGTH_LONG).show()
             return
         }
@@ -323,7 +371,11 @@ class MainActivity : ComponentActivity() {
             val gateway = settings.getString("ai_gateway_url", null)
                 ?.takeIf { it.startsWith("https://") }
                 ?: "https://jarvis-ai-gateway.juttfaizan794.workers.dev"
-            val cloudAudio = if (offlineOnly) null else runCatching {
+            // Recheck immediately before opening a network request. The registry
+            // checks again at connection creation to close the remaining race.
+            val cloudAudio = if (
+                offlineOnly || !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+            ) null else runCatching {
                 AiGatewayClient.synthesizeSpeech(gateway, text, settings.getString("jarvis_voice", "Achird") ?: "Achird")
             }.getOrNull()
             if (!playbackGenerationGate.isCurrent(playbackToken)) return@Thread
@@ -355,12 +407,22 @@ class MainActivity : ComponentActivity() {
                         .build()
                 }.getOrNull()
                 if (track != null) {
+                    var modeAllowsCloudPlayback = false
                     val ownsPlayback = playbackGenerationGate.runIfCurrent(playbackToken) {
-                        cloudAudioTrack = track
-                        cloudPlaybackActive = true
+                        modeAllowsCloudPlayback =
+                            AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+                        if (modeAllowsCloudPlayback) {
+                            cloudAudioTrack = track
+                            cloudPlaybackActive = true
+                        }
                     }
-                    if (!ownsPlayback) {
+                    if (!ownsPlayback || !modeAllowsCloudPlayback) {
                         runCatching { track.release() }
+                        if (playbackGenerationGate.isCurrent(playbackToken)) {
+                            mainHandler.post {
+                                if (playbackGenerationGate.isCurrent(playbackToken)) speak(text)
+                            }
+                        }
                         return@Thread
                     }
                     runCatching {
@@ -386,6 +448,16 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 if (!playbackGenerationGate.isCurrent(playbackToken)) return@post
                 cloudPlaybackActive = false
+                val offlineNow = !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+                if (offlineNow && !selectOfflineTtsVoice(text)) {
+                    localTtsPlaybackActive = false
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Offline-only mode is active, but no local English or Urdu speech voice is installed.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@post
+                }
                 localTtsPlaybackActive = true
                 val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
                 if (result == TextToSpeech.ERROR && playbackGenerationGate.isCurrent(playbackToken)) {
@@ -478,6 +550,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { if (voiceReceiverRegistered) { runCatching { unregisterReceiver(voiceEventReceiver) }; voiceReceiverRegistered = false }; super.onStop() }
 
     override fun onDestroy() {
+        aiModePreferences.unregisterOnSharedPreferenceChangeListener(aiModeListener)
         stopCurrentSpeech()
         tts?.shutdown()
         tts = null
@@ -512,7 +585,7 @@ private fun JarvisApp(
     }
     var gatewayTestStatus by remember { mutableStateOf("") }
     var aiModeName by remember(settings) {
-        val saved = settings.getString("ai_mode", "AUTO")
+        val saved = AiNetworkPolicy.readMode(settings)
         mutableStateOf(
             if (saved == null) "AUTO"
             else saved.takeIf { it in setOf("AUTO", "ONLINE_ONLY", "OFFLINE_ONLY") } ?: "OFFLINE_ONLY"
@@ -947,7 +1020,7 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand in setOf("read screen", "what is on my screen", "what's on my screen", "inspect screen") -> {
-                record(question, JarvisAccessibilityService.readScreen())
+                record(question, JarvisAccessibilityService.readScreen(JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT))
                 return
             }
             normalizedCommand in setOf("check notifications", "read notifications", "show notifications", "summarize notifications") -> {
@@ -955,19 +1028,19 @@ private fun JarvisApp(
                 return
             }
             normalizedCommand == "scroll down" -> {
-                record(question, if (JarvisAccessibilityService.scroll(true)) "Scrolled the current screen down." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
+                record(question, if (JarvisAccessibilityService.scroll(true, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Scrolled the current screen down." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
                 return
             }
             normalizedCommand == "scroll up" -> {
-                record(question, if (JarvisAccessibilityService.scroll(false)) "Scrolled the current screen up." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
+                record(question, if (JarvisAccessibilityService.scroll(false, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Scrolled the current screen up." else "I couldn't scroll. Enable JARVIS Accessibility and open a scrollable screen.")
                 return
             }
             normalizedCommand in setOf("go back", "press back") -> {
-                record(question, if (JarvisAccessibilityService.globalBack()) "Went back." else "Accessibility access is not enabled.")
+                record(question, if (JarvisAccessibilityService.globalBack(JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Went back." else "Accessibility access is not enabled.")
                 return
             }
             normalizedCommand in setOf("go home", "press home") -> {
-                record(question, if (JarvisAccessibilityService.globalHome()) "Returned to the home screen." else "Accessibility access is not enabled.")
+                record(question, if (JarvisAccessibilityService.globalHome(JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT)) "Returned to the home screen." else "Accessibility access is not enabled.")
                 return
             }
             normalizedCommand.startsWith("calculate ") || normalizedCommand.startsWith("calc ") -> {
@@ -995,7 +1068,7 @@ private fun JarvisApp(
                 if (textToType.isBlank()) {
                     record(question, "Tell me the text to enter after 'type'.")
                 } else {
-                    val requested = JarvisAccessibilityService.requestTextEntryApproval(textToType) { result ->
+                    val requested = JarvisAccessibilityService.requestTextEntryApproval(textToType, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT) { result ->
                         val reply = when (result) {
                             true -> "Entered the text in the focused field. Nothing was submitted."
                             false -> "Text was not entered. The target field may have lost focus, may be a password field, or may not support text replacement."
@@ -1025,7 +1098,9 @@ private fun JarvisApp(
             }
             prepared != null -> record(question, prepared.second)
             activeSectionId == "research" -> {
-                if (gatewayUrl.isBlank()) {
+                if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
+                    record(question, "Offline-only mode is active. Web research is disabled and no browser or cloud AI request was made.")
+                } else if (gatewayUrl.isBlank()) {
                     record(question, "Web research is unavailable until an HTTPS AI gateway is configured.")
                 } else {
                     isThinking = true
@@ -1049,7 +1124,9 @@ private fun JarvisApp(
                             } catch (error: Exception) {
                                 JarvisToolResult(ok = false, error = error.message ?: "Browser research failed.")
                             }
-                            val answer = if (!result.ok) {
+                            val answer = if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
+                                "Offline-only mode was enabled while research was running. Cloud research evidence was discarded and was not added to conversation memory."
+                            } else if (!result.ok) {
                                 "I couldn't complete live web research: ${result.error ?: "unknown browser error"}. I have not treated this as verified research."
                             } else {
                                 val evidence = result.output?.optString("research").orEmpty()
@@ -1065,10 +1142,19 @@ private fun JarvisApp(
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\n\nRaw browser evidence:\n$evidence"
+                                    if (!AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
+                                        "Offline-only mode was enabled while research was running. Cloud research evidence was discarded."
+                                    } else {
+                                        "Browser research completed, but the answer synthesis step failed: ${error.message ?: "unknown AI error"}.\n\nRaw browser evidence:\n$evidence"
+                                    }
                                 }
                             }
-                            record(question, answer)
+                            val safeAnswer = if (AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))) {
+                                answer
+                            } else {
+                                "Offline-only mode was enabled while research was running. Cloud research output was discarded."
+                            }
+                            record(question, safeAnswer)
                         } finally {
                             isThinking = false
                         }
@@ -1139,22 +1225,34 @@ private fun JarvisApp(
                 } else {
                     isThinking = true
                     scope.launch {
+                        var answerCameFromCloud = false
                         val answer: Result<String> = try {
                             Result.success(withContext(Dispatchers.IO) {
                                 val response = AiGatewayClient.chat(gatewayUrl, question, history, activeSectionId)
+                                // A mode switch can race the final UI handoff after
+                                // the gateway has returned; discard cloud output if
+                                // Offline-only became active before the reply is used.
+                                AiNetworkPolicy.requireOnlineAiEnabled(AiNetworkPolicy.readMode(settings))
                                 val assessment = response.capabilityAssessment
                                 val gaps = assessment?.optJSONArray("capabilityGaps")
-                                if (gaps != null && gaps.length() > 0) {
+                                val reply = if (gaps != null && gaps.length() > 0) {
                                     val goal = assessment?.optString("goal")?.takeIf { it.isNotBlank() } ?: question
                                     "I identified ${gaps.length()} missing JARVIS capabilities. No engineering mission was started. Ask explicitly to build and test missing internal capabilities; installation, account creation, client contact, submissions, contracts, payments and deployment still require separate approval.\n\n${response.reply}"
                                 } else {
                                     response.reply
                                 }
+                                answerCameFromCloud = true
+                                reply
                             })
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            if (aiModeName == "AUTO" && localModelVerified) {
+                            // Re-read the persisted choice here: the user may have
+                            // switched to Online-only while the gateway request was in flight.
+                            val currentAiMode = runCatching {
+                                AiNetworkPolicy.readMode(settings)
+                            }.getOrNull()
+                            if (AiNetworkPolicy.isLocalAiAllowed(currentAiMode) && localModelVerified) {
                                 try {
                                     Result.success(localAiProvider.generate(localPrompt))
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1171,9 +1269,17 @@ private fun JarvisApp(
                         } finally {
                             isThinking = false
                         }
-                        record(question, answer.getOrElse { error ->
-                            "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
-                        })
+                        val safeAnswer = if (
+                            answerCameFromCloud &&
+                            !AiNetworkPolicy.isOnlineAiAllowed(AiNetworkPolicy.readMode(settings))
+                        ) {
+                            "Offline-only mode was enabled before the cloud reply could be displayed. The cloud response was discarded."
+                        } else {
+                            answer.getOrElse { error ->
+                                "I couldn't reach the AI gateway: ${error.message ?: "unknown network error"}"
+                            }
+                        }
+                        record(question, safeAnswer)
                     }
                 }
             }
@@ -1559,7 +1665,7 @@ private fun JarvisApp(
                             }
                             Text(
                                 when (aiModeName) {
-                                    "OFFLINE_ONLY" -> "Offline-only blocks JARVIS gateway calls, browser research, cloud AI and cloud speech. Voice recognition uses Android's on-device recognizer only; if unavailable, the call stops. Android local text-to-speech is used only if an offline English or Urdu voice is installed."
+                                    "OFFLINE_ONLY" -> "Offline-only blocks JARVIS gateway calls, browser research, cloud AI and cloud speech. Voice recognition uses Android's on-device recognizer only; if unavailable, the call stops. Android local text-to-speech is used only if an offline English or Urdu voice is installed. Model downloads and updates are blocked; temporarily switch to Automatic or Online-only to download, then return to Offline-only."
                                     "ONLINE_ONLY" -> "Uses the connected JARVIS AI gateway. It does not fall back to local inference."
                                     else -> "Uses the connected AI gateway first and falls back to the verified local model when online AI fails."
                                 },
@@ -1576,35 +1682,76 @@ private fun JarvisApp(
                                 onClick = {
                                     if (!localModelDownloadActive) {
                                         localModelDownloadActive = true
-                                        localModelDownloadPercent = 0
-                                        localModelDownloadStatus = "Downloading the pinned 329 MiB model…"
-                                        scope.launch {
-                                            try {
-                                                localModelManager.download { downloaded, total ->
-                                                    withContext(Dispatchers.Main) {
-                                                        localModelDownloadPercent =
-                                                            ((downloaded * 100L) / total.coerceAtLeast(1L)).toInt()
+                                        if (aiModeName == "OFFLINE_ONLY") {
+                                            localModelDownloadStatus = "Verifying the installed model locally…"
+                                            scope.launch {
+                                                try {
+                                                    localModelVerified = withContext(Dispatchers.IO) {
+                                                        localModelManager.verifyInstalledModel()
                                                     }
+                                                    localModelDownloadStatus = if (localModelVerified) {
+                                                        "Installed model passed its local SHA-256 integrity check."
+                                                    } else {
+                                                        "No valid offline model is installed. Switch to Automatic or Online-only to download it."
+                                                    }
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
+                                                } catch (error: Exception) {
+                                                    localModelVerified = false
+                                                    localModelDownloadStatus = "Local model verification failed: ${error.message ?: "unknown error"}."
+                                                } finally {
+                                                    localModelDownloadActive = false
                                                 }
-                                                localModelVerified = true
-                                                localModelDownloadStatus = "Model downloaded and SHA-256 verified. Offline inference is ready."
-                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                                throw cancelled
-                                            } catch (error: Exception) {
-                                                localModelVerified = false
-                                                localModelDownloadStatus =
-                                                    "Model download failed safely: ${error.message ?: "unknown error"}. Retry from Settings."
-                                            } finally {
-                                                localModelDownloadActive = false
+                                            }
+                                        } else {
+                                            val resumeBytes = localModelManager.partialDownloadBytes()
+                                            localModelDownloadPercent =
+                                                ((resumeBytes * 100L) / LocalModelManager.MODEL_SIZE_BYTES).toInt()
+                                            localModelDownloadStatus = if (resumeBytes > 0L) {
+                                                "Resuming the pinned model from ${resumeBytes / (1024 * 1024)} MiB…"
+                                            } else {
+                                                "Downloading the pinned 328 MiB model…"
+                                            }
+                                            scope.launch {
+                                                try {
+                                                    localModelManager.download { downloaded, total ->
+                                                        withContext(Dispatchers.Main) {
+                                                            localModelDownloadPercent =
+                                                                ((downloaded * 100L) / total.coerceAtLeast(1L)).toInt()
+                                                        }
+                                                    }
+                                                    localModelVerified = true
+                                                    localModelDownloadStatus = "Model downloaded and SHA-256 verified. Offline inference is ready."
+                                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                                    throw cancelled
+                                                } catch (error: Exception) {
+                                                    localModelVerified = false
+                                                    localModelDownloadStatus =
+                                                        "Model download failed safely: ${error.message ?: "unknown error"}. Retry from Settings."
+                                                } finally {
+                                                    localModelDownloadActive = false
+                                                }
                                             }
                                         }
                                     }
                                 },
+                                // Verification is entirely local, so it must remain
+                                // available in Offline-only even when the model is not yet
+                                // verified (or startup verification previously failed).
                                 enabled = !localModelDownloadActive,
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text(if (localModelDownloadActive) "Downloading offline model… $localModelDownloadPercent%" else if (localModelVerified) "Verify / reinstall offline model" else "Download offline model (329 MiB)")
+                                Text(
+                                    when {
+                                        localModelDownloadActive -> "Working… $localModelDownloadPercent%"
+                                        aiModeName == "OFFLINE_ONLY" && localModelManager.isDownloaded() -> "Verify installed offline model"
+                                        aiModeName == "OFFLINE_ONLY" -> "Switch to Automatic to download model"
+                                        localModelVerified -> "Verify / reinstall offline model"
+                                        localModelManager.partialDownloadBytes() > 0L -> "Resume offline model download"
+                                        else -> "Download offline model (328 MiB)"
+                                    }
+                                )
                             }
                             if (localModelDownloadStatus.isNotBlank()) {
                                 Text(localModelDownloadStatus, color = Color(0xFFC0C0C0), style = MaterialTheme.typography.bodySmall)
@@ -2070,7 +2217,7 @@ private fun JarvisApp(
             confirmButton = {
                 Button(onClick = {
                     pendingTapTarget = null
-                    val success = JarvisAccessibilityService.tapText(target)
+                    val success = JarvisAccessibilityService.tapText(target, JarvisAccessibilityExecutionOrigin.USER_DIRECTED_CHAT, userApproved = true)
                     record("tap $target", if (success) "Tapped the matching visible control." else "I couldn't find a matching clickable control. Check that Accessibility is enabled and the target is visible.")
                 }) { Text("Approve this tap") }
             },

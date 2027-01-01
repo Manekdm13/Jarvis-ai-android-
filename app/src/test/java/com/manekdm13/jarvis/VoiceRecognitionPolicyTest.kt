@@ -15,6 +15,13 @@ class VoiceRecognitionPolicyTest {
         }.exceptionOrNull() is IllegalStateException)
     }
 
+    @Test fun unknownModeFailsClosedToOnDeviceRecognition() {
+        assertTrue(VoiceRecognitionPolicy.mustUseOnDeviceRecognizer("UNKNOWN"))
+        assertTrue(runCatching {
+            VoiceRecognitionPolicy.shouldUseOnDeviceRecognizer("UNKNOWN", 35, false)
+        }.exceptionOrNull() is IllegalStateException)
+    }
+
     @Test fun onlineModesPreferOnDeviceButMayUseSystemRecognizer() {
         assertTrue(VoiceRecognitionPolicy.shouldUseOnDeviceRecognizer("AUTO", 35, true))
         assertFalse(VoiceRecognitionPolicy.shouldUseOnDeviceRecognizer("AUTO", 35, false))
