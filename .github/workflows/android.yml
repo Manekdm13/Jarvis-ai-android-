@@ -344,13 +344,16 @@ jobs:
           chmod 600 "$JARVIS_STORE_FILE"
       - name: Build stable signed installable APK
         run: gradle assembleRelease --no-daemon --stacktrace -PjarvisVersionName=0.3.3
-      - name: Verify APK signature, version, package, and clean-install signing identity
+      - name: Verify APK signature, version, package, and pinned clean-install signing identity
         env:
+          JARVIS_EXPECTED_CERT_SHA256: ${{ vars.JARVIS_EXPECTED_CERT_SHA256 }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          EXPECTED_CERT="$(printf '%s' "$JARVIS_EXPECTED_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          [[ "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Set repository variable JARVIS_EXPECTED_CERT_SHA256 to the pinned SHA-256 certificate fingerprint."; exit 1; }
           test -s "$APK"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
@@ -363,10 +366,12 @@ jobs:
           test "$CODE" -ge 302
           KEY_INFO="$(keytool -list -v -keystore "$JARVIS_STORE_FILE" -storetype JKS -storepass "$JARVIS_STORE_PASSWORD" -alias "$JARVIS_KEY_ALIAS")"
           printf '%s\\n' "$KEY_INFO" | grep -F 'Entry type: PrivateKeyEntry'
-          NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
-          test -n "$NEW_CERT"
-          echo "Verified signed clean-install APK with configured private-key alias; versionCode=$CODE."
-          echo "::notice::This replacement signing identity cannot update APKs signed by the previous v0.2.0 certificate. It is intended for clean installation; preserve this keystore for all future updates."
+          KEY_CERT="$(keytool -exportcert -keystore "$JARVIS_STORE_FILE" -storetype JKS -storepass "$JARVIS_STORE_PASSWORD" -alias "$JARVIS_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)"
+          APK_CERT="$("$APKSIGNER" verify --print-certs "$APK" | grep 'certificate SHA-256 digest:' | tail -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+          test "$KEY_CERT" = "$EXPECTED_CERT" || { echo "::error::Configured JKS certificate does not match JARVIS_EXPECTED_CERT_SHA256."; exit 1; }
+          test "$APK_CERT" = "$EXPECTED_CERT" || { echo "::error::Built APK certificate does not match the pinned release identity."; exit 1; }
+          echo "Verified signed clean-install APK with pinned certificate; versionCode=$CODE."
+          echo "::notice::This replacement signing identity cannot update APKs signed by the previous v0.2.0 certificate. Preserve this keystore and expected fingerprint for all future releases."
       - name: Upload signed installable APK
         uses: actions/upload-artifact@v4
         with:
