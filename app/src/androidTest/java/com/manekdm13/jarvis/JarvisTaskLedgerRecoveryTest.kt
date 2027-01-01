@@ -106,6 +106,25 @@ class JarvisTaskLedgerRecoveryTest {
     }
 
     @Test
+    fun emptyEncryptedPreferenceIsNotTreatedAsMissingAndCannotBeOverwritten() {
+        val preferences = context.getSharedPreferences(preferencesName, android.content.Context.MODE_PRIVATE)
+        assertTrue(preferences.edit().putString("tasks_ciphertext_v2", "").commit())
+
+        val damagedEngine = engine()
+        assertTrue(damagedEngine.load().isEmpty())
+        assertNotNull("An empty encrypted value is malformed, not an absent ledger", damagedEngine.loadError)
+
+        var blocked = false
+        try {
+            damagedEngine.create("Must not overwrite empty malformed ciphertext")
+        } catch (_: IllegalStateException) {
+            blocked = true
+        }
+        assertTrue("Mutations must fail closed for empty encrypted data", blocked)
+        assertEquals("", preferences.getString("tasks_ciphertext_v2", null))
+    }
+
+    @Test
     fun inProgressTaskCanBeRecoveredFromEncryptedLedgerByFreshEngine() {
         val engine = engine()
         val task = engine.create("Research recovery test ${System.currentTimeMillis()}")
