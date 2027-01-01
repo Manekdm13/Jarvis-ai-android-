@@ -48,9 +48,6 @@ internal class LocalModelManager(context: Context) {
                 }
                 requireOnlineAiEnabled()
                 val downloadDeadline = SystemClock.elapsedRealtime() + MAX_DOWNLOAD_DURATION_MS
-                check(availableBytes() >= MODEL_SIZE_BYTES + MINIMUM_DOWNLOAD_HEADROOM_BYTES) {
-                    "JARVIS needs at least 480 MB of free internal storage to download the offline model."
-                }
                 check(modelDirectory.exists() || modelDirectory.mkdirs()) {
                     "JARVIS could not create its private model storage directory."
                 }
@@ -78,6 +75,11 @@ internal class LocalModelManager(context: Context) {
                         if (temporary.isFile) temporary.length() else 0L,
                         MODEL_SIZE_BYTES
                     )
+                    val requiredBytes = MODEL_SIZE_BYTES - requestedOffset + MINIMUM_DOWNLOAD_HEADROOM_BYTES
+                    check(availableBytes() >= requiredBytes) {
+                        val requiredMiB = (requiredBytes + 1024 * 1024 - 1) / (1024 * 1024)
+                        "JARVIS needs at least $requiredMiB MiB of free internal storage to continue the offline model download."
+                    }
                     connection = openModelConnection(MODEL_URL, requestedOffset)
                     if (SystemClock.elapsedRealtime() >= downloadDeadline) {
                         throw java.io.IOException("The offline model download exceeded its 15-minute safety deadline.")
