@@ -1728,8 +1728,14 @@ private fun JarvisApp(
                                                 }
                                             }
                                         } else {
-                                            localModelDownloadPercent = 0
-                                            localModelDownloadStatus = "Downloading the pinned 328 MiB model…"
+                                            val resumeBytes = localModelManager.partialDownloadBytes()
+                                            localModelDownloadPercent =
+                                                ((resumeBytes * 100L) / LocalModelManager.MODEL_SIZE_BYTES).toInt()
+                                            localModelDownloadStatus = if (resumeBytes > 0L) {
+                                                "Resuming the pinned model from ${resumeBytes / (1024 * 1024)} MiB…"
+                                            } else {
+                                                "Downloading the pinned 328 MiB model…"
+                                            }
                                             scope.launch {
                                                 try {
                                                     localModelManager.download { downloaded, total ->
@@ -1766,6 +1772,7 @@ private fun JarvisApp(
                                         aiModeName == "OFFLINE_ONLY" && localModelManager.isDownloaded() -> "Verify installed offline model"
                                         aiModeName == "OFFLINE_ONLY" -> "Switch to Automatic to download model"
                                         localModelVerified -> "Verify / reinstall offline model"
+                                        localModelManager.partialDownloadBytes() > 0L -> "Resume offline model download"
                                         else -> "Download offline model (328 MiB)"
                                     }
                                 )
